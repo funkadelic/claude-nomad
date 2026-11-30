@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.69.13](https://github.com/funkadelic/claude-nomad/compare/v0.69.12...v0.69.13) (2026-11-30)
+
+
+### Fixed
+
+* **push:** show a staging error in the dry-run preview instead of a crash report ([#748](https://github.com/funkadelic/claude-nomad/issues/748)) ([479764f](https://github.com/funkadelic/claude-nomad/commit/479764f5ae50920959fa39effa7c63d0d57c3e60))
+
+
+### Testing
+
+* **remap:** run the session-copy symlink guard tests on Windows ([#749](https://github.com/funkadelic/claude-nomad/issues/749)) ([5873b44](https://github.com/funkadelic/claude-nomad/commit/5873b44ebb5226cebf5694017b8924874b7dd170))
+
+
+### Dependencies
+
+* bump the actions group across 1 directory with 5 updates ([#751](https://github.com/funkadelic/claude-nomad/issues/751)) ([948fc08](https://github.com/funkadelic/claude-nomad/commit/948fc08d84c0e1980fc55fa1432205aad8fa8535))
+* bump the dev-dependencies group with 6 updates ([#752](https://github.com/funkadelic/claude-nomad/issues/752)) ([7f53e6d](https://github.com/funkadelic/claude-nomad/commit/7f53e6d990c2556c8888ac5d6ae9acd631f6cff5))
+
 ## [0.69.12](https://github.com/funkadelic/claude-nomad/compare/v0.69.11...v0.69.12) (2026-11-27)
 
 
