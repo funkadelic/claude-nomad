@@ -3,6 +3,11 @@
 ## [0.69.13](https://github.com/funkadelic/claude-nomad/compare/v0.69.12...v0.69.13) (2026-11-30)
 
 
+### What's new
+
+* `nomad push --dry-run` no longer writes a crash report when a disk-full, permission, or path-conflict error hits while it prepares the leak scan. The preview shows a "staging failed" row with the error and exits with code 1.
+
+
 ### Fixed
 
 * **push:** show a staging error in the dry-run preview instead of a crash report ([#748](https://github.com/funkadelic/claude-nomad/issues/748)) ([479764f](https://github.com/funkadelic/claude-nomad/commit/479764f5ae50920959fa39effa7c63d0d57c3e60))
