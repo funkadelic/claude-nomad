@@ -1,25 +1,28 @@
-# SECURITY NOTE: this workflow runs on `pull_request_target`, which means
-# it executes against the base branch's checkout with write permissions
-# scoped to pull-requests. Do NOT add any step that runs PR-supplied
-# content (e.g. `run:` commands that consume PR file contents, untrusted
-# scripts, or `actions/checkout` of github.event.pull_request.head). The
-# current invocation only consumes the labeler action's own logic, which
-# is safe. See https://securitylab.github.com/research/github-actions-preventing-pwn-requests/
 name: Labeler
-permissions:
-  contents: read
-  pull-requests: write
+permissions: {}
 
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, synchronize, reopened]
 
 jobs:
   label:
+    # Fork PRs get no secrets on pull_request, so they cannot be labeled
+    if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      # App token, so the workflow token on pull_request stays read-only
+      - name: Generate app token
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ secrets.RELEASE_PLEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_PLEASE_APP_PRIVATE_KEY }}
+          permission-contents: read
+          permission-pull-requests: write
+
       - uses: actions/labeler@bf12e9b00b37c5c0ca2b87b79b2daf7891dbda13 # v7.0.0
         with:
-          repo-token: ${{ secrets.GITHUB_TOKEN }}
+          repo-token: ${{ steps.app-token.outputs.token }}
           sync-labels: true
