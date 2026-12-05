@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.69.14](https://github.com/funkadelic/claude-nomad/compare/v0.69.13...v0.69.14) (2026-12-05)
+
+
+### Changed
+
+* run the labeler on pull_request ([#756](https://github.com/funkadelic/claude-nomad/issues/756)) ([719067e](https://github.com/funkadelic/claude-nomad/commit/719067e2bce6d8a50314ea4d77dd633c6c58b3e6))
+
+
+### Dependencies
+
+* bump cross-spawn from 7.0.6 to 7.1.2 ([#755](https://github.com/funkadelic/claude-nomad/issues/755)) ([ff741c9](https://github.com/funkadelic/claude-nomad/commit/ff741c96e9cdcb2ed97874fb658cbb2bf722cd11))
+* bump the astro group in /docs-site with 2 updates ([#753](https://github.com/funkadelic/claude-nomad/issues/753)) ([4c81dcc](https://github.com/funkadelic/claude-nomad/commit/4c81dcc15cc990e08fd773174fd0b3ecdb25bca5))
+
 ## [0.69.13](https://github.com/funkadelic/claude-nomad/compare/v0.69.12...v0.69.13) (2026-11-30)
 
 
