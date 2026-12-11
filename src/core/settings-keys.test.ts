@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   canonicalizeKeys,
+  parseDocsKeys,
   parseKeyArray,
   pruneAbsorbedAppOnly,
 } from '../../scripts/sync-settings-keys.ts';
@@ -65,5 +66,22 @@ describe('sync-settings-keys parseKeyArray', () => {
     expect(() => parseKeyArray('const OTHER = [];', 'SCHEMA_KEYS')).toThrow(
       /could not find SCHEMA_KEYS/,
     );
+  });
+});
+
+describe('sync-settings-keys parseDocsKeys', () => {
+  it('extracts keys from settings index rows only', () => {
+    const md = [
+      '| Key | What it does |',
+      '| [`idleCompaction`](#idlecompaction) | Stop compacting | Memory | Any file |',
+      '| [`modelSettings`](#modelsettings) | Per-model | Model | Any file |',
+      'See [`model`](#model) in prose.',
+      '### `model`',
+    ].join('\n');
+    expect(parseDocsKeys(md)).toEqual(['idleCompaction', 'modelSettings']);
+  });
+
+  it('returns nothing when the table format changes', () => {
+    expect(parseDocsKeys('| `idleCompaction` | Stop compacting |')).toEqual([]);
   });
 });
