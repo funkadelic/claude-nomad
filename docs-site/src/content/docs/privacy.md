@@ -50,9 +50,9 @@ The doctor also prints your configured Git remote, but that is a local read of `
 when you explicitly run `nomad pull` or `nomad push`, against infrastructure you own and control.
 
 Like any HTTP request, the requests above reveal standard connection metadata (such as your IP
-address) to the endpoint you contact (npm, the schema store, or the Claude Code docs). That is inherent to making a network
-request; it is not collected by claude-nomad or its author. You can run the tool fully offline, in
-which case these checks report as unavailable.
+address) to the endpoint you contact (npm, the schema store, or the Claude Code docs). That is
+inherent to making a network request; it is not collected by claude-nomad or its author. You can
+run the tool fully offline, in which case these checks report as unavailable.
 
 ## The Claude Code plugin
 
