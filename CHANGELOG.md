@@ -3,6 +3,12 @@
 ## [0.69.14](https://github.com/funkadelic/claude-nomad/compare/v0.69.13...v0.69.14) (2026-12-12)
 
 
+### What's new
+
+* `nomad doctor` no longer flags newer Claude Code settings such as `idleCompaction`, `modelSettings`, `timeZone` and `maxEffortLevel` as unknown. Its list of known settings now comes from Claude Code's settings reference as well as the published schema, which lags behind new releases.
+* `nomad doctor --check-schema` checks the settings reference too. When that page can't be reached, it checks against the schema alone and says so.
+
+
 ### Fixed
 
 * **doctor:** recognize settings listed in the Claude Code docs ([#762](https://github.com/funkadelic/claude-nomad/issues/762)) ([f999c60](https://github.com/funkadelic/claude-nomad/commit/f999c60fdb49604bfe7dcf4e7160a65756ce8b62))
