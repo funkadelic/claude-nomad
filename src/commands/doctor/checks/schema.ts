@@ -76,16 +76,18 @@ export function reportCheckSchema(section: DoctorSection): void {
   }
 
   const liveSet = new Set([...schemaKeys, ...(docsKeys ?? [])]);
+  // Name only the sources actually checked, so a docs outage never claims a key is undocumented there.
+  const checkedDocs = docsKeys !== null;
   const candidates = Object.keys(settings).filter((k) => !liveSet.has(k));
   if (candidates.length === 0) {
     addItem(
       section,
-      `${green(okGlyph)} settings.json keys all documented in the published schema or settings docs`,
+      `${green(okGlyph)} settings.json keys all documented in the published schema${checkedDocs ? ' or settings docs' : ''}`,
     );
   } else {
     addItem(
       section,
-      `${yellow(warnGlyph)} settings.json keys absent from the published schema and settings docs (APP_ONLY_KEYS candidates): ${keyList(candidates.map(keyLabel))}`,
+      `${yellow(warnGlyph)} settings.json keys absent from the published schema${checkedDocs ? ' and settings docs' : ''} (APP_ONLY_KEYS candidates): ${keyList(candidates.map(keyLabel))}`,
     );
   }
 }

@@ -31,8 +31,8 @@ solely for you to optionally attach to a bug report.
 
 ## Outbound network requests
 
-`nomad doctor` makes at most two read-only outbound requests. Each is a plain `GET` that fetches
-public data and is bounded by a three-second ceiling. Neither sends any information about you or your
+`nomad doctor` makes at most three read-only outbound requests. Each is a plain `GET` that fetches
+public data and is bounded by a three-second ceiling. None sends any information about you or your
 configuration:
 
 - **npm registry** (`registry.npmjs.org`): on every run, reads the latest published claude-nomad
@@ -49,8 +49,8 @@ The doctor also prints your configured Git remote, but that is a local read of `
 `git remote get-url origin`), not a network request. Sync to that remote happens through `git` only
 when you explicitly run `nomad pull` or `nomad push`, against infrastructure you own and control.
 
-Like any HTTP request, the two requests above reveal standard connection metadata (such as your IP
-address) to the endpoint you contact (npm or the schema store). That is inherent to making a network
+Like any HTTP request, the requests above reveal standard connection metadata (such as your IP
+address) to the endpoint you contact (npm, the schema store, or the Claude Code docs). That is inherent to making a network
 request; it is not collected by claude-nomad or its author. You can run the tool fully offline, in
 which case these checks report as unavailable.
 

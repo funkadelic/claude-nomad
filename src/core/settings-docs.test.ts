@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { docsKeysOrNull, MIN_DOCS_KEYS, parseDocsKeys } from './settings-docs.ts';
+import { docsKeysOrNull, parseDocsKeys } from './settings-docs.ts';
 
 /** Wrap table rows in the settings index section, followed by a later section with its own row. */
 function page(...lines: string[]): string {
@@ -68,11 +68,11 @@ describe('parseDocsKeys', () => {
 });
 
 describe('docsKeysOrNull', () => {
-  it('returns the keys at the floor', () => {
-    expect(docsKeysOrNull(rows(MIN_DOCS_KEYS))).toHaveLength(MIN_DOCS_KEYS);
+  it('returns the keys at the 100-key floor', () => {
+    expect(docsKeysOrNull(rows(100))).toHaveLength(100);
   });
 
-  it('returns null one key under the floor', () => {
-    expect(docsKeysOrNull(rows(MIN_DOCS_KEYS - 1))).toBeNull();
+  it('returns null at 99 keys, one under the floor', () => {
+    expect(docsKeysOrNull(rows(99))).toBeNull();
   });
 });

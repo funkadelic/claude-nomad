@@ -86,6 +86,6 @@ describe('fetchUrl', () => {
     };
     expect(fetchUrl(TEST_URL, run)).toBe('body');
     expect(seen).toEqual([MAX_BODY_BYTES, MAX_BODY_BYTES]);
-    expect(MAX_BODY_BYTES).toBeGreaterThan(1024 * 1024);
+    expect(MAX_BODY_BYTES).toBe(8 * 1024 * 1024);
   });
 });

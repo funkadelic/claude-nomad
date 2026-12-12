@@ -167,6 +167,9 @@ describe('nomad doctor --check-schema', () => {
     const out = await runCheckSchema();
     expect(out).toContain(`${infoGlyph} settings docs unreachable or unparseable`);
     expect(out).not.toContain('schema check skipped');
+    expect(out).toContain(
+      `${warnGlyph} settings.json keys absent from the published schema (APP_ONLY_KEYS candidates)`,
+    );
     expect(out).toContain('idleCompaction');
   });
 
@@ -175,7 +178,8 @@ describe('nomad doctor --check-schema', () => {
     mockCurlSchema({ kind: 'json', keys: ['model'], thinDocs: true });
     const out = await runCheckSchema();
     expect(out).toContain(`${infoGlyph} settings docs unreachable or unparseable`);
-    expect(out).toContain(`${okGlyph} settings.json keys all documented`);
+    expect(out).toContain(`${okGlyph} settings.json keys all documented in the published schema`);
+    expect(out).not.toContain('or settings docs');
   });
 
   it('emits OK when every settings key is in the schema or the docs', async () => {
