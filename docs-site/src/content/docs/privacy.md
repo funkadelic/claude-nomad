@@ -31,9 +31,9 @@ solely for you to optionally attach to a bug report.
 
 ## Outbound network requests
 
-`nomad doctor` makes at most three read-only outbound requests. Each is a plain `GET` that fetches
-public data and is bounded by a three-second ceiling. None sends any information about you or your
-configuration:
+`nomad doctor` contacts at most three endpoints, all read-only. Each request is a plain `GET` that
+fetches public data. It tries curl first and falls back to wget, and each attempt is capped at
+three seconds. None sends any information about you or your configuration:
 
 - **npm registry** (`registry.npmjs.org`): on every run, reads the latest published claude-nomad
   version so the doctor can warn you when a newer release is available. The version comparison

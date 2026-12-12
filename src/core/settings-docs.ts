@@ -4,11 +4,21 @@
  * `nomad doctor --check-schema`, so both read the docs the same way.
  */
 
-/** Minimum key count for a usable parse (183 today). A format change that drops rows fails the parse instead of deleting keys. */
-export const MIN_DOCS_KEYS = 100;
+/**
+ * Minimum key count for a usable parse (183 today, so about 80%). A format change
+ * that drops more than a fifth of the rows fails the parse instead of deleting keys;
+ * smaller drops show up as removed keys in the hand-reviewed sync PR.
+ */
+export const MIN_DOCS_KEYS = 150;
 
 /** Heading of the one table the parser reads; rows elsewhere on the page are ignored. */
 const INDEX_HEADING = '## Settings index';
+
+/** The last non-empty cell of a table row, with or without a trailing pipe. */
+function lastCell(row: string): string {
+  const cells = row.split('|').map((cell) => cell.trim());
+  return String(cells.filter(Boolean).at(-1));
+}
 
 /**
  * Extract the top-level key names from the settings index table rows
@@ -23,7 +33,7 @@ export function parseDocsKeys(markdown: string): string[] {
   const end = rest.search(/^## /m);
   const section = end === -1 ? rest : rest.slice(0, end);
   const keys = [...section.matchAll(/^\|[ \t]*\[`([\w.]+)`\]\(#.*$/gm)]
-    .filter((m) => String(m[0].split('|').at(-2)).trim() !== 'Global config')
+    .filter((m) => lastCell(m[0]) !== 'Global config')
     .map((m) => m[1].split('.')[0]);
   return [...new Set(keys)];
 }

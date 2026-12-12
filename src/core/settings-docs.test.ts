@@ -36,6 +36,7 @@ describe('parseDocsKeys', () => {
     const md = page(
       '| [`copyOnSelect`](#copyonselect) | Copy | Global config settings | Global config |',
       '| [`timeFormat`](#timeformat) | Clock | Global config settings | Global config |\r',
+      '| [`theme`](#theme) | Colors | Global config settings | Global config',
     );
     expect(parseDocsKeys(md)).toEqual([]);
   });
@@ -68,11 +69,11 @@ describe('parseDocsKeys', () => {
 });
 
 describe('docsKeysOrNull', () => {
-  it('returns the keys at the 100-key floor', () => {
-    expect(docsKeysOrNull(rows(100))).toHaveLength(100);
+  it('returns the keys at the 150-key floor', () => {
+    expect(docsKeysOrNull(rows(150))).toHaveLength(150);
   });
 
-  it('returns null at 99 keys, one under the floor', () => {
-    expect(docsKeysOrNull(rows(99))).toBeNull();
+  it('returns null at 149 keys, one under the floor', () => {
+    expect(docsKeysOrNull(rows(149))).toBeNull();
   });
 });
