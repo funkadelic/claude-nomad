@@ -1,8 +1,9 @@
 name: Settings schema drift
 
-# Daily check that src/core/settings-keys.ts SCHEMA_KEYS still matches the official
-# Claude Code settings JSON schema. On drift, regenerate the file and open (or
-# update) a PR. APP_ONLY_KEYS stays hand-maintained.
+# Daily check that src/core/settings-keys.ts SCHEMA_KEYS still matches the
+# Claude Code settings JSON schema plus the settings reference docs. On drift,
+# regenerate the file and open (or update) a PR. APP_ONLY_KEYS stays
+# hand-maintained apart from keys either source has since documented.
 
 # Downgraded from contents/pull-requests write because the drift PR is now
 # authored by the funkadelic-release-bot GitHub App via
@@ -60,7 +61,7 @@ jobs:
       - name: Install deps
         run: npm ci
 
-      - name: Regenerate SCHEMA_KEYS from the live schema
+      - name: Regenerate SCHEMA_KEYS from the live schema and docs
         run: node scripts/sync-settings-keys.ts
 
       - name: Open or update a PR when SCHEMA_KEYS drifted
@@ -98,7 +99,7 @@ jobs:
           if [ -z "$(gh pr list --head "$BRANCH" --state open --json number --jq '.[].number')" ]; then
             gh pr create --base main --head "$BRANCH" \
               --title "chore(doctor): sync settings schema keys" \
-              --body "Automated: the Claude Code settings schema changed. SCHEMA_KEYS in \`src/core/settings-keys.ts\` was regenerated to match. Review the added/removed keys; APP_ONLY_KEYS is unchanged."
+              --body "Automated: the Claude Code settings schema or settings reference docs changed. SCHEMA_KEYS in \`src/core/settings-keys.ts\` was regenerated to match. Review the added/removed keys; any APP_ONLY_KEYS entry now documented moved into SCHEMA_KEYS."
           else
             echo "PR for $BRANCH already open; force-push updated it."
           fi

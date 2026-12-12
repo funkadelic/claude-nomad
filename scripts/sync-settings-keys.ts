@@ -1,12 +1,14 @@
 // Regenerate src/core/settings-keys.ts SCHEMA_KEYS from the union of the Claude
-// Code settings JSON schema and the settings index table in the official settings
-// reference docs (the schema lags the CLI by months). APP_ONLY_KEYS (keys the running app writes ahead of the
-// published schema) are preserved except for entries the schema has since
-// absorbed, which move into SCHEMA_KEYS. No args rewrites the file; --check
-// prints drift and exits non-zero without writing. A network failure, or a docs
-// page whose table no longer parses, exits 2 in both modes (never a silent pass). The daily settings-schema-drift workflow
-// runs the write mode and opens a PR when SCHEMA_KEYS changes. Run with
-// `node scripts/sync-settings-keys.ts` (native type-stripping; no tsx).
+// Code settings JSON schema and the settings index table in the official
+// settings reference docs (the schema lags the CLI by months). APP_ONLY_KEYS
+// (keys the running app writes ahead of both sources) are preserved except for
+// entries either source has since documented, which move into SCHEMA_KEYS. No
+// args rewrites the file; --check prints drift and exits non-zero without
+// writing. A network failure, or a docs table that parses to fewer than
+// MIN_DOCS_KEYS keys, exits 2 in both modes (never a silent pass). The daily
+// settings-schema-drift workflow runs the write mode and opens a PR when
+// SCHEMA_KEYS changes. Run with `node scripts/sync-settings-keys.ts`
+// (native type-stripping; no tsx).
 import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -38,9 +40,21 @@ export function parseKeyArray(source: string, name: string): string[] {
   return [...match[1].matchAll(/'([^']+)'/g)].map((entry) => entry[1]);
 }
 
-/** Extract the key names from the settings index table rows (`| [\`key\`](#anchor) | ...`). */
+/** Floor for the docs parse (194 keys today): a format change that drops rows fails instead of deleting keys. */
+const MIN_DOCS_KEYS = 100;
+
+/** Per-request timeout, so a hung host exits 2 instead of stalling the workflow. */
+const FETCH_TIMEOUT_MS = 30_000;
+
+/**
+ * Extract the key names from the settings index table rows
+ * (`| [\`key\`](#anchor) | ... | <scope> |`), skipping `Global config` rows,
+ * which live in `~/.claude.json` rather than settings.json.
+ */
 export function parseDocsKeys(markdown: string): string[] {
-  return [...markdown.matchAll(/^\| \[`(\w+)`\]\(#/gm)].map((m) => m[1]);
+  return [...markdown.matchAll(/^\|\s*\[`(\w+)`\]\(#.*$/gm)]
+    .filter((m) => !/\|\s*Global config\s*\|\s*$/.test(m[0]))
+    .map((m) => m[1]);
 }
 
 /** Render the full settings-keys.ts file content from the two key groups (both canonicalized). */
@@ -82,7 +96,7 @@ export const KNOWN_SETTINGS_KEYS = new Set<string>([...SCHEMA_KEYS, ...APP_ONLY_
 
 /** Fetch the schema and return its top-level property names. Throws on any failure. */
 async function fetchSchemaKeys(): Promise<string[]> {
-  const res = await fetch(SETTINGS_SCHEMA_URL);
+  const res = await fetch(SETTINGS_SCHEMA_URL, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
   if (!res.ok) throw new Error(`schema fetch failed: HTTP ${res.status}`);
   const schema = (await res.json()) as { properties?: Record<string, unknown> };
   if (typeof schema.properties !== 'object' || schema.properties === null) {
@@ -91,12 +105,14 @@ async function fetchSchemaKeys(): Promise<string[]> {
   return Object.keys(schema.properties);
 }
 
-/** Fetch the settings reference and return its index-table keys. Throws on failure or an empty parse. */
+/** Fetch the settings reference and return its index-table keys. Throws on failure or a parse under the floor. */
 async function fetchDocsKeys(): Promise<string[]> {
-  const res = await fetch(SETTINGS_DOCS_URL);
+  const res = await fetch(SETTINGS_DOCS_URL, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
   if (!res.ok) throw new Error(`docs fetch failed: HTTP ${res.status}`);
   const keys = parseDocsKeys(await res.text());
-  if (keys.length === 0) throw new Error('docs settings index table parsed to zero keys');
+  if (keys.length < MIN_DOCS_KEYS) {
+    throw new Error(`docs settings index parsed to ${keys.length} keys (floor ${MIN_DOCS_KEYS})`);
+  }
   return keys;
 }
 
