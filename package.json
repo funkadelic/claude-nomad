@@ -1,6 +1,6 @@
 {
   "name": "claude-nomad",
-  "version": "0.69.13",
+  "version": "0.69.14",
   "type": "module",
   "description": "Sync Claude Code config (~/.claude/) across machines via a private Git repo, with path remapping and per-host settings overrides.",
   "keywords": [
