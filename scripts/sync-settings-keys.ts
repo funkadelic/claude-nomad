@@ -41,7 +41,7 @@ export function parseKeyArray(source: string, name: string): string[] {
   return [...match[1].matchAll(/'([^']+)'/g)].map((entry) => entry[1]);
 }
 
-/** Per-request timeout, so a hung host exits 2 instead of stalling the workflow. */
+/** Per-request timeout, so a hung server makes the script exit 2 instead of stalling the workflow. */
 const FETCH_TIMEOUT_MS = 30_000;
 
 /** Render the full settings-keys.ts file content from the two key groups (both canonicalized). */

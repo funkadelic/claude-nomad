@@ -154,8 +154,8 @@ export const SETTINGS_SCHEMA_URL = 'https://json.schemastore.org/claude-code-set
 
 /**
  * Markdown of the official settings reference. Its settings index table lists
- * keys the SchemaStore schema has not caught up to; `sync-settings-keys.ts`
- * unions both into `SCHEMA_KEYS`.
+ * every documented key, including ones the SchemaStore schema has not caught
+ * up to; `sync-settings-keys.ts` unions both into `SCHEMA_KEYS`.
  */
 export const SETTINGS_DOCS_URL = 'https://code.claude.com/docs/en/settings-reference.md';
 

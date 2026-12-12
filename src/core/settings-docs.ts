@@ -4,7 +4,7 @@
  * `nomad doctor --check-schema`, so both read the docs the same way.
  */
 
-/** Floor for a parse (194 keys today): a format change that drops rows reads as unusable, not as removed keys. */
+/** Minimum key count for a usable parse (183 today). A format change that drops rows fails the parse instead of deleting keys. */
 export const MIN_DOCS_KEYS = 100;
 
 /** Heading of the one table the parser reads; rows elsewhere on the page are ignored. */

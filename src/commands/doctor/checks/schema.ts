@@ -76,7 +76,7 @@ export function reportCheckSchema(section: DoctorSection): void {
   }
 
   const liveSet = new Set([...schemaKeys, ...(docsKeys ?? [])]);
-  // Name only the sources actually checked, so a docs outage never claims a key is undocumented there.
+  // After a failed docs fetch, name only the schema, since the docs were never read.
   const checkedDocs = docsKeys !== null;
   const candidates = Object.keys(settings).filter((k) => !liveSet.has(k));
   if (candidates.length === 0) {

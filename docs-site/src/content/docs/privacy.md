@@ -42,8 +42,8 @@ configuration:
   public Claude Code settings schema used to validate your local `settings.json`. The default
   `nomad doctor`, and the plugin's session-start hook, never makes this request.
 - **Claude Code docs** (`code.claude.com`): only when you pass `--check-schema`, fetches the public
-  settings reference page, which lists settings the schema has not caught up to yet. Same opt-in as
-  the schema request.
+  settings reference page, which lists settings the schema has not caught up to yet. Like the schema
+  request, the default `nomad doctor` and the session-start hook never make it.
 
 The doctor also prints your configured Git remote, but that is a local read of `.git/config` (via
 `git remote get-url origin`), not a network request. Sync to that remote happens through `git` only
