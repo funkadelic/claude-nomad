@@ -12,7 +12,7 @@ import { APP_ONLY_KEYS, KNOWN_SETTINGS_KEYS, SCHEMA_KEYS } from './settings-keys
  * these assert the committed arrays are already in the canonical shape the
  * generator produces (sorted case-insensitively, deduped) and that the two
  * provenance groups stay disjoint, so a real `sync-settings-keys.ts` run
- * against an unchanged schema is a no-op diff.
+ * against unchanged sources is a no-op diff.
  */
 describe('settings-keys canonical shape', () => {
   it('SCHEMA_KEYS is already canonical (regenerate-from-self is a no-op)', () => {

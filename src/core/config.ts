@@ -145,12 +145,19 @@ export function settingsWrittenPath(): string {
 }
 
 /**
- * The official Claude Code settings JSON schema. Source of truth for
- * `SCHEMA_KEYS` (kept current by `scripts/sync-settings-keys.ts`) and the
+ * The Claude Code settings JSON schema on SchemaStore. One of the two sources
+ * for `SCHEMA_KEYS` (kept current by `scripts/sync-settings-keys.ts`), and the
  * on-demand `nomad doctor --check-schema` reporter, which fetches it live to
- * flag local `settings.json` keys absent from the published schema.
+ * flag local `settings.json` keys absent from both the schema and the settings docs.
  */
 export const SETTINGS_SCHEMA_URL = 'https://json.schemastore.org/claude-code-settings.json';
+
+/**
+ * Markdown of the official settings reference. Its settings index table lists
+ * every documented key, including ones the SchemaStore schema has not caught
+ * up to; `sync-settings-keys.ts` unions both into `SCHEMA_KEYS`.
+ */
+export const SETTINGS_DOCS_URL = 'https://code.claude.com/docs/en/settings-reference.md';
 
 /**
  * npm registry endpoint for the latest published `claude-nomad` release. Fetched

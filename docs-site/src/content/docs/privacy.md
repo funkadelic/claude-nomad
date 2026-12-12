@@ -31,9 +31,9 @@ solely for you to optionally attach to a bug report.
 
 ## Outbound network requests
 
-`nomad doctor` makes at most two read-only outbound requests. Each is a plain `GET` that fetches
-public data and is bounded by a three-second ceiling. Neither sends any information about you or your
-configuration:
+`nomad doctor` contacts at most three endpoints, all read-only. Each request is a plain `GET` that
+fetches public data. It tries curl first and falls back to wget, and each attempt is capped at
+three seconds. None sends any information about you or your configuration:
 
 - **npm registry** (`registry.npmjs.org`): on every run, reads the latest published claude-nomad
   version so the doctor can warn you when a newer release is available. The version comparison
@@ -41,15 +41,18 @@ configuration:
 - **JSON Schema Store** (`json.schemastore.org`): only when you pass `--check-schema`, fetches the
   public Claude Code settings schema used to validate your local `settings.json`. The default
   `nomad doctor`, and the plugin's session-start hook, never makes this request.
+- **Claude Code docs** (`code.claude.com`): only when you pass `--check-schema`, fetches the public
+  settings reference page, which lists settings the schema has not caught up to yet. Like the schema
+  request, the default `nomad doctor` and the session-start hook never make it.
 
 The doctor also prints your configured Git remote, but that is a local read of `.git/config` (via
 `git remote get-url origin`), not a network request. Sync to that remote happens through `git` only
 when you explicitly run `nomad pull` or `nomad push`, against infrastructure you own and control.
 
-Like any HTTP request, the two requests above reveal standard connection metadata (such as your IP
-address) to the endpoint you contact (npm or the schema store). That is inherent to making a network
-request; it is not collected by claude-nomad or its author. You can run the tool fully offline, in
-which case these checks report as unavailable.
+Like any HTTP request, the requests above reveal standard connection metadata (such as your IP
+address) to the endpoint you contact (npm, the schema store, or the Claude Code docs). That is
+inherent to making a network request; it is not collected by claude-nomad or its author. You can
+run the tool fully offline, in which case these checks report as unavailable.
 
 ## The Claude Code plugin
 

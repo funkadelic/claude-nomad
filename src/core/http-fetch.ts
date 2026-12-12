@@ -20,6 +20,9 @@ import type { SpawnSyncFn } from './spawn-sync.ts';
  */
 const FETCH_TIMEOUT_MS = 3_000;
 
+/** Body size cap; execFileSync's 1 MiB default would turn a large page into a silent `null`. */
+export const MAX_BODY_BYTES = 8 * 1024 * 1024;
+
 /**
  * Fetch the body at `url` using curl (first) then wget (fallback). Returns the
  * response body string when either binary succeeds, or `null` when both fail
@@ -40,6 +43,7 @@ export function fetchUrl(url: string, run: SpawnSyncFn = execFileSync): string |
     return run('curl', ['-fsSL', '-m', '3', url], {
       stdio: ['ignore', 'pipe', 'pipe'],
       timeout: FETCH_TIMEOUT_MS,
+      maxBuffer: MAX_BODY_BYTES,
     }).toString();
   } catch {
     // curl failed (ENOENT, non-2xx, timeout, etc.) -- try wget fallback.
@@ -52,6 +56,7 @@ export function fetchUrl(url: string, run: SpawnSyncFn = execFileSync): string |
       return run('wget', ['-qO-', '--timeout=3', '--tries=1', url], {
         stdio: ['ignore', 'pipe', 'pipe'],
         timeout: FETCH_TIMEOUT_MS,
+        maxBuffer: MAX_BODY_BYTES,
       }).toString();
     } catch {
       return null;
