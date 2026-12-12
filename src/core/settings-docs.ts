@@ -17,7 +17,7 @@ const INDEX_HEADING = '## Settings index';
 /** The last non-empty cell of a table row, with or without a trailing pipe. */
 function lastCell(row: string): string {
   const cells = row.split('|').map((cell) => cell.trim());
-  return String(cells.filter(Boolean).at(-1));
+  return String(cells.findLast(Boolean));
 }
 
 /**
