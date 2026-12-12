@@ -13,6 +13,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { SETTINGS_DOCS_URL, SETTINGS_SCHEMA_URL } from '../src/core/config.ts';
+import { docsKeysOrNull, MIN_DOCS_KEYS } from '../src/core/settings-docs.ts';
 
 /** Absolute path to the module this script keeps in sync. */
 const TARGET = fileURLToPath(new URL('../src/core/settings-keys.ts', import.meta.url));
@@ -40,22 +41,8 @@ export function parseKeyArray(source: string, name: string): string[] {
   return [...match[1].matchAll(/'([^']+)'/g)].map((entry) => entry[1]);
 }
 
-/** Floor for the docs parse (194 keys today): a format change that drops rows fails instead of deleting keys. */
-const MIN_DOCS_KEYS = 100;
-
 /** Per-request timeout, so a hung host exits 2 instead of stalling the workflow. */
 const FETCH_TIMEOUT_MS = 30_000;
-
-/**
- * Extract the key names from the settings index table rows
- * (`| [\`key\`](#anchor) | ... | <scope> |`), skipping `Global config` rows,
- * which live in `~/.claude.json` rather than settings.json.
- */
-export function parseDocsKeys(markdown: string): string[] {
-  return [...markdown.matchAll(/^\|\s*\[`(\w+)`\]\(#.*$/gm)]
-    .filter((m) => !/\|\s*Global config\s*\|\s*$/.test(m[0]))
-    .map((m) => m[1]);
-}
 
 /** Render the full settings-keys.ts file content from the two key groups (both canonicalized). */
 export function renderSettingsKeysFile(schemaKeys: string[], appOnlyKeys: string[]): string {
@@ -109,9 +96,9 @@ async function fetchSchemaKeys(): Promise<string[]> {
 async function fetchDocsKeys(): Promise<string[]> {
   const res = await fetch(SETTINGS_DOCS_URL, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
   if (!res.ok) throw new Error(`docs fetch failed: HTTP ${res.status}`);
-  const keys = parseDocsKeys(await res.text());
-  if (keys.length < MIN_DOCS_KEYS) {
-    throw new Error(`docs settings index parsed to ${keys.length} keys (floor ${MIN_DOCS_KEYS})`);
+  const keys = docsKeysOrNull(await res.text());
+  if (keys === null) {
+    throw new Error(`docs settings index parsed to fewer than ${MIN_DOCS_KEYS} keys`);
   }
   return keys;
 }

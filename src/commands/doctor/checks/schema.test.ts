@@ -4,8 +4,33 @@ import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { MIN_DOCS_KEYS } from '../../../core/settings-docs.ts';
 import { failGlyph, infoGlyph, okGlyph, warnGlyph } from '../../../render/color.ts';
 import { type Env, makeDoctorEnv, restoreEnv } from './test-helpers.ts';
+
+/** Fetcher behaviors `mockCurlSchema` can simulate. */
+type SchemaResponse =
+  | { kind: 'json'; keys: string[]; docsKeys?: string[]; thinDocs?: boolean; docsOffline?: boolean }
+  | { kind: 'no-properties' }
+  | { kind: 'garbage' }
+  | { kind: 'throw' };
+
+/**
+ * Settings docs body for a `json` response: an index table of `MIN_DOCS_KEYS`
+ * filler rows (5 when `thinDocs`) plus `docsKeys`. Throws when `docsOffline`.
+ *
+ * @param response The `json` fetcher behavior.
+ * @param bin The fetcher binary, named in the offline error.
+ */
+function docsBody(response: Extract<SchemaResponse, { kind: 'json' }>, bin: string): Buffer {
+  if (response.docsOffline === true) throw new Error(`${bin} mocked docs offline`);
+  const n = response.thinDocs === true ? 5 : MIN_DOCS_KEYS;
+  const names = [
+    ...Array.from({ length: n }, (_, i) => `filler${i}`),
+    ...(response.docsKeys ?? []),
+  ];
+  return Buffer.from(names.map((k) => `| [\`${k}\`](#${k}) | x | y | Any file |`).join('\n'));
+}
 
 /**
  * Deterministic fetcher mock for the settings-schema fetch inside
@@ -13,18 +38,15 @@ import { type Env, makeDoctorEnv, restoreEnv } from './test-helpers.ts';
  * `wget` (fallback) so curl-throws cases never reach a real binary.
  * `json` returns a schema whose `properties` holds the given keys;
  * `no-properties` returns valid JSON lacking a properties object; `garbage`
- * returns non-JSON; `throw` simulates both binaries missing/offline.
+ * returns non-JSON; `throw` simulates both binaries missing/offline. The
+ * settings docs URL gets a full index table plus `docsKeys`, or a table under
+ * the parse floor when `thinDocs` is set, or fails on both binaries when
+ * `docsOffline` is set.
  * All other execFileSync calls fall through.
  *
  * @param response The HTTP fetcher behavior to simulate.
  */
-function mockCurlSchema(
-  response:
-    | { kind: 'json'; keys: string[] }
-    | { kind: 'no-properties' }
-    | { kind: 'garbage' }
-    | { kind: 'throw' },
-): void {
+function mockCurlSchema(response: SchemaResponse): void {
   vi.doMock('node:child_process', async (importOriginal) => {
     const actual = await importOriginal<typeof cpModule>();
     return {
@@ -39,6 +61,8 @@ function mockCurlSchema(
           // deterministic regardless of which binary fetchUrl tries.
           if (bin === 'curl' || bin === 'wget') {
             if (response.kind === 'throw') throw new Error(`${bin} mocked offline`);
+            if (response.kind === 'json' && args.some((arg) => arg.includes('settings-reference')))
+              return docsBody(response, bin);
             if (bin === 'wget') {
               // wget is only reached if curl threw; in non-throw cases curl
               // returns first and wget is never invoked.
@@ -131,18 +155,40 @@ describe('nomad doctor --check-schema', () => {
     expect(out).toContain(`${warnGlyph} schema check skipped`);
   });
 
-  it('emits OK when every settings key is in the published schema', async () => {
-    writeSettings({ model: 'sonnet', env: {} });
-    mockCurlSchema({ kind: 'json', keys: ['model', 'env', 'permissions'] });
+  it('skips with a WARN when the settings docs are unreachable', async () => {
+    writeSettings({ model: 'sonnet' });
+    mockCurlSchema({ kind: 'json', keys: ['model'], docsOffline: true });
     const out = await runCheckSchema();
-    expect(out).toContain(`${okGlyph} settings.json keys all present in the published schema`);
+    expect(out).toContain(`${warnGlyph} schema check skipped`);
   });
 
-  it('WARNs and names keys absent from the published schema', async () => {
+  it('skips with a WARN when the settings docs no longer parse', async () => {
+    writeSettings({ model: 'sonnet' });
+    mockCurlSchema({ kind: 'json', keys: ['model'], thinDocs: true });
+    const out = await runCheckSchema();
+    expect(out).toContain(`${warnGlyph} schema check skipped`);
+  });
+
+  it('emits OK when every settings key is in the schema or the docs', async () => {
+    writeSettings({ model: 'sonnet', env: {}, idleCompaction: true });
+    mockCurlSchema({
+      kind: 'json',
+      keys: ['model', 'env', 'permissions'],
+      docsKeys: ['idleCompaction'],
+    });
+    const out = await runCheckSchema();
+    expect(out).toContain(
+      `${okGlyph} settings.json keys all documented in the published schema or settings docs`,
+    );
+  });
+
+  it('WARNs and names keys absent from both the schema and the docs', async () => {
     writeSettings({ model: 'sonnet', inputNeededNotifEnabled: true });
     mockCurlSchema({ kind: 'json', keys: ['model', 'env'] });
     const out = await runCheckSchema();
-    expect(out).toContain(`${warnGlyph} settings.json keys absent from published schema`);
+    expect(out).toContain(
+      `${warnGlyph} settings.json keys absent from the published schema and settings docs`,
+    );
     expect(out).toContain('inputNeededNotifEnabled');
     expect(out).not.toContain('model,');
   });
