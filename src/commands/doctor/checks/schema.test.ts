@@ -29,7 +29,8 @@ function docsBody(response: Extract<SchemaResponse, { kind: 'json' }>, bin: stri
     ...Array.from({ length: n }, (_, i) => `filler${i}`),
     ...(response.docsKeys ?? []),
   ];
-  return Buffer.from(names.map((k) => `| [\`${k}\`](#${k}) | x | y | Any file |`).join('\n'));
+  const table = names.map((k) => `| [\`${k}\`](#${k}) | x | y | Any file |`);
+  return Buffer.from(['## Settings index', ...table].join('\n'));
 }
 
 /**
@@ -155,18 +156,26 @@ describe('nomad doctor --check-schema', () => {
     expect(out).toContain(`${warnGlyph} schema check skipped`);
   });
 
-  it('skips with a WARN when the settings docs are unreachable', async () => {
-    writeSettings({ model: 'sonnet' });
-    mockCurlSchema({ kind: 'json', keys: ['model'], docsOffline: true });
+  it('falls back to the schema alone when the settings docs are unreachable', async () => {
+    writeSettings({ model: 'sonnet', idleCompaction: true });
+    mockCurlSchema({
+      kind: 'json',
+      keys: ['model'],
+      docsKeys: ['idleCompaction'],
+      docsOffline: true,
+    });
     const out = await runCheckSchema();
-    expect(out).toContain(`${warnGlyph} schema check skipped`);
+    expect(out).toContain(`${infoGlyph} settings docs unreachable or unparseable`);
+    expect(out).not.toContain('schema check skipped');
+    expect(out).toContain('idleCompaction');
   });
 
-  it('skips with a WARN when the settings docs no longer parse', async () => {
+  it('falls back to the schema alone when the settings docs no longer parse', async () => {
     writeSettings({ model: 'sonnet' });
     mockCurlSchema({ kind: 'json', keys: ['model'], thinDocs: true });
     const out = await runCheckSchema();
-    expect(out).toContain(`${warnGlyph} schema check skipped`);
+    expect(out).toContain(`${infoGlyph} settings docs unreachable or unparseable`);
+    expect(out).toContain(`${okGlyph} settings.json keys all documented`);
   });
 
   it('emits OK when every settings key is in the schema or the docs', async () => {

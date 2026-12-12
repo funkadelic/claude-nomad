@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { fetchUrl } from './http-fetch.ts';
+import { fetchUrl, MAX_BODY_BYTES } from './http-fetch.ts';
 import type { SpawnSyncFn } from './spawn-sync.ts';
 
 // Transport-only fetcher unit tests.
@@ -75,5 +75,17 @@ describe('fetchUrl', () => {
     // The url-passthrough assertion is inside runPresent; no extra assertion needed.
     const result = fetchUrl(TEST_URL, runPresent('wget', 'body'));
     expect(result).toBe('body');
+  });
+
+  it('raises maxBuffer above the 1 MiB default on both binaries', () => {
+    const seen: unknown[] = [];
+    const run: SpawnSyncFn = (b, _args, opts) => {
+      seen.push((opts as { maxBuffer?: number }).maxBuffer);
+      if (b === 'curl') throw new Error('curl failed');
+      return Buffer.from('body');
+    };
+    expect(fetchUrl(TEST_URL, run)).toBe('body');
+    expect(seen).toEqual([MAX_BODY_BYTES, MAX_BODY_BYTES]);
+    expect(MAX_BODY_BYTES).toBeGreaterThan(1024 * 1024);
   });
 });

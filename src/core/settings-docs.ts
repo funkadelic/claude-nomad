@@ -7,15 +7,25 @@
 /** Floor for a parse (194 keys today): a format change that drops rows reads as unusable, not as removed keys. */
 export const MIN_DOCS_KEYS = 100;
 
+/** Heading of the one table the parser reads; rows elsewhere on the page are ignored. */
+const INDEX_HEADING = '## Settings index';
+
 /**
- * Extract the key names from the settings index table rows
- * (`| [\`key\`](#anchor) | ... | <scope> |`), skipping `Global config` rows,
- * which live in `~/.claude.json` rather than settings.json.
+ * Extract the top-level key names from the settings index table rows
+ * (`| [\`key\`](#anchor) | ... | <scope> |`). A dotted row (`remote.defaultEnvironmentId`)
+ * documents its parent (`remote`). `Global config` rows are skipped, since those
+ * keys live in `~/.claude.json` rather than settings.json.
  */
 export function parseDocsKeys(markdown: string): string[] {
-  return [...markdown.matchAll(/^\|\s*\[`(\w+)`\]\(#.*$/gm)]
-    .filter((m) => !/\|\s*Global config\s*\|\s*$/.test(m[0]))
-    .map((m) => m[1]);
+  const start = markdown.indexOf(INDEX_HEADING);
+  if (start === -1) return [];
+  const rest = markdown.slice(start + INDEX_HEADING.length);
+  const end = rest.search(/^## /m);
+  const section = end === -1 ? rest : rest.slice(0, end);
+  const keys = [...section.matchAll(/^\|[ \t]*\[`([\w.]+)`\]\(#.*$/gm)]
+    .filter((m) => String(m[0].split('|').at(-2)).trim() !== 'Global config')
+    .map((m) => m[1].split('.')[0]);
+  return [...new Set(keys)];
 }
 
 /** Parse the docs and enforce `MIN_DOCS_KEYS`; `null` when the table no longer parses. */

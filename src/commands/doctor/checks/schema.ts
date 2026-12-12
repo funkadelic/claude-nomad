@@ -14,7 +14,8 @@ import { docsKeysOrNull } from '../../../core/settings-docs.ts';
  * in this host's `~/.claude/settings.json` that neither documents, i.e.
  * candidates for the hand-maintained `APP_ONLY_KEYS` list. Offline-tolerant by
  * design (mirrors the release version check): curl or wget missing, a network
- * failure, or a malformed schema or docs page all degrade to a single `⚠︎` skip line. Never
+ * failure, or a malformed schema all degrade to a single `⚠︎` skip line; a docs
+ * page that is unreachable or no longer parses falls back to the schema alone. Never
  * sets `process.exitCode`; this is informational discovery, not a gate.
  */
 
@@ -44,9 +45,10 @@ function fetchDocsKeys(): string[] | null {
 
 /**
  * Append the `--check-schema` result to the supplied section: an info line when
- * there is no local settings.json, a `⚠︎` skip when the schema or docs cannot be
- * fetched, an OK line when every key is documented, or a `⚠︎` line naming the
- * keys neither source documents (APP_ONLY_KEYS candidates).
+ * there is no local settings.json, a `⚠︎` skip when the schema cannot be fetched,
+ * an info line when the docs are unavailable (schema-only check), then an OK
+ * line when every key is documented or a `⚠︎` line naming the keys neither
+ * source documents (APP_ONLY_KEYS candidates).
  */
 export function reportCheckSchema(section: DoctorSection): void {
   const settingsPath = join(claudeHome(), 'settings.json');
@@ -58,16 +60,22 @@ export function reportCheckSchema(section: DoctorSection): void {
   if (settings === null) return;
 
   const schemaKeys = fetchSchemaKeys();
-  const docsKeys = schemaKeys === null ? null : fetchDocsKeys();
-  if (schemaKeys === null || docsKeys === null) {
+  if (schemaKeys === null) {
     addItem(
       section,
-      `${yellow(warnGlyph)} schema check skipped (offline, curl or wget missing, or schema or settings docs unreachable)`,
+      `${yellow(warnGlyph)} schema check skipped (offline, curl or wget missing, or schema unreachable)`,
     );
     return;
   }
+  const docsKeys = fetchDocsKeys();
+  if (docsKeys === null) {
+    addItem(
+      section,
+      `${dim(infoGlyph)} settings docs unreachable or unparseable; checked against the schema only`,
+    );
+  }
 
-  const liveSet = new Set([...schemaKeys, ...docsKeys]);
+  const liveSet = new Set([...schemaKeys, ...(docsKeys ?? [])]);
   const candidates = Object.keys(settings).filter((k) => !liveSet.has(k));
   if (candidates.length === 0) {
     addItem(
