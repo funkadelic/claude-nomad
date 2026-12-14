@@ -1,13 +1,25 @@
+import { errorText } from '../../core/error-text.ts';
 import { NomadFatal } from '../../core/utils.ts';
 import { escapeUnsafe } from '../../sync/settings-classify.ts';
 
 /**
- * Run one push copy step, turning a system error (EACCES, ENOSPC) into a
- * `NomadFatal` that names the step. An error with no `code` (a bug) still
- * reaches the crash report.
+ * Whether `err` is a filesystem or system error (EACCES, ENOSPC, a `cpSync`
+ * `ERR_FS_*`), not a bug such as `ERR_INVALID_ARG_TYPE`.
  *
- * The wet message warns against pulling first: extras and skills are cleared
- * before they are copied, so a pull could apply a partial copy to this host.
+ * @param err - The caught value.
+ */
+export function isSystemError(err: unknown): boolean {
+  const code = (err as NodeJS.ErrnoException | null | undefined)?.code;
+  return typeof code === 'string' && (/^E[A-Z0-9]+$/.test(code) || code.startsWith('ERR_FS_'));
+}
+
+/**
+ * Run one push copy step, turning a system error into a `NomadFatal` that
+ * names the step. Anything else (a bug, a `NomadFatal`) is rethrown unchanged.
+ *
+ * The wet message points at `--full-scan`: extras and skills are cleared before
+ * they are copied, and a failed session mirror can leave a project dir missing,
+ * which only a full mirror repairs. Pulling first could apply the partial copy.
  *
  * @param what - What is being copied, as shown to the user (e.g. `extras`).
  * @param dryRun - When `true`, nothing was written, so the recovery text is left out.
@@ -18,14 +30,13 @@ export function copyStep<T>(what: string, dryRun: boolean, fn: () => T): T {
   try {
     return fn();
   } catch (err) {
-    if (err instanceof NomadFatal || (err as NodeJS.ErrnoException).code === undefined) throw err;
-    const reason = `could not copy ${what}: ${escapeUnsafe((err as Error).message)}`;
+    if (err instanceof NomadFatal || !isSystemError(err)) throw err;
+    const verb = dryRun ? 'check' : 'copy';
+    const reason = `could not ${verb} ${what}: ${escapeUnsafe(errorText(err))}`;
     if (dryRun) throw new NomadFatal(reason);
     throw new NomadFatal(
-      `${reason}\n` +
-        'Nothing was committed or pushed, but the sync repo may hold a partial copy. ' +
-        'Fix the cause, then run `nomad push` again before any `nomad pull` or `nomad sync`, ' +
-        'which could apply the partial copy to this machine.',
+      `${reason}. Nothing was committed or pushed, but the sync repo may hold a partial copy: ` +
+        'fix the cause, then run `nomad push --full-scan` before any `nomad pull` or `nomad sync`.',
     );
   }
 }

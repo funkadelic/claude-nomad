@@ -358,12 +358,12 @@ export async function runPushCore(
   // empty-status early return. The rewritten base is on PUSH_ALLOWED_STATIC so
   // no allow-list change is needed. Both calls are idempotent.
   if (!dryRun) {
-    copyStep('skills', dryRun, syncSkillsPush);
+    copyStep('skills', false, syncSkillsPush);
     // Derive once here rather than let syncSharedLinksPush derive it
     // internally, so an invalid sharedDirs entry WARNs exactly once per push
     // instead of once per call site.
     const linkNames = map !== null ? allSharedLinks(map) : undefined;
-    copyStep('shared config', dryRun, () => {
+    copyStep('shared config', false, () => {
       syncSharedLinksPush(map, { linkNames });
       stripGsdHooksFromBase(repo, backup);
     });

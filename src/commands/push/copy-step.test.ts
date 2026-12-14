@@ -37,8 +37,6 @@ describe('cmdPush: filesystem errors while copying', () => {
   });
 
   afterEach(() => {
-    vi.doUnmock('../../sync/skills-sync.ts');
-    vi.doUnmock('../../sync/links.mirror.ts');
     teardownPushEnv(env);
   });
 
@@ -50,7 +48,7 @@ describe('cmdPush: filesystem errors while copying', () => {
       await cmdPush();
       const out = errOutput(env);
       expect(out).toContain(`could not copy ${what}: ENOSPC`);
-      expect(out).toContain('run `nomad push` again before any `nomad pull`');
+      expect(out).toContain('run `nomad push --full-scan` before any `nomad pull`');
       expect(out).not.toContain('\u001b[2J');
       expect(process.exitCode).toBe(1);
     },
@@ -60,8 +58,9 @@ describe('cmdPush: filesystem errors while copying', () => {
     mockSteps('sessions', diskFull);
     const { cmdPush } = await import('./push.ts');
     await cmdPush({ dryRun: true });
-    expect(errOutput(env)).toContain('could not copy sessions: ENOSPC');
+    expect(errOutput(env)).toContain('could not check sessions: ENOSPC');
     expect(errOutput(env)).not.toContain('partial copy');
+    expect(process.exitCode).toBe(1);
   });
 
   it('lets an error with no code (a bug) reach the crash report', async () => {
@@ -70,6 +69,25 @@ describe('cmdPush: filesystem errors while copying', () => {
     });
     const { cmdPush } = await import('./push.ts');
     await expect(cmdPush()).rejects.toThrow(TypeError);
+  });
+
+  it('lets a Node argument error (a bug, despite its code) reach the crash report', async () => {
+    mockSteps('extras', () => {
+      throw Object.assign(new TypeError('bad path'), { code: 'ERR_INVALID_ARG_TYPE' });
+    });
+    const { cmdPush } = await import('./push.ts');
+    await expect(cmdPush()).rejects.toThrow('bad path');
+  });
+
+  it.each([
+    [{ code: 'ERR_FS_CP_EINVAL' }, true],
+    [{ code: 'EPERM' }, true],
+    [{ code: 42 }, false],
+    [null, false],
+    [undefined, false],
+  ])('classifies %o as a system error: %s', async (err, expected) => {
+    const { isSystemError } = await import('./copy-step.ts');
+    expect(isSystemError(err)).toBe(expected);
   });
 
   it('passes a NomadFatal through unchanged', async () => {
