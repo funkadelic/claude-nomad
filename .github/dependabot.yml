@@ -37,9 +37,13 @@ updates:
           - 'vitest'
           - '@vitest/*'
         update-types: [major]
+      # Apart from minors: the auto-merge workflow takes a PR only if every update in it is a patch.
+      dev-dependencies-patch:
+        dependency-type: development
+        update-types: [patch]
       dev-dependencies:
         dependency-type: development
-        update-types: [minor, patch]
+        update-types: [minor]
     commit-message:
       # No `include: scope` -- the prefix already encodes dep-type, and
       # `include: scope` would produce redundant titles like
@@ -84,16 +88,19 @@ updates:
           - 'astro'
           - '@astrojs/*'
           - 'starlight-*'
+      dev-dependencies-patch:
+        dependency-type: development
+        update-types: [patch]
       dev-dependencies:
         dependency-type: development
-        update-types: [minor, patch]
+        update-types: [minor]
     commit-message:
       prefix: deps
       prefix-development: deps-dev
 
   # github-actions: third-party action major bumps land here. No
-  # dev/prod distinction; everything is `deps`. One catch-all group so all
-  # action bumps arrive as a single PR. It also keeps codeql-action's init
+  # dev/prod distinction; everything is `deps`. Patches arrive in one PR
+  # and everything else in another. Grouping also keeps codeql-action's init
   # and analyze sub-actions on the same version (analysis fails on a
   # config version mismatch).
   - package-ecosystem: github-actions
@@ -107,6 +114,10 @@ updates:
     cooldown:
       default-days: 5
     groups:
+      actions-patch:
+        patterns:
+          - '*'
+        update-types: [patch]
       actions:
         patterns:
           - '*'
