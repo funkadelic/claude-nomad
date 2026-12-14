@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { allSharedLinks, backupBase, HOST, manifestPath, repoHome } from '../../core/config.ts';
+import { copyStep } from './copy-step.ts';
 import { computeConfigHash, readManifest } from './manifest.ts';
 import { loadSelectionForPush } from './selection.ts';
 import { enforceAllowList } from './allowlist.ts';
@@ -200,6 +201,7 @@ function toPushCoreResult(
  * `nomad sync`) that holds the lock across both the pull and push halves. It
  * also never catches a fatal error internally; any thrown fault propagates to
  * the caller, whose `try`/`finally` is responsible for releasing the lock.
+ * `copyStep` only rewraps a copy step's filesystem error as a `NomadFatal`.
  *
  * Output is a doctor-style grouped tree: a `push on host=...` header, then
  * `Sessions` / `Extras` / `Leak scan` / `Summary` sections rendered with
@@ -331,12 +333,16 @@ export async function runPushCore(
   // blocking step in a push and otherwise shows no progress. The selection
   // drives which files are copied; unchanged files are left at their existing
   // inode so git's stat-cache stays valid.
-  const remap = withSpinner('Syncing sessions', () => remapPush(ts, { dryRun, selection }));
+  const remap = withSpinner('Syncing sessions', () =>
+    copyStep('sessions', dryRun, () => remapPush(ts, { dryRun, selection })),
+  );
   // remapExtrasPush lands between remapPush and findGitlinks so the
   // produced `shared/extras/<logical>/<dirname>/` paths are visible to
   // both the gitlink walk and the downstream allow-list classification.
   // dryRun is forwarded so a preview push reports the same skipped count.
-  const extras = withSpinner('Syncing extras', () => remapExtrasPush(ts, { dryRun }));
+  const extras = withSpinner('Syncing extras', () =>
+    copyStep('extras', dryRun, () => remapExtrasPush(ts, { dryRun })),
+  );
   // syncSkillsPush and syncSharedLinksPush run between remapExtrasPush and
   // guardGitlinks so the shared/skills and shared/<name> content they produce
   // is visible to both the gitlink walk and the downstream allow-list
@@ -352,13 +358,15 @@ export async function runPushCore(
   // empty-status early return. The rewritten base is on PUSH_ALLOWED_STATIC so
   // no allow-list change is needed. Both calls are idempotent.
   if (!dryRun) {
-    syncSkillsPush();
+    copyStep('skills', dryRun, syncSkillsPush);
     // Derive once here rather than let syncSharedLinksPush derive it
     // internally, so an invalid sharedDirs entry WARNs exactly once per push
     // instead of once per call site.
     const linkNames = map !== null ? allSharedLinks(map) : undefined;
-    syncSharedLinksPush(map, { linkNames });
-    stripGsdHooksFromBase(repo, backup);
+    copyStep('shared config', dryRun, () => {
+      syncSharedLinksPush(map, { linkNames });
+      stripGsdHooksFromBase(repo, backup);
+    });
   }
   const st: PushState = { dryRun, remap, extras, globalConfig: [] };
   guardGitlinks(repo);
