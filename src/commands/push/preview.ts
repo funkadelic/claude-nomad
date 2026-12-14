@@ -260,7 +260,7 @@ export function previewPushLeaks(
     try {
       staged = stageAll(tmpRoot, map, opts.selection);
     } catch (err) {
-      // Only system errors (with a `code`) are expected; a bug still reaches the crash report.
+      // Only filesystem errors are expected; a bug still reaches the crash report.
       if (err instanceof NomadFatal || !isSystemError(err)) throw err;
       return verdictScanError(`staging failed: ${escapeUnsafe((err as Error).message)}`);
     }

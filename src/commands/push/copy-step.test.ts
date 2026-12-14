@@ -49,6 +49,7 @@ describe('cmdPush: filesystem errors while copying', () => {
       const out = errOutput(env);
       expect(out).toContain(`could not copy ${what}: ENOSPC`);
       expect(out).toContain('run `nomad push --full-scan` before any `nomad pull`');
+      expect(out).toContain('could copy the partial files back');
       expect(out).not.toContain('\u001b[2J');
       expect(process.exitCode).toBe(1);
     },

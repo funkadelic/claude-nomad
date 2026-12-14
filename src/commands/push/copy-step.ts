@@ -17,9 +17,9 @@ export function isSystemError(err: unknown): boolean {
  * Run one push copy step, turning a system error into a `NomadFatal` that
  * names the step. Anything else (a bug, a `NomadFatal`) is rethrown unchanged.
  *
- * The wet message points at `--full-scan`: extras and skills are cleared before
- * they are copied, and a failed session mirror can leave a project dir missing,
- * which only a full mirror repairs. Pulling first could apply the partial copy.
+ * The wet message recommends `--full-scan` because extras and skills are cleared
+ * before they are copied, and a failed session mirror can leave a project dir
+ * missing, which only a full mirror repairs.
  *
  * @param what - What is being copied, as shown to the user (e.g. `extras`).
  * @param dryRun - When `true`, nothing was written, so the recovery text is left out.
@@ -35,8 +35,9 @@ export function copyStep<T>(what: string, dryRun: boolean, fn: () => T): T {
     const reason = `could not ${verb} ${what}: ${escapeUnsafe(errorText(err))}`;
     if (dryRun) throw new NomadFatal(reason);
     throw new NomadFatal(
-      `${reason}. Nothing was committed or pushed, but the sync repo may hold a partial copy: ` +
-        'fix the cause, then run `nomad push --full-scan` before any `nomad pull` or `nomad sync`.',
+      `${reason}. Nothing was committed or pushed, but the sync repo may now hold a partial copy. ` +
+        'Fix the cause, then run `nomad push --full-scan` before any `nomad pull` or `nomad sync`, ' +
+        'which could copy the partial files back to this machine.',
     );
   }
 }
