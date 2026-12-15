@@ -169,6 +169,30 @@ describe('cmdInit empty-scaffold mode', () => {
     expect(joinedLog(env.logSpy)).toMatch(/init complete$/);
   });
 
+  it('wires --remote through wireRemote and never calls gh or ensureOriginRepo', async () => {
+    const calls: string[] = [];
+    const url = 'https://not-github.example.com/owner/repo.git';
+    const run: SpawnSyncFn = (bin, args) => {
+      const argv = Array.from(args);
+      calls.push(`${bin} ${argv.join(' ')}`);
+      if (bin === 'git' && argv[0] === 'remote' && argv[1] === 'get-url') return Buffer.from(url);
+      return Buffer.from('');
+    };
+    const { cmdInit } = await import('./init.ts');
+    cmdInit({ remoteUrl: url, run });
+    expect(calls).toContain(`git ls-remote --heads -- ${url}`);
+    expect(calls).toContain(`git remote add origin ${url}`);
+    expect(calls.some((c) => c.startsWith('gh '))).toBe(false);
+    expect(existsSync(join(env.testHome, 'claude-nomad', 'path-map.json'))).toBe(true);
+  });
+
+  it('a rejected --remote URL leaves no scaffold behind', async () => {
+    const { cmdInit } = await import('./init.ts');
+    const { NomadFatal } = await import('../../core/utils.ts');
+    expect(() => cmdInit({ remoteUrl: '-bad', run: makeOriginExistsRun() })).toThrow(NomadFatal);
+    expect(existsSync(join(env.testHome, 'claude-nomad', 'shared'))).toBe(false);
+  });
+
   it('isAlreadyInitialized is false on a fresh repo and true once scaffolded', async () => {
     // The dispatcher gates the snapshot prompt on this so a re-init aborts
     // before any prompt. A bare shared/ dir is enough to read as initialized,

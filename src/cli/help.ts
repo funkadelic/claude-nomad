@@ -93,6 +93,11 @@ export const DEFAULT_HELP = [
     '       --repo <name>',
     'Name for the new GitHub repo (default: claude-nomad-config). No-op when origin exists.',
   ),
+  row(
+    '       --remote <url>',
+    'Use your own empty, private repo on any Git host instead of GitHub (no gh needed).',
+  ),
+  cont('Cannot be combined with --repo.'),
   '',
   row('  doctor', 'Read-only health check (symlinks, host file, path-map,'),
   cont('gitleaks, gitlinks). Compact by default: shows problems plus a verdict.'),

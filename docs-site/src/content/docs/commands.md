@@ -8,7 +8,7 @@ full invocation, and lists any flags in its own table.
 
 ## `init`
 
-`nomad init [--repo <name>] [--snapshot] [--keep-actions]`
+`nomad init [--repo <name> | --remote <url>] [--snapshot] [--keep-actions]`
 
 Create a private GitHub repo via `gh`, wire it as `origin`, disable Actions, and scaffold `shared/`,
 `hosts/`, `path-map.json`, and a root `.gitattributes` (`* -text`) that stops Git from rewriting
@@ -16,7 +16,8 @@ line endings between hosts (what would otherwise happen on a native Windows chec
 `core.autocrlf=true` default; `nomad doctor` warns when an older repo lacks the guard). Does not
 commit or push; run `nomad push` afterward to publish. Prompts
 for a repo name (default: `claude-nomad-config`). `gh`
-must be installed and authenticated; exits with FATAL otherwise. Refuses to clobber existing
+must be installed and authenticated; exits with FATAL otherwise, unless you pass `--remote <url>`
+to use your own repo on any Git host, in which case `gh` is not needed. Refuses to clobber existing
 scaffold. Without `--snapshot`, an interactive `init` that finds an existing `~/.claude/` (a
 `settings.json` or any non-empty shared source) offers to seed the repo from it; declining keeps the
 empty scaffold, and a non-interactive shell skips the prompt and prints a `--snapshot` tip. See
@@ -26,6 +27,7 @@ empty scaffold, and a non-interactive shell skips the prompt and prints a `--sna
 | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `--repo <name>`  | Non-interactive: use `<name>` as the private repo name without prompting. Useful in scripts.                                                                                          |
 | `--snapshot`     | Overlay current host's `~/.claude/` into `shared/` and write `~/.claude/settings.json` verbatim into `hosts/<NOMAD_HOST>.json`. Originals not modified. Same auto-disable behavior. An interactive `init` offers this automatically when it detects existing config. |
+| `--remote <url>` | Use your own empty, private repo on any Git host (GitLab, Codeberg, Gitea, or a bare repo on your own server) as `origin`, instead of creating a GitHub repo. `gh` is not needed. Refuses a remote that already has branches, and cannot be combined with `--repo`. nomad cannot check whether the repo is private, so make sure it is. See [Using a Git host other than GitHub](/claude-nomad/quickstart/#using-a-git-host-other-than-github). |
 | `--keep-actions` | Skip the Actions-disable step. Combinable with `--snapshot` and `--repo`. Use when an org policy already governs Actions, or you intentionally want CI on the private repo.           |
 
 ## `pull`

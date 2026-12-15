@@ -19,6 +19,7 @@ import { addItem, type DoctorSection } from '../format.ts';
 import { classifyWedge, orphanedAutostashPresent } from '../../pull/wedge.ts';
 import { gitProbe } from '../../../core/git-probe.ts';
 import { findGitlinks } from '../../push/checks.ts';
+import { stripUserinfo } from '../../../core/strip-userinfo.ts';
 import { gitStatusPorcelainZ } from '../../../core/utils.ts';
 
 /**
@@ -85,7 +86,7 @@ export function reportGitlinks(section: DoctorSection): void {
   }
 }
 
-/** Pushes the `git remote get-url origin` line or a `not configured` informational line. */
+/** Pushes the `git remote get-url origin` line (credentials stripped) or a `not configured` informational line. */
 export function reportRemote(section: DoctorSection): void {
   try {
     const url = execFileSync('git', ['remote', 'get-url', 'origin'], {
@@ -94,7 +95,7 @@ export function reportRemote(section: DoctorSection): void {
     })
       .toString()
       .trim();
-    addItem(section, `${dim(infoGlyph)} remote origin: ${cyan(url)}`);
+    addItem(section, `${dim(infoGlyph)} remote origin: ${cyan(stripUserinfo(url))}`);
   } catch {
     addItem(section, `${dim(infoGlyph)} remote origin: not configured`);
   }

@@ -126,12 +126,14 @@ try {
     }
     case 'init': {
       // parseInitArgs handles boolean flags (--snapshot, --keep-actions) and
-      // the value-bearing --repo <name>. Returns null on any parse error:
-      // unknown flag, duplicate, --repo with no value or a value starting with
-      // '--'.
+      // the value-bearing --repo <name> / --remote <url>. Returns null on any
+      // parse error: unknown flag, duplicate, a missing value or one starting
+      // with '--', or --repo combined with --remote.
       const initArgs = parseInitArgs(process.argv);
       if (initArgs === null) {
-        console.error('usage: nomad init [--snapshot] [--keep-actions] [--repo <name>]');
+        console.error(
+          'usage: nomad init [--snapshot] [--keep-actions] [--repo <name> | --remote <url>]',
+        );
         process.exit(EXIT.USAGE);
       }
       // Without --snapshot, offer to seed the repo from an existing ~/.claude/
@@ -145,6 +147,7 @@ try {
         snapshot,
         keepActions: initArgs.keepActions,
         repoName: initArgs.repoName,
+        remoteUrl: initArgs.remoteUrl,
       });
       break;
     }

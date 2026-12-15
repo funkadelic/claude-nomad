@@ -242,6 +242,19 @@ describe('nomad.ts init dispatcher', () => {
     });
   });
 
+  it('routes `nomad init --remote <url>` to cmdInit({ remoteUrl })', async () => {
+    const cmdInitMock = vi.fn();
+    vi.doMock('../commands/init/init.ts', () => ({
+      cmdInit: cmdInitMock,
+      isAlreadyInitialized: () => false,
+    }));
+    process.argv = ['node', 'nomad.ts', 'init', '--keep-actions', '--remote', 'git@h:me/c.git'];
+    await import('../nomad.ts');
+    expect(cmdInitMock).toHaveBeenCalledWith(
+      expect.objectContaining({ remoteUrl: 'git@h:me/c.git', keepActions: true }),
+    );
+  });
+
   it('rejects `nomad init --unknown` with usage error and exit 2', async () => {
     const cmdInitMock = vi.fn();
     vi.doMock('../commands/init/init.ts', () => ({
@@ -319,6 +332,7 @@ describe('parseInitArgs', () => {
       snapshot: false,
       keepActions: false,
       repoName: undefined,
+      remoteUrl: undefined,
     });
   });
 
@@ -327,6 +341,7 @@ describe('parseInitArgs', () => {
       snapshot: true,
       keepActions: false,
       repoName: undefined,
+      remoteUrl: undefined,
     });
   });
 
@@ -335,6 +350,7 @@ describe('parseInitArgs', () => {
       snapshot: false,
       keepActions: true,
       repoName: undefined,
+      remoteUrl: undefined,
     });
   });
 
@@ -343,6 +359,7 @@ describe('parseInitArgs', () => {
       snapshot: false,
       keepActions: false,
       repoName: 'my-config',
+      remoteUrl: undefined,
     });
   });
 
@@ -351,6 +368,7 @@ describe('parseInitArgs', () => {
       snapshot: true,
       keepActions: true,
       repoName: 'x',
+      remoteUrl: undefined,
     });
   });
 
@@ -359,6 +377,7 @@ describe('parseInitArgs', () => {
       snapshot: true,
       keepActions: false,
       repoName: 'x',
+      remoteUrl: undefined,
     });
   });
 
@@ -384,6 +403,25 @@ describe('parseInitArgs', () => {
 
   it('--repo followed by another flag returns null', () => {
     expect(parseInitArgs(argv('--repo', '--snapshot'))).toBeNull();
+  });
+
+  it('--remote <url> sets remoteUrl', () => {
+    expect(parseInitArgs(argv('--remote', 'git@host:me/cfg.git'))).toStrictEqual({
+      snapshot: false,
+      keepActions: false,
+      repoName: undefined,
+      remoteUrl: 'git@host:me/cfg.git',
+    });
+  });
+
+  it.each([
+    ['a missing value', ['--remote']],
+    ['a value that looks like a flag', ['--remote', '--snapshot']],
+    ['a duplicate', ['--remote', 'a', '--remote', 'b']],
+    ['--repo alongside it', ['--remote', 'a', '--repo', 'b']],
+    ['--repo before it', ['--repo', 'b', '--remote', 'a']],
+  ])('rejects --remote with %s', (_label, tail) => {
+    expect(parseInitArgs(argv(...tail))).toBeNull();
   });
 });
 
