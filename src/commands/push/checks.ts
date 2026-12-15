@@ -22,6 +22,7 @@ import { readdirSync, rmSync, type Dirent } from 'node:fs';
 import { homedir, platform } from 'node:os';
 import { delimiter, join } from 'node:path';
 
+import { prepareFirstPush } from './first-push.ts';
 import { resolveTomlConfig } from './gitleaks.config.ts';
 import { assertNoAutostashConflict } from '../autostash-guard.ts';
 import { classifyWedge, unmergedIndexRunbookText, wedgeMarkerRunbookText } from '../pull/wedge.ts';
@@ -201,13 +202,18 @@ function wedgePreflight(wedge: NonNullable<ReturnType<typeof classifyWedge>>): s
  * marker text, silently pushing conflict markers into shared config that
  * every other host parses.
  *
+ * The first push to an empty `origin` skips the pull; see `prepareFirstPush`.
+ *
  * `cmdPull` may adopt the same helper in a future refactor.
  *
  * @param repo Repo root resolved once by the calling command.
+ * @param dryRun When `true`, the first-push setup changes nothing.
  */
-export function rebaseBeforePush(repo: string): void {
+export function rebaseBeforePush(repo: string, dryRun = false): void {
   const wedge = classifyWedge(repo);
   if (wedge !== null) throw new NomadFatal(wedgePreflight(wedge), { code: EXIT.CONFLICT });
+  // First push to an empty remote: nothing to pull, so skip the rebase.
+  if (prepareFirstPush(repo, dryRun)) return;
   try {
     execFileSync('git', ['pull', '--rebase', '--autostash'], {
       cwd: repo,

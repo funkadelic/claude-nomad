@@ -159,6 +159,7 @@ describe('probeGitleaks / rebaseBeforePush (mocked child_process)', () => {
     vi.restoreAllMocks();
     vi.doUnmock('node:child_process');
     vi.doUnmock('node:fs');
+    vi.doUnmock('./first-push.ts');
     if (originalHome !== undefined) process.env.HOME = originalHome;
     else delete process.env.HOME;
     if (originalNomadHost !== undefined) process.env.NOMAD_HOST = originalNomadHost;
@@ -417,6 +418,21 @@ describe('probeGitleaks / rebaseBeforePush (mocked child_process)', () => {
   });
 
   // rebaseBeforePush
+  it('rebaseBeforePush skips the pull when the first-push upstream was just wired', async () => {
+    const exec = vi.fn(() => Buffer.from(''));
+    vi.doMock('node:child_process', async (importOriginal) => {
+      const actual = await importOriginal<typeof cpModule>();
+      return { ...actual, execFileSync: exec };
+    });
+    vi.doMock('./first-push.ts', () => ({ prepareFirstPush: () => true }));
+    const { rebaseBeforePush } = await import('./checks.ts');
+    rebaseBeforePush('/repo');
+    const pulled = exec.mock.calls.some(
+      (c) => (c as unknown as [string, string[]])[1][0] === 'pull',
+    );
+    expect(pulled).toBe(false);
+  });
+
   it('rebaseBeforePush does not throw on clean rebase', async () => {
     vi.doMock('node:child_process', async (importOriginal) => {
       const actual = await importOriginal<typeof cpModule>();

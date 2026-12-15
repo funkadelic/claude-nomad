@@ -1105,91 +1105,100 @@ describe('cmdPush: gsd-dropped paths are unstaged before commit (issue #294)', (
     vi.doUnmock('./leak-verdict.ts');
   });
 
-  it('calls git restore --staged for gsd-dropped paths but still commits real changes', async () => {
-    // Two gitStatusPorcelainZ calls in the WET push path:
-    //   call 1 (cmdPush body, untrackedAll:true): allow-list classification.
-    //   call 2 (commitAndPush, no untrackedAll): staged-tree scan for gsd drop.
-    // Call 1 returns an allow-listed path so the flow does NOT short-circuit.
-    // Call 2 returns a gsd-prefixed hook path AND a real staged session path, so
-    // toDrop is non-empty (restore fires) but staged.length > toDrop.length, so
-    // the empty-index short-circuit does NOT fire and the commit proceeds.
-    let statusCallCount = 0;
-    const gsdPath = 'shared/hooks/gsd-prompt-guard.js';
-    const realPath = 'shared/projects/demo/0001.jsonl';
-    vi.doMock('./checks.ts', async (importOriginal) => {
-      const actual = await importOriginal<typeof pushChecksModule>();
-      return {
-        ...actual,
-        probeGitleaks: vi.fn(() => 'v8.18.2'),
-        rebaseBeforePush: vi.fn(),
-        findGitlinks: vi.fn(() => []),
-      };
-    });
-    vi.doMock('../../sync/remap.ts', () => ({
-      remapPull: vi.fn(),
-      remapPush: vi.fn(() => ({ unmapped: 0, collisions: 0, pushed: [], wouldPush: [] })),
-    }));
-    vi.doMock('../../sync/extras/extras.ts', () => ({
-      remapExtrasPush: vi.fn(() => ({ unmapped: 0, skipped: 0, pushed: [], wouldPush: [] })),
-      remapExtrasPull: vi.fn(),
-      divergenceCheckExtras: vi.fn(),
-    }));
-    vi.doMock('../../core/utils.ts', async (importOriginal) => {
-      const actual = await importOriginal<typeof utilsModule>();
-      return {
-        ...actual,
-        // Call 1: allow-listed path for the pre-stage allow-list check.
-        // Call 2: gsd-dropped path + a real staged path for the post-add-A scan.
-        gitStatusPorcelainZ: vi.fn(() => {
-          statusCallCount++;
-          if (statusCallCount === 1) return `M  shared/CLAUDE.md\0`;
-          return `A  ${gsdPath}\0A  ${realPath}\0`;
-        }),
-      };
-    });
-    vi.doMock('./global-config.ts', async (importOriginal) => {
-      const actual = await importOriginal<typeof pushGlobalConfigModule>();
-      return { ...actual, collectGlobalConfigChanges: vi.fn(() => []) };
-    });
-    vi.doMock('./leak-verdict.ts', async (importOriginal) => {
-      const actual = await importOriginal<typeof leakVerdictModule>();
-      return {
-        ...actual,
-        scanPushVerdict: vi.fn(() => ({ leak: false, verdictRow: '✓ no leaks', recovery: null })),
-      };
-    });
-    // Mock execFileSync so git commands (add -A, restore --staged, commit, push)
-    // do not touch the real filesystem. Capture calls to verify restore --staged.
-    const execFileSyncCalls: string[][] = [];
-    vi.doMock('node:child_process', async (importOriginal) => {
-      const actual = await importOriginal<typeof childProcessModule>();
-      return {
-        ...actual,
-        execFileSync: vi.fn((...args: unknown[]) => {
-          const argv = args as [string, string[], ...unknown[]];
-          if (argv[0] === 'git') execFileSyncCalls.push(argv[1]);
-          return Buffer.from('');
-        }),
-      };
-    });
+  it.each([
+    ['a born HEAD', false, 'restore'],
+    ['an unborn HEAD (first push)', true, 'rm'],
+  ])(
+    'unstages gsd-dropped paths on %s but still commits real changes',
+    async (_l, unborn, verb) => {
+      // Two gitStatusPorcelainZ calls in the WET push path:
+      //   call 1 (cmdPush body, untrackedAll:true): allow-list classification.
+      //   call 2 (commitAndPush, no untrackedAll): staged-tree scan for gsd drop.
+      // Call 1 returns an allow-listed path so the flow does NOT short-circuit.
+      // Call 2 returns a gsd-prefixed hook path AND a real staged session path, so
+      // toDrop is non-empty (restore fires) but staged.length > toDrop.length, so
+      // the empty-index short-circuit does NOT fire and the commit proceeds.
+      let statusCallCount = 0;
+      const gsdPath = 'shared/hooks/gsd-prompt-guard.js';
+      const realPath = 'shared/projects/demo/0001.jsonl';
+      vi.doMock('./checks.ts', async (importOriginal) => {
+        const actual = await importOriginal<typeof pushChecksModule>();
+        return {
+          ...actual,
+          probeGitleaks: vi.fn(() => 'v8.18.2'),
+          rebaseBeforePush: vi.fn(),
+          findGitlinks: vi.fn(() => []),
+        };
+      });
+      vi.doMock('../../sync/remap.ts', () => ({
+        remapPull: vi.fn(),
+        remapPush: vi.fn(() => ({ unmapped: 0, collisions: 0, pushed: [], wouldPush: [] })),
+      }));
+      vi.doMock('../../sync/extras/extras.ts', () => ({
+        remapExtrasPush: vi.fn(() => ({ unmapped: 0, skipped: 0, pushed: [], wouldPush: [] })),
+        remapExtrasPull: vi.fn(),
+        divergenceCheckExtras: vi.fn(),
+      }));
+      vi.doMock('../../core/utils.ts', async (importOriginal) => {
+        const actual = await importOriginal<typeof utilsModule>();
+        return {
+          ...actual,
+          // Call 1: allow-listed path for the pre-stage allow-list check.
+          // Call 2: gsd-dropped path + a real staged path for the post-add-A scan.
+          gitStatusPorcelainZ: vi.fn(() => {
+            statusCallCount++;
+            if (statusCallCount === 1) return `M  shared/CLAUDE.md\0`;
+            return `A  ${gsdPath}\0A  ${realPath}\0`;
+          }),
+        };
+      });
+      vi.doMock('./global-config.ts', async (importOriginal) => {
+        const actual = await importOriginal<typeof pushGlobalConfigModule>();
+        return { ...actual, collectGlobalConfigChanges: vi.fn(() => []) };
+      });
+      vi.doMock('./leak-verdict.ts', async (importOriginal) => {
+        const actual = await importOriginal<typeof leakVerdictModule>();
+        return {
+          ...actual,
+          scanPushVerdict: vi.fn(() => ({ leak: false, verdictRow: '✓ no leaks', recovery: null })),
+        };
+      });
+      // Mock execFileSync so git commands (add -A, restore --staged, commit, push)
+      // do not touch the real filesystem. Capture calls to verify restore --staged.
+      const execFileSyncCalls: string[][] = [];
+      vi.doMock('node:child_process', async (importOriginal) => {
+        const actual = await importOriginal<typeof childProcessModule>();
+        return {
+          ...actual,
+          execFileSync: vi.fn((...args: unknown[]) => {
+            const argv = args as [string, string[], ...unknown[]];
+            if (argv[0] === 'git') execFileSyncCalls.push(argv[1]);
+            // No commit yet: HEAD does not resolve, so `restore --staged` cannot run.
+            if (unborn && argv[1][0] === 'rev-parse') throw new Error('unborn');
+            return Buffer.from('');
+          }),
+        };
+      });
 
-    const { cmdPush } = await import('./push.ts');
-    await expect(cmdPush()).resolves.toBeUndefined();
+      const { cmdPush } = await import('./push.ts');
+      await expect(cmdPush()).resolves.toBeUndefined();
 
-    // Verify git restore --staged was called with the gsd-dropped path only.
-    const restoreCall = execFileSyncCalls.find(
-      (args) => args[0] === 'restore' && args[1] === '--staged',
-    );
-    expect(restoreCall).toBeDefined();
-    expect(restoreCall).toContain(gsdPath);
-    expect(restoreCall).not.toContain(realPath);
-    // git add -A must have fired before the restore.
-    const addCall = execFileSyncCalls.find((args) => args[0] === 'add' && args[1] === '-A');
-    expect(addCall).toBeDefined();
-    // A real staged change remains, so the commit must still proceed.
-    const commitCall = execFileSyncCalls.find((args) => args[0] === 'commit');
-    expect(commitCall).toBeDefined();
-  });
+      // Verify the gsd-dropped path (only) was unstaged with the verb valid for this HEAD.
+      const restoreCall = execFileSyncCalls.find(
+        (args) =>
+          args[0] === verb && (verb === 'rm' ? args[1] === '--cached' : args[1] === '--staged'),
+      );
+      expect(restoreCall).toBeDefined();
+      expect(restoreCall).toContain(gsdPath);
+      expect(restoreCall).not.toContain(realPath);
+      // git add -A must have fired before the restore.
+      const addCall = execFileSyncCalls.find((args) => args[0] === 'add' && args[1] === '-A');
+      expect(addCall).toBeDefined();
+      // A real staged change remains, so the commit must still proceed.
+      const commitCall = execFileSyncCalls.find((args) => args[0] === 'commit');
+      expect(commitCall).toBeDefined();
+    },
+  );
 
   it('does not commit an empty index when the gsd payload is the only change (issue #294)', async () => {
     // Pure #294 repro: a fresh host whose sole pending change is gsd's per-host
