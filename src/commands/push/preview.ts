@@ -41,6 +41,7 @@ import { copySkillsPush, isRootSkillExcluded } from '../../sync/skills-sync.ts';
 import { nowTimestamp } from '../../core/utils.fs.ts';
 import { NomadFatal, warn } from '../../core/utils.ts';
 import { escapeUnsafe } from '../../sync/settings-classify.ts';
+import { isSystemError } from './copy-step.ts';
 import { encodePath } from '../../core/utils.json.ts';
 
 /** Rendered neutral Leak scan row when there was nothing to scan. */
@@ -259,8 +260,8 @@ export function previewPushLeaks(
     try {
       staged = stageAll(tmpRoot, map, opts.selection);
     } catch (err) {
-      // Only system errors (with a `code`) are expected; a bug still reaches the crash report.
-      if (err instanceof NomadFatal || (err as NodeJS.ErrnoException).code === undefined) throw err;
+      // Only filesystem errors are expected; a bug still reaches the crash report.
+      if (err instanceof NomadFatal || !isSystemError(err)) throw err;
       return verdictScanError(`staging failed: ${escapeUnsafe((err as Error).message)}`);
     }
     if (staged === 0) {
