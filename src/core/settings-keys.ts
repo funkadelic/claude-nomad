@@ -120,6 +120,7 @@ export const SCHEMA_KEYS = [
   'idleCompaction',
   'includeCoAuthoredBy',
   'includeGitInstructions',
+  'inferenceIdpOidc',
   'inputNeededNotifEnabled',
   'isolatePeerMachines',
   'keybindingFlavor',
