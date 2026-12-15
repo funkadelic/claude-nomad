@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.69.15](https://github.com/funkadelic/claude-nomad/compare/v0.69.14...v0.69.15) (2026-12-15)
+
+
+### Fixed
+
+* **push:** show an error instead of a crash report when a copy fails ([#767](https://github.com/funkadelic/claude-nomad/issues/767)) ([08c0101](https://github.com/funkadelic/claude-nomad/commit/08c0101f36a110ea995cab4b84616cf5283d8a56))
+
+
+### Changed
+
+* **doctor:** sync settings schema keys ([#772](https://github.com/funkadelic/claude-nomad/issues/772)) ([11c5daf](https://github.com/funkadelic/claude-nomad/commit/11c5daf11adf83063b976d8b6a7a0d6eb792d139))
+* group Dependabot patch updates separately ([#766](https://github.com/funkadelic/claude-nomad/issues/766)) ([0283ed3](https://github.com/funkadelic/claude-nomad/commit/0283ed3401ae178ff23e61a4797023f75783359a))
+
+
+### Dependencies
+
+* bump googleapis/release-please-action from 5.0.0 to 5.0.1 in the actions group ([#764](https://github.com/funkadelic/claude-nomad/issues/764)) ([c7657b8](https://github.com/funkadelic/claude-nomad/commit/c7657b898b8219ba91e166c7514bfd3e3351a202))
+* bump sharp from 0.35.5 to 0.35.6 in /docs-site ([#770](https://github.com/funkadelic/claude-nomad/issues/770)) ([fc56da7](https://github.com/funkadelic/claude-nomad/commit/fc56da759aad17f9d9daee5b72704bcd83b34692))
+* bump starlight-links-validator from 0.27.0 to 0.27.2 in /docs-site in the dev-dependencies-patch group ([#769](https://github.com/funkadelic/claude-nomad/issues/769)) ([0cfd628](https://github.com/funkadelic/claude-nomad/commit/0cfd628a9382bb74d02458b09f19d1bbe94f69dd))
+* bump the actions-patch group with 3 updates ([#771](https://github.com/funkadelic/claude-nomad/issues/771)) ([dcb5f89](https://github.com/funkadelic/claude-nomad/commit/dcb5f89684a981662dce46c20c0f46ee8000bdd9))
+* bump the astro group in /docs-site with 2 updates ([#768](https://github.com/funkadelic/claude-nomad/issues/768)) ([dd47f7c](https://github.com/funkadelic/claude-nomad/commit/dd47f7c0f0f7e223a883ada9c42ce418ca11c3d2))
+* bump the dev-dependencies group across 1 directory with 3 updates ([#763](https://github.com/funkadelic/claude-nomad/issues/763)) ([d48b781](https://github.com/funkadelic/claude-nomad/commit/d48b781bcf97e23b7260455e3f5125329c388133))
+
 ## [0.69.14](https://github.com/funkadelic/claude-nomad/compare/v0.69.13...v0.69.14) (2026-12-12)
 
 
