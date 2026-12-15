@@ -3,6 +3,12 @@
 ## [0.69.15](https://github.com/funkadelic/claude-nomad/compare/v0.69.14...v0.69.15) (2026-12-15)
 
 
+### What's new
+
+* `nomad push` no longer writes a crash report when a full disk, a permission problem or another file error stops it from copying your files. It now says what it couldn't copy and why, and nothing is committed or pushed. Fix the cause, then run `nomad push --full-scan` before any `nomad pull` or `nomad sync`, which could copy partial files back to your machine.
+* `nomad doctor` no longer flags the Claude Code setting `inferenceIdpOidc` as unknown.
+
+
 ### Fixed
 
 * **push:** show an error instead of a crash report when a copy fails ([#767](https://github.com/funkadelic/claude-nomad/issues/767)) ([08c0101](https://github.com/funkadelic/claude-nomad/commit/08c0101f36a110ea995cab4b84616cf5283d8a56))
