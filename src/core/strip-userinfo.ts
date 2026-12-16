@@ -5,7 +5,7 @@
  * `@` or quote as typed. scp-style `git@host:path` is left alone.
  */
 export function stripUserinfo(text: string): string {
-  return text.replace(/:\/\/\S*@/g, '://');
+  return text.replace(/\S+/g, (word) => stripUrlUserinfo(word));
 }
 
 /**
