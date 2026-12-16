@@ -217,7 +217,7 @@ export function scrubCredentials(text: string): string {
     text
       .replace(/:\/\/[^\s/@]+@/g, '://<redacted>@')
       // Again up to the last `@`: a password may hold a raw `/` or `@`. `file://` stack frames are kept.
-      .replace(/(?<!file):\/\/[^\s'"]+@/g, '://<redacted>@')
+      .replace(/(?<!file):\/\/\S+@/g, '://<redacted>@')
       .replace(/\bgh[pousr]_[A-Za-z0-9]{20,}/g, '<redacted-token>')
       .replace(/\bgithub_pat_\w{20,}/g, '<redacted-token>')
       .replace(/\bglpat-[A-Za-z0-9_-]{20,}/g, '<redacted-token>')

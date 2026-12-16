@@ -16,6 +16,11 @@ describe('stripUserinfo', () => {
       "access 'https://host/x.git/': bad",
     );
     expect(stripUserinfo('https://user:p@ss@host/x.git')).toBe('https://host/x.git');
+    for (const password of ["pa/s's", "p@s's"]) {
+      expect(stripUserinfo(`access 'https://me:${password}@host/x.git/': bad`)).toBe(
+        "access 'https://host/x.git/': bad",
+      );
+    }
   });
 
   it('leaves scp-style remotes alone', () => {

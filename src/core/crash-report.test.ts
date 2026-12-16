@@ -259,6 +259,9 @@ describe('buildCrashReport: bounding', () => {
   });
 
   it('redacts a password with a quote in error text', () => {
+    expect(scrubCredentials("bad https://me:p'a/ss@host/x.git")).toBe(
+      'bad https://<redacted>@host/x.git',
+    );
     expect(scrubCredentials("bad https://me:p'w@host/x.git")).toBe(
       'bad https://<redacted>@host/x.git',
     );
