@@ -13,7 +13,7 @@ import {
 import { DEFAULT_REPO_NAME, ensureOriginRepo } from './gh-onboard.ts';
 import { wireRemote } from './remote-onboard.ts';
 import { snapshotIntoShared } from './snapshot.ts';
-import { die, item, log } from '../../core/utils.ts';
+import { die, item, log, warn } from '../../core/utils.ts';
 import type { SpawnSyncFn } from '../../core/spawn-sync.ts';
 import { writeJsonAtomic } from '../../core/utils.fs.ts';
 
@@ -97,8 +97,8 @@ export function isAlreadyInitialized(repoHome: string): boolean {
  * repo name defaults to {@link DEFAULT_REPO_NAME} but can be overridden with
  * `opts.repoName`. `gh` is a hard prerequisite on this path and its absence or
  * unauthenticated state results in a NomadFatal. When `origin` already
- * exists the step is a no-op (idempotent). With `opts.remoteUrl` the given
- * remote is wired as `origin` instead and `gh` is never called.
+ * exists it is only checked: a GitHub repo that is not private is refused. With `opts.remoteUrl` the given
+ * remote is wired as `origin` instead and `gh` is only used to check that a GitHub repo is private.
  *
  * When `opts.snapshot` is true, the user's current `~/.claude/` SHARED_LINKS
  * are overlaid onto `shared/` and `~/.claude/settings.json` (if present) is
@@ -135,7 +135,7 @@ export function cmdInit(
     die(`already initialized; refusing to clobber ${conflict}`);
   }
 
-  // Wire the backing repo: the user's own remote (any host, no gh), or a new
+  // Wire the backing repo: the user's own remote (any host), or a new
   // private GitHub repo. Both are idempotent when origin already exists.
   if (opts.remoteUrl === undefined) {
     ensureOriginRepo(opts.repoName ?? DEFAULT_REPO_NAME, opts.run);
@@ -203,9 +203,9 @@ export function cmdInit(
  * on a `gh repo create` standalone repo it is precautionary.)
  *
  * Silently no-ops when: the repo is not a git repo, the origin remote is not
- * GitHub, the origin is public (not a private repo), `gh` CLI is missing,
- * or `gh` is not authed. Prints a tip on the last two so the user can finish
- * the step manually. Suppress entirely with `nomad init --keep-actions`.
+ * GitHub, `gh` CLI is missing, or `gh` is not authed. Prints a tip on the last
+ * two so the user can finish the step manually, and warns when the origin is
+ * not private. Suppress entirely with `nomad init --keep-actions`.
  */
 function maybeDisableRepoActions(repoHome: string, run?: SpawnSyncFn): void {
   let remote: string;
@@ -245,7 +245,13 @@ function maybeDisableRepoActions(repoHome: string, run?: SpawnSyncFn): void {
     );
     return;
   }
-  if (!isPrivate) return;
+  if (!isPrivate) {
+    // `checkPrivate` could not tell earlier in this run, or the repo changed since.
+    warn(
+      `${ref.owner}/${ref.repo} is not private. Make it private on GitHub before you run 'nomad push': pushes include your full session transcripts.`,
+    );
+    return;
+  }
 
   let alreadyDisabled = false;
   try {

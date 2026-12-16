@@ -243,3 +243,20 @@ describe('disableActions', () => {
     expect(() => disableActions(ref, run)).toThrow('gh api failed');
   });
 });
+
+it('asks github.com for everything about the repo, whatever GH_HOST says', () => {
+  const ref = { owner: 'alice', repo: 'mirror' };
+  const calls: string[] = [];
+  const run: SpawnSyncFn = (_bin, args) => {
+    calls.push(Array.from(args).join(' '));
+    return Buffer.from('{"isPrivate":true}');
+  };
+  isRepoPrivate(ref, run);
+  isActionsEnabled(ref, run);
+  disableActions(ref, run);
+  expect(calls).toEqual([
+    'repo view github.com/alice/mirror --json isPrivate',
+    'api --hostname github.com repos/alice/mirror/actions/permissions --jq .enabled',
+    'api --hostname github.com -X PUT repos/alice/mirror/actions/permissions -F enabled=false',
+  ]);
+});

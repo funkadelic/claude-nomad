@@ -1,8 +1,10 @@
 import { execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 
 import { repoHome } from '../../core/config.ts';
-import { ghAuthStatus, readOriginRemote } from './gh-actions.ts';
-import { die, log, NomadFatal } from '../../core/utils.ts';
+import { ghAuthStatus, isRepoPrivate, parseGitHubRemote } from './gh-actions.ts';
+import { die, log, NomadFatal, warn } from '../../core/utils.ts';
 import type { SpawnSyncFn } from '../../core/spawn-sync.ts';
 
 /**
@@ -31,8 +33,89 @@ function isValidRepoName(name: string): boolean {
 const GH_NETWORK_TIMEOUT_MS = 30_000;
 
 /**
- * Ensure REPO_HOME has a GitHub `origin` remote. When one already exists the
- * function is a no-op (idempotent). When none exists, a new private
+ * Refuse an existing repo unless GitHub confirms it is private: pushes carry
+ * full session transcripts.
+ */
+function assertPrivate(owner: string, repoName: string, run: SpawnSyncFn): void {
+  const other = 'or pick another name with `nomad init --repo <name>`';
+  let isPrivate: boolean;
+  try {
+    isPrivate = isRepoPrivate({ owner, repo: repoName }, run);
+  } catch {
+    return die(
+      `${owner}/${repoName} already exists, but nomad could not check that it is private. Retry, ${other}.`,
+    );
+  }
+  if (!isPrivate) {
+    die(
+      `${owner}/${repoName} already exists and is not private, so your session transcripts could be exposed. Make it private on GitHub and retry, ${other}.`,
+    );
+  }
+}
+
+/** Whether the repo at `remote` is private, or `null` when that cannot be checked. */
+function lookUpPrivacy(remote: string, run: SpawnSyncFn): boolean | null {
+  const ref = parseGitHubRemote(remote);
+  if (ref === null) return null;
+  try {
+    return isRepoPrivate(ref, run);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Refuse a repo the user brought (cloned, or given to `--remote`) when GitHub
+ * says any address a push goes to is not private. When one cannot be checked
+ * (`gh` is missing, logged out or failing, or the host is not github.com, which
+ * an ssh alias can hide), warn instead.
+ *
+ * @param remotes - Addresses as git resolves them, `insteadOf` rules applied.
+ */
+export function checkPrivate(remotes: readonly string[], run: SpawnSyncFn): void {
+  const unknown: string[] = [];
+  for (const remote of remotes) {
+    const ref = parseGitHubRemote(remote);
+    // An unrecognized URL is not printed: it may hold a password.
+    const name = ref === null ? 'your sync repo' : `${ref.owner}/${ref.repo}`;
+    const isPrivate = lookUpPrivacy(remote, run);
+    if (isPrivate === null) unknown.push(name);
+    if (isPrivate === false) {
+      die(
+        `${name} is not private, so your session transcripts could be exposed. Make it private on GitHub and retry, or set up with a different repo.`,
+      );
+    }
+  }
+  if (unknown.length > 0) {
+    warn(
+      `nomad could not check that ${[...new Set(unknown)].join(' and ')} is private. Make sure before you run 'nomad push': pushes include your full session transcripts.`,
+    );
+  }
+}
+
+/**
+ * Every address a push from `repo` goes to, empty when it has no `origin`.
+ * Without its own `.git`, git would answer for an enclosing repo.
+ */
+export function originPushUrls(repo: string, run: SpawnSyncFn): string[] {
+  if (!existsSync(join(repo, '.git'))) return [];
+  try {
+    return run('git', ['remote', 'get-url', '--push', '--all', 'origin'], {
+      cwd: repo,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    })
+      .toString()
+      .split('\n')
+      .map((line) => line.trim())
+      .filter((line) => line !== '');
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Ensure REPO_HOME has a GitHub `origin` remote. When one already exists only
+ * its privacy is checked (see `checkPrivate`). When none exists, a new private
  * repository named `repoName` is created via `gh repo create`, the owner is
  * resolved from `gh api user`, and `git remote add origin` is wired into
  * REPO_HOME. All subprocess calls use the argv-array form via the injectable
@@ -47,6 +130,9 @@ const GH_NETWORK_TIMEOUT_MS = 30_000;
  * @param run - Injectable subprocess runner; defaults to `execFileSync`.
  */
 export function ensureOriginRepo(repoName: string, run: SpawnSyncFn = execFileSync): void {
+  // `gh` would otherwise create the repo on the server in `GH_HOST`, while origin is on github.com.
+  const runOnGitHub: SpawnSyncFn = (bin, args, opts) =>
+    run(bin, args, { ...opts, env: { ...process.env, GH_HOST: 'github.com' } });
   if (!isValidRepoName(repoName)) {
     die(
       `invalid repo name: ${JSON.stringify(repoName)}. Use only letters, digits, hyphens, underscores, and dots (1-100 chars).`,
@@ -55,16 +141,15 @@ export function ensureOriginRepo(repoName: string, run: SpawnSyncFn = execFileSy
 
   const repo = repoHome();
 
-  // Fast idempotency path: if origin is already wired, nothing to do.
-  try {
-    readOriginRemote(repo, run);
+  // Fast idempotency path: if origin is already wired, only check it.
+  const pushUrls = originPushUrls(repo, run);
+  if (pushUrls.length > 0) {
+    checkPrivate(pushUrls, run);
     return;
-  } catch {
-    // No origin configured; fall through to the create flow.
   }
 
   // gh is a hard prerequisite when no origin is present.
-  const ghStatus = ghAuthStatus(run);
+  const ghStatus = ghAuthStatus(runOnGitHub);
   if (ghStatus === 'gh-not-installed') {
     die(
       'gh CLI is required for nomad init. Install: https://cli.github.com, or use --remote <url> to set up with any Git host.',
@@ -94,8 +179,9 @@ export function ensureOriginRepo(repoName: string, run: SpawnSyncFn = execFileSy
   // account, gh exits non-zero; treat that as a no-op and fall through to wire
   // origin rather than failing (a prior run may have created the repo but
   // died before `git remote add`). Any other failure is fatal.
+  let reused = false;
   try {
-    run('gh', ['repo', 'create', repoName, '--private'], {
+    runOnGitHub('gh', ['repo', 'create', repoName, '--private'], {
       stdio: ['ignore', 'pipe', 'pipe'],
       timeout: GH_NETWORK_TIMEOUT_MS,
     });
@@ -105,13 +191,13 @@ export function ensureOriginRepo(repoName: string, run: SpawnSyncFn = execFileSy
     if (!/already exists/i.test(detail)) {
       throw new NomadFatal(`gh repo create failed: ${e.message}`);
     }
-    log(`repo ${repoName} already exists on your account; reusing it and wiring origin`);
+    reused = true;
   }
 
   // Resolve the authenticated user's login for the remote URL.
   let owner: string;
   try {
-    owner = run('gh', ['api', 'user', '--jq', '.login'], {
+    owner = runOnGitHub('gh', ['api', 'user', '--jq', '.login'], {
       stdio: ['ignore', 'pipe', 'ignore'],
       timeout: GH_NETWORK_TIMEOUT_MS,
     })
@@ -130,6 +216,8 @@ export function ensureOriginRepo(repoName: string, run: SpawnSyncFn = execFileSy
     throw new NomadFatal('gh api user returned an empty login; cannot wire origin remote.');
   }
 
+  if (reused) assertPrivate(owner, repoName, run);
+
   // Wire origin in the local git working tree.
   try {
     run('git', ['remote', 'add', 'origin', `git@github.com:${owner}/${repoName}.git`], {
@@ -141,5 +229,7 @@ export function ensureOriginRepo(repoName: string, run: SpawnSyncFn = execFileSy
     throw new NomadFatal(`git remote add failed: ${e.message}`);
   }
 
-  log(`created private repo ${owner}/${repoName} and wired origin`);
+  log(
+    `${reused ? 'reusing your existing' : 'created'} private repo ${owner}/${repoName} and wired origin`,
+  );
 }

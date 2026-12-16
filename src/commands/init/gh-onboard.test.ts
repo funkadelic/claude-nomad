@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -17,6 +18,8 @@ type RunOpts = {
   auth?: 'ok' | 'not-installed' | 'not-authed' | 'probe-error';
   /** Outcome for `gh repo create` (`exists` simulates a name-already-taken failure). */
   repoCreate?: 'ok' | 'throw' | 'exists';
+  /** Privacy `gh repo view` reports for an existing repo; `throw` fails the lookup. */
+  existing?: 'private' | 'public' | 'throw';
   /** Owner string returned by `gh api user --jq .login`. */
   owner?: string;
   /** Outcome for `git init`. */
@@ -71,6 +74,10 @@ function dispatchGh(opts: RunOpts, argv: string[]): Buffer {
     }
     return Buffer.from('');
   }
+  if (argv[0] === 'repo' && argv[1] === 'view') {
+    if (opts.existing === 'throw') throw new Error('api error');
+    return Buffer.from(JSON.stringify({ isPrivate: opts.existing === 'private' }));
+  }
   if (argv[0] === 'api' && argv[1] === 'user') {
     return Buffer.from((opts.owner ?? 'test-owner') + '\n');
   }
@@ -104,7 +111,7 @@ describe('ensureOriginRepo', () => {
     // Point REPO_HOME at a fresh temp dir so the module reads it correctly.
     delete process.env.NOMAD_REPO;
     // Create the repo dir so git remote add has a cwd to work with.
-    mkdirSync(join(testHome, 'claude-nomad'), { recursive: true });
+    mkdirSync(join(testHome, 'claude-nomad', '.git'), { recursive: true });
     vi.resetModules();
   });
 
@@ -121,7 +128,7 @@ describe('ensureOriginRepo', () => {
   // Idempotency: existing origin
   // -------------------------------------------------------------------------
 
-  it('returns without any subprocess beyond the probe when origin already exists', async () => {
+  it('checks privacy and runs nothing else when origin already exists', async () => {
     const { ensureOriginRepo } = await import('./gh-onboard.ts');
     const calls: string[] = [];
     const run: SpawnSyncFn = (bin, args) => {
@@ -130,12 +137,71 @@ describe('ensureOriginRepo', () => {
       if (bin === 'git' && argv[0] === 'remote') {
         return Buffer.from('git@github.com:owner/repo.git\n');
       }
+      if (bin === 'gh' && argv[1] === 'view') return Buffer.from('{"isPrivate":true}');
       throw new Error(`Unexpected call: ${bin} ${argv.join(' ')}`);
     };
     ensureOriginRepo('my-repo', run);
-    // Only the idempotency probe should have fired.
-    expect(calls).toHaveLength(1);
-    expect(calls[0]).toBe('git remote get-url origin');
+    expect(calls).toEqual([
+      'git remote get-url --push --all origin',
+      'gh repo view github.com/owner/repo --json isPrivate',
+    ]);
+  });
+
+  it("lists every push address, with the user's insteadOf rules applied (real git)", async () => {
+    const repo = join(testHome, 'claude-nomad');
+    const { originPushUrls } = await import('./gh-onboard.ts');
+    const git = (...args: string[]): void => {
+      execFileSync('git', args, { cwd: repo, stdio: 'ignore' });
+    };
+    git('init');
+    expect(originPushUrls(repo, execFileSync)).toEqual([]);
+    git('config', 'url.https://github.com/.insteadOf', 'gh:');
+    git('remote', 'add', 'origin', 'gh:me/one.git');
+    git('remote', 'set-url', '--add', 'origin', 'git@host:me/two.git');
+    expect(originPushUrls(repo, execFileSync)).toEqual([
+      'https://github.com/me/one.git',
+      'git@host:me/two.git',
+    ]);
+    git('config', 'remote.origin.pushurl', 'gh:me/mirror.git');
+    expect(originPushUrls(repo, execFileSync)).toEqual(['https://github.com/me/mirror.git']);
+  });
+
+  it('names each address it could not check once', async () => {
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { checkPrivate } = await import('./gh-onboard.ts');
+    const run = makeRun({ existing: 'throw' });
+    checkPrivate(['git@github.com:a/b.git', 'git@x:c/d.git', 'git@y:e/f.git'], run);
+    expect(errSpy.mock.calls.flat().join('\n')).toContain(
+      'could not check that a/b and your sync repo is private',
+    );
+  });
+
+  it('creates the repo on github.com whatever GH_HOST says', async () => {
+    vi.stubEnv('GH_HOST', 'ghe.example.com');
+    const { ensureOriginRepo } = await import('./gh-onboard.ts');
+    const inner = makeRun({ auth: 'ok', owner: 'me' });
+    const hosts: unknown[] = [];
+    const run: SpawnSyncFn = (bin, args, opts) => {
+      if (bin === 'gh') hosts.push(opts?.env?.GH_HOST);
+      return inner(bin, args, opts);
+    };
+    ensureOriginRepo('my-config', run);
+    vi.unstubAllEnvs();
+    expect(hosts).toEqual(['github.com', 'github.com', 'github.com']);
+  });
+
+  it('ignores the origin of a repo that encloses the target', async () => {
+    rmSync(join(testHome, 'claude-nomad', '.git'), { recursive: true });
+    const { ensureOriginRepo } = await import('./gh-onboard.ts');
+    const calls: string[] = [];
+    const inner = makeRun({ remote: 'git@github.com:me/dotfiles.git', auth: 'ok', owner: 'me' });
+    const run: SpawnSyncFn = (bin, args) => {
+      calls.push(`${bin} ${Array.from(args).join(' ')}`);
+      return inner(bin, args);
+    };
+    ensureOriginRepo('my-config', run);
+    expect(calls.some((c) => c.includes('get-url'))).toBe(false);
+    expect(calls).toContain('git remote add origin git@github.com:me/my-config.git');
   });
 
   // -------------------------------------------------------------------------
@@ -263,7 +329,7 @@ describe('ensureOriginRepo', () => {
   it('accepts a valid name with hyphens, dots, and underscores', async () => {
     const { ensureOriginRepo } = await import('./gh-onboard.ts');
     // Provide an existing remote so the function exits early after the name passes.
-    const run = makeRun({ remote: 'git@github.com:x/y.git' });
+    const run = makeRun({ remote: 'git@github.com:x/y.git', existing: 'private' });
     // Should not throw.
     expect(() => ensureOriginRepo('my_repo.config-v2', run)).not.toThrow();
   });
@@ -301,7 +367,12 @@ describe('ensureOriginRepo', () => {
   it('reuses an existing repo and still wires origin when gh repo create reports it exists', async () => {
     const { ensureOriginRepo } = await import('./gh-onboard.ts');
     const calls: { bin: string; argv: string[] }[] = [];
-    const inner = makeRun({ auth: 'ok', repoCreate: 'exists', owner: 'octocat' });
+    const inner = makeRun({
+      auth: 'ok',
+      repoCreate: 'exists',
+      existing: 'private',
+      owner: 'octocat',
+    });
     const run: SpawnSyncFn = (bin, args) => {
       calls.push({ bin, argv: Array.from(args) });
       return inner(bin, args);
@@ -309,6 +380,21 @@ describe('ensureOriginRepo', () => {
     expect(() => ensureOriginRepo('my-config', run)).not.toThrow();
     const remoteAdd = calls.find((c) => c.bin === 'git' && c.argv[1] === 'add');
     expect(remoteAdd?.argv[3]).toBe('git@github.com:octocat/my-config.git');
+  });
+
+  it.each([
+    ['public', /octocat\/my-config already exists and is not private/],
+    ['throw', /could not check that it is private/],
+  ] as const)('refuses an existing repo when privacy is: %s', async (existing, message) => {
+    const { ensureOriginRepo } = await import('./gh-onboard.ts');
+    const added: string[] = [];
+    const inner = makeRun({ auth: 'ok', repoCreate: 'exists', existing, owner: 'octocat' });
+    const run: SpawnSyncFn = (bin, args) => {
+      if (bin === 'git' && args[1] === 'add') added.push(args[3]);
+      return inner(bin, args);
+    };
+    expect(() => ensureOriginRepo('my-config', run)).toThrow(message);
+    expect(added).toEqual([]);
   });
 
   // -------------------------------------------------------------------------

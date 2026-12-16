@@ -100,14 +100,19 @@ export function ghAuthStatus(run: SpawnSyncFn = execFileSync): GhUnavailableReas
 }
 
 /**
- * Fetch the `isPrivate` flag for a repo. Throws on subprocess or JSON
+ * Fetch the `isPrivate` flag for a github.com repo. Names the host, since `gh`
+ * would otherwise ask the server in `GH_HOST`. Throws on subprocess or JSON
  * failure; callers wrap with try/catch and treat as silent-skip.
  */
 export function isRepoPrivate(ref: GhRepoRef, run: SpawnSyncFn = execFileSync): boolean {
-  const out = run('gh', ['repo', 'view', `${ref.owner}/${ref.repo}`, '--json', 'isPrivate'], {
-    stdio: ['ignore', 'pipe', 'ignore'],
-    timeout: GH_TIMEOUT_MS,
-  }).toString();
+  const out = run(
+    'gh',
+    ['repo', 'view', `github.com/${ref.owner}/${ref.repo}`, '--json', 'isPrivate'],
+    {
+      stdio: ['ignore', 'pipe', 'ignore'],
+      timeout: GH_TIMEOUT_MS,
+    },
+  ).toString();
   const parsed = JSON.parse(out) as { isPrivate?: unknown };
   return parsed.isPrivate === true;
 }
@@ -119,7 +124,14 @@ export function isRepoPrivate(ref: GhRepoRef, run: SpawnSyncFn = execFileSync): 
 export function isActionsEnabled(ref: GhRepoRef, run: SpawnSyncFn = execFileSync): boolean {
   const out = run(
     'gh',
-    ['api', `repos/${ref.owner}/${ref.repo}/actions/permissions`, '--jq', '.enabled'],
+    [
+      'api',
+      '--hostname',
+      'github.com',
+      `repos/${ref.owner}/${ref.repo}/actions/permissions`,
+      '--jq',
+      '.enabled',
+    ],
     { stdio: ['ignore', 'pipe', 'ignore'], timeout: GH_TIMEOUT_MS },
   )
     .toString()
@@ -136,6 +148,8 @@ export function disableActions(ref: GhRepoRef, run: SpawnSyncFn = execFileSync):
     'gh',
     [
       'api',
+      '--hostname',
+      'github.com',
       '-X',
       'PUT',
       `repos/${ref.owner}/${ref.repo}/actions/permissions`,
