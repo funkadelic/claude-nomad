@@ -260,6 +260,23 @@ export function deniedEntriesRefusal(
 }
 
 /**
+ * Refuse when the sync repo's `shared` is itself a symlink: the copy would land
+ * wherever it points, outside the repo, and only then would `git add` fail.
+ *
+ * @param name The name being adopted, for the message and the re-run hint.
+ * @param shared Absolute path of the repo's `shared` directory.
+ * @throws {NomadFatal} `EXIT.GENERIC_FAILURE` when `shared` is a symlink.
+ */
+export function refuseSymlinkedShared(name: string, shared: string): void {
+  if (lstatSync(shared, { throwIfNoEntry: false })?.isSymbolicLink() !== true) return;
+  throw new NomadFatal(
+    `cannot adopt ${name}: ${shared} is a symlink, and git does not track files behind one. ` +
+      `Nothing was changed. Replace it with a real directory, then run \`nomad adopt ${name}\` again.`,
+    { code: EXIT.GENERIC_FAILURE },
+  );
+}
+
+/**
  * Refuse `nomad adopt <name>` outright when `root` carries a never-sync
  * entry, otherwise return silently.
  *

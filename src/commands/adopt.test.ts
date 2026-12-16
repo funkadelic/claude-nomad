@@ -487,6 +487,33 @@ describe('cmdAdopt (precondition matrix)', () => {
     expect(existsSync(env.lockPath)).toBe(false);
   });
 
+  it.skipIf(isWin).each([
+    ['an empty folder', false, false],
+    ['a folder that already has the name', true, false],
+    ['an empty folder, on a dry run', false, true],
+  ])(
+    'refuses, changing nothing, when shared is a symlink to %s',
+    async (_name, populated, dryRun) => {
+      addSharedDir(env, 'my-dir');
+      const linkPath = join(env.claudeHome, 'my-dir');
+      mkdirSync(linkPath, { recursive: true });
+      writeFileSync(join(linkPath, 'mine.md'), 'mine');
+      const outside = join(env.testHome, 'outside');
+      mkdirSync(populated ? join(outside, 'my-dir') : outside, { recursive: true });
+      rmSync(join(env.repoHome, 'shared'), { recursive: true });
+      symlinkSync(outside, join(env.repoHome, 'shared'));
+
+      const { cmdAdopt } = await import('./adopt.ts');
+      const refusal = catchRefusal(() => cmdAdopt('my-dir', { dryRun }));
+      expect(refusal.message).toContain('is a symlink');
+      expect(refusal.code).toBe(EXIT.GENERIC_FAILURE);
+      expect(readdirSync(outside)).toEqual(populated ? ['my-dir'] : []);
+      expect(lstatSync(linkPath).isDirectory()).toBe(true);
+      expect(existsSync(join(env.testHome, '.cache', 'claude-nomad', 'backup'))).toBe(false);
+      expect(existsSync(env.lockPath)).toBe(false);
+    },
+  );
+
   // The third clobber state: shared/<name> could not be stat-ed at all, so
   // neither "already exists" nor "does not resolve" was observed. The refusal
   // has to say only what the probe supports, and point at the permissions

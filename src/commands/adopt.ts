@@ -1,5 +1,5 @@
 import { existsSync, lstatSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 import {
   copyIntoSharedOrFatal,
@@ -8,7 +8,7 @@ import {
   reportSourceRemovalFailure,
   restoreWin32LocalCopy,
 } from './adopt.recover.ts';
-import { refuseDeniedEntries } from './adopt.scan.ts';
+import { refuseDeniedEntries, refuseSymlinkedShared } from './adopt.scan.ts';
 import {
   backupBase,
   claudeHome,
@@ -157,6 +157,8 @@ function clobberMessage(name: string, state: PresenceState): string {
  * @param sharedTarget Repo-side `shared/<name>` path to probe.
  */
 function refuseClobber(name: string, sharedTarget: string): void {
+  // First, or a same-named entry behind the link reads as "remove it first".
+  refuseSymlinkedShared(name, dirname(sharedTarget));
   const state = classifyPresence(sharedTarget);
   if (state === 'absent' || isStarterContent(sharedTarget)) return;
   throw new NomadFatal(clobberMessage(name, state), { code: EXIT.GENERIC_FAILURE });
