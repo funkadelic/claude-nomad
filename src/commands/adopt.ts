@@ -1,5 +1,5 @@
 import { existsSync, lstatSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 import {
   copyIntoSharedOrFatal,
@@ -8,7 +8,7 @@ import {
   reportSourceRemovalFailure,
   restoreWin32LocalCopy,
 } from './adopt.recover.ts';
-import { refuseDeniedEntries } from './adopt.scan.ts';
+import { refuseDeniedEntries, refuseSymlinkedShared } from './adopt.scan.ts';
 import {
   backupBase,
   claudeHome,
@@ -262,7 +262,8 @@ function alreadySymlinkMessage(
  * Run the precondition matrix, reporting whether adopt should stop here.
  *
  * Order is load-carrying and reads as most-specific-state-first: an absent
- * local entry, then a symlink, then the win32 copy-sync state, then the
+ * local entry, then a symlink, then a symlinked `shared` (whose content git does
+ * not track, whatever is behind it), then the win32 copy-sync state, then the
  * would-clobber refusal.
  *
  * The win32 check appears twice by design, on either side of the symlink arm.
@@ -308,6 +309,7 @@ function adoptStopsEarly(name: string, linkPath: string, sharedTarget: string): 
     else warn(text);
     return true;
   }
+  refuseSymlinkedShared(name, dirname(sharedTarget));
   if (reportWin32AlreadyAdopted(name, sharedTarget)) return true;
   refuseClobber(name, sharedTarget);
   return false;

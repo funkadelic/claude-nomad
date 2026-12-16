@@ -487,6 +487,56 @@ describe('cmdAdopt (precondition matrix)', () => {
     expect(existsSync(env.lockPath)).toBe(false);
   });
 
+  it.skipIf(isWin).each<[string, boolean, boolean, NodeJS.Platform]>([
+    ['an empty folder', false, false, 'linux'],
+    ['a folder that already has the name', true, false, 'linux'],
+    ['an empty folder, on a dry run', false, true, 'linux'],
+    ['a folder that already has the name, on win32', true, false, 'win32'],
+  ])(
+    'refuses, changing nothing, when shared is a symlink to %s',
+    async (_name, populated, dryRun, platform) => {
+      addSharedDir(env, 'my-dir');
+      const linkPath = join(env.claudeHome, 'my-dir');
+      mkdirSync(linkPath, { recursive: true });
+      writeFileSync(join(linkPath, 'mine.md'), 'mine');
+      const outside = join(env.testHome, 'outside');
+      mkdirSync(populated ? join(outside, 'my-dir') : outside, { recursive: true });
+      rmSync(join(env.repoHome, 'shared'), { recursive: true });
+      symlinkSync(outside, join(env.repoHome, 'shared'));
+      const { cmdAdopt } = await import('./adopt.ts');
+      const realPlatform = process.platform;
+      stubPlatform(platform);
+      let refusal: ReturnType<typeof catchRefusal>;
+      try {
+        refusal = catchRefusal(() => cmdAdopt('my-dir', { dryRun }));
+      } finally {
+        stubPlatform(realPlatform);
+      }
+      expect(refusal.message).toContain('is a symlink');
+      expect(refusal.code).toBe(EXIT.GENERIC_FAILURE);
+      expect(readdirSync(outside)).toEqual(populated ? ['my-dir'] : []);
+      expect(lstatSync(linkPath).isDirectory()).toBe(true);
+      expect(existsSync(join(env.testHome, '.cache', 'claude-nomad', 'backup'))).toBe(false);
+      expect(existsSync(env.lockPath)).toBe(false);
+    },
+  );
+
+  it.skipIf(isWin || process.getuid?.() === 0)(
+    'refuses without a crash when the sync repo cannot be searched',
+    async () => {
+      mkdirSync(join(env.claudeHome, 'commands'), { recursive: true });
+      chmodSync(env.repoHome, 0o600);
+      try {
+        const { cmdAdopt } = await import('./adopt.ts');
+        const refusal = catchRefusal(() => cmdAdopt('commands'));
+        expect(refusal.message).toContain('could not be read');
+        expect(refusal.code).toBe(EXIT.GENERIC_FAILURE);
+      } finally {
+        chmodSync(env.repoHome, 0o755);
+      }
+    },
+  );
+
   // The third clobber state: shared/<name> could not be stat-ed at all, so
   // neither "already exists" nor "does not resolve" was observed. The refusal
   // has to say only what the probe supports, and point at the permissions

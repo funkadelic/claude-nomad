@@ -14,6 +14,7 @@ import { ALWAYS_NEVER_SYNC, matchDeniedName } from '../core/config.ts';
 import { errorText } from '../core/error-text.ts';
 import { EXIT } from '../core/exit-codes.ts';
 import { NomadFatal } from '../core/utils.ts';
+import { escapeUnsafe } from '../sync/settings-classify.ts';
 
 /**
  * One host-side entry the scan found that must never cross into `shared/`.
@@ -255,6 +256,27 @@ export function deniedEntriesRefusal(
   return new NomadFatal(
     `cannot adopt ${name}: ${clauses.found}:\n${lines}\n` +
       `${clauses.state}${remedies(hits, root, name)}`,
+    { code: EXIT.GENERIC_FAILURE },
+  );
+}
+
+/**
+ * Refuse when the sync repo's `shared` is itself a symlink: the copy would land
+ * wherever it points, maybe outside the repo, and only then would `git add` fail.
+ *
+ * @param name The name being adopted, for the message and the re-run hint.
+ * @param shared Absolute path of the repo's `shared` directory.
+ * @throws {NomadFatal} `EXIT.GENERIC_FAILURE` when `shared` is a symlink.
+ */
+export function refuseSymlinkedShared(name: string, shared: string): void {
+  try {
+    if (!lstatSync(shared).isSymbolicLink()) return;
+  } catch {
+    return; // Absent is fine; `classifyPresence` refuses an unreadable one.
+  }
+  throw new NomadFatal(
+    `cannot adopt ${name}: ${escapeUnsafe(shared)} is a symlink, and git does not track files behind one. ` +
+      `Nothing was changed. Replace it with a real directory, then run \`nomad adopt ${name}\` again.`,
     { code: EXIT.GENERIC_FAILURE },
   );
 }
