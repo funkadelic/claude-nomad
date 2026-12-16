@@ -262,7 +262,7 @@ export function deniedEntriesRefusal(
 
 /**
  * Refuse when the sync repo's `shared` is itself a symlink: the copy would land
- * wherever it points, outside the repo, and only then would `git add` fail.
+ * wherever it points, maybe outside the repo, and only then would `git add` fail.
  *
  * @param name The name being adopted, for the message and the re-run hint.
  * @param shared Absolute path of the repo's `shared` directory.

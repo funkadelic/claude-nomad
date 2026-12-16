@@ -340,8 +340,9 @@ belongs, so adopt stops with an error and exits 1, having staged `shared/<name>`
 `nomad pull`, which backs that directory up and replaces it with the symlink.
 
 When there is a real `~/.claude/<name>` to move, adopt also stops, with exit code 1 and before
-anything is backed up or copied, if `shared` in the sync repo is itself a symlink. Git does not track files behind a symlink, so the content would end up
-outside the repo. Replace the link with a real directory and run adopt again.
+anything is backed up or copied, if `shared` in the sync repo is itself a symlink. Git cannot stage
+files through a symlink, and the link may lead outside the repo. Replace the link with a real
+directory and run adopt again.
 
 Before touching anything, adopt checks the whole `~/.claude/<name>` tree against two separate lists,
 both in `src/core/config.never-sync.ts`. The first is a list of exact names, `ALWAYS_NEVER_SYNC`, and it
