@@ -15,5 +15,7 @@ export function stripUserinfo(text: string): string {
  * `@` in the path is rare, so this shortens that path rather than risk a leak.
  */
 export function stripUrlUserinfo(url: string): string {
-  return url.replace(/:\/\/.*@/s, '://');
+  const start = url.indexOf('://') + 3;
+  const end = url.lastIndexOf('@') + 1;
+  return start > 2 && end > start ? url.slice(0, start) + url.slice(end) : url;
 }

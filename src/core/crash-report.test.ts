@@ -246,6 +246,18 @@ describe('buildCrashReport: bounding', () => {
     expect(report).not.toContain(password.slice(0, 20));
   });
 
+  it('strips a URL from argv that the error repeats, whatever the password holds', () => {
+    const url = "https://me:p'a/s w@host/x.git";
+    const report = buildCrashReport({
+      ...BASE_INPUT,
+      argv: ['nomad', 'init', '--remote', url],
+      err: new Error(`Command failed: git ls-remote ${url}`),
+    });
+    expect(report).toContain('git ls-remote https://host/x.git');
+    expect(report).not.toContain("p'a");
+    expect(report).not.toContain('s w@');
+  });
+
   it('redacts a password with a quote in error text', () => {
     expect(scrubCredentials("bad https://me:p'w@host/x.git")).toBe(
       'bad https://<redacted>@host/x.git',

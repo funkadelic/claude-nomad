@@ -10,7 +10,7 @@ const SECRET = 'tok3n-s3cret';
 const CRED_URL = `https://user:${SECRET}@git.example.com/me/cfg.git`;
 
 type Behavior = {
-  /** `git config --get remote.origin.url` result; throws when undefined. */
+  /** `git config --get-all remote.origin.url` result; throws when undefined. */
   origin?: string;
   /** `git ls-remote` stdout, or an error to throw. */
   lsRemote?: string | { stderr?: string };
@@ -109,23 +109,51 @@ describe('wireRemote', () => {
     const msg = await wire(CRED_URL, run);
     expect(msg).toContain('origin already points at https://other.example.com/a.git');
     expect(msg).not.toContain(SECRET);
-    expect(calls).toEqual(['config --get remote.origin.url']);
+    expect(calls).toEqual(['config --get-all remote.origin.url']);
   });
 
-  it('hides a password with a quote in it, from origin and from git stderr', async () => {
-    const url = "https://me:p'w@host/x.git";
-    const down = makeRun({ lsRemote: { stderr: `fatal: unable to access '${url}/': no` } });
-    expect(await wire(url, down.run)).toContain("'https://host/x.git/'");
+  it.each([
+    ['git://me:s3cret@host:9/x.git', 'unable to look up me:s3cret@host:9'],
+    ['https://s3cret/more@host/x.git', 'Could not resolve host: s3cret'],
+    ['ssh://me:s3cret/more@host/x.git', 'connect to me:s3cret failed'],
+    ["https://me:s3cret'w@host/x.git", "unable to access 'https://me:s3cret'w@host/x.git/'"],
+    ['https://me:s3cret@host/a$&b.git', 'https://me:s3cret@host/a$&b.git not found'],
+  ])("leaves git's error out when the URL is %s", async (url, stderr) => {
+    const { run } = makeRun({ lsRemote: { stderr } });
+    const msg = await wire(url, run);
+    expect(msg).toContain('could not reach the remote at ');
+    expect(msg).toContain('%2F');
+    expect(msg).not.toContain('s3cret');
+  });
+
+  it.each([['git@host:me/x.git'], ['ssh://git@host/me/x.git'], ['https://host/me/x.git']])(
+    "shows git's error for %s, which has no password",
+    async (url) => {
+      const { run } = makeRun({ lsRemote: { stderr: 'fatal: no such repo' } });
+      expect(await wire(url, run)).toBe('could not reach the remote: fatal: no such repo');
+    },
+  );
+
+  it('compares against the first URL when origin has several', async () => {
     mkdirSync(join(repo, '.git'));
-    const other = makeRun({ origin: url });
-    expect(await wire('https://host/y.git', other.run)).toContain('points at https://host/x.git;');
+    const { run } = makeRun({ origin: 'https://host/a.git\nhttps://mirror/b.git' });
+    expect(await wire('https://host/a.git', run)).toBe('');
+  });
+
+  it('hides a password with a quote in it when origin points somewhere else', async () => {
+    mkdirSync(join(repo, '.git'));
+    const { run } = makeRun({ origin: "https://me:p'w@host/x.git" });
+    expect(await wire('https://host/y.git', run)).toContain('points at https://host/x.git;');
   });
 
   it('continues without re-adding origin when it already matches and the remote is empty', async () => {
     mkdirSync(join(repo, '.git'));
     const { run, calls } = makeRun({ origin: CRED_URL });
     expect(await wire(CRED_URL, run)).toBe('');
-    expect(calls).toEqual(['config --get remote.origin.url', `ls-remote --heads -- ${CRED_URL}`]);
+    expect(calls).toEqual([
+      'config --get-all remote.origin.url',
+      `ls-remote --heads -- ${CRED_URL}`,
+    ]);
     expect(out).not.toContain(SECRET);
   });
 
@@ -145,7 +173,7 @@ describe('wireRemote', () => {
     const { run, calls } = makeRun({});
     expect(await wire('git@host:me/cfg.git', run)).toBe('');
     expect(calls).toEqual([
-      'config --get remote.origin.url',
+      'config --get-all remote.origin.url',
       'ls-remote --heads -- git@host:me/cfg.git',
       'init -b main',
       'remote add origin git@host:me/cfg.git',
@@ -173,7 +201,7 @@ describe('wireRemote', () => {
     expect(out).toContain('cannot check whether that repo is private');
   });
 
-  it('dies and leaves no origin behind when the probe fails, redacting git stderr', async () => {
+  it('dies and leaves no origin behind when the probe fails', async () => {
     const { run, calls } = makeRun({
       lsRemote: {
         stderr: `fatal: unable to access '${CRED_URL}/': The requested URL returned error: 403`,
@@ -181,14 +209,14 @@ describe('wireRemote', () => {
     });
     const msg = await wire(CRED_URL, run);
     expect(msg).toContain('could not reach the remote');
-    expect(msg).toContain('https://git.example.com/me/cfg.git/');
+    expect(msg).toContain('https://git.example.com/me/cfg.git');
     expect(msg).not.toContain(SECRET);
     expect(calls.some((c) => c.startsWith('init') || c.startsWith('remote add'))).toBe(false);
   });
 
   it('reports a probe failure with no stderr without the URL', async () => {
     const { run } = makeRun({ lsRemote: {} });
-    const msg = await wire(CRED_URL, run);
+    const msg = await wire('https://host/x.git', run);
     expect(msg).toBe('could not reach the remote');
   });
 
@@ -214,6 +242,6 @@ describe('wireRemote', () => {
 
   it('reports a setup failure that carries no stderr by its own message only', async () => {
     const { run } = makeRun({ addFails: '' });
-    expect(await wire(CRED_URL, run)).toBe('could not set up the repo');
+    expect(await wire('https://host/x.git', run)).toBe('could not set up the repo');
   });
 });

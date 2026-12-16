@@ -123,6 +123,16 @@ function clampArgv(argv: readonly string[]): string[] {
 }
 
 /**
+ * Strip the credentials of every URL in `argv` wherever `text` repeats it word
+ * for word. A password holding a quote or a space hides from `scrubCredentials`.
+ */
+function stripArgvUrls(text: string, argv: readonly string[]): string {
+  return argv
+    .filter((tok) => stripUrlUserinfo(tok) !== tok)
+    .reduce((out, tok) => out.replaceAll(tok, () => stripUrlUserinfo(tok)), text);
+}
+
+/**
  * Truncate `text` to at most `maxBytes` UTF-8 bytes, appending
  * `TRUNCATION_MARKER` when truncation occurs. No-op (returns `text`
  * unchanged) when already within budget.
@@ -261,6 +271,7 @@ export function buildCrashReport(input: CrashReportInput): string {
     `platform: ${platform} (node ${process.version})`,
     `timestamp: ${timestamp}`,
   ].join('\n');
-  const scrubbed = scrubStructural(scrubCredentials(composed), homeDir, hostLabel);
+  const withoutArgvUrls = stripArgvUrls(composed, argv);
+  const scrubbed = scrubStructural(scrubCredentials(withoutArgvUrls), homeDir, hostLabel);
   return truncateToBytes(scrubbed, CRASH_MAX_REPORT_BYTES);
 }
