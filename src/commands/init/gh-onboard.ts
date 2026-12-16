@@ -69,21 +69,22 @@ export type RemotePrivacy = { name: string; isPrivate: boolean | null };
 
 /**
  * Look up each distinct repo in `remotes`, under a name that is safe to print.
- * All lookups share one timeout; a repo it runs out on counts as not checked.
+ * The lookups split one timeout, so a slow one cannot use up another's share.
  *
  * @param remotes - Addresses as git resolves them, `insteadOf` rules applied.
  */
 export function remotePrivacy(remotes: readonly string[], run: SpawnSyncFn): RemotePrivacy[] {
-  const deadline = Date.now() + GH_TIMEOUT_MS;
-  const byName = new Map<string, RemotePrivacy>();
+  const byName = new Map<string, string>();
   for (const remote of remotes) {
     const ref = parseGitHubRemote(remote);
     // An unrecognized URL is not printed: it may hold a password.
-    const name = ref === null ? 'your sync repo' : `${ref.owner}/${ref.repo}`;
-    if (byName.has(name)) continue;
-    byName.set(name, { name, isPrivate: lookUpPrivacy(remote, run, deadline - Date.now()) });
+    byName.set(ref === null ? 'your sync repo' : `${ref.owner}/${ref.repo}`, remote);
   }
-  return [...byName.values()];
+  const deadline = Date.now() + GH_TIMEOUT_MS;
+  return [...byName].map(([name, remote], i) => {
+    const share = Math.floor((deadline - Date.now()) / (byName.size - i));
+    return { name, isPrivate: lookUpPrivacy(remote, run, share) };
+  });
 }
 
 /**
@@ -130,34 +131,50 @@ export function originPushUrls(repo: string, run: SpawnSyncFn, remote = 'origin'
   }
 }
 
+/** Git config entries whose key matches `pattern`, in file order; none on failure. */
+function gitConfig(repo: string, run: SpawnSyncFn, pattern: string): [string, string][] {
+  try {
+    const raw = run('git', ['config', '-z', '--get-regexp', pattern], {
+      cwd: repo,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).toString();
+    // Each record is `key\nvalue`, or the key alone when it has no value.
+    return raw.split('\0').map((record) => {
+      const nl = record.indexOf('\n');
+      return nl < 0 ? [record, ''] : [record.slice(0, nl), record.slice(nl + 1)];
+    });
+  } catch {
+    return [];
+  }
+}
+
 /**
  * The remote a bare `git push` uses when git config names one, else `null`.
  * Same order as git: `branch.<name>.pushRemote`, `remote.pushDefault`,
  * `branch.<name>.remote`. The value can also be an address.
  */
 function configuredPushRemote(repo: string, run: SpawnSyncFn): string | null {
-  const git = (args: string[]): string =>
-    run('git', args, { cwd: repo, stdio: ['ignore', 'pipe', 'ignore'] }).toString();
+  let branch: string;
   try {
     // Not `--short`, which answers `heads/main` when a tag is also named `main`.
-    const branch = git(['symbolic-ref', 'HEAD']).trim().replace('refs/heads/', '');
-    const raw = git(['config', '-z', '--get-regexp', String.raw`^(branch|remote)\.`]);
-    // Each record is `key\nvalue`; a later one wins, as in git.
-    const config = new Map(
-      raw.split('\0').map((r): [string, string] => {
-        const nl = r.indexOf('\n');
-        return [r.slice(0, nl), r.slice(nl + 1)];
-      }),
-    );
-    return (
-      config.get(`branch.${branch}.pushremote`) ??
-      config.get('remote.pushdefault') ??
-      config.get(`branch.${branch}.remote`) ??
-      null
-    );
+    branch = run('git', ['symbolic-ref', 'HEAD'], {
+      cwd: repo,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    })
+      .toString()
+      .trim()
+      .replace('refs/heads/', '');
   } catch {
     return null;
   }
+  // A later entry wins, as in git.
+  const config = new Map(gitConfig(repo, run, String.raw`^(branch|remote)\.`));
+  return (
+    config.get(`branch.${branch}.pushremote`) ??
+    config.get('remote.pushdefault') ??
+    config.get(`branch.${branch}.remote`) ??
+    null
+  );
 }
 
 /** The address git uses for `url` once the user's `insteadOf` rules are applied. */
@@ -173,13 +190,26 @@ export function resolveUrl(url: string, repo: string, run: SpawnSyncFn): string 
   }
 }
 
+/**
+ * The address a push to the raw address `url` goes to. As in git, the longest
+ * matching `pushInsteadOf` rule wins, and `insteadOf` applies only without one.
+ */
+function resolvePushUrl(url: string, repo: string, run: SpawnSyncFn): string {
+  const rules = gitConfig(repo, run, String.raw`^url\..*\.pushinsteadof$`)
+    .filter(([, prefix]) => prefix !== '' && url.startsWith(prefix))
+    .sort((a, b) => b[1].length - a[1].length);
+  if (rules.length === 0) return resolveUrl(url, repo, run);
+  const [key, prefix] = rules[0];
+  return key.slice('url.'.length, -'.pushinsteadof'.length) + url.slice(prefix.length);
+}
+
 /** Every address `nomad push` sends to, which is not always `origin`. */
 export function pushUrls(repo: string, run: SpawnSyncFn): string[] {
   if (!existsSync(join(repo, '.git'))) return [];
   const remote = configuredPushRemote(repo, run);
   if (remote === null) return originPushUrls(repo, run);
   const urls = originPushUrls(repo, run, remote);
-  return urls.length > 0 ? urls : [resolveUrl(remote, repo, run)];
+  return urls.length > 0 ? urls : [resolvePushUrl(remote, repo, run)];
 }
 
 /**

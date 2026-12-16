@@ -15,9 +15,14 @@ export const PRIVACY_UNCHECKED_MARKER = 'repo privacy: not checked';
  *
  * @param section - The Repository section.
  * @param run - Injectable subprocess runner.
+ * @returns Whether GitHub confirmed at least one of them as private.
  */
-export function reportRepoPrivacy(section: DoctorSection, run: SpawnSyncFn = execFileSync): void {
-  for (const { name, isPrivate } of remotePrivacy(pushUrls(repoHome(), run), run)) {
+export function reportRepoPrivacy(
+  section: DoctorSection,
+  run: SpawnSyncFn = execFileSync,
+): boolean {
+  const results = remotePrivacy(pushUrls(repoHome(), run), run);
+  for (const { name, isPrivate } of results) {
     if (isPrivate === null) {
       addItem(
         section,
@@ -33,4 +38,5 @@ export function reportRepoPrivacy(section: DoctorSection, run: SpawnSyncFn = exe
       process.exitCode = 1;
     }
   }
+  return results.some((r) => r.isPrivate === true);
 }

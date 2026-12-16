@@ -427,7 +427,7 @@ export async function cmdSync(opts: { dryRun?: boolean; verbose?: boolean } = {}
   const handle = acquireLock('sync');
   if (handle === null) process.exit(EXIT.SUCCESS);
   try {
-    // Before the pull half, so a repo that is not private changes nothing here either.
+    // Before the pull half, so a refused sync changes nothing. A dry run carries on.
     assertPushPrivate(repo, dryRun);
     if (dryRun) {
       await runSyncDryRun();

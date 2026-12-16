@@ -4,6 +4,7 @@ import type { SpawnSyncFn } from '../../core/spawn-sync.ts';
 import { die, fail } from '../../core/utils.ts';
 import { EXIT } from '../../core/exit-codes.ts';
 import { pushUrls, remotePrivacy } from '../init/gh-onboard.ts';
+import { headResolves } from './first-push.ts';
 
 /**
  * Refuse to push or sync when GitHub says any address the push goes to is not private.
@@ -22,6 +23,17 @@ export function assertPushPrivate(
   if (exposed === undefined) return;
   const why = `${exposed.name} is not private, so your session transcripts could be exposed. Make it private on GitHub and retry.`;
   if (!dryRun) die(`stopped before changing anything: ${why}`);
-  fail(`a real push would be refused: ${why}`);
+  fail(`a real run would be refused: ${why}`);
   process.exitCode = EXIT.GENERIC_FAILURE;
+}
+
+/**
+ * Check again once a first push is set up: that step can move the repo to
+ * another branch and remote than the ones `assertPushPrivate` looked at.
+ *
+ * @param repo - Sync repo root.
+ * @param dryRun - A dry run sets nothing up, so there is nothing to check again.
+ */
+export function assertFirstPushPrivate(repo: string, dryRun: boolean): void {
+  if (!dryRun && !headResolves(repo)) assertPushPrivate(repo, false);
 }

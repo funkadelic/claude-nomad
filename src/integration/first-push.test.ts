@@ -119,11 +119,20 @@ describe.skipIf(!hasBin('git', '--version') || !hasBin('gitleaks', 'version'))(
 
         // First push to an empty repo.
         g(['config', ...pushUrl], a.repo);
+        const config = readFileSync(join(a.repo, '.git', 'config'), 'utf8');
         const first = runNomad(a, ['push']);
         expect(first.status).toBe(1);
         expect(first.stderr).toContain('octo/config is not private');
         const manifest = join(a.home, '.cache', 'claude-nomad', `push-manifest-${a.hostname}.json`);
         expect(existsSync(manifest)).toBe(false);
+        expect(() => gitOut(['rev-parse', '--verify', '-q', 'HEAD'], a.repo)).toThrow();
+        expect(readFileSync(join(a.repo, '.git', 'config'), 'utf8')).toBe(config);
+
+        // Another remote is configured, but the first push would switch to origin.
+        g(['config', 'branch.main.remote', join(tmp, 'elsewhere.git')], a.repo);
+        const switched = runNomad(a, ['push']);
+        expect(switched.status).toBe(1);
+        expect(switched.stderr).toContain('octo/config is not private');
         expect(() => gitOut(['rev-parse', '--verify', '-q', 'HEAD'], a.repo)).toThrow();
 
         // Once a push has landed. The local origin is not on GitHub, so it goes through silently.
@@ -134,6 +143,13 @@ describe.skipIf(!hasBin('git', '--version') || !hasBin('gitleaks', 'version'))(
         expect(ok.stderr).not.toContain('private');
         g(['config', ...pushUrl], a.repo);
         writeFileSync(join(a.repo, 'shared', 'CLAUDE.md'), '# pending\n');
+        // Another machine pushed, so anything that runs before the check would move HEAD.
+        const other = join(tmp, 'other');
+        g(['clone', '-q', origin, other], tmp);
+        setTestIdentity(other);
+        g(['commit', '-q', '--allow-empty', '-m', 'from another host'], other);
+        g(['push', '-q'], other);
+        const head = gitOut(['rev-parse', 'HEAD'], a.repo);
         for (const args of [['push'], ['sync'], ['push', '--dry-run'], ['sync', '--dry-run']]) {
           rmSync(asked, { force: true });
           const run = runNomad(a, args);
@@ -142,15 +158,16 @@ describe.skipIf(!hasBin('git', '--version') || !hasBin('gitleaks', 'version'))(
           expect(readFileSync(asked, 'utf8')).toBe('x\n');
           expect(existsSync(join(a.claudeHome, 'settings.json')), args.join(' ')).toBe(false);
           const verdict = args.includes('--dry-run')
-            ? 'a real push would be refused'
+            ? 'a real run would be refused'
             : 'stopped before changing anything';
           expect(run.stdout + run.stderr).toContain(`${verdict}: octo/config is not private`);
           // The preview still runs on a dry run.
           if (args.includes('--dry-run')) expect(run.stdout).toContain('shared/CLAUDE.md');
-          expect(gitOut(['rev-list', '--count', 'HEAD'], a.repo).trim()).toBe('1');
+          else expect(gitOut(['rev-parse', 'HEAD'], a.repo)).toBe(head);
+          expect(gitOut(['rev-list', '--count', 'origin/main..HEAD'], a.repo).trim()).toBe('0');
           expect(readFileSync(manifest, 'utf8')).toBe(recorded);
         }
-        expect(gitOut(['rev-list', '--count', 'main'], origin).trim()).toBe('1');
+        expect(gitOut(['rev-list', '--count', 'main'], origin).trim()).toBe('2');
         const doctor = runNomad(a, ['doctor']);
         expect(doctor.status).toBe(1);
         expect(doctor.stdout).toContain('repo privacy: octo/config is not private');

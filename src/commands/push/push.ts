@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { allSharedLinks, backupBase, HOST, manifestPath, repoHome } from '../../core/config.ts';
 import { copyStep } from './copy-step.ts';
 import { computeConfigHash, readManifest } from './manifest.ts';
-import { assertPushPrivate } from './privacy-gate.ts';
+import { assertFirstPushPrivate, assertPushPrivate } from './privacy-gate.ts';
 import { loadSelectionForPush } from './selection.ts';
 import { enforceAllowList } from './allowlist.ts';
 import { buildNoScanSections, type PushState, renderNoScanTree } from './sections.ts';
@@ -330,6 +330,7 @@ export async function runPushCore(
   // user's committed state, not against in-flight remapPush copies. Runs
   // under dryRun too so the network round-trip mirrors a real push.
   withSpinner('Rebasing onto origin', () => rebaseBeforePush(repo, dryRun));
+  assertFirstPushPrivate(repo, dryRun);
   // Collision-resistant ts for remapPush's pre-copy snapshot of repo-side state.
   const ts = freshBackupTs(backup);
   // remapPush runs BEFORE the empty-status check: it produces the diffs status

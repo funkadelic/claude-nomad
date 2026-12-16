@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { warnGlyph } from '../../render/color.ts';
 import { section } from './format.ts';
@@ -240,5 +240,33 @@ describe('Actions drift check', () => {
     );
     expect(s.items).toHaveLength(0);
     expect(process.exitCode).toBeUndefined();
+  });
+});
+
+describe('Actions drift wiring in cmdDoctor', () => {
+  afterEach(() => {
+    vi.doUnmock('./checks/privacy.ts');
+    vi.doUnmock('./actions-drift.ts');
+    vi.restoreAllMocks();
+    vi.resetModules();
+  });
+
+  it.each([true, false])('runs only when a repo is confirmed private: %s', async (isPrivate) => {
+    const savedExitCode = process.exitCode;
+    const drift = vi.fn();
+    vi.resetModules();
+    vi.doMock('./checks/privacy.ts', () => ({
+      PRIVACY_UNCHECKED_MARKER: 'unused',
+      reportRepoPrivacy: () => isPrivate,
+    }));
+    vi.doMock('./actions-drift.ts', () => ({ reportActionsDrift: drift }));
+    vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    const { cmdDoctor } = await import('./doctor.ts');
+    try {
+      cmdDoctor({ startSpinner: () => ({ stop: vi.fn(), succeed: vi.fn(), fail: vi.fn() }) });
+    } finally {
+      process.exitCode = savedExitCode;
+    }
+    expect(drift).toHaveBeenCalledTimes(isPrivate ? 1 : 0);
   });
 });

@@ -189,25 +189,42 @@ describe('ensureOriginRepo', () => {
     git('config', 'url.https://github.com/.insteadOf', 'gh:');
     git('config', 'branch.main.pushRemote', 'gh:me/direct.git');
     expect(urls()).toEqual(['https://github.com/me/direct.git']);
+    git('config', 'url.git@github.com:.pushInsteadOf', 'push:');
+    git('config', '--add', 'url.git@github.com:me/.pushInsteadOf', 'push:mine/');
+    git('config', 'branch.main.pushRemote', 'push:mine/pub.git');
+    expect(urls()).toEqual(['git@github.com:me/pub.git']);
+    git('config', 'branch.main.pushRemote', 'gh:me/direct.git');
     // A tag named like the branch makes the short ref name `heads/main`.
     git('-c', 'user.name=t', '-c', 'user.email=t@e.invalid', 'commit', '--allow-empty', '-m', 'x');
     git('tag', 'main');
     expect(urls()).toEqual(['https://github.com/me/direct.git']);
   });
 
-  it('shares one timeout across repos and counts the rest as not checked', async () => {
+  it('splits one timeout, so a slow lookup cannot stop a later repo being asked', async () => {
     const { remotePrivacy } = await import('./gh-onboard.ts');
     let now = 0;
     vi.spyOn(Date, 'now').mockImplementation(() => now);
-    const timeouts: unknown[] = [];
-    const run: SpawnSyncFn = (_bin, _args, opts) => {
-      timeouts.push(opts?.timeout);
-      now += 3_000;
-      return Buffer.from('{"isPrivate":true}');
+    const run: SpawnSyncFn = (_bin, args, opts) => {
+      if (args[2] === 'github.com/me/public') return Buffer.from('{"isPrivate":false}');
+      now += opts?.timeout ?? 0;
+      throw new Error('timed out');
     };
-    const remotes = ['a', 'b', 'c'].map((r) => `git@github.com:me/${r}.git`);
-    expect(remotePrivacy(remotes, run).map((r) => r.isPrivate)).toEqual([true, true, null]);
-    expect(timeouts).toEqual([5_000, 2_000]);
+    const remotes = ['a', 'b', 'public'].map((r) => `git@github.com:me/${r}.git`);
+    expect(remotePrivacy(remotes, run).map((r) => r.isPrivate)).toEqual([null, null, false]);
+    expect(now).toBeLessThan(5_000);
+  });
+
+  it('counts a repo as not checked when no time is left', async () => {
+    const { remotePrivacy } = await import('./gh-onboard.ts');
+    let now = 0;
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
+    const run = vi.fn<SpawnSyncFn>(() => {
+      now += 6_000;
+      return Buffer.from('{"isPrivate":true}');
+    });
+    const remotes = ['a', 'b'].map((r) => `git@github.com:me/${r}.git`);
+    expect(remotePrivacy(remotes, run).map((r) => r.isPrivate)).toEqual([true, null]);
+    expect(run).toHaveBeenCalledTimes(1);
   });
 
   it('counts gh output without the flag as not checked, not as public', async () => {

@@ -75,7 +75,7 @@ describe('assertPushPrivate', () => {
       true,
       makeRun([GITHUB], () => false),
     );
-    expect(errSpy.mock.calls.flat().join('\n')).toContain('a real push would be refused');
+    expect(errSpy.mock.calls.flat().join('\n')).toContain('a real run would be refused');
     expect(process.exitCode).toBe(EXIT.GENERIC_FAILURE);
   });
 
