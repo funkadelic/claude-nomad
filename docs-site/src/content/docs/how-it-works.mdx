@@ -11,8 +11,9 @@ import { FileTree } from '@astrojs/starlight/components';
 (`npm i -g claude-nomad`) and keep a separate **private** Git repo that holds only your config:
 `CLAUDE.md`, skills, settings, session transcripts. No tool source code lives in that repo.
 
-`nomad init` creates this repo for you (via `gh`) and scaffolds the directory structure in one
-step. By default the private GitHub repo is named `claude-nomad-config` and is cloned locally to
+`nomad init` creates this repo for you on GitHub (via `gh`) and scaffolds the directory structure in
+one step. To use another Git host, pass your own empty, private repo with `nomad init --remote <url>`.
+By default the private GitHub repo is named `claude-nomad-config` and is cloned locally to
 `~/claude-nomad/`, so those two names refer to the same repo (the remote and its local checkout).
 Every host after the first installs the CLI, clones your private data repo to `~/claude-nomad/`,
 and runs `nomad pull` to sync.

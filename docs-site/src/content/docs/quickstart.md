@@ -288,7 +288,8 @@ fields and the filtering boundary.
 
 `nomad init` creates the private repo via `gh`, wires it as `origin`, disables Actions, scaffolds
 the directory layout. You then run `nomad push` to publish. The `gh` CLI must be installed and
-authenticated before you run it.
+authenticated before you run it, unless you use your own repo with `nomad init --remote <url>` (see
+[Using a Git host other than GitHub](#using-a-git-host-other-than-github)).
 
 ```bash
 # Install the CLI.
@@ -340,9 +341,11 @@ $ nomad pull                  # apply on another host (or this one after a remot
 `git pull` so you see what the next real pull would do given the latest remote, then exits without
 mutating.
 
-If the destination host already has populated `~/.claude/{CLAUDE.md, agents/, ...}`, the first
-`nomad pull` will refuse to overwrite real files. See [Usage](/claude-nomad/usage/) for the safe migration
-flow.
+If this machine already has its own files in `~/.claude/` (a `CLAUDE.md`, `commands/` or `rules/`,
+say), the first `nomad pull` moves any that the sync repo also has into
+`~/.cache/claude-nomad/backup/<timestamp>/` and puts the synced version in their place. If the
+synced copy is still the empty one from `nomad init`, pull keeps yours instead. To start from this
+machine's files, see [Usage](/claude-nomad/usage/) before you pull.
 
 ## Setup: each additional host in detail
 
