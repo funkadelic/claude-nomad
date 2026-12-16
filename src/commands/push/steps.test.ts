@@ -62,19 +62,21 @@ const NO_RESOLUTION = { redactAll: false, allowAll: false, allowRule: undefined 
  * collection are stubbed.
  */
 function mockCommitDeps(opts: {
-  statusLine: string;
+  /** Staged status; a list is read one entry per call, the last one repeating. */
+  statusLine: string | string[];
   verdict?: TestVerdict;
   resolveSpy?: ReturnType<typeof vi.fn>;
   gitOrFatalSpy?: ReturnType<typeof vi.fn>;
   sizeGateSpy?: ReturnType<typeof vi.fn>;
   writeManifestSpy?: ReturnType<typeof vi.fn>;
 }): void {
+  const statuses = [opts.statusLine].flat();
   vi.doMock('../../core/utils.ts', async (importOriginal) => {
     const actual = await importOriginal<typeof utilsModule>();
     return {
       ...actual,
       gitOrFatal: opts.gitOrFatalSpy ?? vi.fn(),
-      gitStatusPorcelainZ: vi.fn(() => opts.statusLine),
+      gitStatusPorcelainZ: vi.fn(() => (statuses.length > 1 ? statuses.shift() : statuses[0])),
     };
   });
   vi.doMock('./manifest.ts', async (importOriginal) => {
@@ -167,6 +169,23 @@ describe('commitAndPush render flag', () => {
     expect(env.logSpy).not.toHaveBeenCalled();
   });
 
+  it('names a deleted gsd file that stays in the repo, with the commands to remove it', async () => {
+    mockCommitDeps({ statusLine: 'D  shared/hooks/gsd-old.js\0A  shared/hooks/gsd-new.js\0' });
+    const { commitAndPush } = await import('./steps.ts');
+    const { outcome } = await commitAndPush(
+      makeState(),
+      'ts',
+      { projects: {} },
+      NO_RESOLUTION,
+      '/repo',
+      EMPTY_MANIFEST,
+      false,
+    );
+    expect(outcome).toBe('nothing');
+    expect(errOutput(env)).toContain("-- 'shared/hooks/gsd-old.js'");
+    expect(errOutput(env)).not.toContain('gsd-new.js');
+  });
+
   it('render: true on the gsd-only no-op logs "nothing to commit" and renders the no-scan tree', async () => {
     mockCommitDeps({ statusLine: 'M  shared/hooks/gsd-prompt-guard.js\0' });
     const { commitAndPush } = await import('./steps.ts');
@@ -225,6 +244,40 @@ describe('commitAndPush render flag', () => {
     // a composing caller cannot double-render.
     expect(logOutput(env)).toContain('✓ no leaks');
     expect(sections).toEqual([]);
+  });
+
+  it.each([
+    ['only gsd files', 'A  shared/hooks/gsd-foo.js\0'],
+    ['nothing', ''],
+  ])('commits nothing when recovery leaves %s staged', async (_l, after) => {
+    const before = 'A  shared/projects/p/s.jsonl\0A  shared/hooks/gsd-foo.js\0';
+    const gitOrFatalSpy = vi.fn();
+    mockCommitDeps({
+      statusLine: [before, after, before, after],
+      verdict: { leak: true, verdictRow: '✗ leak', recovery: 'x', findings: [] },
+      resolveSpy: vi.fn(() => Promise.resolve(CLEAN_VERDICT)),
+      gitOrFatalSpy,
+    });
+    const { commitAndPush } = await import('./steps.ts');
+    const push = (render: boolean) =>
+      commitAndPush(
+        makeState(),
+        'ts',
+        { projects: {} },
+        NO_RESOLUTION,
+        '/repo',
+        EMPTY_MANIFEST,
+        render,
+      );
+    expect(await push(true)).toEqual({ outcome: 'nothing', sections: [] });
+    const verbs = gitOrFatalSpy.mock.calls.map((c) => (c as [string[]])[0][0]);
+    expect(verbs).not.toContain('commit');
+    expect(verbs).not.toContain('push');
+    expect(logOutput(env)).toContain('nothing to commit');
+
+    vi.mocked(console.log).mockClear();
+    expect((await push(false)).outcome).toBe('nothing');
+    expect(logOutput(env)).not.toContain('nothing to commit');
   });
 
   it('the leak path under render: true prints no compose-mode context header', async () => {

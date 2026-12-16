@@ -431,7 +431,8 @@ other's versioned scripts on every push/pull cycle.
 As of this version, nomad drops `hooks/` and `agents/` from the sync set entirely. If you upgrade
 from an older version that did sync them, the repo trees at `shared/hooks/` and `shared/agents/`
 stay in place as inert history. You do not need to delete them from the repo. Nomad will not touch
-them on push or pull.
+them on push or pull. If you delete gsd files there yourself, `nomad push` leaves the deletion out and
+prints the `git` commands that publish it.
 
 **Skills** are handled differently: your own skills (any `~/.claude/skills/` entry that does not
 start with `gsd-` and is not one of Claude Code's own `synced`, `.trash` or `.staging` folders)

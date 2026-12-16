@@ -1,6 +1,6 @@
 import { HOST, manifestPath, type PathMap } from '../../core/config.ts';
 import { type Manifest, type ManifestDiff, writeManifest } from './manifest.ts';
-import { isGsdDropped, parsePorcelainZ } from './allowlist.ts';
+import { deletedPathsZ, isGsdDropped, parsePorcelainZ } from './allowlist.ts';
 import { leakBlockedFatal, resolveLeakFindings } from './recovery/recovery.ts';
 import {
   buildNoScanSections,
@@ -15,8 +15,49 @@ import { scanPushVerdict } from './leak-verdict.ts';
 import { previewPushLeaks } from './preview.ts';
 import { headResolves } from './first-push.ts';
 import { assertStagedUnderCap } from './size-gate.ts';
+import { shQuote } from '../../sync/resume.ts';
+import { escapeUnsafe } from '../../sync/settings-classify.ts';
 import { withSpinner } from '../../render/spinner.ts';
 import { fail, gitOrFatal, gitStatusPorcelainZ, log, warn } from '../../core/utils.ts';
+
+/**
+ * Say which deleted gsd files a push leaves in the repo, and how to remove them
+ * by hand. Without it the repo stays dirty and no nomad command says why.
+ */
+function warnKeptGsdFiles(repo: string, status: string): void {
+  const kept = [...deletedPathsZ(status)].filter((p) => isGsdDropped(p));
+  if (kept.length === 0) return;
+  const git = `git -C ${shQuote(repo)}`;
+  const paths = kept.map((p) => shQuote(p)).join(' ');
+  const text =
+    `nomad does not push changes to gsd's own files, so these deleted ones stay in your sync repo: ${kept.join(', ')}. ` +
+    `To remove them there, run \`${git} commit -m 'chore: remove gsd files' -- ${paths}\`, then \`${git} push\`. ` +
+    `To put them back, run \`${git} checkout -- ${paths}\`.`;
+  warn(escapeUnsafe(text));
+}
+
+/**
+ * Unstage every gsd-owned path (`isGsdDropped`, the predicate `enforceAllowList`
+ * skips them with), removals included: gsd manages these files on each host.
+ *
+ * @param repo - Sync repo root.
+ * @param opts.report - Also warn about deleted gsd files that stay in the repo.
+ * @returns `true` when nothing else is staged, so there is nothing to commit.
+ */
+function unstageGsdDropped(repo: string, opts: { report?: boolean } = {}): boolean {
+  const status = gitStatusPorcelainZ(repo);
+  if (opts.report === true) warnKeptGsdFiles(repo, status);
+  const staged = parsePorcelainZ(status);
+  const toDrop = staged.filter((p) => isGsdDropped(p));
+  if (toDrop.length > 0) {
+    // Before the first commit nothing is in HEAD to restore from; just unstage.
+    const unstage = headResolves(repo)
+      ? ['restore', '--staged', '--', ...toDrop]
+      : ['rm', '--cached', '-q', '-f', '--', ...toDrop];
+    gitOrFatal(unstage, 'git restore --staged', repo);
+  }
+  return staged.length === toDrop.length;
+}
 
 /**
  * Staged-tree leak gate + commit/push. Stages with `git add -A`, scans, and
@@ -62,25 +103,12 @@ export async function commitAndPush(
   render: boolean,
 ): Promise<{ outcome: 'pushed' | 'nothing'; sections: DoctorSection[] }> {
   gitOrFatal(['add', '-A'], 'git add', repo);
-  // Unstage gsd-dropped paths immediately after staging: gsd reinstalls these
-  // per-host automatically, so they must never enter the shared commit. Uses the
-  // same isGsdDropped predicate that enforceAllowList uses to skip them, keeping
-  // the gate and the commit suppression in sync via a single source of truth.
-  const staged = parsePorcelainZ(gitStatusPorcelainZ(repo));
-  const toDrop = staged.filter((p) => isGsdDropped(p));
-  if (toDrop.length > 0) {
-    // Before the first commit nothing is in HEAD to restore from; just unstage.
-    const unstage = headResolves(repo)
-      ? ['restore', '--staged', '--', ...toDrop]
-      : ['rm', '--cached', '-q', '-f', '--', ...toDrop];
-    gitOrFatal(unstage, 'git restore --staged', repo);
-  }
+  // gsd reinstalls these per host, so they must never enter the shared commit.
   // If the gsd payload was the only staged change, the index is now empty and a
   // commit would fail with "nothing to commit". This is the pure issue #294 case
   // (a host whose sole pending change is gsd's per-host reinstall): render the
-  // no-scan tree and return a clean no-op push instead of dying. toDrop is a
-  // subset of staged, so equal lengths means every staged path was dropped.
-  if (staged.length === toDrop.length) {
+  // no-scan tree and return a clean no-op push instead of dying.
+  if (unstageGsdDropped(repo, { report: true })) {
     const sections = buildNoScanSections(st);
     if (render) {
       log('nothing to commit');
@@ -107,6 +135,12 @@ export async function commitAndPush(
     // the statement before `git commit`, rather than trusted on the strength
     // of that expectation alone.
     if (verdict.leak) throw leakBlockedFatal(verdict.recovery);
+  }
+  // The scan and recovery both re-run `git add -A`, which stages gsd files again.
+  // Recovery can also drop the only session there was to push.
+  if (unstageGsdDropped(repo)) {
+    if (render) log('nothing to commit');
+    return { outcome: 'nothing', sections: [] };
   }
   // After recovery too: Redact can copy session files back into the index.
   assertStagedUnderCap(repo);

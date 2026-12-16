@@ -10,18 +10,26 @@ import {
 import { assertSafeLogical, isValidSharedDir } from '../../core/config.sharedDirs.guard.ts';
 import { fail, NomadFatal } from '../../core/utils.ts';
 
+/** Empty-dir placeholders `nomad init` writes outside the allow-listed paths. */
+const SCAFFOLD_PLACEHOLDERS = new Set([
+  'hosts/.gitkeep',
+  'shared/agents/.gitkeep',
+  'shared/hooks/.gitkeep',
+]);
+
 /**
  * Match `path` against an entry in the push allow-list. Exact match for
  * non-`/`-terminated entries; prefix match for `/`-terminated entries; and
  * a special case for `hosts/`: only `hosts/<name>.json` (single-level,
- * `.json` extension) and the scaffolded `hosts/.gitkeep` are allowed, so arbitrary credentials like
+ * `.json` extension) is allowed, so arbitrary credentials like
  * `hosts/dell-wsl.key` are rejected even though they share the prefix.
  */
 export function isAllowed(path: string, allowed: readonly string[]): boolean {
+  if (SCAFFOLD_PLACEHOLDERS.has(path)) return true;
   for (const entry of allowed) {
     if (path === entry) return true;
     if (entry === 'hosts/') {
-      if (/^hosts\/([^/]+\.json|\.gitkeep)$/.test(path)) return true;
+      if (/^hosts\/[^/]+\.json$/.test(path)) return true;
       continue;
     }
     if (entry.endsWith('/') && path.startsWith(entry)) return true;
@@ -47,7 +55,6 @@ const GSD_HOOKS_SUPPORT_DIR = 'lib';
  * True when `path` is a gsd-owned asset under a `GSD_DROPPED_NAMES` directory
  * (`shared/hooks/` or `shared/agents/`). Returns true for:
  * - Any path whose immediate child basename starts with `GSD_PREFIX` (`gsd-`).
- * - The `.gitkeep` placeholder `nomad init` scaffolds directly inside those dirs.
  * - Inside `shared/hooks/` only, gsd support infrastructure that is not
  *   gsd-prefixed: the exact files `managed-hooks-registry.cjs` and
  *   `package.json`, and anything nested under `lib/` (gsd's internal helper
@@ -66,8 +73,6 @@ export function isGsdDropped(path: string): boolean {
   const dirName = segments[1];
   if (!(GSD_DROPPED_NAMES as readonly string[]).includes(dirName)) return false;
   const childName = segments[2]; // immediate child of shared/<droppedName>/
-  // The empty-dir placeholder `nomad init` scaffolds, so a first push is not refused.
-  if (segments.length === 3 && childName === '.gitkeep') return true;
   if (childName.startsWith(GSD_PREFIX)) return true;
   if (dirName !== 'hooks') return false;
   // hooks-only, non-prefixed gsd support infrastructure: exact support files
