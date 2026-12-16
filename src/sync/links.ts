@@ -29,6 +29,7 @@ import {
   recordWrittenSettingsKeys,
 } from './settings-written.ts';
 import { applySharedLinksWin32 } from './links.win32.ts';
+import { keepsOwnFiles } from './starter-content.ts';
 import { die, fail, log, warn } from '../core/utils.ts';
 import { backupBeforeWrite, ensureSymlink, writeJsonAtomic } from '../core/utils.fs.ts';
 import { deepMerge, readJson } from '../core/utils.json.ts';
@@ -59,6 +60,11 @@ type LinkOpts = {
    * was handed.
    */
   quietNames?: boolean;
+  /**
+   * Names the win32 pre-pull mirror already copied into the repo. One that is
+   * empty there now was emptied by another host, so `keepsOwnFiles` is skipped.
+   */
+  captured?: readonly string[];
 };
 
 /** Emit a dry-run auto-move event via onPreview or fall back to log(). */
@@ -131,6 +137,8 @@ function runAutoMovePasses(
  * does not exist keeps its local `~/.claude/commands/` instead of having it
  * silently deleted. `sharedDirs` entries route through the identical two-pass
  * logic (refuse-non-symlink / backup / dryRun-log behavior is unchanged).
+ * A name whose `shared/<name>` is still `nomad init` starter content never
+ * replaces real local files (see `keepsOwnFiles`).
  *
  * `opts.dryRun` (default `false`): when `true`, no disk mutation occurs.
  *
@@ -164,7 +172,12 @@ export function applySharedLinks(ts: string, map: PathMap, opts: LinkOpts = {}):
   const repo = repoHome();
   // Derive once: allSharedLinks emits a WARN per invalid sharedDirs entry, so
   // calling it per loop would double every such warning in a single run.
-  const linkNames = allSharedLinks(map, { quiet: opts.quietNames === true });
+  const allNames = allSharedLinks(map, { quiet: opts.quietNames === true });
+  const linkNames = allNames.filter(
+    (name) =>
+      opts.captured?.includes(name) === true ||
+      !keepsOwnFiles(name, join(claude, name), join(repo, 'shared', name)),
+  ) as unknown as ValidatedSharedNames;
   if (process.platform === 'win32') {
     applySharedLinksWin32(linkNames, claude, repo, ts, dryRun, opts.onPreview);
     return;

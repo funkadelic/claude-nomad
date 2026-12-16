@@ -447,6 +447,7 @@ function runPullWithBackupTs(
       map,
       prePostHeads,
       namesAlreadyReported(namesDerived, derivedSharedDirs, map),
+      mirrorEvents.filter((e) => e.kind === 'mirror').map((e) => e.name),
     );
   // An unborn/uncapturable pre-rebase HEAD (fresh clone) is treated as
   // "changes present" so a first-ever pull is never collapsed to a no-op;

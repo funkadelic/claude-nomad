@@ -24,6 +24,7 @@ import { fail, gitOrFatal, log, NomadFatal, warn } from '../core/utils.ts';
 import { backupBeforeWrite, ensureSymlink, freshBackupTs } from '../core/utils.fs.ts';
 import { acquireLock, releaseLock } from '../core/utils.lockfile.ts';
 import { readPathMap } from '../core/utils.json.ts';
+import { isStarterContent } from '../sync/starter-content.ts';
 
 /**
  * Follow-up hint printed after a successful adopt. Exported so Plan 02's
@@ -144,7 +145,7 @@ function clobberMessage(name: string, state: PresenceState): string {
 
 /**
  * Refuse the move when anything at all occupies `shared/<name>`, and return
- * quietly when nothing does.
+ * quietly when nothing does, or only untouched `nomad init` starter content.
  *
  * Throws `NomadFatal` rather than calling `process.exit`, for the reason given
  * on {@link refuseUnusableSharedTarget}: this runs under the lock `cmdAdopt`
@@ -157,7 +158,7 @@ function clobberMessage(name: string, state: PresenceState): string {
  */
 function refuseClobber(name: string, sharedTarget: string): void {
   const state = classifyPresence(sharedTarget);
-  if (state === 'absent') return;
+  if (state === 'absent' || isStarterContent(sharedTarget)) return;
   throw new NomadFatal(clobberMessage(name, state), { code: EXIT.GENERIC_FAILURE });
 }
 

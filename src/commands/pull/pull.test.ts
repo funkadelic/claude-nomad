@@ -2446,6 +2446,31 @@ describe('runPullCore: win32 pre-pull shared-link mirror', () => {
     expectMirrorCalledWith(mirrorSpy, { projects: {} });
   });
 
+  it.each([
+    ['removes a file another host deleted', ['.gitkeep', 'foo.md'], ['.gitkeep']],
+    ['keeps files the mirror did not capture', [], ['foo.md']],
+  ])('%s when shared/commands arrives empty on win32', async (_l, before, after) => {
+    const shared = join(repoUnderHome, 'shared', 'commands');
+    const local = join(testHome, '.claude', 'commands');
+    mkdirSync(local);
+    writeFileSync(join(local, 'foo.md'), 'foo');
+    if (before.length > 0) mkdirSync(shared);
+    for (const name of before) writeFileSync(join(shared, name), name === 'foo.md' ? 'foo' : '');
+    vi.doMock('../../core/utils.ts', async (importOriginal) => ({
+      ...(await importOriginal<typeof utilsModule>()),
+      // The rebase delivers the folder holding only its placeholder.
+      gitOrFatal: vi.fn(() => {
+        rmSync(shared, { recursive: true, force: true });
+        mkdirSync(shared);
+        writeFileSync(join(shared, '.gitkeep'), '');
+      }),
+    }));
+    stubPlatform('win32');
+    const { runPullCore } = await import('./pull.ts');
+    runPullCore();
+    expect(readdirSync(local)).toEqual(after);
+  });
+
   it('does not mirror on a posix platform, where the symlink already made the edit live', async () => {
     stubPlatform('linux');
     const order: string[] = [];

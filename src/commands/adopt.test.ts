@@ -1,10 +1,12 @@
 import { execFileSync } from 'node:child_process';
 import type * as fsModule from 'node:fs';
 import {
+  chmodSync,
   existsSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   readlinkSync,
   rmSync,
@@ -419,6 +421,7 @@ describe('cmdAdopt (precondition matrix)', () => {
     addSharedDir(env, 'my-dir');
     mkdirSync(join(env.claudeHome, 'my-dir'), { recursive: true });
     mkdirSync(join(env.repoHome, 'shared', 'my-dir'), { recursive: true });
+    writeFileSync(join(env.repoHome, 'shared', 'my-dir', 'theirs.md'), 'theirs');
 
     const { cmdAdopt } = await import('./adopt.ts');
     expect(() => cmdAdopt('my-dir')).toThrow(/already exists; would clobber/);
@@ -426,6 +429,42 @@ describe('cmdAdopt (precondition matrix)', () => {
     // Raised under the lock, so the unwind has to have released it.
     expect(existsSync(env.lockPath)).toBe(false);
   });
+
+  it.skipIf(isWin)('replaces starter content left in shared/<name> by nomad init', async () => {
+    addSharedDir(env, 'my-dir');
+    mkdirSync(join(env.claudeHome, 'my-dir'), { recursive: true });
+    writeFileSync(join(env.claudeHome, 'my-dir', 'mine.md'), 'mine');
+    mkdirSync(join(env.repoHome, 'shared', 'my-dir'), { recursive: true });
+    writeFileSync(join(env.repoHome, 'shared', 'my-dir', '.gitkeep'), '');
+
+    const { cmdAdopt } = await import('./adopt.ts');
+    cmdAdopt('my-dir');
+    expect(readdirSync(join(env.repoHome, 'shared', 'my-dir'))).toEqual(['mine.md']);
+    expect(lstatSync(join(env.claudeHome, 'my-dir')).isSymbolicLink()).toBe(true);
+  });
+
+  it.skipIf(isWin || process.getuid?.() === 0)(
+    'reports starter content it may not remove as an ordinary failure',
+    async () => {
+      addSharedDir(env, 'my-dir');
+      mkdirSync(join(env.claudeHome, 'my-dir'), { recursive: true });
+      writeFileSync(join(env.claudeHome, 'my-dir', 'mine.md'), 'mine');
+      const target = join(env.repoHome, 'shared', 'my-dir');
+      mkdirSync(target, { recursive: true });
+      writeFileSync(join(target, '.gitkeep'), '');
+      chmodSync(target, 0o555);
+
+      const { cmdAdopt } = await import('./adopt.ts');
+      try {
+        expect(() => cmdAdopt('my-dir')).not.toThrow();
+        expect(process.exitCode).toBe(1);
+      } finally {
+        chmodSync(target, 0o755);
+        process.exitCode = undefined;
+      }
+      expect(readFileSync(join(env.claudeHome, 'my-dir', 'mine.md'), 'utf8')).toBe('mine');
+    },
+  );
 
   // Dangling target: a broken symlink at shared/<name> must still be
   // refused. existsSync follows links and reports false for a dangling link,

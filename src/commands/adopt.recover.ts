@@ -353,9 +353,9 @@ function describePartialShared(name: string, linkPath: string): string {
  * already run. That filter is silent by construction, which is why
  * {@link refuseLateDeniedEntries} re-scans the source straight afterwards
  * rather than letting the removal take such an entry off the host unannounced.
- * The primitive's leading `rmSync(dst)` is a no-op on every
- * reachable call: `adoptStopsEarly` already refused the run if
- * `shared/<name>` existed. That removal executes inside this same `try`, so a
+ * The primitive's leading `rmSync(dst)` only ever clears untouched
+ * `nomad init` starter content: `adoptStopsEarly` already refused the run
+ * if `shared/<name>` held anything else. That removal executes inside this same `try`, so a
  * failure there is reported by this guard rather than raw-thrown. Two
  * behavior deltas versus the old bare `cpSync` are deliberate. The first is
  * the loss of `preserveTimestamps`: repo-side files get fresh mtimes, which

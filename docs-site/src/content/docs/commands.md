@@ -20,7 +20,8 @@ must be installed and authenticated; exits with FATAL otherwise, unless you pass
 to use your own repo on any Git host, in which case `gh` is not needed. Refuses to clobber existing
 scaffold. Without `--snapshot`, an interactive `init` that finds an existing `~/.claude/` (a
 `settings.json` or any non-empty shared source) offers to seed the repo from it; declining keeps the
-empty scaffold, and a non-interactive shell skips the prompt and prints a `--snapshot` tip. See
+empty scaffold, and a non-interactive shell skips the prompt and prints a tip on sharing it later with
+`nomad adopt`. See
 [Quickstart](/claude-nomad/quickstart/) for privacy details.
 
 | Flag             | Description                                                                                                                                                                            |
@@ -294,7 +295,8 @@ exits 1, rather than the older behavior of reporting it already adopted and poin
 `nomad pull` that could not have fixed that state either. If the entry does not resolve, remove it
 from the sync repo or restore what it points at, then run `nomad adopt <name>` again. If it could
 not be read, check its permissions in the sync repo before you rerun the command. On macOS, Linux,
-and WSL2, the would-clobber refusal now says which of those three it found, so it never claims
+and WSL2, a `shared/<name>` that is still the empty starter content from `nomad init` is replaced
+rather than refused. Otherwise the would-clobber refusal says which of those three it found, so it never claims
 there is content in the way when all it saw was a pointer leading nowhere, or a path it could not
 read. The same state is also called out, on every platform, when your local `~/.claude/<name>` is
 already a symlink into the sync repo: adopt used to report a plain already-adopted success there
@@ -571,7 +573,9 @@ then either remove the local copy and run `nomad pull`, or remove the repo entry
 adopt <name>`. Either direction discards one copy, which is why nothing does it for you. Native
 Windows reports the same situation through its own copy-model rows, which list the files that
 differ. All of these are failing rows, so they do set the exit code; the warning rows above leave it
-untouched, so a script that only checks the exit code should still read those lines. A CRLF-guard
+untouched, so a script that only checks the exit code should still read those lines. If the sync repo
+entry is still the empty one from `nomad init`, pull keeps your own files, so doctor only warns and
+names `nomad adopt <name>` as the way to share them. A CRLF-guard
 check on every platform warns when the sync repo has no `.gitattributes` `* -text` line (the wording
 names whether `core.autocrlf` is actively converting, explicitly `false` on this host, or unset). On
 native Windows two further warn-only rows check long-path support (`git config core.longpaths` and

@@ -152,22 +152,26 @@ function appendMirrorPlanRows(
   ts: string,
   map: PathMap,
   plans?: SharedLinkPlans,
-): boolean {
+): { namesDerived: boolean; captured: string[] } {
   if (plans) {
     for (const capture of plans.captures) addItem(links, formatMirrorRow(capture));
     for (const deletion of plans.deletions) addItem(links, formatDeletionRow(deletion));
-    return plans.namesDerived;
+    return { namesDerived: plans.namesDerived, captured: plans.captures.map((c) => c.name) };
   }
   const linkNames = allSharedLinks(map);
+  const captured: string[] = [];
   stageLocalSharedEdits(map, ts, {
     dryRun: true,
-    onPreview: (e) => addItem(links, formatMirrorRow(e)),
+    onPreview: (e) => {
+      captured.push(e.name);
+      addItem(links, formatMirrorRow(e));
+    },
     linkNames,
   });
   for (const deletion of planSharedLinkDeletions(map, { linkNames })) {
     addItem(links, formatDeletionRow(deletion));
   }
-  return true;
+  return { namesDerived: true, captured };
 }
 
 /**
@@ -286,10 +290,11 @@ export function computePreview(
   // read-only under dryRun, return nothing on non-win32 and on a null map,
   // and never write the shared-links baseline (see the docstring above).
   const links = section('Symlinks');
-  const namesDerived = appendMirrorPlanRows(links, ts, map, plans);
+  const { namesDerived, captured } = appendMirrorPlanRows(links, ts, map, plans);
   applySharedLinks(ts, map, {
     dryRun: true,
     quietNames: namesDerived,
+    captured,
     onPreview: (e) => addItem(links, formatLinkRow(e)),
   });
 
