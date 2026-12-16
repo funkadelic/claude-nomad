@@ -35,6 +35,27 @@ function startUnborn(repo: string, branch: string): void {
 }
 
 /**
+ * Whether `origin` answers with no branches, so there is nothing to pull yet.
+ * `false` when `@{u}` resolves (no network call then) or `origin` is missing or
+ * unreachable, which leaves the caller's own git command to report it.
+ *
+ * @param repo - Sync repo root.
+ */
+export function remoteIsEmpty(repo: string): boolean {
+  try {
+    git(['rev-parse', '--verify', '-q', '@{u}'], repo);
+    return false;
+  } catch {
+    // No upstream resolves; ask the remote.
+  }
+  try {
+    return git(['ls-remote', '--heads', 'origin'], repo).trim() === '';
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Prepare the very first push to an empty remote, where there is nothing to
  * pull yet. When `@{u}` does not resolve and `origin` answers with no branches:
  *
@@ -43,9 +64,8 @@ function startUnborn(repo: string, branch: string): void {
  *   commit is undone (its files stay), so its content is scanned again.
  * - Any other commits: throw, since a push would send them unscanned.
  *
- * Every other case (upstream resolves, `origin` unreachable or not empty,
- * detached HEAD) returns `false` and the caller pulls as usual. `ls-remote`
- * only runs when `@{u}` is missing, so an ordinary push gains no network call.
+ * Every other case (see `remoteIsEmpty`, or a detached HEAD) returns `false` and
+ * the caller pulls as usual.
  *
  * @param repo - Sync repo root.
  * @param dryRun - When `true`, report the same outcome but change nothing.
@@ -53,16 +73,10 @@ function startUnborn(repo: string, branch: string): void {
  * @throws NomadFatal when the empty remote faces commits nomad did not make.
  */
 export function prepareFirstPush(repo: string, dryRun: boolean): boolean {
-  try {
-    git(['rev-parse', '--verify', '-q', '@{u}'], repo);
-    return false;
-  } catch {
-    // No upstream resolves; fall through to the empty-remote probe.
-  }
+  if (!remoteIsEmpty(repo)) return false;
   let branch: string;
   try {
     branch = git(['symbolic-ref', '--short', 'HEAD'], repo).trim();
-    if (git(['ls-remote', '--heads', 'origin'], repo).trim() !== '') return false;
   } catch {
     return false;
   }

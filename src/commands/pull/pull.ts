@@ -13,6 +13,7 @@ import {
   reconcileSharedLinksBeforePull,
 } from './win32.ts';
 import { pullWithCollisionRunbook } from './collision.ts';
+import { remoteIsEmpty } from '../push/first-push.ts';
 import { buildWetPullSections } from './wet-sections.ts';
 import { renderTree, type DoctorSection } from '../../render/output-tree.ts';
 import { computePreview } from '../../render/preview.ts';
@@ -358,7 +359,9 @@ function runPullWithBackupTs(
   // When pre === post (already up to date) the diff is empty and nothing
   // is deleted (benign no-op).
   const prePostHeads = capturePrePostHeads(repo, () => {
-    pullWithCollisionRunbook(repo, mirrored);
+    // Before the first push there is nothing to fetch, and `git pull` would fail.
+    if (remoteIsEmpty(repo)) log('the remote has no commits yet, so there is nothing to pull');
+    else pullWithCollisionRunbook(repo, mirrored);
   });
   // Re-probe immediately after the pull returns: git pull --rebase
   // --autostash exits 0 even when the autostash POP itself conflicts, so a
