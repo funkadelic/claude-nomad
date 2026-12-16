@@ -13,6 +13,7 @@ import { join } from 'node:path';
 
 import { failGlyph, red, warnGlyph, yellow } from '../../../render/color.ts';
 import { repoHome } from '../../../core/config.ts';
+import { isStarterContent } from '../../../sync/starter-content.ts';
 import type { SharedLinkClassification } from './repo.win32.ts';
 import {
   classifyPresence,
@@ -123,7 +124,10 @@ export function posixNonSymlinkRow(name: string): SharedLinkClassification {
       fail: true,
     };
   }
-  if (state === 'resolves') return adoptWouldClobberRow(name);
+  // Starter content from `nomad init` is no collision: adopt replaces it.
+  if (state === 'resolves' && !isStarterContent(join(repoHome(), 'shared', name))) {
+    return adoptWouldClobberRow(name);
+  }
   return {
     line: `${red(failGlyph)} ${name}: NOT a symlink (blocks sync); run \`nomad adopt ${name}\` to fix`,
     fail: true,

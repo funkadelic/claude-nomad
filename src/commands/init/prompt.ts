@@ -57,7 +57,7 @@ export function hasExistingClaudeConfig(claudeHome: string): boolean {
 /**
  * Default snapshot confirmation: on an interactive TTY, show the existing-config
  * notice and read a `[Y/n]` answer (defaulting to yes); in a non-interactive
- * shell, print a `--snapshot` tip and return false so the empty-scaffold default
+ * shell, print a tip on sharing it later and return false so the empty-scaffold default
  * is preserved. c8-ignored because it drives real stdin/readline; the
  * accept/decline decision is covered through the injected `confirm` seam in
  * `resolveSnapshotChoice`.
@@ -68,7 +68,7 @@ export function hasExistingClaudeConfig(claudeHome: string): boolean {
 async function confirmSnapshotDefault(claudeHome: string): Promise<boolean> {
   if (process.stdin.isTTY !== true || process.stdout.isTTY !== true) {
     log(
-      `tip: ${claudeHome} already has config; re-run 'nomad init --snapshot' to seed the repo from it.`,
+      `tip: ${claudeHome} already has config, which this run does not copy. To share a file or folder from it, run 'nomad adopt <name>'; for settings, run 'nomad capture-settings'.`,
     );
     return false;
   }

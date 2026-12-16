@@ -19,7 +19,8 @@ for a repo name (default: `claude-nomad-config`). `gh`
 must be installed and authenticated; exits with FATAL otherwise. Refuses to clobber existing
 scaffold. Without `--snapshot`, an interactive `init` that finds an existing `~/.claude/` (a
 `settings.json` or any non-empty shared source) offers to seed the repo from it; declining keeps the
-empty scaffold, and a non-interactive shell skips the prompt and prints a `--snapshot` tip. See
+empty scaffold, and a non-interactive shell skips the prompt and prints a tip on sharing it later with
+`nomad adopt`. See
 [Quickstart](/claude-nomad/quickstart/) for privacy details.
 
 | Flag             | Description                                                                                                                                                                            |
@@ -292,7 +293,8 @@ exits 1, rather than the older behavior of reporting it already adopted and poin
 `nomad pull` that could not have fixed that state either. If the entry does not resolve, remove it
 from the sync repo or restore what it points at, then run `nomad adopt <name>` again. If it could
 not be read, check its permissions in the sync repo before you rerun the command. On macOS, Linux,
-and WSL2, the would-clobber refusal now says which of those three it found, so it never claims
+and WSL2, a `shared/<name>` that is still the empty starter content from `nomad init` is replaced
+rather than refused. Otherwise the would-clobber refusal says which of those three it found, so it never claims
 there is content in the way when all it saw was a pointer leading nowhere, or a path it could not
 read. The same state is also called out, on every platform, when your local `~/.claude/<name>` is
 already a symlink into the sync repo: adopt used to report a plain already-adopted success there

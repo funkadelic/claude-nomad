@@ -5,6 +5,7 @@ import {
   lstatSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   readlinkSync,
   rmSync,
@@ -419,12 +420,26 @@ describe('cmdAdopt (precondition matrix)', () => {
     addSharedDir(env, 'my-dir');
     mkdirSync(join(env.claudeHome, 'my-dir'), { recursive: true });
     mkdirSync(join(env.repoHome, 'shared', 'my-dir'), { recursive: true });
+    writeFileSync(join(env.repoHome, 'shared', 'my-dir', 'theirs.md'), 'theirs');
 
     const { cmdAdopt } = await import('./adopt.ts');
     expect(() => cmdAdopt('my-dir')).toThrow(/already exists; would clobber/);
     expect(diffCached(env)).toBe('');
     // Raised under the lock, so the unwind has to have released it.
     expect(existsSync(env.lockPath)).toBe(false);
+  });
+
+  it.skipIf(isWin)('replaces starter content left in shared/<name> by nomad init', async () => {
+    addSharedDir(env, 'my-dir');
+    mkdirSync(join(env.claudeHome, 'my-dir'), { recursive: true });
+    writeFileSync(join(env.claudeHome, 'my-dir', 'mine.md'), 'mine');
+    mkdirSync(join(env.repoHome, 'shared', 'my-dir'), { recursive: true });
+    writeFileSync(join(env.repoHome, 'shared', 'my-dir', '.gitkeep'), '');
+
+    const { cmdAdopt } = await import('./adopt.ts');
+    cmdAdopt('my-dir');
+    expect(readdirSync(join(env.repoHome, 'shared', 'my-dir'))).toEqual(['mine.md']);
+    expect(lstatSync(join(env.claudeHome, 'my-dir')).isSymbolicLink()).toBe(true);
   });
 
   // Dangling target: a broken symlink at shared/<name> must still be
