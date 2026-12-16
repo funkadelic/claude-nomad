@@ -18,8 +18,8 @@ your machine, or how you use the tool.
 ## Where your data lives
 
 Your Claude Code configuration and session transcripts sync only between your own machines and the
-private Git remote you configure (your `NOMAD_REPO` / GitHub repository). That remote is
-infrastructure you own and control. claude-nomad never copies your configuration anywhere else.
+private Git repo you set up, on GitHub or any other Git host. You control that repo, and claude-nomad
+never copies your configuration anywhere else.
 
 If nomad hits an unexpected bug, it writes a crash report to `~/.cache/claude-nomad/crash/` on the
 local machine only. The saved report is owner-readable-only (`0o600`) and redacted: a structural
