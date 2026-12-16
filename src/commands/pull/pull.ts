@@ -13,6 +13,7 @@ import {
   reconcileSharedLinksBeforePull,
 } from './win32.ts';
 import { pullWithCollisionRunbook } from './collision.ts';
+import { remoteIsEmpty } from '../push/first-push.ts';
 import { buildWetPullSections } from './wet-sections.ts';
 import { renderTree, type DoctorSection } from '../../render/output-tree.ts';
 import { computePreview } from '../../render/preview.ts';
@@ -130,6 +131,17 @@ function handleWedge(repo: string, forceRemote: boolean): boolean {
   }
   const state = wedge === 'rebase' ? 'mid-rebase' : 'mid-merge';
   return die(wedgeMarkerRunbookText(state), { code: EXIT.CONFLICT });
+}
+
+/**
+ * Stop before anything changes when nothing has been pushed yet: going on would
+ * replace the user's own files with the empty scaffold.
+ */
+function assertSomethingToPull(repo: string): void {
+  if (!remoteIsEmpty(repo)) return;
+  die(
+    'nothing has been pushed to your sync repo yet, so there is nothing to pull. Run `nomad push` first. Your files were not changed.',
+  );
 }
 
 /**
@@ -292,6 +304,7 @@ function runPullWithBackupTs(
   // it `false`, since neither one discards a host's unpublished shared-config
   // edit.
   const recovered = handleWedge(repo, forceRemote);
+  assertSomethingToPull(repo);
   if (!dryRun) {
     // Fail-fast: create backup root BEFORE any mutation. If mkdir fails
     // (out of disk, permission denied), die() throws fatally, which

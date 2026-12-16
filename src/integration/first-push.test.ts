@@ -1,5 +1,13 @@
 import { execFileSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  lstatSync,
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -67,6 +75,29 @@ describe.skipIf(!hasBin('git', '--version') || !hasBin('gitleaks', 'version'))(
       g(['clone', '-q', origin, b.repo], tmp);
       const pull = runNomad(b, ['pull']);
       expect(pull.status, `pull failed:\n${pull.stderr}`).toBe(0);
+    });
+
+    it.each([['pull'], ['sync'], ['pull', '--dry-run'], ['sync', '--dry-run']])(
+      'stops %s %s before the first push and leaves the user files alone',
+      (...args) => {
+        const { a, origin } = initHostA();
+        const md = join(a.claudeHome, 'CLAUDE.md');
+        mkdirSync(a.claudeHome, { recursive: true });
+        writeFileSync(md, '# mine\n');
+        const run = runNomad(a, args);
+        expect(run.status).toBe(1);
+        expect(run.stderr).toContain('Run `nomad push` first');
+        expect(lstatSync(md).isFile()).toBe(true);
+        expect(readFileSync(md, 'utf8')).toBe('# mine\n');
+        expect(gitOut(['branch', '--list'], origin)).toBe('');
+      },
+    );
+
+    it('sync works once the first push has landed', () => {
+      const { a } = initHostA();
+      expect(runNomad(a, ['push']).status).toBe(0);
+      const sync = runNomad(a, ['sync']);
+      expect(sync.status, sync.stderr).toBe(0);
     });
 
     it('refuses a hand-made commit holding a secret and sends nothing to the empty remote', () => {
