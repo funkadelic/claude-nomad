@@ -19,7 +19,7 @@ import { addItem, type DoctorSection } from '../format.ts';
 import { classifyWedge, orphanedAutostashPresent } from '../../pull/wedge.ts';
 import { gitProbe } from '../../../core/git-probe.ts';
 import { findGitlinks } from '../../push/checks.ts';
-import { stripUserinfo } from '../../../core/strip-userinfo.ts';
+import { stripUrlUserinfo } from '../../../core/strip-userinfo.ts';
 import { gitStatusPorcelainZ } from '../../../core/utils.ts';
 
 /**
@@ -95,7 +95,7 @@ export function reportRemote(section: DoctorSection): void {
     })
       .toString()
       .trim();
-    addItem(section, `${dim(infoGlyph)} remote origin: ${cyan(stripUserinfo(url))}`);
+    addItem(section, `${dim(infoGlyph)} remote origin: ${cyan(stripUrlUserinfo(url))}`);
   } catch {
     addItem(section, `${dim(infoGlyph)} remote origin: not configured`);
   }

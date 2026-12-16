@@ -7,3 +7,13 @@
 export function stripUserinfo(text: string): string {
   return text.replace(/:\/\/[^\s'"]*@/g, '://');
 }
+
+/**
+ * `stripUserinfo` for a string that is one URL and nothing else, so a quote or
+ * space in the password cannot end the match. Always cuts at the last `@`: a
+ * raw `/`, `?` or `#` in a password makes the real end of it ambiguous, and an
+ * `@` in the path is rare, so this shortens that path rather than risk a leak.
+ */
+export function stripUrlUserinfo(url: string): string {
+  return url.replace(/:\/\/.*@/s, '://');
+}

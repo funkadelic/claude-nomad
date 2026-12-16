@@ -50,6 +50,14 @@ describe('installGitStallBounds', () => {
     execFileSync('git', ['-C', repo, 'config', key, value]);
   };
 
+  it("keeps the user's global core.sshCommand before the sync repo exists", () => {
+    writeFileSync(join(dir, 'gitconfig'), '[core]\n\tsshCommand = ssh -i key\n');
+    process.env.NOMAD_REPO = join(dir, 'not-yet');
+    const env: NodeJS.ProcessEnv = {};
+    installGitStallBounds(env);
+    expect(env.GIT_SSH_COMMAND).toBeUndefined();
+  });
+
   it('bounds HTTPS stalls and ssh stalls when nothing is configured', () => {
     const env: NodeJS.ProcessEnv = {};
     installGitStallBounds(env);

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { stripUserinfo } from './strip-userinfo.ts';
+import { stripUrlUserinfo, stripUserinfo } from './strip-userinfo.ts';
 
 describe('stripUserinfo', () => {
   it('removes user:password and bare user from scheme URLs', () => {
@@ -21,4 +21,27 @@ describe('stripUserinfo', () => {
   it('leaves scp-style remotes alone', () => {
     expect(stripUserinfo('git@host:me/cfg.git')).toBe('git@host:me/cfg.git');
   });
+});
+
+describe('stripUrlUserinfo', () => {
+  it.each([
+    ['https://me:s3cret@host/x.git', 'https://host/x.git'],
+    ["https://me:p'w@host/x.git", 'https://host/x.git'],
+    ['https://me:p w@host/x.git', 'https://host/x.git'],
+    ['https://me:p@ss@host/x.git', 'https://host/x.git'],
+    ['https://me:pa/ss@host/x.git', 'https://host/x.git'],
+    ['https://me:123/s3cret@host/x.git', 'https://host/x.git'],
+    ['https://me:12#s3cret@host/x.git', 'https://host/x.git'],
+    ['https://me:/s3cret@host/x.git', 'https://host/x.git'],
+    ['https://tok/en@host/x.git', 'https://host/x.git'],
+  ])('strips the credentials from %s', (url, clean) => {
+    expect(stripUrlUserinfo(url)).toBe(clean);
+  });
+
+  it.each(['https://host/x.git', 'git@host:me/cfg.git', '/srv/git/cfg@home.git'])(
+    'leaves %s as it is',
+    (url) => {
+      expect(stripUrlUserinfo(url)).toBe(url);
+    },
+  );
 });

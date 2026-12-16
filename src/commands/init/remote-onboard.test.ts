@@ -10,7 +10,7 @@ const SECRET = 'tok3n-s3cret';
 const CRED_URL = `https://user:${SECRET}@git.example.com/me/cfg.git`;
 
 type Behavior = {
-  /** `git remote get-url origin` result; throws when undefined. */
+  /** `git config --get remote.origin.url` result; throws when undefined. */
   origin?: string;
   /** `git ls-remote` stdout, or an error to throw. */
   lsRemote?: string | { stderr?: string };
@@ -30,7 +30,7 @@ function makeRun(b: Behavior): { run: SpawnSyncFn; calls: string[] } {
         stderr: stderr === undefined ? undefined : Buffer.from(stderr),
       });
     };
-    if (argv[0] === 'remote' && argv[1] === 'get-url') {
+    if (argv[0] === 'config') {
       if (b.origin === undefined) return fail();
       return Buffer.from(`${b.origin}\n`);
     }
@@ -109,14 +109,23 @@ describe('wireRemote', () => {
     const msg = await wire(CRED_URL, run);
     expect(msg).toContain('origin already points at https://other.example.com/a.git');
     expect(msg).not.toContain(SECRET);
-    expect(calls).toEqual(['remote get-url origin']);
+    expect(calls).toEqual(['config --get remote.origin.url']);
+  });
+
+  it('hides a password with a quote in it, from origin and from git stderr', async () => {
+    const url = "https://me:p'w@host/x.git";
+    const down = makeRun({ lsRemote: { stderr: `fatal: unable to access '${url}/': no` } });
+    expect(await wire(url, down.run)).toContain("'https://host/x.git/'");
+    mkdirSync(join(repo, '.git'));
+    const other = makeRun({ origin: url });
+    expect(await wire('https://host/y.git', other.run)).toContain('points at https://host/x.git;');
   });
 
   it('continues without re-adding origin when it already matches and the remote is empty', async () => {
     mkdirSync(join(repo, '.git'));
     const { run, calls } = makeRun({ origin: CRED_URL });
     expect(await wire(CRED_URL, run)).toBe('');
-    expect(calls).toEqual(['remote get-url origin', `ls-remote --heads -- ${CRED_URL}`]);
+    expect(calls).toEqual(['config --get remote.origin.url', `ls-remote --heads -- ${CRED_URL}`]);
     expect(out).not.toContain(SECRET);
   });
 
@@ -136,7 +145,7 @@ describe('wireRemote', () => {
     const { run, calls } = makeRun({});
     expect(await wire('git@host:me/cfg.git', run)).toBe('');
     expect(calls).toEqual([
-      'remote get-url origin',
+      'config --get remote.origin.url',
       'ls-remote --heads -- git@host:me/cfg.git',
       'init -b main',
       'remote add origin git@host:me/cfg.git',

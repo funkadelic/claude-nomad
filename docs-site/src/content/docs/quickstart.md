@@ -71,8 +71,8 @@ $ nomad pull
 ## Using a Git host other than GitHub
 
 You do not have to use GitHub. `nomad init --remote <url>` points nomad at a repo you made yourself,
-on GitLab, Codeberg, Gitea, or a bare repo on your own server over SSH. It works the same as the
-GitHub path, and you do not need `gh`.
+on GitLab, Codeberg, Gitea, or a bare repo on your own server over SSH. Syncing works the same as
+with GitHub, and you do not need `gh`.
 
 1. On your host, create an **empty, private** repo (no README, no license file, nothing in it).
    nomad cannot check whether the repo is private, so make sure it is: it will hold your session

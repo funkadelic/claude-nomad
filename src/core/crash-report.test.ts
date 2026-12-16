@@ -50,6 +50,14 @@ describe('scrubStructural', () => {
 });
 
 describe('scrubCredentials', () => {
+  it('redacts a password that holds a raw / or @, and keeps file:// stack frames', () => {
+    expect(scrubCredentials('init --remote https://me:pa/s@s@host/x.git')).toBe(
+      'init --remote https://<redacted>@host/x.git',
+    );
+    const frame = 'at file:///opt/node_modules/.pnpm/a@1.0.0/a.js:1:2';
+    expect(scrubCredentials(frame)).toBe(frame);
+  });
+
   it('redacts the userinfo of a git remote URL that embeds a token', () => {
     const out = scrubCredentials(
       'fatal: unable to access https://x-access-token:ghp_abcdefghijklmnopqrstuvwxyz0123456789@github.com/o/r.git/',
@@ -225,6 +233,23 @@ describe('buildCrashReport: bounding', () => {
     expect(report).toContain('frame0');
     expect(report).toContain(`frame${CRASH_MAX_STACK_LINES - 2}`);
     expect(report).not.toContain(`frame${CRASH_MAX_STACK_LINES + 5}`);
+  });
+
+  it.each([
+    ['a quote', "p'w"],
+    ['a space', 'p w'],
+    ['more characters than one argument keeps', 's3cret'.repeat(60)],
+  ])('keeps a --remote password with %s out of the command line', (_l, password) => {
+    const argv = ['nomad', 'init', '--remote', `https://me:${password}@host/x.git`];
+    const report = buildCrashReport({ ...BASE_INPUT, argv });
+    expect(report).toContain('--remote https://host/x.git');
+    expect(report).not.toContain(password.slice(0, 20));
+  });
+
+  it('redacts a password with a quote in error text', () => {
+    expect(scrubCredentials("bad https://me:p'w@host/x.git")).toBe(
+      'bad https://<redacted>@host/x.git',
+    );
   });
 
   it('caps argv to CRASH_MAX_ARGV tokens', () => {
