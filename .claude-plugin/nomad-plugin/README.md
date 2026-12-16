@@ -21,12 +21,10 @@ own. Install the standalone CLI separately before using the plugin:
 npm i -g claude-nomad
 ```
 
-**Minimum version: `>= 0.35.0`.** The plugin versions independently from the CLI (no lockstep
-coupling), but it calls recent subcommands (`nomad diff`, `nomad clean --backups`) and relies on the
-doctor glyph output format that the session-start hook greps. A CLI older than 0.35.0 makes some
-commands error or produce no output. `/nomad:sync` additionally needs a CLI that ships the `sync`
-subcommand (`>= 0.57.0`); on an older CLI that one command errors while the rest keep working. Run
-`npm i -g claude-nomad` to update to the latest version.
+**Minimum version: `>= 0.57.0`.** The plugin versions independently from the CLI (no lockstep
+coupling), but `/nomad:sync` calls `nomad sync`, which first shipped in 0.57.0. On an older CLI that
+command errors, and on one older than 0.35.0 `/nomad:clean` does too. Run `npm i -g claude-nomad` to
+update to the latest version.
 
 If `nomad` is not on your PATH, the slash commands fail with a shell `command not found` error (they
 shell out to `nomad` directly). The SessionStart hook, by contrast, detects the missing binary and
