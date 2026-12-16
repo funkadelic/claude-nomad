@@ -53,7 +53,7 @@ describe('assertPushPrivate', () => {
     const run = makeRun([GITHUB], () => false);
     expect(() => assertPushPrivate(repo, false, run)).toThrow(NomadFatal);
     expect(() => assertPushPrivate(repo, false, run)).toThrow(
-      /nothing was pushed: octo\/config is not private/,
+      /stopped before changing anything: octo\/config is not private/,
     );
   });
 

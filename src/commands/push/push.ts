@@ -270,6 +270,7 @@ function toPushCoreResult(
  * @param opts.fullScan - When `true`, ignore the per-host manifest and rescan
  *   all mapped transcripts.
  * @param opts.compose - Composing-caller render mode; see above.
+ * @param opts.privacyChecked - The caller already ran `assertPushPrivate`.
  * @returns A `PushCoreResult` tagged `nothing`, `dry`, or `pushed`.
  */
 export async function runPushCore(
@@ -280,6 +281,7 @@ export async function runPushCore(
     allowRule?: string;
     fullScan?: boolean;
     compose?: boolean;
+    privacyChecked?: boolean;
   } = {},
 ): Promise<PushCoreResult> {
   const dryRun = opts.dryRun === true;
@@ -309,7 +311,7 @@ export async function runPushCore(
   // Probe at top of flow: fail fast if gitleaks is missing, before any mutation.
   // Capture the version string for the manifest's scanner-version trigger.
   const scannerVersion = probeGitleaks();
-  assertPushPrivate(repo, dryRun);
+  if (opts.privacyChecked !== true) assertPushPrivate(repo, dryRun);
   // Compute the config identity hash and read the prior manifest. A missing or
   // malformed manifest is treated as a cold start (full rescan). Load the
   // path-map now so the same instance drives both selection and allow-list

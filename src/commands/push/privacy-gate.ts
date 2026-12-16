@@ -6,7 +6,7 @@ import { EXIT } from '../../core/exit-codes.ts';
 import { pushUrls, remotePrivacy } from '../init/gh-onboard.ts';
 
 /**
- * Refuse to push when GitHub says any address the push goes to is not private.
+ * Refuse to push or sync when GitHub says any address the push goes to is not private.
  * Silent when that cannot be checked; `nomad doctor` reports that case.
  *
  * @param repo - Sync repo root.
@@ -21,7 +21,7 @@ export function assertPushPrivate(
   const exposed = remotePrivacy(pushUrls(repo, run), run).find((r) => r.isPrivate === false);
   if (exposed === undefined) return;
   const why = `${exposed.name} is not private, so your session transcripts could be exposed. Make it private on GitHub and retry.`;
-  if (!dryRun) die(`nothing was pushed: ${why}`);
+  if (!dryRun) die(`stopped before changing anything: ${why}`);
   fail(`a real push would be refused: ${why}`);
   process.exitCode = EXIT.GENERIC_FAILURE;
 }

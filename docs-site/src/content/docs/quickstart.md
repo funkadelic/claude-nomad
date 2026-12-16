@@ -252,8 +252,8 @@ fails, or the address is not on `github.com`), it carries on and reminds you to 
 private before you push.
 
 `nomad push` and `nomad sync` check again every time, in case the repo was made public later. If
-GitHub says it is not private, they stop before anything is committed or pushed, and there is no
-flag to override that. When they cannot check, they carry on without a message. `nomad doctor` shows
+GitHub says it is not private, they stop before changing anything, and there is no flag to override
+that. `nomad pull` still works. When they cannot check, they carry on without a message. `nomad doctor` shows
 both cases: it fails when the repo is public and tells you when its privacy was not checked.
 
 `nomad init` also disables Actions on the new repo as soon as it is created, via the

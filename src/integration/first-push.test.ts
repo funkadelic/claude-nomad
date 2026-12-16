@@ -107,8 +107,12 @@ describe.skipIf(!hasBin('git', '--version') || !hasBin('gitleaks', 'version'))(
       () => {
         const { a, origin } = initHostA();
         const bin = join(tmp, 'bin');
+        const asked = join(tmp, 'gh-calls');
         mkdirSync(bin);
-        writeFileSync(join(bin, 'gh'), '#!/bin/sh\necho \'{"isPrivate":false}\'\n');
+        writeFileSync(
+          join(bin, 'gh'),
+          `#!/bin/sh\necho x >> '${asked}'\necho '{"isPrivate":false}'\n`,
+        );
         chmodSync(join(bin, 'gh'), 0o755);
         a.env.PATH = `${bin}:${a.env.PATH}`;
         const pushUrl = ['remote.origin.pushurl', 'https://github.com/octo/config.git'];
@@ -131,11 +135,15 @@ describe.skipIf(!hasBin('git', '--version') || !hasBin('gitleaks', 'version'))(
         g(['config', ...pushUrl], a.repo);
         writeFileSync(join(a.repo, 'shared', 'CLAUDE.md'), '# pending\n');
         for (const args of [['push'], ['sync'], ['push', '--dry-run'], ['sync', '--dry-run']]) {
+          rmSync(asked, { force: true });
           const run = runNomad(a, args);
           expect(run.status, args.join(' ')).toBe(1);
+          // Sync checks before its pull half, and only once.
+          expect(readFileSync(asked, 'utf8')).toBe('x\n');
+          expect(existsSync(join(a.claudeHome, 'settings.json')), args.join(' ')).toBe(false);
           const verdict = args.includes('--dry-run')
             ? 'a real push would be refused'
-            : 'nothing was pushed';
+            : 'stopped before changing anything';
           expect(run.stdout + run.stderr).toContain(`${verdict}: octo/config is not private`);
           // The preview still runs on a dry run.
           if (args.includes('--dry-run')) expect(run.stdout).toContain('shared/CLAUDE.md');

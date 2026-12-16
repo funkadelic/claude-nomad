@@ -232,13 +232,15 @@ leading `Symlinks` section naming what the pre-fetch mirror captured and what it
 Settings, Global config, Sessions, Extras, and Leak scan, as applicable) before the summary, the
 same tree every `nomad sync` run used to print unconditionally.
 
+Sync first checks that your sync repo is private, the same way [`push`](#push) does. If GitHub says
+it is not, sync stops before the pull half, so nothing changes in `~/.claude/` or in the repo.
+
 A pull-half failure (for example a wedged repo) stops the run immediately; no push is attempted. Run
 `nomad pull --force-remote` to recover, then re-run `nomad sync` (`sync` itself has no
 `--force-remote` flag; that recovery stays on the low-level `pull` command). A push-half failure
 after a successful pull reports `pull: applied, push: failed (<reason>)` and exits non-zero; there
 is no rollback, since the pull half already retained everything and made local state strictly better
-than before. That includes a sync repo GitHub says is not private: the pull half still applies, and
-nothing is committed or pushed (see [`push`](#push)). A run where neither half changed anything
+than before. A run where neither half changed anything
 prints a single compact `already in sync` line. If the pull half refused to overwrite `settings.json` (see [`pull`](#pull)), the run never
 claims to be in sync: the Sync summary reads `settings.json not written` and the run exits 6. If the
 sync repo holds commits that never reached the remote (for example a push interrupted mid-run), the
@@ -636,8 +638,8 @@ the auto-disable that runs on `nomad init` (see [Quickstart](/claude-nomad/quick
 prerequisite miss (non-GitHub origin, `gh` unauthed, public repo, or Actions already off).
 
 The repo privacy check asks GitHub, through `gh`, whether each repo your pushes go to is private. It
-fails (`✗`, exit 1) when one is not. Until you make it private, `nomad push` refuses to run, and
-`nomad sync` still pulls but sends nothing. When it cannot check (`gh` is missing, logged out or
+fails (`✗`, exit 1) when one is not. Until you make it private, `nomad push` and
+`nomad sync` refuse to run; `nomad pull` still works. When it cannot check (`gh` is missing, logged out or
 offline, or the repo is not on `github.com`, which includes an SSH host alias), an info line says so
 and the exit code does not change. Push says nothing in that case.
 

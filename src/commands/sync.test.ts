@@ -281,7 +281,7 @@ describe('cmdSync: wet composition', () => {
     expect(combined).toContain('push: pushed');
     // Both halves ran in compose mode: cmdSync owns the single merged render.
     expect(runPullCoreSpy).toHaveBeenCalledWith({ compose: true });
-    expect(runPushCoreSpy).toHaveBeenCalledWith({ compose: true });
+    expect(runPushCoreSpy).toHaveBeenCalledWith({ compose: true, privacyChecked: true });
     expect(process.exitCode).not.toBe(1);
     expect(existsSync(env.lockPath)).toBe(false);
   });
@@ -822,7 +822,7 @@ describe('cmdSync: dry-run composition', () => {
     const { cmdSync } = await import('./sync.ts');
     await cmdSync({ dryRun: true });
     expect(runPullCoreSpy).toHaveBeenCalledWith({ dryRun: true });
-    expect(runPushCoreSpy).toHaveBeenCalledWith({ dryRun: true });
+    expect(runPushCoreSpy).toHaveBeenCalledWith({ dryRun: true, privacyChecked: true });
     expect(order).toEqual(['pull', 'push']);
     expect(out(env)).toContain('computed against pre-pull state');
     expect(process.exitCode).not.toBe(1);
