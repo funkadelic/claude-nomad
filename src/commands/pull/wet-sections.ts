@@ -29,13 +29,15 @@ export const PULL_SUMMARY_HEADER = 'Pull summary';
  * Runs the WET pull side effects in order and builds, but does not render,
  * the `Settings`/`Sessions`/`Extras`/`Pull summary` sections. `prePostHeads`
  * lets extras/skills/settings delete an upstream-removed item instead of
- * refusing it; `namesDerived` only silences a duplicate `sharedDirs` WARN.
+ * refusing it; `namesDerived` only silences a duplicate `sharedDirs` WARN;
+ * `captured` is passed on to `applySharedLinks`.
  */
 export function buildWetPullSections(
   ts: string,
   map: PathMap,
   prePostHeads?: { pre: string; post: string },
   namesDerived = false,
+  captured: readonly string[] = [],
 ): {
   sections: DoctorSection[];
   localOnly: number;
@@ -44,7 +46,7 @@ export function buildWetPullSections(
   unmapped: number;
   extrasSkipped: number;
 } {
-  applySharedLinks(ts, map, { quietNames: namesDerived });
+  applySharedLinks(ts, map, { quietNames: namesDerived, captured });
   // Baseline write must follow a successful apply: it records what this host
   // now has, so a later run can tell a user delete apart from a never-synced
   // file. Always quiet: the apply call just above already reported this map.

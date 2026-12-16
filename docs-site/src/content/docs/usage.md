@@ -28,7 +28,7 @@ data on the destination host.
 If you ran `nomad init` without `--snapshot`, the sync repo starts with an empty `CLAUDE.md` and
 empty folders. Pull and sync never replace your own files with those: they keep yours and print a
 warning. Run `nomad adopt CLAUDE.md` (or `commands`, `rules`) to share yours, then `nomad push`. On
-native Windows there is no warning, and `nomad push` alone shares them.
+native Windows, `nomad push` alone shares them.
 
 On native Windows the same two-pass scan runs, but the names are materialized as real copies
 instead of symlinks (creating a symlink there needs Developer Mode or admin rights); the backup

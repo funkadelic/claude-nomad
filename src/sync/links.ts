@@ -60,6 +60,11 @@ type LinkOpts = {
    * was handed.
    */
   quietNames?: boolean;
+  /**
+   * Names the win32 pre-pull mirror already copied into the repo. One that is
+   * empty there now was emptied by another host, so `keepsOwnFiles` is skipped.
+   */
+  captured?: readonly string[];
 };
 
 /** Emit a dry-run auto-move event via onPreview or fall back to log(). */
@@ -169,7 +174,9 @@ export function applySharedLinks(ts: string, map: PathMap, opts: LinkOpts = {}):
   // calling it per loop would double every such warning in a single run.
   const allNames = allSharedLinks(map, { quiet: opts.quietNames === true });
   const linkNames = allNames.filter(
-    (name) => !keepsOwnFiles(name, join(claude, name), join(repo, 'shared', name)),
+    (name) =>
+      opts.captured?.includes(name) === true ||
+      !keepsOwnFiles(name, join(claude, name), join(repo, 'shared', name)),
   ) as unknown as ValidatedSharedNames;
   if (process.platform === 'win32') {
     applySharedLinksWin32(linkNames, claude, repo, ts, dryRun, opts.onPreview);
