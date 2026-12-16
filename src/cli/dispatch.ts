@@ -8,6 +8,8 @@ export type InitArgs = {
   keepActions: boolean;
   /** Optional repo name supplied via `--repo <name>`. */
   repoName: string | undefined;
+  /** Optional Git remote URL supplied via `--remote <url>`. */
+  remoteUrl: string | undefined;
 };
 
 /** Internal state threaded through the parseInitArgs loop. */
@@ -15,16 +17,35 @@ type InitParseState = {
   snapshot: boolean;
   keepActions: boolean;
   repoName: string | undefined;
+  remoteUrl: string | undefined;
   sawSnapshot: boolean;
   sawKeepActions: boolean;
   sawRepo: boolean;
+  sawRemote: boolean;
 };
+
+/**
+ * Apply a `--flag <value>` pair: rejects a duplicate or a missing value,
+ * otherwise hands the value to `set` and advances past both tokens.
+ */
+function applyInitValue(
+  argv: string[],
+  i: number,
+  seen: boolean,
+  set: (value: string) => void,
+): TokenResult {
+  if (seen) return REJECT;
+  const val = extractFlagValue(argv, i);
+  if (val === null) return REJECT;
+  set(val);
+  return { ok: true, advance: 2 };
+}
 
 /**
  * Apply one token from the init argv to the parse state. Returns `true` on
  * success or `false` when the token is invalid (unknown flag, duplicate, or
- * `--repo` with no valid value). Advances `i` by mutation via the returned
- * increment: 1 for boolean flags, 2 for `--repo <value>`.
+ * `--repo` or `--remote` with no valid value). Advances `i` by mutation via the
+ * returned increment: 1 for boolean flags, 2 for `--repo`/`--remote <value>`.
  */
 function applyInitToken(argv: string[], i: number, st: InitParseState): TokenResult {
   const token = argv[i];
@@ -41,23 +62,27 @@ function applyInitToken(argv: string[], i: number, st: InitParseState): TokenRes
     return { ok: true, advance: 1 };
   }
   if (token === '--repo') {
-    if (st.sawRepo) return REJECT;
+    const r = applyInitValue(argv, i, st.sawRepo, (v) => (st.repoName = v));
     st.sawRepo = true;
-    const val = extractFlagValue(argv, i);
-    if (val === null) return REJECT;
-    st.repoName = val;
-    return { ok: true, advance: 2 };
+    return r;
+  }
+  if (token === '--remote') {
+    const r = applyInitValue(argv, i, st.sawRemote, (v) => (st.remoteUrl = v));
+    st.sawRemote = true;
+    return r;
   }
   return REJECT;
 }
 
 /**
- * Argv parser for `nomad init [--snapshot] [--keep-actions] [--repo <name>]`.
+ * Argv parser for
+ * `nomad init [--snapshot] [--keep-actions] [--repo <name> | --remote <url>]`.
  *
- * Handles boolean `--snapshot` and `--keep-actions` flags plus an optional
- * value-bearing `--repo <name>`. Returns `null` on any parse error: unknown
- * flag, duplicate flag, `--repo` with no value, or `--repo` whose value
- * starts with `--`.
+ * Handles boolean `--snapshot` and `--keep-actions` flags plus the optional
+ * value-bearing `--repo <name>` and `--remote <url>`. Returns `null` on any
+ * parse error: unknown flag, duplicate flag, a value-bearing flag with no
+ * value or whose value starts with `--`, or `--repo` combined with `--remote`
+ * (`--repo` names a GitHub repo to create, `--remote` skips GitHub).
  *
  * @param argv The full process argv array (parsing starts at index 3).
  * @returns Parsed init arguments, or `null` on any parse error.
@@ -67,9 +92,11 @@ export function parseInitArgs(argv: string[]): InitArgs | null {
     snapshot: false,
     keepActions: false,
     repoName: undefined,
+    remoteUrl: undefined,
     sawSnapshot: false,
     sawKeepActions: false,
     sawRepo: false,
+    sawRemote: false,
   };
   let i = 3;
   while (i < argv.length) {
@@ -77,7 +104,13 @@ export function parseInitArgs(argv: string[]): InitArgs | null {
     if (!ok) return null;
     i += advance;
   }
-  return { snapshot: st.snapshot, keepActions: st.keepActions, repoName: st.repoName };
+  if (st.sawRepo && st.sawRemote) return null;
+  return {
+    snapshot: st.snapshot,
+    keepActions: st.keepActions,
+    repoName: st.repoName,
+    remoteUrl: st.remoteUrl,
+  };
 }
 
 /** Parsed result from {@link parseRedactArgs}. */

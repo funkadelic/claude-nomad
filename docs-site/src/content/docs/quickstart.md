@@ -13,10 +13,12 @@ description: Install and configure claude-nomad in four steps.
   an error if it is not on PATH; `nomad doctor` also checks it against the pinned 8.30.x and warns
   when it is absent or mismatched)
 - `gh` ([GitHub CLI](https://cli.github.com/)), required by `nomad init` to create and wire the
-  private sync repo. When `gh` is missing or unauthenticated, `nomad init` exits with a FATAL and
-  shows install / `gh auth login` guidance. On hosts where the private repo is already set up (all
-  subsequent hosts), `gh` is only needed by `nomad doctor`'s Actions-drift check and auto-disable;
-  pull and push work without it.
+  private sync repo on GitHub. When `gh` is missing or unauthenticated, `nomad init` exits with a
+  FATAL and shows install / `gh auth login` guidance. You do not need `gh` if you use your own repo
+  with `nomad init --remote <url>` (see
+  [Using a Git host other than GitHub](#using-a-git-host-other-than-github)). On hosts where the
+  private repo is already set up (all subsequent hosts), `gh` is only needed by `nomad doctor`'s
+  Actions-drift check and auto-disable; pull and push work without it.
 
 **Optional:**
 
@@ -65,6 +67,32 @@ $ gh repo clone <your-username>/<your-repo-name> ~/claude-nomad   # default: cla
 export NOMAD_HOST=<your-host-label>   # add to ~/.zshrc or ~/.bashrc
 $ nomad pull
 ```
+
+## Using a Git host other than GitHub
+
+You do not have to use GitHub. `nomad init --remote <url>` points nomad at a repo you made yourself,
+on GitLab, Codeberg, Gitea, or a bare repo on your own server over SSH. Syncing works the same as
+with GitHub, and you do not need `gh`.
+
+1. On your host, create an **empty, private** repo (no README, no license file, nothing in it).
+   nomad cannot check whether the repo is private, so make sure it is: it will hold your session
+   transcripts.
+2. On your first machine, run `nomad init --remote <url>`, for example
+   `nomad init --remote git@codeberg.org:you/claude-nomad-config.git`, then `nomad push`.
+3. On every other machine, clone your repo instead of using `gh repo clone`, then pull:
+
+```bash
+$ git clone -b main <url> ~/claude-nomad
+export NOMAD_HOST=<your-host-label>   # add to ~/.zshrc or ~/.bashrc
+$ nomad pull
+```
+
+If the repo is not empty, `nomad init --remote` stops. If it already holds your nomad config, clone
+it and run `nomad pull`, as in step 3. If it only holds a README or a license, create a new repo
+without those files and use that. The 100 MiB limit on a single session file applies on every host.
+
+Use an SSH URL, or let a Git credential helper store your password. Git saves a password or token
+typed into the URL as plain text in `~/claude-nomad/.git/config`.
 
 ## Windows
 

@@ -218,6 +218,18 @@ describe('cmdDoctor remote URL', () => {
     expect(out).toContain('never-sync items:');
   });
 
+  it('never prints credentials embedded in the origin URL', async () => {
+    execFileSync('git', ['remote', 'add', 'origin', 'https://me:s3cret@example.com/x.git'], {
+      cwd: join(env.testHome, 'claude-nomad'),
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    const { cmdDoctor } = await import('../doctor.ts');
+    cmdDoctor({ verbose: true });
+    const out = joinedLog(env.logSpy);
+    expect(out).toContain('remote origin: https://example.com/x.git');
+    expect(out).not.toContain('s3cret');
+  });
+
   it('logs "remote origin: not configured" when no remote is set', async () => {
     const { cmdDoctor } = await import('../doctor.ts');
     cmdDoctor({ verbose: true });

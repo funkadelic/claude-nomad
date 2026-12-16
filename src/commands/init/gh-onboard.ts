@@ -66,7 +66,9 @@ export function ensureOriginRepo(repoName: string, run: SpawnSyncFn = execFileSy
   // gh is a hard prerequisite when no origin is present.
   const ghStatus = ghAuthStatus(run);
   if (ghStatus === 'gh-not-installed') {
-    die('gh CLI is required for nomad init. Install: https://cli.github.com');
+    die(
+      'gh CLI is required for nomad init. Install: https://cli.github.com, or use --remote <url> to set up with any Git host.',
+    );
   }
   if (ghStatus === 'gh-probe-error') {
     die('could not verify gh CLI status (network issue?). Retry, or check `gh auth status`.');

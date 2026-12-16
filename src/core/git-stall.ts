@@ -1,4 +1,6 @@
-import { repoHome } from './config.ts';
+import { existsSync } from 'node:fs';
+
+import { home, repoHome } from './config.ts';
 import { gitProbe } from './git-probe.ts';
 
 /** Ends an ssh connect that stalls (30 s) and a dead session (keepalives, about a minute). */
@@ -14,7 +16,9 @@ const USER_KEYS = /^(core\.sshcommand|ssh\.variant|http\..*lowspeed(limit|time))
  * @param env - Environment to fill in; `process.env` by default.
  */
 export function installGitStallBounds(env: NodeJS.ProcessEnv = process.env): void {
-  const out = gitProbe(['config', '--get-regexp', USER_KEYS.source], repoHome()) ?? '';
+  // `nomad init` runs before the sync repo exists; the user's global config still counts.
+  const cwd = existsSync(repoHome()) ? repoHome() : home();
+  const out = gitProbe(['config', '--get-regexp', USER_KEYS.source], cwd) ?? '';
   const set = new Set(out.split('\n').map((line) => line.split(' ')[0]));
   // Any http.lowSpeed* key, including a URL-scoped `http.<url>.lowSpeedLimit`.
   if (![...set].some((k) => k.startsWith('http.'))) {

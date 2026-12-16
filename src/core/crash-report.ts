@@ -8,6 +8,8 @@
  * (`./crash-report.write.ts`) to persist it.
  */
 
+import { stripUrlUserinfo } from './strip-userinfo.ts';
+
 /** Maximum number of stack-trace lines retained in a crash report. */
 export const CRASH_MAX_STACK_LINES = 50;
 
@@ -112,10 +114,22 @@ function boundedStack(stack: string | undefined): string {
  * clamped token).
  */
 function clampArgv(argv: readonly string[]): string[] {
-  return argv.slice(0, CRASH_MAX_ARGV).map((tok) => {
+  return argv.slice(0, CRASH_MAX_ARGV).map((raw) => {
+    // Scrubbed before the cut, which could otherwise split a URL ahead of its `@`.
+    const tok = scrubCredentials(stripUrlUserinfo(raw));
     if (tok.length <= CRASH_MAX_ARGV_TOKEN_LENGTH) return tok;
     return tok.slice(0, CRASH_MAX_ARGV_TOKEN_LENGTH) + '...';
   });
+}
+
+/**
+ * Strip the credentials of every URL in `argv` wherever `text` repeats it word
+ * for word. A password holding a quote or a space hides from `scrubCredentials`.
+ */
+function stripArgvUrls(text: string, argv: readonly string[]): string {
+  return argv
+    .filter((tok) => stripUrlUserinfo(tok) !== tok)
+    .reduce((out, tok) => out.replaceAll(tok, () => stripUrlUserinfo(tok)), text);
 }
 
 /**
@@ -199,17 +213,21 @@ export function scrubStructural(text: string, homeDir: string, hostLabel: string
  * @returns The text with credential-shaped substrings replaced.
  */
 export function scrubCredentials(text: string): string {
-  return text
-    .replace(/:\/\/[^\s/@]+@/g, '://<redacted>@')
-    .replace(/\bgh[pousr]_[A-Za-z0-9]{20,}/g, '<redacted-token>')
-    .replace(/\bgithub_pat_\w{20,}/g, '<redacted-token>')
-    .replace(/\bglpat-[A-Za-z0-9_-]{20,}/g, '<redacted-token>')
-    .replace(/\bxox[baprs]-[A-Za-z0-9-]{10,}/g, '<redacted-token>')
-    .replace(
-      /\bAWS_SECRET_ACCESS_KEY\s*=\s*(?:"[^"]*"|'[^']*'|\S+)/g,
-      'AWS_SECRET_ACCESS_KEY=<redacted-token>',
-    )
-    .replace(/\bAKIA[0-9A-Z]{16}/g, '<redacted-token>');
+  return (
+    text
+      .replace(/:\/\/[^\s/@]+@/g, '://<redacted>@')
+      // Again up to the last `@`: a password may hold a raw `/` or `@`. `file://` stack frames are kept.
+      .replace(/(?<!file):\/\/\S+@/g, '://<redacted>@')
+      .replace(/\bgh[pousr]_[A-Za-z0-9]{20,}/g, '<redacted-token>')
+      .replace(/\bgithub_pat_\w{20,}/g, '<redacted-token>')
+      .replace(/\bglpat-[A-Za-z0-9_-]{20,}/g, '<redacted-token>')
+      .replace(/\bxox[baprs]-[A-Za-z0-9-]{10,}/g, '<redacted-token>')
+      .replace(
+        /\bAWS_SECRET_ACCESS_KEY\s*=\s*(?:"[^"]*"|'[^']*'|\S+)/g,
+        'AWS_SECRET_ACCESS_KEY=<redacted-token>',
+      )
+      .replace(/\bAKIA[0-9A-Z]{16}/g, '<redacted-token>')
+  );
 }
 
 /**
@@ -253,6 +271,7 @@ export function buildCrashReport(input: CrashReportInput): string {
     `platform: ${platform} (node ${process.version})`,
     `timestamp: ${timestamp}`,
   ].join('\n');
-  const scrubbed = scrubStructural(scrubCredentials(composed), homeDir, hostLabel);
+  const withoutArgvUrls = stripArgvUrls(composed, argv);
+  const scrubbed = scrubStructural(scrubCredentials(withoutArgvUrls), homeDir, hostLabel);
   return truncateToBytes(scrubbed, CRASH_MAX_REPORT_BYTES);
 }

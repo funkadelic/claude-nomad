@@ -184,10 +184,16 @@ describe('gitOrFatal (mocked child_process)', () => {
     const { gitOrFatal, NomadFatal } = await import('./utils.ts');
     expect(() => gitOrFatal(['status'], 'git status', '/tmp')).toThrow(NomadFatal);
     expect(() => gitOrFatal(['status'], 'git status', '/tmp')).toThrow('git status failed');
-    const forwarded = stderrSpy.mock.calls.some(
-      (c) => Buffer.isBuffer(c[0]) && c[0].toString().includes('not a git repository'),
+    const forwarded = stderrSpy.mock.calls.some((c) =>
+      String(c[0]).includes('not a git repository'),
     );
     expect(forwarded).toBe(true);
+  });
+
+  it("prints git's error without the password in the remote URL", async () => {
+    const { forwardGitStderr } = await import('./utils.ts');
+    forwardGitStderr(Buffer.from("fatal: unable to access 'https://me:123/s3cret@host/x.git/'\n"));
+    expect(stderrSpy).toHaveBeenCalledWith("fatal: unable to access 'https://host/x.git/'\n");
   });
 
   it('throws NomadFatal without writing to stderr when err.stderr is absent', async () => {

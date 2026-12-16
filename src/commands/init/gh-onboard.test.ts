@@ -190,6 +190,7 @@ describe('ensureOriginRepo', () => {
       ensureOriginRepo('my-repo', run);
     } catch (err) {
       expect((err as Error).message).toContain('https://cli.github.com');
+      expect((err as Error).message).toContain('--remote <url>');
     }
   });
 

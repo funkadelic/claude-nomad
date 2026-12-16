@@ -11,6 +11,7 @@ import {
   yellow,
 } from '../render/color.ts';
 import { EXIT, type ExitCode } from './exit-codes.ts';
+import { stripUserinfo } from './strip-userinfo.ts';
 
 /**
  * Print an informational line prefixed with the dim `ℹ︎` glyph (U+2139+VS15)
@@ -218,6 +219,11 @@ export function gitCaptureBuffer(args: readonly string[], cwd?: string): Buffer 
   });
 }
 
+/** Print git's captured stderr, minus any credentials in the remote URL it names. */
+export function forwardGitStderr(stderr: Buffer): void {
+  process.stderr.write(stripUserinfo(stderr.toString()));
+}
+
 /**
  * Run `git <args>` in `cwd`, forwarding stderr and converting non-zero exits
  * to `NomadFatal`. Without this wrap, an ExecException would bubble past the
@@ -229,7 +235,7 @@ export function gitOrFatal(args: readonly string[], context: string, cwd?: strin
     execFileSync('git', args, { cwd, stdio: ['ignore', 'pipe', 'pipe'] });
   } catch (err) {
     const e = err as Error & { stderr?: Buffer };
-    if (e.stderr) process.stderr.write(e.stderr);
+    if (e.stderr) forwardGitStderr(e.stderr);
     throw new NomadFatal(`${context} failed`);
   }
 }

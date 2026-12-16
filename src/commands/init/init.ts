@@ -11,6 +11,7 @@ import {
   readOriginRemote,
 } from './gh-actions.ts';
 import { DEFAULT_REPO_NAME, ensureOriginRepo } from './gh-onboard.ts';
+import { wireRemote } from './remote-onboard.ts';
 import { snapshotIntoShared } from './snapshot.ts';
 import { die, item, log } from '../../core/utils.ts';
 import type { SpawnSyncFn } from '../../core/spawn-sync.ts';
@@ -96,7 +97,8 @@ export function isAlreadyInitialized(repoHome: string): boolean {
  * repo name defaults to {@link DEFAULT_REPO_NAME} but can be overridden with
  * `opts.repoName`. `gh` is a hard prerequisite on this path and its absence or
  * unauthenticated state results in a NomadFatal. When `origin` already
- * exists the step is a no-op (idempotent).
+ * exists the step is a no-op (idempotent). With `opts.remoteUrl` the given
+ * remote is wired as `origin` instead and `gh` is never called.
  *
  * When `opts.snapshot` is true, the user's current `~/.claude/` SHARED_LINKS
  * are overlaid onto `shared/` and `~/.claude/settings.json` (if present) is
@@ -108,7 +110,13 @@ export function isAlreadyInitialized(repoHome: string): boolean {
  * partial state is unsafe to merge with.
  */
 export function cmdInit(
-  opts: { snapshot?: boolean; keepActions?: boolean; repoName?: string; run?: SpawnSyncFn } = {},
+  opts: {
+    snapshot?: boolean;
+    keepActions?: boolean;
+    repoName?: string;
+    remoteUrl?: string;
+    run?: SpawnSyncFn;
+  } = {},
 ): void {
   const snapshot = opts.snapshot === true;
   const keepActions = opts.keepActions === true;
@@ -127,8 +135,13 @@ export function cmdInit(
     die(`already initialized; refusing to clobber ${conflict}`);
   }
 
-  // Wire the backing GitHub repo. Idempotent when origin already exists.
-  ensureOriginRepo(opts.repoName ?? DEFAULT_REPO_NAME, opts.run);
+  // Wire the backing repo: the user's own remote (any host, no gh), or a new
+  // private GitHub repo. Both are idempotent when origin already exists.
+  if (opts.remoteUrl === undefined) {
+    ensureOriginRepo(opts.repoName ?? DEFAULT_REPO_NAME, opts.run);
+  } else {
+    wireRemote(opts.remoteUrl, opts.run);
+  }
 
   // Create the directory structure first so the subsequent file writes have
   // a parent. `recursive: true` is a no-op when the dir already exists, but

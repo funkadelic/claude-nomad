@@ -109,6 +109,7 @@ $ npm i -g claude-nomad
 $ nomad init                   # prompts for a repo name (default: claude-nomad-config)
 $ nomad init --repo my-config  # set the repo name without the prompt
 $ nomad init --snapshot        # seed from existing ~/.claude/ without being asked
+$ nomad init --remote <url>    # use your own empty, private repo on any Git host (no gh needed)
 
 # 3. Add a stable host label to ~/.zshrc or ~/.bashrc, then reload.
 export NOMAD_HOST=<your-host-label>
@@ -116,6 +117,9 @@ export NOMAD_HOST=<your-host-label>
 # 4. Publish the scaffold to your private repo.
 $ nomad push
 ```
+
+Not on GitHub? See
+[Using a Git host other than GitHub](https://funkadelic.github.io/claude-nomad/quickstart/#using-a-git-host-other-than-github).
 
 **Each additional host:**
 
@@ -349,7 +353,8 @@ independently from the CLI, but requires nomad `>= 0.35.0` because it calls rece
 - Node.js 22.22.1 or newer (24 LTS recommended)
 - Git
 - [`gitleaks`](https://github.com/gitleaks/gitleaks) (required for `nomad push`)
-- `gh` ([GitHub CLI](https://cli.github.com/)), required by `nomad init`
+- `gh` ([GitHub CLI](https://cli.github.com/)), required by `nomad init` unless you use
+  `nomad init --remote <url>`
 
 Works on macOS, Linux (including WSL2), and native Windows (PowerShell or cmd). See
 [Windows](#windows) above for the native Windows equivalents of the install and host-label steps and

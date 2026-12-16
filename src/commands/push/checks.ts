@@ -27,7 +27,7 @@ import { resolveTomlConfig } from './gitleaks.config.ts';
 import { assertNoAutostashConflict } from '../autostash-guard.ts';
 import { classifyWedge, unmergedIndexRunbookText, wedgeMarkerRunbookText } from '../pull/wedge.ts';
 import { EXIT } from '../../core/exit-codes.ts';
-import { NomadFatal } from '../../core/utils.ts';
+import { forwardGitStderr, NomadFatal } from '../../core/utils.ts';
 
 /**
  * Platform-aware "gitleaks not on PATH" hint, mirroring the scaffold
@@ -221,7 +221,7 @@ export function rebaseBeforePush(repo: string, dryRun = false): void {
     });
   } catch (err) {
     const e = err as NodeJS.ErrnoException & { stderr?: Buffer };
-    if (e.stderr) process.stderr.write(e.stderr);
+    if (e.stderr) forwardGitStderr(e.stderr);
     throw new NomadFatal(
       `rebase failed; if a conflict was reported, resolve it in ${repo} and run "git rebase --continue" (or "git rebase --abort" to give up). Re-run nomad push after resolution.`,
     );
