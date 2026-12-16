@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { delimiter, join } from 'node:path';
+import { basename, delimiter, dirname, join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -77,6 +77,25 @@ describe.skipIf(
     g(['clone', '-q', '-b', 'main', origin, b.repo], tmp);
     const pull = runNomad(b, ['pull']);
     expect(pull.status, `pull failed:\n${pull.stderr}`).toBe(0);
+  });
+
+  it('runs again with the same URL after a failure, even when git rewrites that URL', () => {
+    const { host: a, origin } = hostWithoutGh('host-a');
+    const gitconfig = join(tmp, 'gitconfig');
+    writeFileSync(gitconfig, `[url "${dirname(origin)}/"]\n\tinsteadOf = "nomadtest:"\n`);
+    a.env.GIT_CONFIG_GLOBAL = gitconfig;
+    mkdirSync(a.claudeHome, { recursive: true });
+    const settings = join(a.claudeHome, 'settings.json');
+    writeFileSync(settings, '{ not json');
+    const args = ['init', '--snapshot', '--remote', `nomadtest:${basename(origin)}`];
+    const first = runNomad(a, args);
+    expect(first.status).toBe(1);
+    expect(first.stderr).toContain('malformed');
+
+    writeFileSync(settings, '{"theme":"dark"}');
+    const rerun = runNomad(a, args);
+    expect(rerun.status, rerun.stderr).toBe(0);
+    expect(runNomad(a, ['push']).status).toBe(0);
   });
 
   it('refuses a remote that already has content and leaves no origin', () => {

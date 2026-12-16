@@ -6,7 +6,10 @@ import {
   readFileSync,
   rmSync,
   writeFileSync,
+  readlinkSync,
+  symlinkSync,
 } from 'node:fs';
+import type * as fsModule from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -168,6 +171,129 @@ describe('cmdInit empty-scaffold mode', () => {
     const run = makeOriginExistsRun();
     expect(() => cmdInit({ run })).toThrow(NomadFatal);
     expect(existsSync(join(repo, '.gitattributes'))).toBe(false);
+  });
+
+  /** Put a `settings.json` in `~/.claude/`; `--snapshot` fails late when it is malformed. */
+  function writeSettings(text: string): void {
+    mkdirSync(join(env.testHome, '.claude'), { recursive: true });
+    writeFileSync(join(env.testHome, '.claude', 'settings.json'), text);
+  }
+
+  it('leaves the repo as it was when the scaffold fails, so a rerun works', async () => {
+    const repo = join(env.testHome, 'claude-nomad');
+    mkdirSync(join(repo, '.git'), { recursive: true });
+    writeFileSync(join(repo, '.gitattributes'), '*.sh text eol=lf\n');
+    writeSettings('{ not json');
+    const { cmdInit } = await import('./init.ts');
+    const run = makeOriginExistsRun();
+    expect(() => cmdInit({ run, snapshot: true })).toThrow(/malformed/);
+    expect(readdirSync(repo).sort()).toEqual(['.git', '.gitattributes']);
+    expect(readdirSync(join(repo, '.git'))).toEqual([]);
+    expect(readFileSync(join(repo, '.gitattributes'), 'utf8')).toBe('*.sh text eol=lf\n');
+
+    writeSettings('{"theme":"dark"}');
+    cmdInit({ run, snapshot: true });
+    expect(existsSync(join(repo, 'hosts', 'test-host.json'))).toBe(true);
+    expect(readdirSync(join(repo, '.git'))).toEqual([]);
+  });
+
+  it.skipIf(process.platform === 'win32')(
+    'refuses, and keeps, a symlink whose target is missing',
+    async () => {
+      const repo = join(env.testHome, 'claude-nomad');
+      mkdirSync(repo, { recursive: true });
+      symlinkSync('/nonexistent/shared', join(repo, 'shared'));
+      const { cmdInit } = await import('./init.ts');
+      expect(() => cmdInit({ run: makeOriginExistsRun() })).toThrow(/already initialized/);
+      expect(readlinkSync(join(repo, 'shared'))).toBe('/nonexistent/shared');
+    },
+  );
+
+  it('refuses, and keeps, files that appeared while the remote was being wired', async () => {
+    const repo = join(env.testHome, 'claude-nomad');
+    const note = join(repo, 'shared', 'mine.md');
+    const run: SpawnSyncFn = (bin, args) => {
+      mkdirSync(join(repo, 'shared'), { recursive: true });
+      writeFileSync(note, 'mine');
+      return makeOriginExistsRun()(bin, args);
+    };
+    const { cmdInit } = await import('./init.ts');
+    expect(() => cmdInit({ run })).toThrow(/already initialized/);
+    expect(readFileSync(note, 'utf8')).toBe('mine');
+    expect(readdirSync(repo)).toEqual(['.git', 'shared']);
+  });
+
+  it('reports the real error, not a failed cleanup', async () => {
+    writeSettings('{ not json');
+    vi.doMock('node:fs', async (importOriginal) => {
+      const actual = await importOriginal<typeof fsModule>();
+      const rmSyncFails = (path: string, opts?: fsModule.RmOptions): void => {
+        if (path.includes('nomad-init-') && opts?.recursive === true) throw new Error('EBUSY');
+        actual.rmSync(path, opts);
+      };
+      return { ...actual, rmSync: rmSyncFails };
+    });
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const { cmdInit } = await import('./init.ts');
+      expect(() => cmdInit({ run: makeOriginExistsRun(), snapshot: true })).toThrow(/malformed/);
+      const out = joinedLog(env.logSpy) + errSpy.mock.calls.flat().join('\n');
+      expect(out).toContain('EBUSY');
+    } finally {
+      vi.doUnmock('node:fs');
+    }
+  });
+
+  it.each([['hosts'], ['.gitattributes']])(
+    'puts the repo back and can be rerun when moving %s in fails',
+    async (blocked) => {
+      const repo = join(env.testHome, 'claude-nomad');
+      writeFileSync(join(repo, '.gitattributes'), 'mine');
+      vi.doMock('node:fs', async (importOriginal) => {
+        const actual = await importOriginal<typeof fsModule>();
+        const renameSync = (from: string, to: string): void => {
+          if (to === join(repo, blocked)) throw new Error('EPERM');
+          actual.renameSync(from, to);
+        };
+        return { ...actual, renameSync };
+      });
+      try {
+        const { cmdInit } = await import('./init.ts');
+        expect(() => cmdInit({ run: makeOriginExistsRun() })).toThrow(/could not move.*EPERM/);
+      } finally {
+        vi.doUnmock('node:fs');
+      }
+      expect(readdirSync(repo)).toEqual(['.git', '.gitattributes']);
+      expect(readFileSync(join(repo, '.gitattributes'), 'utf8')).toBe('mine');
+
+      vi.resetModules();
+      const { cmdInit } = await import('./init.ts');
+      cmdInit({ run: makeOriginExistsRun() });
+      expect(existsSync(join(repo, 'shared', 'settings.base.json'))).toBe(true);
+    },
+  );
+
+  it('names what it could not move back when undoing a failed move also fails', async () => {
+    const repo = join(env.testHome, 'claude-nomad');
+    vi.doMock('node:fs', async (importOriginal) => {
+      const actual = await importOriginal<typeof fsModule>();
+      const renameSync = (from: string, to: string): void => {
+        if (to === join(repo, 'path-map.json') || from === join(repo, 'shared')) {
+          throw new Error('EPERM');
+        }
+        actual.renameSync(from, to);
+      };
+      return { ...actual, renameSync };
+    });
+    try {
+      const { cmdInit } = await import('./init.ts');
+      expect(() => cmdInit({ run: makeOriginExistsRun() })).toThrow(
+        /could not move.*EPERM.*, remove shared from that folder, then run/,
+      );
+    } finally {
+      vi.doUnmock('node:fs');
+    }
+    expect(readdirSync(repo)).toEqual(['.git', 'shared']);
   });
 
   it('passes repoName through to ensureOriginRepo (no-op when origin exists)', async () => {

@@ -19,9 +19,11 @@ import { readJson } from '../../core/utils.json.ts';
  * modify `~/.claude/`; the caller emits the user-visible next-step +
  * originals-not-removed log lines so the canonical phrasing stays co-located
  * with `cmdInit` itself.
+ *
+ * @param map - Path map naming any extra shared dirs.
+ * @param repo - Root holding the scaffold; `cmdInit` passes its staging dir.
  */
-export function snapshotIntoShared(map: PathMap): void {
-  const repo = repoHome();
+export function snapshotIntoShared(map: PathMap, repo: string = repoHome()): void {
   const claude = claudeHome();
   for (const name of allSharedLinks(map)) {
     const src = join(claude, name);
