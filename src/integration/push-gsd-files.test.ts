@@ -70,18 +70,31 @@ describe.skipIf(!hasBin('git', '--version') || !hasBin('gitleaks', 'version'))(
       expect(pushed()).not.toContain('shared/hooks/gsd-foo.js');
     });
 
-    it('leaves the removal of a tracked gsd file out of the push too', () => {
-      put('hooks/gsd-old.js', '// gsd\n');
-      g(['add', '-A'], host.repo);
-      g(['commit', '-q', '-m', 'old'], host.repo);
-      g(['push', '-q'], host.repo);
+    // The printed commands are run through a posix shell.
+    it.skipIf(process.platform === 'win32')(
+      'keeps a deleted gsd file in the repo and prints commands that remove it',
+      () => {
+        put('hooks/gsd-old.js', '// gsd\n');
+        g(['add', '-A'], host.repo);
+        g(['commit', '-q', '-m', 'old'], host.repo);
+        g(['push', '-q'], host.repo);
 
-      rmSync(join(host.repo, 'shared', 'hooks', 'gsd-old.js'));
-      put('rules/mine.md', '# mine\n');
-      const push = runNomad(host, ['push']);
-      expect(push.status, push.stderr).toBe(0);
-      expect(pushed()).toContain('shared/rules/mine.md');
-      expect(pushed()).toContain('shared/hooks/gsd-old.js');
-    });
+        rmSync(join(host.repo, 'shared', 'hooks', 'gsd-old.js'));
+        put('rules/mine.md', '# mine\n');
+        const push = runNomad(host, ['push']);
+        expect(push.status, push.stderr).toBe(0);
+        expect(pushed()).toContain('shared/rules/mine.md');
+        expect(pushed()).toContain('shared/hooks/gsd-old.js');
+
+        // With nothing else to push it still says why the repo is not clean.
+        const again = runNomad(host, ['push']);
+        expect(again.status).toBe(0);
+        const cmds = [...again.stderr.matchAll(/`(git -C [^`]+)`/g)].map((m) => m[1]);
+        expect(cmds).toHaveLength(3);
+        for (const cmd of cmds.slice(0, 2)) execFileSync('sh', ['-c', cmd], { stdio: 'ignore' });
+        expect(pushed()).not.toContain('shared/hooks/gsd-old.js');
+        expect(runNomad(host, ['push']).stderr).not.toContain('gsd-old.js');
+      },
+    );
   },
 );

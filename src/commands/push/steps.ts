@@ -1,6 +1,6 @@
 import { HOST, manifestPath, type PathMap } from '../../core/config.ts';
 import { type Manifest, type ManifestDiff, writeManifest } from './manifest.ts';
-import { isGsdDropped, parsePorcelainZ } from './allowlist.ts';
+import { deletedPathsZ, isGsdDropped, parsePorcelainZ } from './allowlist.ts';
 import { leakBlockedFatal, resolveLeakFindings } from './recovery/recovery.ts';
 import {
   buildNoScanSections,
@@ -15,17 +15,39 @@ import { scanPushVerdict } from './leak-verdict.ts';
 import { previewPushLeaks } from './preview.ts';
 import { headResolves } from './first-push.ts';
 import { assertStagedUnderCap } from './size-gate.ts';
+import { shQuote } from '../../sync/resume.ts';
+import { escapeUnsafe } from '../../sync/settings-classify.ts';
 import { withSpinner } from '../../render/spinner.ts';
 import { fail, gitOrFatal, gitStatusPorcelainZ, log, warn } from '../../core/utils.ts';
+
+/**
+ * Say which deleted gsd files a push leaves in the repo, and how to remove them
+ * by hand. Without it the repo stays dirty and no nomad command says why.
+ */
+function warnKeptGsdFiles(repo: string, status: string): void {
+  const kept = [...deletedPathsZ(status)].filter((p) => isGsdDropped(p));
+  if (kept.length === 0) return;
+  const git = `git -C ${shQuote(repo)}`;
+  const paths = kept.map((p) => shQuote(p)).join(' ');
+  const text =
+    `nomad does not push changes to gsd's own files, so these deleted ones stay in your sync repo: ${kept.join(', ')}. ` +
+    `To remove them there, run \`${git} commit -m 'chore: remove gsd files' -- ${paths}\`, then \`${git} push\`. ` +
+    `To put them back, run \`${git} checkout -- ${paths}\`.`;
+  warn(escapeUnsafe(text));
+}
 
 /**
  * Unstage every gsd-owned path (`isGsdDropped`, the predicate `enforceAllowList`
  * skips them with), removals included: gsd manages these files on each host.
  *
+ * @param repo - Sync repo root.
+ * @param opts.report - Also warn about deleted gsd files that stay in the repo.
  * @returns `true` when nothing else is staged, so there is nothing to commit.
  */
-function unstageGsdDropped(repo: string): boolean {
-  const staged = parsePorcelainZ(gitStatusPorcelainZ(repo));
+function unstageGsdDropped(repo: string, opts: { report?: boolean } = {}): boolean {
+  const status = gitStatusPorcelainZ(repo);
+  if (opts.report === true) warnKeptGsdFiles(repo, status);
+  const staged = parsePorcelainZ(status);
   const toDrop = staged.filter((p) => isGsdDropped(p));
   if (toDrop.length > 0) {
     // Before the first commit nothing is in HEAD to restore from; just unstage.
@@ -86,7 +108,7 @@ export async function commitAndPush(
   // commit would fail with "nothing to commit". This is the pure issue #294 case
   // (a host whose sole pending change is gsd's per-host reinstall): render the
   // no-scan tree and return a clean no-op push instead of dying.
-  if (unstageGsdDropped(repo)) {
+  if (unstageGsdDropped(repo, { report: true })) {
     const sections = buildNoScanSections(st);
     if (render) {
       log('nothing to commit');
