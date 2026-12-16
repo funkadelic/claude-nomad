@@ -44,10 +44,9 @@ stuck state it recovers, an unfinished index with nothing to abort, preserves yo
 instead, so on native Windows your shared config is left untouched. See
 [Windows](/claude-nomad/quickstart/#windows).
 
-If the remote has not been populated yet (you skipped `nomad init --snapshot` and `nomad push`),
-`nomad pull` is a no-op for SHARED_LINKS: there is nothing on the remote to symlink against, so
-your local `~/.claude/` files stay in place. The auto-move only triggers once the canonical state
-is published.
+If nothing has been pushed to your sync repo yet, `nomad pull` and `nomad sync` stop and ask you to
+run `nomad push` first. Your local `~/.claude/` files stay in place. The auto-move only triggers
+once the canonical state is published.
 
 If you prefer an explicit tarball rollback and a confirmation prompt before any deletion, write
 the equivalent under `scripts/`: tar the `SHARED_LINKS` entries under `~/.claude/` first, copy into

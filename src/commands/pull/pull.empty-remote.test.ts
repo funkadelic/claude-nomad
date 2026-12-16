@@ -26,10 +26,8 @@ describe('runPullCore against a remote with no commits', () => {
     rmSync(tmp, { recursive: true, force: true });
   });
 
-  it('skips the git pull and says there is nothing to pull', async () => {
-    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+  it('stops and points at nomad push', async () => {
     const { runPullCore } = await import('./pull.ts');
-    expect(runPullCore({ dryRun: true }).tag).toBe('dry');
-    expect(log.mock.calls.flat().join('\n')).toContain('nothing to pull');
+    expect(() => runPullCore()).toThrow(/Run `nomad push` first/);
   });
 });

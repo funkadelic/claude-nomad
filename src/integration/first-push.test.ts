@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import {
-  existsSync,
+  lstatSync,
   chmodSync,
   mkdirSync,
   mkdtempSync,
@@ -77,33 +77,27 @@ describe.skipIf(!hasBin('git', '--version') || !hasBin('gitleaks', 'version'))(
       expect(pull.status, `pull failed:\n${pull.stderr}`).toBe(0);
     });
 
-    it('sync works as the very first command, and the next sync has nothing to do', () => {
-      const { a, origin } = initHostA();
+    it.each([['pull'], ['sync'], ['pull', '--dry-run'], ['sync', '--dry-run']])(
+      'stops %s %s before the first push and leaves the user files alone',
+      (...args) => {
+        const { a, origin } = initHostA();
+        const md = join(a.claudeHome, 'CLAUDE.md');
+        mkdirSync(a.claudeHome, { recursive: true });
+        writeFileSync(md, '# mine\n');
+        const run = runNomad(a, args);
+        expect(run.status).toBe(1);
+        expect(run.stderr).toContain('Run `nomad push` first');
+        expect(lstatSync(md).isFile()).toBe(true);
+        expect(readFileSync(md, 'utf8')).toBe('# mine\n');
+        expect(gitOut(['branch', '--list'], origin)).toBe('');
+      },
+    );
+
+    it('sync works once the first push has landed', () => {
+      const { a } = initHostA();
+      expect(runNomad(a, ['push']).status).toBe(0);
       const sync = runNomad(a, ['sync']);
       expect(sync.status, sync.stderr).toBe(0);
-      expect(gitOut(['ls-tree', '--name-only', 'main'], origin)).toContain('path-map.json');
-      const again = runNomad(a, ['sync']);
-      expect(again.status, again.stderr).toBe(0);
-      expect(again.stdout).toContain('already in sync');
-    });
-
-    it('pull before the first push applies the local scaffold instead of failing', () => {
-      const { a, origin } = initHostA();
-      const pull = runNomad(a, ['pull']);
-      expect(pull.status, pull.stderr).toBe(0);
-      expect(pull.stdout).toContain('nothing to pull');
-      expect(existsSync(join(a.claudeHome, 'CLAUDE.md'))).toBe(true);
-      expect(gitOut(['branch', '--list'], origin)).toBe('');
-    });
-
-    it('sync still refuses a hand-made commit that was never scanned', () => {
-      const { a, origin } = initHostA();
-      g(['add', '-A'], a.repo);
-      g(['commit', '-q', '-m', 'hand-made'], a.repo);
-      const sync = runNomad(a, ['sync']);
-      expect(sync.status).not.toBe(0);
-      expect(sync.stdout + sync.stderr).toContain('not necessarily scanned');
-      expect(gitOut(['branch', '--list'], origin)).toBe('');
     });
 
     it('refuses a hand-made commit holding a secret and sends nothing to the empty remote', () => {

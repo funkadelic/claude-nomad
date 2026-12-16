@@ -134,6 +134,17 @@ function handleWedge(repo: string, forceRemote: boolean): boolean {
 }
 
 /**
+ * Stop before anything changes when nothing has been pushed yet: going on would
+ * replace the user's own files with the empty scaffold.
+ */
+function assertSomethingToPull(repo: string): void {
+  if (!remoteIsEmpty(repo)) return;
+  die(
+    'nothing has been pushed to your sync repo yet, so there is nothing to pull. Run `nomad push` first. Your files were not changed.',
+  );
+}
+
+/**
  * Discriminated result returned by `runPullCore`. The `dry` tag carries
  * nothing extra (the dry-run branch renders its own preview tree inline via
  * `computePreview`, matching standalone `cmdPull --dry-run` output). The
@@ -293,6 +304,7 @@ function runPullWithBackupTs(
   // it `false`, since neither one discards a host's unpublished shared-config
   // edit.
   const recovered = handleWedge(repo, forceRemote);
+  assertSomethingToPull(repo);
   if (!dryRun) {
     // Fail-fast: create backup root BEFORE any mutation. If mkdir fails
     // (out of disk, permission denied), die() throws fatally, which
@@ -359,9 +371,7 @@ function runPullWithBackupTs(
   // When pre === post (already up to date) the diff is empty and nothing
   // is deleted (benign no-op).
   const prePostHeads = capturePrePostHeads(repo, () => {
-    // Before the first push there is nothing to fetch, and `git pull` would fail.
-    if (remoteIsEmpty(repo)) log('the remote has no commits yet, so there is nothing to pull');
-    else pullWithCollisionRunbook(repo, mirrored);
+    pullWithCollisionRunbook(repo, mirrored);
   });
   // Re-probe immediately after the pull returns: git pull --rebase
   // --autostash exits 0 even when the autostash POP itself conflicts, so a

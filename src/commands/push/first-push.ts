@@ -35,7 +35,7 @@ function startUnborn(repo: string, branch: string): void {
 }
 
 /**
- * Whether `origin` answers with no branches, so there is nothing to pull yet.
+ * Whether `origin` answers with no branches, so nothing has been pushed yet.
  * `false` when `@{u}` resolves (no network call then) or `origin` is missing or
  * unreachable, which leaves the caller's own git command to report it.
  *
