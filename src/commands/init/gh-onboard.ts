@@ -131,6 +131,9 @@ export function originPushUrls(repo: string, run: SpawnSyncFn, remote = 'origin'
   }
 }
 
+/** The branch and remote a first push is about to switch the repo to. */
+export type NextPush = { branch: string; remote: string };
+
 /** Git config entries whose key matches `pattern`, in file order; none on failure. */
 function gitConfig(repo: string, run: SpawnSyncFn, pattern: string): [string, string][] {
   try {
@@ -152,18 +155,19 @@ function gitConfig(repo: string, run: SpawnSyncFn, pattern: string): [string, st
  * The remote a bare `git push` uses when git config names one, else `null`.
  * Same order as git: `branch.<name>.pushRemote`, `remote.pushDefault`,
  * `branch.<name>.remote`. The value can also be an address.
+ *
+ * @param next - Answer as if this branch were checked out and tracked this remote.
  */
-function configuredPushRemote(repo: string, run: SpawnSyncFn): string | null {
+function configuredPushRemote(repo: string, run: SpawnSyncFn, next?: NextPush): string | null {
   let branch: string;
   try {
     // Not `--short`, which answers `heads/main` when a tag is also named `main`.
-    branch = run('git', ['symbolic-ref', 'HEAD'], {
-      cwd: repo,
-      stdio: ['ignore', 'pipe', 'ignore'],
-    })
-      .toString()
-      .trim()
-      .replace('refs/heads/', '');
+    const head = (): string =>
+      run('git', ['symbolic-ref', 'HEAD'], { cwd: repo, stdio: ['ignore', 'pipe', 'ignore'] })
+        .toString()
+        .trim()
+        .replace('refs/heads/', '');
+    branch = next?.branch ?? head();
   } catch {
     return null;
   }
@@ -172,13 +176,14 @@ function configuredPushRemote(repo: string, run: SpawnSyncFn): string | null {
   return (
     config.get(`branch.${branch}.pushremote`) ??
     config.get('remote.pushdefault') ??
+    next?.remote ??
     config.get(`branch.${branch}.remote`) ??
     null
   );
 }
 
 /** The address git uses for `url` once the user's `insteadOf` rules are applied. */
-export function resolveUrl(url: string, repo: string, run: SpawnSyncFn): string {
+function resolveUrl(url: string, repo: string, run: SpawnSyncFn): string {
   try {
     const resolved = run('git', ['ls-remote', '--get-url', '--', url], {
       cwd: repo,
@@ -192,21 +197,24 @@ export function resolveUrl(url: string, repo: string, run: SpawnSyncFn): string 
 
 /**
  * The address a push to the raw address `url` goes to. As in git, the longest
- * matching `pushInsteadOf` rule wins, and `insteadOf` applies only without one.
+ * matching `pushInsteadOf` prefix wins, then the base address that config names
+ * first, and `insteadOf` applies only without a match.
  */
-function resolvePushUrl(url: string, repo: string, run: SpawnSyncFn): string {
-  const rules = gitConfig(repo, run, String.raw`^url\..*\.pushinsteadof$`)
+export function resolvePushUrl(url: string, repo: string, run: SpawnSyncFn): string {
+  const all = gitConfig(repo, run, String.raw`^url\..*\.pushinsteadof$`);
+  const keys = all.map(([key]) => key);
+  const rules = all
     .filter(([, prefix]) => prefix !== '' && url.startsWith(prefix))
-    .sort((a, b) => b[1].length - a[1].length);
+    .sort((a, b) => b[1].length - a[1].length || keys.indexOf(a[0]) - keys.indexOf(b[0]));
   if (rules.length === 0) return resolveUrl(url, repo, run);
   const [key, prefix] = rules[0];
   return key.slice('url.'.length, -'.pushinsteadof'.length) + url.slice(prefix.length);
 }
 
 /** Every address `nomad push` sends to, which is not always `origin`. */
-export function pushUrls(repo: string, run: SpawnSyncFn): string[] {
+export function pushUrls(repo: string, run: SpawnSyncFn, next?: NextPush): string[] {
   if (!existsSync(join(repo, '.git'))) return [];
-  const remote = configuredPushRemote(repo, run);
+  const remote = configuredPushRemote(repo, run, next);
   if (remote === null) return originPushUrls(repo, run);
   const urls = originPushUrls(repo, run, remote);
   return urls.length > 0 ? urls : [resolvePushUrl(remote, repo, run)];

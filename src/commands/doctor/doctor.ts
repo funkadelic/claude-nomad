@@ -105,13 +105,12 @@ function gatherDoctorSections(opts: {
   const gitleaksReady = reportGitleaksProbe(repository);
   reportGitlinks(repository);
   reportRemote(repository);
-  const isPrivate = reportRepoPrivacy(repository);
+  reportRepoPrivacy(repository);
   reportGitIdentity(repository);
   reportRebaseClean(repository);
   reportRebaseState(repository);
   reportOrphanedAutostash(repository);
-  // It only applies to a private repo, and each failed `gh` call can take seconds.
-  if (isPrivate) reportActionsDrift(repository);
+  reportActionsDrift(repository);
 
   const nomadVersion = section('Nomad Version');
   reportVersionCheck(nomadVersion);

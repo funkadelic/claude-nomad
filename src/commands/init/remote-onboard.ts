@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
 import { repoHome } from '../../core/config.ts';
-import { checkPrivate, originPushUrls, resolveUrl } from './gh-onboard.ts';
+import { checkPrivate, originPushUrls, resolvePushUrl } from './gh-onboard.ts';
 import { stripUrlUserinfo, stripUserinfo } from '../../core/strip-userinfo.ts';
 import { die, log, NomadFatal } from '../../core/utils.ts';
 import type { SpawnSyncFn } from '../../core/spawn-sync.ts';
@@ -102,7 +102,7 @@ export function wireRemote(remote: string, run: SpawnSyncFn = execFileSync): voi
     );
   }
 
-  checkPrivate(origin === null ? [resolveUrl(url, repo, run)] : originPushUrls(repo, run), run);
+  checkPrivate(origin === null ? [resolvePushUrl(url, repo, run)] : originPushUrls(repo, run), run);
 
   if (origin === null) {
     try {

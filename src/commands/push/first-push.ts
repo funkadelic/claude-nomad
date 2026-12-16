@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 
 import { shQuote } from '../../sync/resume.ts';
 import { NomadFatal } from '../../core/utils.ts';
+import { assertFirstPushPrivate } from './privacy-gate.ts';
 
 /**
  * Run a git command in `repo` with piped stdio and return its stdout. Throws
@@ -21,14 +22,17 @@ function isOwnFirstCommit(repo: string): boolean {
 }
 
 /**
- * Point HEAD at a branch with no commits and track `origin` from it. Uses
- * `main`, the only branch pull recovery and doctor know, unless a local `main`
- * already exists: switching to that could send commits nomad never scanned.
+ * The branch a first push uses: `main`, the only one pull recovery and doctor
+ * know, unless a local `main` already exists. Switching to that could send
+ * commits nomad never scanned.
  */
-function startUnborn(repo: string, branch: string): void {
+function firstPushBranch(repo: string, branch: string): string {
+  return git(['branch', '--list', 'main'], repo).trim() === '' ? 'main' : branch;
+}
+
+/** Point HEAD at `target` with no commits and track `origin` from it. */
+function startUnborn(repo: string, target: string): void {
   if (headResolves(repo)) git(['update-ref', '-d', 'HEAD'], repo);
-  const hasMain = git(['branch', '--list', 'main'], repo).trim() !== '';
-  const target = hasMain ? branch : 'main';
   git(['symbolic-ref', 'HEAD', `refs/heads/${target}`], repo);
   git(['config', `branch.${target}.remote`, 'origin'], repo);
   git(['config', `branch.${target}.merge`, `refs/heads/${target}`], repo);
@@ -70,7 +74,8 @@ export function remoteIsEmpty(repo: string): boolean {
  * @param repo - Sync repo root.
  * @param dryRun - When `true`, report the same outcome but change nothing.
  * @returns `true` when the pull must be skipped.
- * @throws NomadFatal when the empty remote faces commits nomad did not make.
+ * @throws NomadFatal when the empty remote faces commits nomad did not make, or
+ *   when the first push would go to a repo that is not private.
  */
 export function prepareFirstPush(repo: string, dryRun: boolean): boolean {
   if (!remoteIsEmpty(repo)) return false;
@@ -81,7 +86,9 @@ export function prepareFirstPush(repo: string, dryRun: boolean): boolean {
     return false;
   }
   if (!headResolves(repo) || isOwnFirstCommit(repo)) {
-    if (!dryRun) startUnborn(repo, branch);
+    const target = firstPushBranch(repo, branch);
+    assertFirstPushPrivate(repo, dryRun, { branch: target, remote: 'origin' });
+    if (!dryRun) startUnborn(repo, target);
     return true;
   }
   const q = `git -C ${shQuote(repo)}`;

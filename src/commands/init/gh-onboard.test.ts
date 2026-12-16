@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -192,6 +192,17 @@ describe('ensureOriginRepo', () => {
     git('config', 'url.git@github.com:.pushInsteadOf', 'push:');
     git('config', '--add', 'url.git@github.com:me/.pushInsteadOf', 'push:mine/');
     git('config', 'branch.main.pushRemote', 'push:mine/pub.git');
+    expect(urls()).toEqual(['git@github.com:me/pub.git']);
+    // On a tie git takes the base address that config names first, even if its rule comes later.
+    const tie = `[url "git@github.com:me/"]
+  pushInsteadOf = other:
+[url "git@github.com:you/"]
+  pushInsteadOf = tie:
+[url "git@github.com:me/"]
+  pushInsteadOf = tie:
+`;
+    appendFileSync(join(repo, '.git', 'config'), tie);
+    git('config', 'branch.main.pushRemote', 'tie:pub.git');
     expect(urls()).toEqual(['git@github.com:me/pub.git']);
     git('config', 'branch.main.pushRemote', 'gh:me/direct.git');
     // A tag named like the branch makes the short ref name `heads/main`.

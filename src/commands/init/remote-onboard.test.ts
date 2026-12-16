@@ -182,6 +182,7 @@ describe('wireRemote', () => {
     expect(await wire('git@host:me/cfg.git', run)).toBe('');
     expect(calls).toEqual([
       'ls-remote --heads -- git@host:me/cfg.git',
+      String.raw`config -z --get-regexp ^url\..*\.pushinsteadof$`,
       'ls-remote --get-url -- git@host:me/cfg.git',
       'init -b main',
       'remote add origin git@host:me/cfg.git',
@@ -195,6 +196,7 @@ describe('wireRemote', () => {
     expect(calls).toEqual([
       'config --get-all remote.origin.url',
       'ls-remote --heads -- git@host:me/cfg.git',
+      String.raw`config -z --get-regexp ^url\..*\.pushinsteadof$`,
       'ls-remote --get-url -- git@host:me/cfg.git',
       'init -b main',
       'remote add origin git@host:me/cfg.git',

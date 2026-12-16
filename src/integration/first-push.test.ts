@@ -130,9 +130,13 @@ describe.skipIf(!hasBin('git', '--version') || !hasBin('gitleaks', 'version'))(
 
         // Another remote is configured, but the first push would switch to origin.
         g(['config', 'branch.main.remote', join(tmp, 'elsewhere.git')], a.repo);
-        const switched = runNomad(a, ['push']);
-        expect(switched.status).toBe(1);
-        expect(switched.stderr).toContain('octo/config is not private');
+        const elsewhere = readFileSync(join(a.repo, '.git', 'config'), 'utf8');
+        for (const args of [['push'], ['push', '--dry-run']]) {
+          const switched = runNomad(a, args);
+          expect(switched.status, args.join(' ')).toBe(1);
+          expect(switched.stderr).toContain('octo/config is not private');
+          expect(readFileSync(join(a.repo, '.git', 'config'), 'utf8')).toBe(elsewhere);
+        }
         expect(() => gitOut(['rev-parse', '--verify', '-q', 'HEAD'], a.repo)).toThrow();
 
         // Once a push has landed. The local origin is not on GitHub, so it goes through silently.
