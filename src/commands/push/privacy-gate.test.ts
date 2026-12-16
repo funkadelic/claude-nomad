@@ -34,7 +34,10 @@ describe('assertPushPrivate', () => {
   function makeRun(urls: string[], view: (ref: string) => boolean): SpawnSyncFn {
     return (bin, args) => {
       const argv = Array.from(args);
-      if (bin === 'git') return Buffer.from(`${urls.join('\n')}\n`);
+      if (bin === 'git') {
+        if (argv[0] !== 'remote') throw new Error('not configured');
+        return Buffer.from(`${urls.join('\n')}\n`);
+      }
       return Buffer.from(JSON.stringify({ isPrivate: view(argv[2]) }));
     };
   }

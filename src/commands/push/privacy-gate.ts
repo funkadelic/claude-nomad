@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import type { SpawnSyncFn } from '../../core/spawn-sync.ts';
 import { die, fail } from '../../core/utils.ts';
 import { EXIT } from '../../core/exit-codes.ts';
-import { originPushUrls, remotePrivacy } from '../init/gh-onboard.ts';
+import { pushUrls, remotePrivacy } from '../init/gh-onboard.ts';
 
 /**
  * Refuse to push when GitHub says any address the push goes to is not private.
@@ -18,7 +18,7 @@ export function assertPushPrivate(
   dryRun: boolean,
   run: SpawnSyncFn = execFileSync,
 ): void {
-  const exposed = remotePrivacy(originPushUrls(repo, run), run).find((r) => r.isPrivate === false);
+  const exposed = remotePrivacy(pushUrls(repo, run), run).find((r) => r.isPrivate === false);
   if (exposed === undefined) return;
   const why = `${exposed.name} is not private, so your session transcripts could be exposed. Make it private on GitHub and retry.`;
   if (!dryRun) die(`nothing was pushed: ${why}`);

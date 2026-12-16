@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { blue, dim, failGlyph, green, infoGlyph, okGlyph, red } from '../../../render/color.ts';
 import { repoHome } from '../../../core/config.ts';
 import type { SpawnSyncFn } from '../../../core/spawn-sync.ts';
-import { originPushUrls, remotePrivacy } from '../../init/gh-onboard.ts';
+import { pushUrls, remotePrivacy } from '../../init/gh-onboard.ts';
 import { addItem, type DoctorSection } from '../format.ts';
 
 /** Row label the compact view keeps on (`compact.ts`): push is silent in this case. */
@@ -11,13 +11,13 @@ export const PRIVACY_UNCHECKED_MARKER = 'repo privacy: not checked';
 
 /**
  * One row per repo a push goes to: FAIL (exit 1) when GitHub says it is not
- * private, an info row when that cannot be checked. No rows without an `origin`.
+ * private, an info row when that cannot be checked. No rows without a remote.
  *
  * @param section - The Repository section.
  * @param run - Injectable subprocess runner.
  */
 export function reportRepoPrivacy(section: DoctorSection, run: SpawnSyncFn = execFileSync): void {
-  for (const { name, isPrivate } of remotePrivacy(originPushUrls(repoHome(), run), run)) {
+  for (const { name, isPrivate } of remotePrivacy(pushUrls(repoHome(), run), run)) {
     if (isPrivate === null) {
       addItem(
         section,

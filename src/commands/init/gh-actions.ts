@@ -22,7 +22,7 @@ export type GhUnavailableReason = 'gh-not-installed' | 'gh-not-authed' | 'gh-pro
  * `execFileSync` throws `ETIMEDOUT` on expiry, which the callers' try/catch
  * blocks already handle as a silent-skip.
  */
-const GH_TIMEOUT_MS = 5_000;
+export const GH_TIMEOUT_MS = 5_000;
 
 /** Hosts that serve GitHub repositories over git (web, and SSH over port 443). */
 const GITHUB_HOSTS = new Set(['github.com', 'www.github.com', 'ssh.github.com']);
@@ -102,19 +102,25 @@ export function ghAuthStatus(run: SpawnSyncFn = execFileSync): GhUnavailableReas
 /**
  * Fetch the `isPrivate` flag for a github.com repo. Names the host, since `gh`
  * would otherwise ask the server in `GH_HOST`. Throws on subprocess or JSON
- * failure; callers wrap with try/catch and treat as silent-skip.
+ * failure, or when the flag is missing; callers wrap with try/catch and treat
+ * as silent-skip.
  */
-export function isRepoPrivate(ref: GhRepoRef, run: SpawnSyncFn = execFileSync): boolean {
+export function isRepoPrivate(
+  ref: GhRepoRef,
+  run: SpawnSyncFn = execFileSync,
+  timeout: number = GH_TIMEOUT_MS,
+): boolean {
   const out = run(
     'gh',
     ['repo', 'view', `github.com/${ref.owner}/${ref.repo}`, '--json', 'isPrivate'],
     {
       stdio: ['ignore', 'pipe', 'ignore'],
-      timeout: GH_TIMEOUT_MS,
+      timeout,
     },
   ).toString();
   const parsed = JSON.parse(out) as { isPrivate?: unknown };
-  return parsed.isPrivate === true;
+  if (typeof parsed.isPrivate !== 'boolean') throw new Error('gh reported no isPrivate flag');
+  return parsed.isPrivate;
 }
 
 /**

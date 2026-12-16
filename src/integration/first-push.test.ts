@@ -129,10 +129,18 @@ describe.skipIf(!hasBin('git', '--version') || !hasBin('gitleaks', 'version'))(
         for (const args of [['push'], ['sync'], ['push', '--dry-run'], ['sync', '--dry-run']]) {
           const run = runNomad(a, args);
           expect(run.status, args.join(' ')).toBe(1);
-          expect(run.stdout + run.stderr).toContain('octo/config is not private');
+          const verdict = args.includes('--dry-run')
+            ? 'a real push would be refused'
+            : 'nothing was pushed';
+          expect(run.stdout + run.stderr).toContain(`${verdict}: octo/config is not private`);
+          // The preview still runs on a dry run.
+          if (args.includes('--dry-run')) expect(run.stdout).toContain('shared/CLAUDE.md');
           expect(gitOut(['rev-list', '--count', 'HEAD'], a.repo).trim()).toBe('1');
         }
         expect(gitOut(['rev-list', '--count', 'main'], origin).trim()).toBe('1');
+        const doctor = runNomad(a, ['doctor']);
+        expect(doctor.status).toBe(1);
+        expect(doctor.stdout).toContain('repo privacy: octo/config is not private');
       },
     );
 

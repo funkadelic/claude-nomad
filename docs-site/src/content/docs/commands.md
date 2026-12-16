@@ -636,9 +636,9 @@ the auto-disable that runs on `nomad init` (see [Quickstart](/claude-nomad/quick
 prerequisite miss (non-GitHub origin, `gh` unauthed, public repo, or Actions already off).
 
 The repo privacy check asks GitHub, through `gh`, whether each repo your pushes go to is private. It
-fails (`✗`, exit 1) when one is not, because `nomad push` and `nomad sync` refuse to run until you
-make it private. When it cannot check (`gh` is missing, logged out or offline, or the repo is not on
-`github.com`), an info line says so, and the exit code does not change. Push says nothing in that
+fails (`✗`, exit 1) when one is not. Until you make it private, `nomad push` refuses to run, and
+`nomad sync` still pulls but sends nothing. When it cannot check (`gh` is missing, logged out or offline, or the repo is not on
+`github.com`, which includes an SSH host alias), an info line says so, and the exit code does not change. Push says nothing in that
 case, so this line is where you find out.
 
 The settings merge-drift check (`⚠︎`-only, never exit 1) runs in the Settings section of

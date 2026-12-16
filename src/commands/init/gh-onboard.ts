@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { repoHome } from '../../core/config.ts';
-import { ghAuthStatus, isRepoPrivate, parseGitHubRemote } from './gh-actions.ts';
+import { GH_TIMEOUT_MS, ghAuthStatus, isRepoPrivate, parseGitHubRemote } from './gh-actions.ts';
 import { die, log, NomadFatal, warn } from '../../core/utils.ts';
 import type { SpawnSyncFn } from '../../core/spawn-sync.ts';
 
@@ -54,11 +54,11 @@ function assertPrivate(owner: string, repoName: string, run: SpawnSyncFn): void 
 }
 
 /** Whether the repo at `remote` is private, or `null` when that cannot be checked. */
-function lookUpPrivacy(remote: string, run: SpawnSyncFn): boolean | null {
+function lookUpPrivacy(remote: string, run: SpawnSyncFn, timeout: number): boolean | null {
   const ref = parseGitHubRemote(remote);
-  if (ref === null) return null;
+  if (ref === null || timeout <= 0) return null;
   try {
-    return isRepoPrivate(ref, run);
+    return isRepoPrivate(ref, run, timeout);
   } catch {
     return null;
   }
@@ -69,16 +69,19 @@ export type RemotePrivacy = { name: string; isPrivate: boolean | null };
 
 /**
  * Look up each distinct repo in `remotes`, under a name that is safe to print.
+ * All lookups share one timeout; a repo it runs out on counts as not checked.
  *
  * @param remotes - Addresses as git resolves them, `insteadOf` rules applied.
  */
 export function remotePrivacy(remotes: readonly string[], run: SpawnSyncFn): RemotePrivacy[] {
+  const deadline = Date.now() + GH_TIMEOUT_MS;
   const byName = new Map<string, RemotePrivacy>();
   for (const remote of remotes) {
     const ref = parseGitHubRemote(remote);
     // An unrecognized URL is not printed: it may hold a password.
     const name = ref === null ? 'your sync repo' : `${ref.owner}/${ref.repo}`;
-    if (!byName.has(name)) byName.set(name, { name, isPrivate: lookUpPrivacy(remote, run) });
+    if (byName.has(name)) continue;
+    byName.set(name, { name, isPrivate: lookUpPrivacy(remote, run, deadline - Date.now()) });
   }
   return [...byName.values()];
 }
@@ -108,13 +111,13 @@ export function checkPrivate(remotes: readonly string[], run: SpawnSyncFn): void
 }
 
 /**
- * Every address a push from `repo` goes to, empty when it has no `origin`.
- * Without its own `.git`, git would answer for an enclosing repo.
+ * Every address a push from `repo` to `remote` goes to, empty when there is no
+ * such remote. Without its own `.git`, git would answer for an enclosing repo.
  */
-export function originPushUrls(repo: string, run: SpawnSyncFn): string[] {
+export function originPushUrls(repo: string, run: SpawnSyncFn, remote = 'origin'): string[] {
   if (!existsSync(join(repo, '.git'))) return [];
   try {
-    return run('git', ['remote', 'get-url', '--push', '--all', 'origin'], {
+    return run('git', ['remote', 'get-url', '--push', '--all', remote], {
       cwd: repo,
       stdio: ['ignore', 'pipe', 'ignore'],
     })
@@ -125,6 +128,44 @@ export function originPushUrls(repo: string, run: SpawnSyncFn): string[] {
   } catch {
     return [];
   }
+}
+
+/**
+ * The remote a bare `git push` uses when git config names one, else `null`.
+ * Same order as git: `branch.<name>.pushRemote`, `remote.pushDefault`,
+ * `branch.<name>.remote`. The value can also be an address.
+ */
+function configuredPushRemote(repo: string, run: SpawnSyncFn): string | null {
+  const git = (args: string[]): string =>
+    run('git', args, { cwd: repo, stdio: ['ignore', 'pipe', 'ignore'] }).toString();
+  try {
+    const branch = git(['symbolic-ref', '--short', 'HEAD']).trim();
+    const raw = git(['config', '-z', '--get-regexp', String.raw`^(branch|remote)\.`]);
+    // Each record is `key\nvalue`; a later one wins, as in git.
+    const config = new Map(
+      raw.split('\0').map((r): [string, string] => {
+        const nl = r.indexOf('\n');
+        return [r.slice(0, nl), r.slice(nl + 1)];
+      }),
+    );
+    return (
+      config.get(`branch.${branch}.pushremote`) ??
+      config.get('remote.pushdefault') ??
+      config.get(`branch.${branch}.remote`) ??
+      null
+    );
+  } catch {
+    return null;
+  }
+}
+
+/** Every address `nomad push` sends to, which is not always `origin`. */
+export function pushUrls(repo: string, run: SpawnSyncFn): string[] {
+  if (!existsSync(join(repo, '.git'))) return [];
+  const remote = configuredPushRemote(repo, run);
+  if (remote === null) return originPushUrls(repo, run);
+  const urls = originPushUrls(repo, run, remote);
+  return urls.length > 0 ? urls : [remote];
 }
 
 /**
@@ -156,9 +197,9 @@ export function ensureOriginRepo(repoName: string, run: SpawnSyncFn = execFileSy
   const repo = repoHome();
 
   // Fast idempotency path: if origin is already wired, only check it.
-  const pushUrls = originPushUrls(repo, run);
-  if (pushUrls.length > 0) {
-    checkPrivate(pushUrls, run);
+  const existing = originPushUrls(repo, run);
+  if (existing.length > 0) {
+    checkPrivate(existing, run);
     return;
   }
 

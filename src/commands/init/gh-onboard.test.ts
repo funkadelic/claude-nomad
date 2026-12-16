@@ -166,6 +166,53 @@ describe('ensureOriginRepo', () => {
     expect(originPushUrls(repo, execFileSync)).toEqual(['https://github.com/me/mirror.git']);
   });
 
+  it('follows the remote a bare git push uses, in the order git does (real git)', async () => {
+    const repo = join(testHome, 'claude-nomad');
+    const { pushUrls } = await import('./gh-onboard.ts');
+    const git = (...args: string[]): void => {
+      execFileSync('git', args, { cwd: repo, stdio: 'ignore' });
+    };
+    const urls = (): string[] => pushUrls(repo, execFileSync);
+    rmSync(join(repo, '.git'), { recursive: true });
+    expect(urls()).toEqual([]);
+    git('init', '-b', 'main');
+    for (const name of ['origin', 'upstream', 'backup', 'mine']) {
+      git('remote', 'add', name, `git@github.com:me/${name}.git`);
+    }
+    expect(urls()).toEqual(['git@github.com:me/origin.git']);
+    git('config', 'branch.main.remote', 'upstream');
+    expect(urls()).toEqual(['git@github.com:me/upstream.git']);
+    git('config', 'remote.pushDefault', 'backup');
+    expect(urls()).toEqual(['git@github.com:me/backup.git']);
+    git('config', 'branch.main.pushRemote', 'mine');
+    expect(urls()).toEqual(['git@github.com:me/mine.git']);
+    git('config', 'branch.main.pushRemote', 'https://github.com/me/direct.git');
+    expect(urls()).toEqual(['https://github.com/me/direct.git']);
+  });
+
+  it('shares one timeout across repos and counts the rest as not checked', async () => {
+    const { remotePrivacy } = await import('./gh-onboard.ts');
+    let now = 0;
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
+    const timeouts: unknown[] = [];
+    const run: SpawnSyncFn = (_bin, _args, opts) => {
+      timeouts.push(opts?.timeout);
+      now += 3_000;
+      return Buffer.from('{"isPrivate":true}');
+    };
+    const remotes = ['a', 'b', 'c'].map((r) => `git@github.com:me/${r}.git`);
+    expect(remotePrivacy(remotes, run).map((r) => r.isPrivate)).toEqual([true, true, null]);
+    expect(timeouts).toEqual([5_000, 2_000]);
+  });
+
+  it('counts gh output without the flag as not checked, not as public', async () => {
+    const { remotePrivacy } = await import('./gh-onboard.ts');
+    const run: SpawnSyncFn = () => Buffer.from('{}');
+    expect(remotePrivacy(['git@github.com:me/a.git'], run)).toEqual([
+      { name: 'me/a', isPrivate: null },
+    ]);
+  });
+
   it('names each address it could not check once', async () => {
     const errSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const { checkPrivate } = await import('./gh-onboard.ts');

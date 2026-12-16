@@ -30,8 +30,11 @@ describe('reportRepoPrivacy', () => {
 
   /** Run the reporter; `isPrivate: null` makes the `gh` lookup fail. */
   function report(urls: string[], isPrivate: boolean | null): DoctorSection {
-    const run: SpawnSyncFn = (bin) => {
-      if (bin === 'git') return Buffer.from(`${urls.join('\n')}\n`);
+    const run: SpawnSyncFn = (bin, args) => {
+      if (bin === 'git') {
+        if (args[0] !== 'remote') throw new Error('not configured');
+        return Buffer.from(`${urls.join('\n')}\n`);
+      }
       if (isPrivate === null) throw new Error('gh failed');
       return Buffer.from(JSON.stringify({ isPrivate }));
     };
