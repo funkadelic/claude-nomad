@@ -17,8 +17,9 @@ description: Install and configure claude-nomad in four steps.
   FATAL and shows install / `gh auth login` guidance. You do not need `gh` if you use your own repo
   with `nomad init --remote <url>` (see
   [Using a Git host other than GitHub](#using-a-git-host-other-than-github)). On hosts where the
-  private repo is already set up (all subsequent hosts), `gh` is only needed by `nomad doctor`'s
-  Actions-drift check and auto-disable; pull and push work without it.
+  private repo is already set up (all subsequent hosts), `gh` is optional. Pull and push
+  work without it, but nomad then cannot check that a GitHub repo is still private, and
+  `nomad doctor` skips its Actions check.
 
 **Optional:**
 
@@ -75,8 +76,8 @@ on GitLab, Codeberg, Gitea, or a bare repo on your own server over SSH. Syncing 
 with GitHub, and you do not need `gh`.
 
 1. On your host, create an **empty, private** repo (no README, no license file, nothing in it).
-   nomad can only check this on `github.com`, so make sure it is private: it will hold your
-   session transcripts.
+   nomad can only check this on `github.com`, so make sure it is private and stays
+   that way: it will hold your session transcripts.
 2. On your first machine, run `nomad init --remote <url>`, for example
    `nomad init --remote git@codeberg.org:you/claude-nomad-config.git`, then `nomad push`.
 3. On every other machine, clone your repo instead of using `gh repo clone`, then pull:
@@ -249,6 +250,12 @@ only when it is private, and stops otherwise. The same goes for a GitHub repo yo
 before running `nomad init`, or pass to `--remote`. When init cannot check your repo (`gh` is missing, logged out or
 fails, or the address is not on `github.com`), it carries on and reminds you to make sure the repo is
 private before you push.
+
+`nomad push` and `nomad sync` check again every time, in case the repo was made public later. If
+GitHub says it is not private, they stop before changing anything, and there is no flag to override
+that. `nomad pull` still works, and so do `--dry-run` previews, which say a real run would be
+refused. When they cannot check, they carry on without a message. `nomad doctor` shows
+both cases: it fails when the repo is public and tells you when its privacy was not checked.
 
 `nomad init` also disables Actions on the new repo as soon as it is created, via the
 GitHub API call `gh api -X PUT repos/<owner>/<repo>/actions/permissions -F enabled=false`. What

@@ -23,6 +23,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { PULL_SUMMARY_HEADER, runPullCore, type PullCoreResult } from './pull/pull.ts';
+import { assertPushPrivate } from './push/privacy-gate.ts';
 import { runPushCore, type PushCoreResult } from './push/push.ts';
 import { HOST, repoHome } from '../core/config.ts';
 import { keyList } from '../sync/settings-classify.ts';
@@ -325,7 +326,7 @@ function renderWetSync(pull: WetPull, pushOutcome: PushOutcome, verbose: boolean
  */
 async function runSyncPushHalf(): Promise<PushOutcome> {
   try {
-    const result = await runPushCore({ compose: true });
+    const result = await runPushCore({ compose: true, privacyChecked: true });
     return { ok: true, result };
   } catch (err) {
     if (err instanceof NomadFatal) {
@@ -391,7 +392,7 @@ async function runSyncWet(verbose: boolean): Promise<void> {
 async function runSyncDryRun(): Promise<void> {
   runPullCore({ dryRun: true });
   log('push preview below is computed against pre-pull state (a real sync pushes after pull)');
-  await runPushCore({ dryRun: true });
+  await runPushCore({ dryRun: true, privacyChecked: true });
   log('dry-run complete; nothing applied to ~/.claude/, nothing pushed');
 }
 
@@ -426,6 +427,8 @@ export async function cmdSync(opts: { dryRun?: boolean; verbose?: boolean } = {}
   const handle = acquireLock('sync');
   if (handle === null) process.exit(EXIT.SUCCESS);
   try {
+    // Before the pull half, so a refused sync changes nothing. A dry run carries on.
+    assertPushPrivate(repo, dryRun);
     if (dryRun) {
       await runSyncDryRun();
     } else {

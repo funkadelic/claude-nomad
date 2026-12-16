@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { allSharedLinks, backupBase, HOST, manifestPath, repoHome } from '../../core/config.ts';
 import { copyStep } from './copy-step.ts';
 import { computeConfigHash, readManifest } from './manifest.ts';
+import { assertPushPrivate } from './privacy-gate.ts';
 import { loadSelectionForPush } from './selection.ts';
 import { enforceAllowList } from './allowlist.ts';
 import { buildNoScanSections, type PushState, renderNoScanTree } from './sections.ts';
@@ -184,6 +185,7 @@ function toPushCoreResult(
  * Lock-free core of `nomad push`: runs the pre-push safety checks in the
  * order from CONTEXT.md, stages, and pushes:
  *   1. `probeGitleaks` (fail fast if the secret scanner isn't on PATH)
+ *      then `assertPushPrivate` (refuse a repo GitHub says is not private)
  *   2. `rebaseBeforePush` (surface remote conflicts against committed state,
  *      not against in-flight `remapPush` copies)
  *   3. `remapPush` (copy host-encoded session dirs into shared logical names)
@@ -268,6 +270,7 @@ function toPushCoreResult(
  * @param opts.fullScan - When `true`, ignore the per-host manifest and rescan
  *   all mapped transcripts.
  * @param opts.compose - Composing-caller render mode; see above.
+ * @param opts.privacyChecked - The caller already ran `assertPushPrivate`.
  * @returns A `PushCoreResult` tagged `nothing`, `dry`, or `pushed`.
  */
 export async function runPushCore(
@@ -278,6 +281,7 @@ export async function runPushCore(
     allowRule?: string;
     fullScan?: boolean;
     compose?: boolean;
+    privacyChecked?: boolean;
   } = {},
 ): Promise<PushCoreResult> {
   const dryRun = opts.dryRun === true;
@@ -307,6 +311,7 @@ export async function runPushCore(
   // Probe at top of flow: fail fast if gitleaks is missing, before any mutation.
   // Capture the version string for the manifest's scanner-version trigger.
   const scannerVersion = probeGitleaks();
+  if (opts.privacyChecked !== true) assertPushPrivate(repo, dryRun);
   // Compute the config identity hash and read the prior manifest. A missing or
   // malformed manifest is treated as a cold start (full rescan). Load the
   // path-map now so the same instance drives both selection and allow-list

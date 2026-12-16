@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -164,6 +164,86 @@ describe('ensureOriginRepo', () => {
     ]);
     git('config', 'remote.origin.pushurl', 'gh:me/mirror.git');
     expect(originPushUrls(repo, execFileSync)).toEqual(['https://github.com/me/mirror.git']);
+  });
+
+  it('follows the remote a bare git push uses, in the order git does (real git)', async () => {
+    const repo = join(testHome, 'claude-nomad');
+    const { pushUrls } = await import('./gh-onboard.ts');
+    const git = (...args: string[]): void => {
+      execFileSync('git', args, { cwd: repo, stdio: 'ignore' });
+    };
+    const urls = (): string[] => pushUrls(repo, execFileSync);
+    rmSync(join(repo, '.git'), { recursive: true });
+    expect(urls()).toEqual([]);
+    git('init', '-b', 'main');
+    for (const name of ['origin', 'upstream', 'backup', 'mine']) {
+      git('remote', 'add', name, `git@github.com:me/${name}.git`);
+    }
+    expect(urls()).toEqual(['git@github.com:me/origin.git']);
+    git('config', 'branch.main.remote', 'upstream');
+    expect(urls()).toEqual(['git@github.com:me/upstream.git']);
+    git('config', 'remote.pushDefault', 'backup');
+    expect(urls()).toEqual(['git@github.com:me/backup.git']);
+    git('config', 'branch.main.pushRemote', 'mine');
+    expect(urls()).toEqual(['git@github.com:me/mine.git']);
+    git('config', 'url.https://github.com/.insteadOf', 'gh:');
+    git('config', 'branch.main.pushRemote', 'gh:me/direct.git');
+    expect(urls()).toEqual(['https://github.com/me/direct.git']);
+    git('config', 'url.git@github.com:.pushInsteadOf', 'push:');
+    git('config', '--add', 'url.git@github.com:me/.pushInsteadOf', 'push:mine/');
+    git('config', 'branch.main.pushRemote', 'push:mine/pub.git');
+    expect(urls()).toEqual(['git@github.com:me/pub.git']);
+    // On a tie git takes the base address that config names first, even if its rule comes later.
+    const tie = `[url "git@github.com:me/"]
+  pushInsteadOf = other:
+[url "git@github.com:you/"]
+  pushInsteadOf = tie:
+[url "git@github.com:me/"]
+  pushInsteadOf = tie:
+`;
+    appendFileSync(join(repo, '.git', 'config'), tie);
+    git('config', 'branch.main.pushRemote', 'tie:pub.git');
+    expect(urls()).toEqual(['git@github.com:me/pub.git']);
+    git('config', 'branch.main.pushRemote', 'gh:me/direct.git');
+    // A tag named like the branch makes the short ref name `heads/main`.
+    git('-c', 'user.name=t', '-c', 'user.email=t@e.invalid', 'commit', '--allow-empty', '-m', 'x');
+    git('tag', 'main');
+    expect(urls()).toEqual(['https://github.com/me/direct.git']);
+  });
+
+  it('splits one timeout, so a slow lookup cannot stop a later repo being asked', async () => {
+    const { remotePrivacy } = await import('./gh-onboard.ts');
+    let now = 0;
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
+    const run: SpawnSyncFn = (_bin, args, opts) => {
+      if (args[2] === 'github.com/me/public') return Buffer.from('{"isPrivate":false}');
+      now += opts?.timeout ?? 0;
+      throw new Error('timed out');
+    };
+    const remotes = ['a', 'b', 'public'].map((r) => `git@github.com:me/${r}.git`);
+    expect(remotePrivacy(remotes, run).map((r) => r.isPrivate)).toEqual([null, null, false]);
+    expect(now).toBeLessThan(5_000);
+  });
+
+  it('counts a repo as not checked when no time is left', async () => {
+    const { remotePrivacy } = await import('./gh-onboard.ts');
+    let now = 0;
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
+    const run = vi.fn<SpawnSyncFn>(() => {
+      now += 6_000;
+      return Buffer.from('{"isPrivate":true}');
+    });
+    const remotes = ['a', 'b'].map((r) => `git@github.com:me/${r}.git`);
+    expect(remotePrivacy(remotes, run).map((r) => r.isPrivate)).toEqual([true, null]);
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it('counts gh output without the flag as not checked, not as public', async () => {
+    const { remotePrivacy } = await import('./gh-onboard.ts');
+    const run: SpawnSyncFn = () => Buffer.from('{}');
+    expect(remotePrivacy(['git@github.com:me/a.git'], run)).toEqual([
+      { name: 'me/a', isPrivate: null },
+    ]);
   });
 
   it('names each address it could not check once', async () => {

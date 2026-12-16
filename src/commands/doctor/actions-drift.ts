@@ -30,6 +30,7 @@ import type { SpawnSyncFn } from '../../core/spawn-sync.ts';
  *   gate 2 - the origin is not a GitHub URL (`parseGitHubRemote` null)
  *   gate 3 - `gh` is not installed or not authed
  *   gate 4 - the repo is public, or the privacy probe throws
+ *            (`reportRepoPrivacy` covers both)
  *   gate 5 - Actions are already disabled, or the Actions probe throws
  * Only when all five gates pass does it emit the single yellow WARN line with a
  * `gh api -X PUT ... -F enabled=false` remediation hint (the exact shape

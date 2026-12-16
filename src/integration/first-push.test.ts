@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import {
+  existsSync,
   lstatSync,
   chmodSync,
   mkdirSync,
@@ -99,6 +100,83 @@ describe.skipIf(!hasBin('git', '--version') || !hasBin('gitleaks', 'version'))(
       const sync = runNomad(a, ['sync']);
       expect(sync.status, sync.stderr).toBe(0);
     });
+
+    // A shell script cannot stand in for gh.exe on Windows.
+    it.skipIf(process.platform === 'win32')(
+      'a repo GitHub says is public stops push and sync before anything is committed',
+      () => {
+        const { a, origin } = initHostA();
+        const bin = join(tmp, 'bin');
+        const asked = join(tmp, 'gh-calls');
+        mkdirSync(bin);
+        writeFileSync(
+          join(bin, 'gh'),
+          `#!/bin/sh\necho x >> '${asked}'\necho '{"isPrivate":false}'\n`,
+        );
+        chmodSync(join(bin, 'gh'), 0o755);
+        a.env.PATH = `${bin}:${a.env.PATH}`;
+        const pushUrl = ['remote.origin.pushurl', 'https://github.com/octo/config.git'];
+
+        // First push to an empty repo.
+        g(['config', ...pushUrl], a.repo);
+        const config = readFileSync(join(a.repo, '.git', 'config'), 'utf8');
+        const first = runNomad(a, ['push']);
+        expect(first.status).toBe(1);
+        expect(first.stderr).toContain('octo/config is not private');
+        const manifest = join(a.home, '.cache', 'claude-nomad', `push-manifest-${a.hostname}.json`);
+        expect(existsSync(manifest)).toBe(false);
+        expect(() => gitOut(['rev-parse', '--verify', '-q', 'HEAD'], a.repo)).toThrow();
+        expect(readFileSync(join(a.repo, '.git', 'config'), 'utf8')).toBe(config);
+
+        // Another remote is configured, but the first push would switch to origin.
+        g(['config', 'branch.main.remote', join(tmp, 'elsewhere.git')], a.repo);
+        const elsewhere = readFileSync(join(a.repo, '.git', 'config'), 'utf8');
+        for (const args of [['push'], ['push', '--dry-run']]) {
+          const switched = runNomad(a, args);
+          expect(switched.status, args.join(' ')).toBe(1);
+          expect(switched.stderr).toContain('octo/config is not private');
+          expect(readFileSync(join(a.repo, '.git', 'config'), 'utf8')).toBe(elsewhere);
+        }
+        expect(() => gitOut(['rev-parse', '--verify', '-q', 'HEAD'], a.repo)).toThrow();
+
+        // Once a push has landed. The local origin is not on GitHub, so it goes through silently.
+        g(['config', '--unset', pushUrl[0]], a.repo);
+        const ok = runNomad(a, ['push']);
+        expect(ok.status, ok.stderr).toBe(0);
+        const recorded = readFileSync(manifest, 'utf8');
+        expect(ok.stderr).not.toContain('private');
+        g(['config', ...pushUrl], a.repo);
+        writeFileSync(join(a.repo, 'shared', 'CLAUDE.md'), '# pending\n');
+        // Another machine pushed, so anything that runs before the check would move HEAD.
+        const other = join(tmp, 'other');
+        g(['clone', '-q', origin, other], tmp);
+        setTestIdentity(other);
+        g(['commit', '-q', '--allow-empty', '-m', 'from another host'], other);
+        g(['push', '-q'], other);
+        const head = gitOut(['rev-parse', 'HEAD'], a.repo);
+        for (const args of [['push'], ['sync'], ['push', '--dry-run'], ['sync', '--dry-run']]) {
+          rmSync(asked, { force: true });
+          const run = runNomad(a, args);
+          expect(run.status, args.join(' ')).toBe(1);
+          // Sync checks before its pull half, and only once.
+          expect(readFileSync(asked, 'utf8')).toBe('x\n');
+          expect(existsSync(join(a.claudeHome, 'settings.json')), args.join(' ')).toBe(false);
+          const verdict = args.includes('--dry-run')
+            ? 'a real run would be refused'
+            : 'stopped before changing anything';
+          expect(run.stdout + run.stderr).toContain(`${verdict}: octo/config is not private`);
+          // The preview still runs on a dry run.
+          if (args.includes('--dry-run')) expect(run.stdout).toContain('shared/CLAUDE.md');
+          else expect(gitOut(['rev-parse', 'HEAD'], a.repo)).toBe(head);
+          expect(gitOut(['rev-list', '--count', 'origin/main..HEAD'], a.repo).trim()).toBe('0');
+          expect(readFileSync(manifest, 'utf8')).toBe(recorded);
+        }
+        expect(gitOut(['rev-list', '--count', 'main'], origin).trim()).toBe('2');
+        const doctor = runNomad(a, ['doctor']);
+        expect(doctor.status).toBe(1);
+        expect(doctor.stdout).toContain('repo privacy: octo/config is not private');
+      },
+    );
 
     it('refuses a hand-made commit holding a secret and sends nothing to the empty remote', () => {
       const { a, origin } = initHostA();

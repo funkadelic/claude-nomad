@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
 import { repoHome } from '../../core/config.ts';
-import { checkPrivate, originPushUrls } from './gh-onboard.ts';
+import { checkPrivate, originPushUrls, resolvePushUrl } from './gh-onboard.ts';
 import { stripUrlUserinfo, stripUserinfo } from '../../core/strip-userinfo.ts';
 import { die, log, NomadFatal } from '../../core/utils.ts';
 import type { SpawnSyncFn } from '../../core/spawn-sync.ts';
@@ -58,19 +58,6 @@ function ownOrigin(repo: string, run: SpawnSyncFn): string | null {
   }
 }
 
-/** The address git uses for `url` once the user's `insteadOf` rules are applied. */
-function resolveUrl(url: string, repo: string, run: SpawnSyncFn): string {
-  try {
-    const resolved = run('git', ['ls-remote', '--get-url', '--', url], {
-      cwd: repo,
-      stdio: ['ignore', 'pipe', 'ignore'],
-    });
-    return resolved.toString().trim() || url;
-  } catch {
-    return url;
-  }
-}
-
 /**
  * Wire a user-supplied Git remote as `origin`. `gh` is only used, when present,
  * to check that a github.com repo is private. Works for any host (GitLab, Codeberg, Gitea, a bare repo over SSH). Refuses a remote
@@ -115,7 +102,7 @@ export function wireRemote(remote: string, run: SpawnSyncFn = execFileSync): voi
     );
   }
 
-  checkPrivate(origin === null ? [resolveUrl(url, repo, run)] : originPushUrls(repo, run), run);
+  checkPrivate(origin === null ? [resolvePushUrl(url, repo, run)] : originPushUrls(repo, run), run);
 
   if (origin === null) {
     try {
