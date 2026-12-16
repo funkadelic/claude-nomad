@@ -12,7 +12,7 @@
 import { join } from 'node:path';
 
 import { failGlyph, red, warnGlyph, yellow } from '../../../render/color.ts';
-import { repoHome } from '../../../core/config.ts';
+import { claudeHome, repoHome } from '../../../core/config.ts';
 import { isStarterContent } from '../../../sync/starter-content.ts';
 import type { SharedLinkClassification } from './repo.win32.ts';
 import {
@@ -92,6 +92,17 @@ function adoptWouldClobberRow(name: string): SharedLinkClassification {
 }
 
 /**
+ * The WARN row for real local files beside untouched `nomad init` starter
+ * content: pull keeps them (see `keepsOwnFiles`), so nothing is broken.
+ */
+function keptOwnFilesRow(name: string): SharedLinkClassification {
+  return {
+    line: `${yellow(warnGlyph)} ${name}: not shared yet, so pull keeps your own (run \`nomad adopt ${name}\` to share it)`,
+    fail: false,
+  };
+}
+
+/**
  * The posix non-symlink row: a real file or directory sits where a symlink
  * into the sync repo belongs, which blocks sync on that platform.
  *
@@ -103,8 +114,8 @@ function adoptWouldClobberRow(name: string): SharedLinkClassification {
  * reason, handled by {@link adoptWouldClobberRow}. Only an ABSENT repo side
  * leaves adopt able to do what this row asks of it.
  *
- * The severity does not move with the wording: a real entry where a symlink
- * belongs blocks sync on posix in every arm, so every arm keeps `fail: true`.
+ * Every arm is a FAIL, since a real entry where a symlink belongs blocks sync
+ * on posix, except {@link keptOwnFilesRow}: pull leaves that state alone.
  *
  * The win32 sibling of this state is `classifyWin32Copy`, which reaches the
  * same conclusion through its own rows; this exists so the two platforms stop
@@ -114,7 +125,7 @@ function adoptWouldClobberRow(name: string): SharedLinkClassification {
  * the two and reports divergence instead of recommending anything.
  *
  * @param name - A shared name (`commands`, `rules`, ...).
- * @returns The FAIL row, worded for whether adopt could actually help.
+ * @returns The row, worded for whether adopt could actually help.
  */
 export function posixNonSymlinkRow(name: string): SharedLinkClassification {
   const state = repoSourceState(name);
@@ -124,9 +135,10 @@ export function posixNonSymlinkRow(name: string): SharedLinkClassification {
       fail: true,
     };
   }
-  // Starter content from `nomad init` is no collision: adopt replaces it.
-  if (state === 'resolves' && !isStarterContent(join(repoHome(), 'shared', name))) {
-    return adoptWouldClobberRow(name);
+  if (state === 'resolves') {
+    // Starter content from `nomad init` is no collision: adopt replaces it.
+    if (!isStarterContent(join(repoHome(), 'shared', name))) return adoptWouldClobberRow(name);
+    if (!isStarterContent(join(claudeHome(), name))) return keptOwnFilesRow(name);
   }
   return {
     line: `${red(failGlyph)} ${name}: NOT a symlink (blocks sync); run \`nomad adopt ${name}\` to fix`,

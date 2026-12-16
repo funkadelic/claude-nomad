@@ -80,7 +80,9 @@ describe.skipIf(
   });
 
   it('shares them through the commands it names, after which sync is quiet', () => {
-    expect(runNomad(host, ['doctor']).stdout).toContain('run `nomad adopt CLAUDE.md` to fix');
+    const doctor = runNomad(host, ['doctor']).stdout;
+    expect(doctor).toContain('run `nomad adopt CLAUDE.md` to share it');
+    expect(doctor).not.toContain('blocks sync');
     for (const name of ['CLAUDE.md', 'commands', 'rules']) {
       const adopt = runNomad(host, ['adopt', name]);
       expect(adopt.status, adopt.stderr).toBe(0);

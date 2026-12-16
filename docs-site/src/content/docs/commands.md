@@ -571,7 +571,9 @@ then either remove the local copy and run `nomad pull`, or remove the repo entry
 adopt <name>`. Either direction discards one copy, which is why nothing does it for you. Native
 Windows reports the same situation through its own copy-model rows, which list the files that
 differ. All of these are failing rows, so they do set the exit code; the warning rows above leave it
-untouched, so a script that only checks the exit code should still read those lines. A CRLF-guard
+untouched, so a script that only checks the exit code should still read those lines. If the sync repo
+entry is still the empty one from `nomad init`, pull keeps your own files, so doctor only warns and
+names `nomad adopt <name>` as the way to share them. A CRLF-guard
 check on every platform warns when the sync repo has no `.gitattributes` `* -text` line (the wording
 names whether `core.autocrlf` is actively converting, explicitly `false` on this host, or unset). On
 native Windows two further warn-only rows check long-path support (`git config core.longpaths` and

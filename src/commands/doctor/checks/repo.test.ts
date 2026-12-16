@@ -214,6 +214,19 @@ describe('cmdDoctor SHARED_LINKS symlink integrity', () => {
       expect(process.exitCode).toBe(1);
     },
   );
+
+  it.skipIf(isWin).each([
+    ['warns, without failing, about files of the user', '# mine\n', 'to share it', false],
+    ['still fails on a leftover placeholder', null, 'NOT a symlink (blocks sync)', true],
+  ])('beside `nomad init` starter content: %s', async (_l, local, row, fail) => {
+    const starter = '<!-- claude-nomad shared CLAUDE.md; symlinked by nomad pull -->\n';
+    writeFileSync(join(env.testHome, '.claude', 'CLAUDE.md'), local ?? starter);
+    writeFileSync(join(env.testHome, 'claude-nomad', 'shared', 'CLAUDE.md'), starter);
+    const { posixNonSymlinkRow } = await import('./repo.source.ts');
+    const result = posixNonSymlinkRow('CLAUDE.md');
+    expect(result.line).toContain(row);
+    expect(result.fail).toBe(fail);
+  });
 });
 
 describe('cmdDoctor sharedDirs symlink row', () => {
