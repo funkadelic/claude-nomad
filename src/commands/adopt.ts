@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, rmSync } from 'node:fs';
+import { existsSync, lstatSync } from 'node:fs';
 import { join } from 'node:path';
 
 import {
@@ -378,9 +378,6 @@ function performAdoptMove(
   // path, so the repo half of the move is never left on disk and untracked.
   const rel = join('shared', name);
   const stage = (): void => gitOrFatal(['add', '--', rel], `git add shared/${name}`, repo);
-
-  // Only starter content from `nomad init` gets past `refuseClobber`; clear it.
-  if (isStarterContent(sharedTarget)) rmSync(sharedTarget, { recursive: true, force: true });
 
   // Copy fully into shared/ BEFORE removing the source so a
   // mid-move crash cannot lose user content

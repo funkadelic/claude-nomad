@@ -88,18 +88,19 @@ describe('keepsOwnFiles', () => {
   });
 
   it.each([
-    ['linux', 'run `nomad adopt CLAUDE.md`, then `nomad push`'],
-    ['win32', 'To share yours, run `nomad push`'],
-  ] as const)('keeps a real file and gives the %s advice', (platform, advice) => {
+    ['linux', true, 'run `nomad adopt CLAUDE.md`, then `nomad push`'],
+    ['win32', false, ''],
+  ] as const)('on %s, keeping a real file is %s', (platform, kept, advice) => {
     writeFileSync(local, '# mine\n');
     const real = process.platform;
     stubPlatform(platform);
     try {
-      expect(keepsOwnFiles('CLAUDE.md', local, shared)).toBe(true);
+      expect(keepsOwnFiles('CLAUDE.md', local, shared)).toBe(kept);
     } finally {
       stubPlatform(real);
     }
     expect(stderr).toContain(advice);
+    expect(stderr === '').toBe(!kept);
   });
 
   it('lets a pull go ahead when there is nothing of the user to lose', () => {

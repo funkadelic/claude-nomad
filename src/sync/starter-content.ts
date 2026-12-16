@@ -49,21 +49,19 @@ function isRealEntry(path: string): boolean {
 /**
  * Whether a pull would swap the user's own files at `local` for the untouched
  * starter content at `shared`. Warns and says how to share them when it would.
+ * Always `false` on Windows: the pull has already copied local files into the
+ * repo, so a folder that is empty there was emptied by another host.
  *
  * @param name - The shared name, for the message.
  * @param local - `~/.claude/<name>`.
  * @param shared - The sync repo's `shared/<name>`.
  */
 export function keepsOwnFiles(name: string, local: string, shared: string): boolean {
+  if (process.platform === 'win32') return false;
   if (!isStarterContent(shared) || !isRealEntry(local) || isStarterContent(local)) return false;
-  // On Windows `nomad push` copies local files into the repo by itself.
-  const how =
-    process.platform === 'win32'
-      ? 'run `nomad push`'
-      : `run \`nomad adopt ${name}\`, then \`nomad push\``;
   warn(
     `keeping your own ${local}: the synced copy is still the empty one from \`nomad init\`. ` +
-      `To share yours, ${how}.`,
+      `To share yours, run \`nomad adopt ${name}\`, then \`nomad push\`.`,
   );
   return true;
 }
