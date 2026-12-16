@@ -186,7 +186,12 @@ describe('ensureOriginRepo', () => {
     expect(urls()).toEqual(['git@github.com:me/backup.git']);
     git('config', 'branch.main.pushRemote', 'mine');
     expect(urls()).toEqual(['git@github.com:me/mine.git']);
-    git('config', 'branch.main.pushRemote', 'https://github.com/me/direct.git');
+    git('config', 'url.https://github.com/.insteadOf', 'gh:');
+    git('config', 'branch.main.pushRemote', 'gh:me/direct.git');
+    expect(urls()).toEqual(['https://github.com/me/direct.git']);
+    // A tag named like the branch makes the short ref name `heads/main`.
+    git('-c', 'user.name=t', '-c', 'user.email=t@e.invalid', 'commit', '--allow-empty', '-m', 'x');
+    git('tag', 'main');
     expect(urls()).toEqual(['https://github.com/me/direct.git']);
   });
 

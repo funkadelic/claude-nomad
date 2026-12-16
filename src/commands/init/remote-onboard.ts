@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
 import { repoHome } from '../../core/config.ts';
-import { checkPrivate, originPushUrls } from './gh-onboard.ts';
+import { checkPrivate, originPushUrls, resolveUrl } from './gh-onboard.ts';
 import { stripUrlUserinfo, stripUserinfo } from '../../core/strip-userinfo.ts';
 import { die, log, NomadFatal } from '../../core/utils.ts';
 import type { SpawnSyncFn } from '../../core/spawn-sync.ts';
@@ -55,19 +55,6 @@ function ownOrigin(repo: string, run: SpawnSyncFn): string | null {
       .trim();
   } catch {
     return null;
-  }
-}
-
-/** The address git uses for `url` once the user's `insteadOf` rules are applied. */
-function resolveUrl(url: string, repo: string, run: SpawnSyncFn): string {
-  try {
-    const resolved = run('git', ['ls-remote', '--get-url', '--', url], {
-      cwd: repo,
-      stdio: ['ignore', 'pipe', 'ignore'],
-    });
-    return resolved.toString().trim() || url;
-  } catch {
-    return url;
   }
 }
 

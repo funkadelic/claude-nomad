@@ -139,7 +139,8 @@ function configuredPushRemote(repo: string, run: SpawnSyncFn): string | null {
   const git = (args: string[]): string =>
     run('git', args, { cwd: repo, stdio: ['ignore', 'pipe', 'ignore'] }).toString();
   try {
-    const branch = git(['symbolic-ref', '--short', 'HEAD']).trim();
+    // Not `--short`, which answers `heads/main` when a tag is also named `main`.
+    const branch = git(['symbolic-ref', 'HEAD']).trim().replace('refs/heads/', '');
     const raw = git(['config', '-z', '--get-regexp', String.raw`^(branch|remote)\.`]);
     // Each record is `key\nvalue`; a later one wins, as in git.
     const config = new Map(
@@ -159,13 +160,26 @@ function configuredPushRemote(repo: string, run: SpawnSyncFn): string | null {
   }
 }
 
+/** The address git uses for `url` once the user's `insteadOf` rules are applied. */
+export function resolveUrl(url: string, repo: string, run: SpawnSyncFn): string {
+  try {
+    const resolved = run('git', ['ls-remote', '--get-url', '--', url], {
+      cwd: repo,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    return resolved.toString().trim() || url;
+  } catch {
+    return url;
+  }
+}
+
 /** Every address `nomad push` sends to, which is not always `origin`. */
 export function pushUrls(repo: string, run: SpawnSyncFn): string[] {
   if (!existsSync(join(repo, '.git'))) return [];
   const remote = configuredPushRemote(repo, run);
   if (remote === null) return originPushUrls(repo, run);
   const urls = originPushUrls(repo, run, remote);
-  return urls.length > 0 ? urls : [remote];
+  return urls.length > 0 ? urls : [resolveUrl(remote, repo, run)];
 }
 
 /**
