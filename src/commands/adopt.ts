@@ -157,8 +157,6 @@ function clobberMessage(name: string, state: PresenceState): string {
  * @param sharedTarget Repo-side `shared/<name>` path to probe.
  */
 function refuseClobber(name: string, sharedTarget: string): void {
-  // First, or a same-named entry behind the link reads as "remove it first".
-  refuseSymlinkedShared(name, dirname(sharedTarget));
   const state = classifyPresence(sharedTarget);
   if (state === 'absent' || isStarterContent(sharedTarget)) return;
   throw new NomadFatal(clobberMessage(name, state), { code: EXIT.GENERIC_FAILURE });
@@ -264,7 +262,8 @@ function alreadySymlinkMessage(
  * Run the precondition matrix, reporting whether adopt should stop here.
  *
  * Order is load-carrying and reads as most-specific-state-first: an absent
- * local entry, then a symlink, then the win32 copy-sync state, then the
+ * local entry, then a symlink, then a symlinked `shared` (whose content git does
+ * not track, whatever is behind it), then the win32 copy-sync state, then the
  * would-clobber refusal.
  *
  * The win32 check appears twice by design, on either side of the symlink arm.
@@ -310,6 +309,7 @@ function adoptStopsEarly(name: string, linkPath: string, sharedTarget: string): 
     else warn(text);
     return true;
   }
+  refuseSymlinkedShared(name, dirname(sharedTarget));
   if (reportWin32AlreadyAdopted(name, sharedTarget)) return true;
   refuseClobber(name, sharedTarget);
   return false;

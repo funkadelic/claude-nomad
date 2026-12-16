@@ -14,6 +14,7 @@ import { ALWAYS_NEVER_SYNC, matchDeniedName } from '../core/config.ts';
 import { errorText } from '../core/error-text.ts';
 import { EXIT } from '../core/exit-codes.ts';
 import { NomadFatal } from '../core/utils.ts';
+import { escapeUnsafe } from '../sync/settings-classify.ts';
 
 /**
  * One host-side entry the scan found that must never cross into `shared/`.
@@ -268,9 +269,13 @@ export function deniedEntriesRefusal(
  * @throws {NomadFatal} `EXIT.GENERIC_FAILURE` when `shared` is a symlink.
  */
 export function refuseSymlinkedShared(name: string, shared: string): void {
-  if (lstatSync(shared, { throwIfNoEntry: false })?.isSymbolicLink() !== true) return;
+  try {
+    if (!lstatSync(shared).isSymbolicLink()) return;
+  } catch {
+    return; // Absent is fine; `classifyPresence` refuses an unreadable one.
+  }
   throw new NomadFatal(
-    `cannot adopt ${name}: ${shared} is a symlink, and git does not track files behind one. ` +
+    `cannot adopt ${name}: ${escapeUnsafe(shared)} is a symlink, and git does not track files behind one. ` +
       `Nothing was changed. Replace it with a real directory, then run \`nomad adopt ${name}\` again.`,
     { code: EXIT.GENERIC_FAILURE },
   );
