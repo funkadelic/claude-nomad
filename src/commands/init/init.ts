@@ -1,4 +1,12 @@
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 
 import { claudeHome, type PathMap, repoHome } from '../../core/config.ts';
@@ -13,6 +21,7 @@ import {
 import { DEFAULT_REPO_NAME, ensureOriginRepo } from './gh-onboard.ts';
 import { wireRemote } from './remote-onboard.ts';
 import { snapshotIntoShared } from './snapshot.ts';
+import { classifyPresence } from '../../core/fs-presence.ts';
 import { die, item, log, warn } from '../../core/utils.ts';
 import type { SpawnSyncFn } from '../../core/spawn-sync.ts';
 import { writeJsonAtomic } from '../../core/utils.fs.ts';
@@ -54,7 +63,8 @@ const SHARED_KEEP_DIRS = ['agents', 'skills', 'commands', 'rules', 'hooks'] as c
  * naming the offender. Partial state is unsafe to merge with; init writes
  * only into a clean target. Note that REPO_HOME itself is allowed to exist
  * (e.g. it might be an empty dir created by `git clone` of an empty repo);
- * the guard fires only on artifacts cmdInit is about to write.
+ * the guard fires only on artifacts cmdInit is about to write. A symlink whose
+ * target is missing counts as existing.
  */
 function preflightConflict(repoHome: string): string | null {
   const candidates = [
@@ -65,7 +75,7 @@ function preflightConflict(repoHome: string): string | null {
     join(repoHome, 'shared'),
   ];
   for (const c of candidates) {
-    if (existsSync(c)) return c;
+    if (classifyPresence(c) !== 'absent') return c;
   }
   return null;
 }
@@ -83,6 +93,114 @@ function preflightConflict(repoHome: string): string | null {
  */
 export function isAlreadyInitialized(repoHome: string): boolean {
   return preflightConflict(repoHome) !== null;
+}
+
+/**
+ * Build the scaffold in a private staging dir, then move it into `repo`. A
+ * failure or Ctrl+C while building leaves `repo` as it was, so init can be
+ * rerun, and only the staging dir is ever deleted. It sits inside `.git`, where
+ * a leftover is never pushed, unless `.git` is a file or a symlink.
+ */
+function installScaffold(repo: string, snapshot: boolean): void {
+  const gitDir = join(repo, '.git');
+  const inGit = lstatSync(gitDir, { throwIfNoEntry: false })?.isDirectory() === true;
+  const staging = mkdtempSync(join(inGit ? gitDir : repo, 'nomad-init-'));
+  try {
+    writeScaffold(staging, snapshot);
+    // Wiring the remote can wait on a prompt, so look again before moving in.
+    dieOnConflict(repo);
+    moveScaffold(staging, repo);
+  } finally {
+    try {
+      rmSync(staging, { recursive: true, force: true });
+    } catch (err) {
+      warn(`could not remove ${staging}: ${(err as Error).message}`);
+    }
+  }
+}
+
+/** Rename `from` to `to`; `false` when that fails. */
+function tryRename(from: string, to: string): boolean {
+  try {
+    renameSync(from, to);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Move the finished scaffold into `repo`, moving everything back if one part
+ * fails. `.gitattributes` goes last because it alone may replace a file.
+ */
+function moveScaffold(staging: string, repo: string): void {
+  const moved: string[] = [];
+  try {
+    for (const name of ['shared', 'hosts', 'path-map.json', '.gitattributes']) {
+      renameSync(join(staging, name), join(repo, name));
+      moved.push(name);
+    }
+  } catch (err) {
+    const stuck = moved.filter((name) => !tryRename(join(repo, name), join(staging, name)));
+    const remove = stuck.length === 0 ? '' : `remove ${stuck.join(', ')} from that folder, `;
+    die(
+      `could not move the new files into ${repo} (${(err as Error).message}). Fix what the error names, ${remove}then run 'nomad init' again.`,
+    );
+  }
+}
+
+/** Refuse to write over an existing scaffold; see `preflightConflict`. */
+function dieOnConflict(repo: string): void {
+  const conflict = preflightConflict(repo);
+  if (conflict !== null) die(`already initialized; refusing to clobber ${conflict}`);
+}
+
+/**
+ * Write the scaffold into the empty dir `repo`, overlaying the user's current
+ * `~/.claude/` config when `snapshot` is true.
+ */
+function writeScaffold(repo: string, snapshot: boolean): void {
+  // Create the directory structure first so the subsequent file writes have
+  // a parent. `recursive: true` is a no-op when the dir already exists, but
+  // the preflight guarantees it does not.
+  mkdirSync(join(repo, 'shared'), { recursive: true });
+  mkdirSync(join(repo, 'hosts'), { recursive: true });
+  for (const name of SHARED_KEEP_DIRS) {
+    mkdirSync(join(repo, 'shared', name), { recursive: true });
+  }
+
+  // Per-artifact writes. Each emits a log line so the user sees the
+  // structure being built. Atomic writes for JSON so a power loss mid-init
+  // leaves either a clean fresh-clone state or the fully-written scaffold,
+  // never a half-written JSON the next pull would die on. In snapshot mode,
+  // skip the CLAUDE.md placeholder when a real source exists so the overlay
+  // copies the user content verbatim instead of an overwrite-from-placeholder.
+  const userClaudeMd = join(claudeHome(), 'CLAUDE.md');
+  if (!snapshot || !existsSync(userClaudeMd)) {
+    writeFileSync(join(repo, 'shared', 'CLAUDE.md'), SHARED_CLAUDE_MD);
+    item('created shared/CLAUDE.md');
+  }
+  for (const name of SHARED_KEEP_DIRS) {
+    writeFileSync(join(repo, 'shared', name, '.gitkeep'), '');
+    item(`created shared/${name}/.gitkeep`);
+  }
+  writeFileSync(join(repo, 'hosts', '.gitkeep'), '');
+  item('created hosts/.gitkeep');
+  writeJsonAtomic(join(repo, 'shared', 'settings.base.json'), {});
+  item('created shared/settings.base.json');
+  writeJsonAtomic(join(repo, 'path-map.json'), { projects: {} } satisfies PathMap);
+  item('created path-map.json');
+  writeFileSync(join(repo, '.gitattributes'), GITATTRIBUTES);
+  item('created .gitattributes');
+
+  if (snapshot) {
+    // In the init path, path-map.json was just written as `{ projects: {} }`
+    // (preflight refuses a pre-existing one), so sharedDirs is empty by
+    // construction. Pass the minimal map literal to satisfy the type.
+    snapshotIntoShared({ projects: {} }, repo);
+    log(`snapshot staged in shared/; review, then 'nomad push' to share with other hosts.`);
+    log('~/.claude/ originals were NOT removed.');
+  }
 }
 
 /**
@@ -107,7 +225,8 @@ export function isAlreadyInitialized(repoHome: string): boolean {
  * verbatim content; originals are NOT removed. Aborts with NomadFatal
  * (containing `already initialized`) when any scaffold path already exists,
  * identical to plain init; a bare `shared/` dir is enough to refuse since
- * partial state is unsafe to merge with.
+ * partial state is unsafe to merge with. A scaffold that fails partway leaves the
+ * repo untouched, so init can be rerun.
  */
 export function cmdInit(
   opts: {
@@ -121,7 +240,6 @@ export function cmdInit(
   const snapshot = opts.snapshot === true;
   const keepActions = opts.keepActions === true;
   const repo = repoHome();
-  const claude = claudeHome();
 
   // Create repo root, then refuse to clobber an already-initialized tree BEFORE
   // any onboarding side effects. ensureOriginRepo can create a GitHub repo and
@@ -130,10 +248,7 @@ export function cmdInit(
   // private repo and wire it, then abort with "already initialized".
   mkdirSync(repo, { recursive: true });
 
-  const conflict = preflightConflict(repo);
-  if (conflict !== null) {
-    die(`already initialized; refusing to clobber ${conflict}`);
-  }
+  dieOnConflict(repo);
 
   // Wire the backing repo: the user's own remote (any host), or a new
   // private GitHub repo. Both are idempotent when origin already exists.
@@ -143,47 +258,7 @@ export function cmdInit(
     wireRemote(opts.remoteUrl, opts.run);
   }
 
-  // Create the directory structure first so the subsequent file writes have
-  // a parent. `recursive: true` is a no-op when the dir already exists, but
-  // the preflight guarantees it does not.
-  mkdirSync(join(repo, 'shared'), { recursive: true });
-  mkdirSync(join(repo, 'hosts'), { recursive: true });
-  for (const name of SHARED_KEEP_DIRS) {
-    mkdirSync(join(repo, 'shared', name), { recursive: true });
-  }
-
-  // Per-artifact writes. Each emits a log line so the user sees the
-  // structure being built. Atomic writes for JSON so a power loss mid-init
-  // leaves either a clean fresh-clone state or the fully-written scaffold,
-  // never a half-written JSON the next pull would die on. In snapshot mode,
-  // skip the CLAUDE.md placeholder when a real source exists so the overlay
-  // copies the user content verbatim instead of an overwrite-from-placeholder.
-  const userClaudeMd = join(claude, 'CLAUDE.md');
-  if (!snapshot || !existsSync(userClaudeMd)) {
-    writeFileSync(join(repo, 'shared', 'CLAUDE.md'), SHARED_CLAUDE_MD);
-    item('created shared/CLAUDE.md');
-  }
-  for (const name of SHARED_KEEP_DIRS) {
-    writeFileSync(join(repo, 'shared', name, '.gitkeep'), '');
-    item(`created shared/${name}/.gitkeep`);
-  }
-  writeFileSync(join(repo, 'hosts', '.gitkeep'), '');
-  item('created hosts/.gitkeep');
-  writeJsonAtomic(join(repo, 'shared', 'settings.base.json'), {});
-  item('created shared/settings.base.json');
-  writeJsonAtomic(join(repo, 'path-map.json'), { projects: {} } satisfies PathMap);
-  item('created path-map.json');
-  writeFileSync(join(repo, '.gitattributes'), GITATTRIBUTES);
-  item('created .gitattributes');
-
-  if (snapshot) {
-    // In the init path, path-map.json was just written as `{ projects: {} }`
-    // (preflight refuses a pre-existing one), so sharedDirs is empty by
-    // construction. Pass the minimal map literal to satisfy the type.
-    snapshotIntoShared({ projects: {} });
-    log(`snapshot staged in shared/; review, then 'nomad push' to share with other hosts.`);
-    log('~/.claude/ originals were NOT removed.');
-  }
+  installScaffold(repo, snapshot);
 
   if (!keepActions) {
     maybeDisableRepoActions(repo, opts.run);
