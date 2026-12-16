@@ -100,6 +100,42 @@ describe.skipIf(!hasBin('git', '--version') || !hasBin('gitleaks', 'version'))(
       expect(sync.status, sync.stderr).toBe(0);
     });
 
+    // A shell script cannot stand in for gh.exe on Windows.
+    it.skipIf(process.platform === 'win32')(
+      'a repo GitHub says is public stops push and sync before anything is committed',
+      () => {
+        const { a, origin } = initHostA();
+        const bin = join(tmp, 'bin');
+        mkdirSync(bin);
+        writeFileSync(join(bin, 'gh'), '#!/bin/sh\necho \'{"isPrivate":false}\'\n');
+        chmodSync(join(bin, 'gh'), 0o755);
+        a.env.PATH = `${bin}:${a.env.PATH}`;
+        const pushUrl = ['remote.origin.pushurl', 'https://github.com/octo/config.git'];
+
+        // First push to an empty repo.
+        g(['config', ...pushUrl], a.repo);
+        const first = runNomad(a, ['push']);
+        expect(first.status).toBe(1);
+        expect(first.stderr).toContain('octo/config is not private');
+        expect(() => gitOut(['rev-parse', '--verify', '-q', 'HEAD'], a.repo)).toThrow();
+
+        // Once a push has landed. The local origin is not on GitHub, so it goes through silently.
+        g(['config', '--unset', pushUrl[0]], a.repo);
+        const ok = runNomad(a, ['push']);
+        expect(ok.status, ok.stderr).toBe(0);
+        expect(ok.stderr).not.toContain('private');
+        g(['config', ...pushUrl], a.repo);
+        writeFileSync(join(a.repo, 'shared', 'CLAUDE.md'), '# pending\n');
+        for (const args of [['push'], ['sync'], ['push', '--dry-run'], ['sync', '--dry-run']]) {
+          const run = runNomad(a, args);
+          expect(run.status, args.join(' ')).toBe(1);
+          expect(run.stdout + run.stderr).toContain('octo/config is not private');
+          expect(gitOut(['rev-list', '--count', 'HEAD'], a.repo).trim()).toBe('1');
+        }
+        expect(gitOut(['rev-list', '--count', 'main'], origin).trim()).toBe('1');
+      },
+    );
+
     it('refuses a hand-made commit holding a secret and sends nothing to the empty remote', () => {
       const { a, origin } = initHostA();
       const token = ['gh', 'p_', 'A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8'].join('');

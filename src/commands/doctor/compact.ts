@@ -1,5 +1,6 @@
 import { failGlyph, warnGlyph } from '../../render/color.ts';
 import { isChild, type DoctorSection } from '../../render/output-tree.ts';
+import { PRIVACY_UNCHECKED_MARKER } from './checks/privacy.ts';
 import { UNPUBLISHED_MARKER } from './checks/repo.win32.ts';
 
 /**
@@ -71,6 +72,11 @@ function isKeptLinksRow(item: string): boolean {
   return isProblem(item) || isUnpublishedLine(item);
 }
 
+/** The Repository keep-rule: WARN/FAIL rows plus the privacy-not-checked row. */
+function isKeptRepositoryRow(item: string): boolean {
+  return isProblem(item) || item.includes(PRIVACY_UNCHECKED_MARKER);
+}
+
 /**
  * The Environment keep-rule: the repo-state row, the copy-sync modality row,
  * and anything carrying a WARN or FAIL glyph.
@@ -83,6 +89,7 @@ function isKeptEnvironmentRow(item: string): boolean {
 const KEEP_RULES = new Map<string, (item: string) => boolean>([
   ['Environment', isKeptEnvironmentRow],
   ['Shared links', isKeptLinksRow],
+  ['Repository', isKeptRepositoryRow],
 ]);
 
 /**
@@ -120,6 +127,7 @@ function keepWithChildren(items: string[], keep: (item: string) => boolean): str
  *   (see `isCopySyncModalityLine`), plus any WARN/FAIL rows.
  * - `Shared links` also keeps the unpublished-name row (see
  *   `isUnpublishedLine`).
+ * - `Repository` also keeps the privacy-not-checked row.
  * - every other section keeps only its WARN/FAIL rows; an emptied section is
  *   skipped by `renderTree` (it renders no zero-item sections).
  * - a retained row keeps its nested child rows (see `keepWithChildren`), so a

@@ -64,6 +64,25 @@ function lookUpPrivacy(remote: string, run: SpawnSyncFn): boolean | null {
   }
 }
 
+/** One address a push goes to; `isPrivate` is `null` when that cannot be checked. */
+export type RemotePrivacy = { name: string; isPrivate: boolean | null };
+
+/**
+ * Look up each distinct repo in `remotes`, under a name that is safe to print.
+ *
+ * @param remotes - Addresses as git resolves them, `insteadOf` rules applied.
+ */
+export function remotePrivacy(remotes: readonly string[], run: SpawnSyncFn): RemotePrivacy[] {
+  const byName = new Map<string, RemotePrivacy>();
+  for (const remote of remotes) {
+    const ref = parseGitHubRemote(remote);
+    // An unrecognized URL is not printed: it may hold a password.
+    const name = ref === null ? 'your sync repo' : `${ref.owner}/${ref.repo}`;
+    if (!byName.has(name)) byName.set(name, { name, isPrivate: lookUpPrivacy(remote, run) });
+  }
+  return [...byName.values()];
+}
+
 /**
  * Refuse a repo the user brought (cloned, or given to `--remote`) when GitHub
  * says any address a push goes to is not private. When one cannot be checked
@@ -73,22 +92,17 @@ function lookUpPrivacy(remote: string, run: SpawnSyncFn): boolean | null {
  * @param remotes - Addresses as git resolves them, `insteadOf` rules applied.
  */
 export function checkPrivate(remotes: readonly string[], run: SpawnSyncFn): void {
-  const unknown: string[] = [];
-  for (const remote of remotes) {
-    const ref = parseGitHubRemote(remote);
-    // An unrecognized URL is not printed: it may hold a password.
-    const name = ref === null ? 'your sync repo' : `${ref.owner}/${ref.repo}`;
-    const isPrivate = lookUpPrivacy(remote, run);
-    if (isPrivate === null) unknown.push(name);
-    if (isPrivate === false) {
-      die(
-        `${name} is not private, so your session transcripts could be exposed. Make it private on GitHub and retry, or set up with a different repo.`,
-      );
-    }
+  const results = remotePrivacy(remotes, run);
+  const exposed = results.find((r) => r.isPrivate === false);
+  if (exposed !== undefined) {
+    die(
+      `${exposed.name} is not private, so your session transcripts could be exposed. Make it private on GitHub and retry, or set up with a different repo.`,
+    );
   }
+  const unknown = results.filter((r) => r.isPrivate === null).map((r) => r.name);
   if (unknown.length > 0) {
     warn(
-      `nomad could not check that ${[...new Set(unknown)].join(' and ')} is private. Make sure before you run 'nomad push': pushes include your full session transcripts.`,
+      `nomad could not check that ${unknown.join(' and ')} is private. Make sure before you run 'nomad push': pushes include your full session transcripts.`,
     );
   }
 }

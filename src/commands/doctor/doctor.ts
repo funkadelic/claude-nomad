@@ -22,6 +22,7 @@ import {
   reportRemote,
 } from './checks/git-state.ts';
 import { reportBackupsCheck } from './checks/backups.ts';
+import { reportRepoPrivacy } from './checks/privacy.ts';
 import { reportCheckRemote } from './checks/remote.ts';
 import { reportCheckSchema } from './checks/schema.ts';
 import { reportCheckShared } from './checks/shared.ts';
@@ -104,6 +105,7 @@ function gatherDoctorSections(opts: {
   const gitleaksReady = reportGitleaksProbe(repository);
   reportGitlinks(repository);
   reportRemote(repository);
+  reportRepoPrivacy(repository);
   reportGitIdentity(repository);
   reportRebaseClean(repository);
   reportRebaseState(repository);

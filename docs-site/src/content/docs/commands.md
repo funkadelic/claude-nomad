@@ -171,6 +171,11 @@ setting in the sync repo's own git config still stops gitleaks from reading your
 `diff.orderFile` naming a missing file, say), push stops with a scan error rather than pushing
 unscanned.
 
+Before it commits anything, push asks GitHub (through `gh`) whether your sync repo is private, and
+stops if it is not. There is no flag to override this: make the repo private and push again. When
+push cannot check (`gh` is missing, logged out or offline, or the repo is not on `github.com`), it
+goes ahead and says nothing; `nomad doctor` tells you the privacy was not checked.
+
 A session file over 100 MiB is left out of the sync, and any copy of it already in the sync repo is
 removed, because GitHub rejects files over 100 MiB. Push warns and names the file under
 `~/.claude/projects/`; it stays on this machine, and the rest of the push goes ahead. If any other
@@ -196,7 +201,7 @@ broken pointer, because nothing checked where that entry leads. Neither warning 
 
 | Flag               | Description                                                                                                                                                                                                                                                        |
 | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `--dry-run`        | Run pre-push safety checks (gitleaks probe, rebase, remap preview, gitlink scan, allow-list) and a read-only gitleaks leak preview over a throwaway temp copy of the sessions, extras, and non-gsd user skills this host would stage. Exits with code 5 if a leak is found, or if the staged tree cannot be scanned cleanly (the scan ran but produced no parseable report); both fail closed with the same leak-blocked code a real push uses, so a scripted `$? == 5` pre-flight buckets them the same way. Only a scan that could not run at all (gitleaks or git missing, or the temp copy could not be written) exits 1. Writes nothing to `~/.claude/` and commits/pushes nothing, but the rebase above updates the sync repo (`~/claude-nomad/`) first.    |
+| `--dry-run`        | Run pre-push safety checks (gitleaks probe, rebase, remap preview, gitlink scan, allow-list) and a read-only gitleaks leak preview over a throwaway temp copy of the sessions, extras, and non-gsd user skills this host would stage. Exits with code 5 if a leak is found, or if the staged tree cannot be scanned cleanly (the scan ran but produced no parseable report); both fail closed with the same leak-blocked code a real push uses, so a scripted `$? == 5` pre-flight buckets them the same way. Only a scan that could not run at all (gitleaks or git missing, or the temp copy could not be written) exits 1. Also exits 1, and says a real push would be refused, when GitHub says the repo is not private. Writes nothing to `~/.claude/` and commits/pushes nothing, but the rebase above updates the sync repo (`~/claude-nomad/`) first.    |
 | `--full-scan`      | Ignore the per-host push manifest and rescan all transcripts, then rewrite the manifest on success. Use after a gitleaks upgrade, after editing a gitleaks config file, after a push that stopped partway (it rebuilds every project's copy in the sync repo), or when in doubt. Composes freely with `--dry-run` and all resolution modes. |
 | `--redact-all`     | Redact all findings non-interactively (backup written first) without a TTY. Does not auto-Allow findings. After redaction re-stages and re-scans; aborts with the session-aware FATAL if any finding survives. Mutually exclusive with `--allow*`; cannot combine with `--dry-run`. See [Recovery flows](/claude-nomad/recovery/). |
 | `--allow <rule>`   | Append the fingerprint of every finding whose gitleaks rule id matches `<rule>` to `.gitleaksignore`, re-stage, and re-scan. Proceeds only when no finding survives. Never skips scanning. No TTY required. Mutually exclusive with `--redact-all` and `--allow-all`; cannot combine with `--dry-run`. See [Recovery flows](/claude-nomad/recovery/). |
@@ -232,7 +237,8 @@ A pull-half failure (for example a wedged repo) stops the run immediately; no pu
 `--force-remote` flag; that recovery stays on the low-level `pull` command). A push-half failure
 after a successful pull reports `pull: applied, push: failed (<reason>)` and exits non-zero; there
 is no rollback, since the pull half already retained everything and made local state strictly better
-than before. A run where neither half changed anything prints a single compact `already in sync`
+than before. That includes a sync repo GitHub says is not private: the pull half still applies, and
+nothing is committed or pushed (see [`push`](#push)). A run where neither half changed anything prints a single compact `already in sync`
 line. If the pull half refused to overwrite `settings.json` (see [`pull`](#pull)), the run never
 claims to be in sync: the Sync summary reads `settings.json not written` and the run exits 6. If the
 sync repo holds commits that never reached the remote (for example a push interrupted mid-run), the
@@ -522,7 +528,8 @@ sets `process.exitCode = 1` (`⚠︎` does not). Output ends with a **Summary** 
 every warning and failure and closes with a one-line verdict (`✓ healthy`, or warning/failure
 counts), so the last line always answers "am I healthy?". By default the report is compact: only the
 version line, the Environment repo-state line, any section carrying a warning or failure (passing
-rows removed), the two Windows-only info rows described below, and the Summary are shown. Add
+rows removed), a note when your repo's privacy was not checked, the two Windows-only info rows
+described below, and the Summary are shown. Add
 `--verbose` (alias `--all`, `-v`) to print the full
 per-check tree, including everything that passed. The exit code is identical in both modes. Includes
 a release-version staleness check (an info line says when the latest version could not be
@@ -627,6 +634,12 @@ and is silent when gitleaks is not on PATH. The Actions-drift line (carrying a
 when origin is a private GitHub repo that is gh-authed with Actions re-enabled, complementing
 the auto-disable that runs on `nomad init` (see [Quickstart](/claude-nomad/quickstart/)); it is silent on every
 prerequisite miss (non-GitHub origin, `gh` unauthed, public repo, or Actions already off).
+
+The repo privacy check asks GitHub, through `gh`, whether each repo your pushes go to is private. It
+fails (`✗`, exit 1) when one is not, because `nomad push` and `nomad sync` refuse to run until you
+make it private. When it cannot check (`gh` is missing, logged out or offline, or the repo is not on
+`github.com`), an info line says so, and the exit code does not change. Push says nothing in that
+case, so this line is where you find out.
 
 The settings merge-drift check (`⚠︎`-only, never exit 1) runs in the Settings section of
 `nomad doctor` immediately after the host-overrides row. It recomputes the same

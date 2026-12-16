@@ -31,7 +31,13 @@ solely for you to optionally attach to a bug report.
 
 ## Outbound network requests
 
-`nomad doctor` contacts at most three endpoints, all read-only. Each request is a plain `GET` that
+When your sync repo is on `github.com` and the GitHub CLI (`gh`) is installed, `nomad push`,
+`nomad sync`, `nomad doctor` and `nomad init` ask GitHub through `gh` whether the repo is private.
+The question names your repo and uses your own `gh` login. `nomad doctor` and `nomad init` also use
+`gh` to look at the repo's GitHub Actions setting, and `nomad init` uses it to create the repo and
+turn Actions off.
+
+Apart from that, `nomad doctor` contacts at most three endpoints, all read-only. Each request is a plain `GET` that
 fetches public data. It tries curl first and falls back to wget, and each attempt is capped at
 three seconds. None sends any information about you or your configuration:
 
@@ -50,15 +56,15 @@ The doctor also prints your configured Git remote, but that is a local read of `
 when you explicitly run `nomad pull` or `nomad push`, against infrastructure you own and control.
 
 Like any HTTP request, the requests above reveal standard connection metadata (such as your IP
-address) to the endpoint you contact (npm, the schema store, or the Claude Code docs). That is
+address) to the endpoint you contact (GitHub, npm, the schema store, or the Claude Code docs). That is
 inherent to making a network request; it is not collected by claude-nomad or its author. You can
 run the tool fully offline, in which case these checks report as unavailable.
 
 ## The Claude Code plugin
 
 The companion plugin adds slash commands and a session-start hook that shell out to the local
-`nomad` CLI. The hook runs the default `nomad doctor`, so its only outbound network request is the
-npm version check described above. The plugin introduces no data collection or network activity of
+`nomad` CLI. The hook runs the default `nomad doctor`, so its only outbound network requests are the
+npm version check and the GitHub questions described above. The plugin introduces no data collection or network activity of
 its own.
 
 ## Changes
