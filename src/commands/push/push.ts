@@ -324,7 +324,7 @@ export async function runPushCore(
   // Rebase BEFORE any local mutation: surfaces remote conflicts against the
   // user's committed state, not against in-flight remapPush copies. Runs
   // under dryRun too so the network round-trip mirrors a real push.
-  withSpinner('Rebasing onto origin', () => rebaseBeforePush(repo));
+  withSpinner('Rebasing onto origin', () => rebaseBeforePush(repo, dryRun));
   // Collision-resistant ts for remapPush's pre-copy snapshot of repo-side state.
   const ts = freshBackupTs(backup);
   // remapPush runs BEFORE the empty-status check: it produces the diffs status

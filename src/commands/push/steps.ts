@@ -13,6 +13,7 @@ import { type DoctorSection, renderTree } from '../../render/output-tree.ts';
 import { collectGlobalConfigChanges } from './global-config.ts';
 import { scanPushVerdict } from './leak-verdict.ts';
 import { previewPushLeaks } from './preview.ts';
+import { headResolves } from './first-push.ts';
 import { assertStagedUnderCap } from './size-gate.ts';
 import { withSpinner } from '../../render/spinner.ts';
 import { fail, gitOrFatal, gitStatusPorcelainZ, log, warn } from '../../core/utils.ts';
@@ -68,7 +69,11 @@ export async function commitAndPush(
   const staged = parsePorcelainZ(gitStatusPorcelainZ(repo));
   const toDrop = staged.filter((p) => isGsdDropped(p));
   if (toDrop.length > 0) {
-    gitOrFatal(['restore', '--staged', '--', ...toDrop], 'git restore --staged', repo);
+    // Before the first commit nothing is in HEAD to restore from; just unstage.
+    const unstage = headResolves(repo)
+      ? ['restore', '--staged', '--', ...toDrop]
+      : ['rm', '--cached', '-q', '-f', '--', ...toDrop];
+    gitOrFatal(unstage, 'git restore --staged', repo);
   }
   // If the gsd payload was the only staged change, the index is now empty and a
   // commit would fail with "nothing to commit". This is the pure issue #294 case

@@ -11,6 +11,7 @@ import { execFileSync } from 'node:child_process';
 
 import type { PathMap } from '../../core/config.ts';
 import { buildAllowList, isAllowed } from './allowlist.ts';
+import { headResolves } from './first-push.ts';
 
 /**
  * One tracked shared-config file change surfaced in the "Global config"
@@ -71,12 +72,25 @@ function isInScope(filePath: string, hostname: string, allowed: readonly string[
 }
 
 /**
+ * NUL-delimited name-status records for the push: the index when `staged`, else
+ * the working tree against HEAD, or every file as added before the first commit.
+ */
+function nameStatus(repo: string, staged: boolean): string {
+  const run = (args: string[]): string =>
+    execFileSync('git', args, { cwd: repo, stdio: ['ignore', 'pipe', 'pipe'] }).toString();
+  if (staged) return run(['diff', '--cached', '--name-status', '-z']);
+  if (headResolves(repo)) return run(['diff', 'HEAD', '--name-status', '-z']);
+  return run(['ls-files', '-co', '--exclude-standard', '-z']).replace(/[^\0]+/g, 'A\0$&');
+}
+
+/**
  * Collect shared-config file changes from the git index or working tree.
  *
  * Uses `git diff --cached --name-status -z` when `opts.staged` is `true`
  * (reflecting what `git add -A` staged for the real push), or
  * `git diff HEAD --name-status -z` when `opts.staged` is `false` (for the
- * dry-run path, which stages nothing). Output is NUL-delimited; rename and
+ * dry-run path, which stages nothing). A dry run before the first commit has no
+ * HEAD to diff, so every file is listed as added. Output is NUL-delimited; rename and
  * copy records consume three tokens (status, old path, new path) while all
  * other status codes consume two tokens (status, path).
  *
@@ -95,14 +109,7 @@ export function collectGlobalConfigChanges(
   hostname: string,
   opts: { staged: boolean; map: PathMap | null },
 ): GlobalConfigChange[] {
-  const args = opts.staged
-    ? ['diff', '--cached', '--name-status', '-z']
-    : ['diff', 'HEAD', '--name-status', '-z'];
-
-  const raw = execFileSync('git', args, {
-    cwd: repoHome,
-    stdio: ['ignore', 'pipe', 'pipe'],
-  }).toString();
+  const raw = nameStatus(repoHome, opts.staged);
 
   const allowed = buildAllowList(opts.map ?? { projects: {} });
   const changes: GlobalConfigChange[] = [];

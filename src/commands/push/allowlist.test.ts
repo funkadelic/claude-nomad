@@ -729,3 +729,21 @@ describe('assertSafeLocalRoot / assertSafeLogical: win32-shaped path-map values'
     expect(() => assertSafeLogical('foo\\bar')).toThrow(NomadFatal);
   });
 });
+
+describe('scaffold .gitkeep placeholders on a first push', () => {
+  it('allows hosts/.gitkeep but no other non-json file under hosts/', async () => {
+    const { isAllowed } = await import('./allowlist.ts');
+    const allowed = ['hosts/'];
+    expect(isAllowed('hosts/.gitkeep', allowed)).toBe(true);
+    expect(isAllowed('hosts/sub/.gitkeep', allowed)).toBe(false);
+    expect(isAllowed('hosts/dell-wsl.key', allowed)).toBe(false);
+  });
+
+  it('treats .gitkeep directly under shared/agents and shared/hooks as gsd-dropped, not nested ones', async () => {
+    const { isGsdDropped } = await import('./allowlist.ts');
+    expect(isGsdDropped('shared/agents/.gitkeep')).toBe(true);
+    expect(isGsdDropped('shared/hooks/.gitkeep')).toBe(true);
+    expect(isGsdDropped('shared/hooks/sub/.gitkeep')).toBe(false);
+    expect(isGsdDropped('shared/skills/.gitkeep')).toBe(false);
+  });
+});

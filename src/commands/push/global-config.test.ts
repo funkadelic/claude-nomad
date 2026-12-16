@@ -53,6 +53,25 @@ describe('collectGlobalConfigChanges', () => {
     expect(result).toEqual([{ status: 'A', label: 'add', path: 'shared/skills/new.md' }]);
   });
 
+  it('lists every file as added in a dry run before the first commit', async () => {
+    const calls: string[][] = [];
+    vi.doMock('node:child_process', async (importOriginal) => {
+      const actual = await importOriginal<typeof childProcessModule>();
+      return {
+        ...actual,
+        execFileSync: vi.fn((_cmd: string, args: string[]) => {
+          calls.push(args);
+          if (args[0] === 'rev-parse') throw new Error('unborn');
+          return Buffer.from('shared/skills/new.md\0shared/projects/p/s.jsonl\0');
+        }),
+      };
+    });
+    const { collectGlobalConfigChanges } = await import('./global-config.ts');
+    const result = collectGlobalConfigChanges('/repo', 'myhost', { staged: false, map: null });
+    expect(result).toEqual([{ status: 'A', label: 'add', path: 'shared/skills/new.md' }]);
+    expect(calls.at(-1)).toEqual(['ls-files', '-co', '--exclude-standard', '-z']);
+  });
+
   it('maps status M -> label "modify"', async () => {
     vi.doMock('node:child_process', async (importOriginal) => {
       const actual = await importOriginal<typeof childProcessModule>();
