@@ -134,6 +134,14 @@ describe('wireRemote', () => {
     },
   );
 
+  it('hides a token that git config added to the typed URL', async () => {
+    const stderr = `fatal: could not read Password for 'https://${SECRET}@host': terminal prompts disabled`;
+    const { run } = makeRun({ lsRemote: { stderr } });
+    const msg = await wire('work:me/cfg.git', run);
+    expect(msg).toContain("could not read Password for 'https://host'");
+    expect(msg).not.toContain(SECRET);
+  });
+
   it('compares against the first URL when origin has several', async () => {
     mkdirSync(join(repo, '.git'));
     const { run } = makeRun({ origin: 'https://host/a.git\nhttps://mirror/b.git' });

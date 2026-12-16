@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
 import { repoHome } from '../../core/config.ts';
-import { stripUrlUserinfo } from '../../core/strip-userinfo.ts';
+import { stripUrlUserinfo, stripUserinfo } from '../../core/strip-userinfo.ts';
 import { die, log, NomadFatal } from '../../core/utils.ts';
 import type { SpawnSyncFn } from '../../core/spawn-sync.ts';
 
@@ -23,7 +23,9 @@ function gitFatal(what: string, err: unknown, url: string): never {
       `${what} at ${stripUrlUserinfo(url)}. git's own error is not shown because your URL has a password in it. Check the address and the password; a /, ?, # or @ in the password has to be written as %2F, %3F, %23 or %40.`,
     );
   }
-  const detail = String((err as { stderr?: Buffer | string }).stderr ?? '').trim();
+  // An `insteadOf` rewrite in the user's git config can still add a token to the URL git prints.
+  const stderr = String((err as { stderr?: Buffer | string }).stderr ?? '');
+  const detail = stripUserinfo(stderr).trim();
   throw new NomadFatal(detail === '' ? what : `${what}: ${detail}`);
 }
 
