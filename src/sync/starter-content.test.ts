@@ -27,6 +27,7 @@ describe('isStarterContent', () => {
     ['the placeholder', PLACEHOLDER, true],
     ['the placeholder with CRLF', PLACEHOLDER.replace('\n', '\r\n'), true],
     ['the placeholder plus a line of the user', `${PLACEHOLDER}# mine\n`, false],
+    ['the placeholder and more on its line', `${PLACEHOLDER.trim()} Be brief. <!-- x -->\n`, false],
     ['a file of the user', '# mine\n', false],
     ['an empty file', '', false],
   ])('a file holding %s', (_l, text, expected) => {

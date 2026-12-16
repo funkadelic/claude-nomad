@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { warn } from '../core/utils.ts';
 
 /** Opening of the placeholder `nomad init` writes to `shared/CLAUDE.md`. */
-const STARTER_CLAUDE_MD = /^<!-- claude-nomad shared CLAUDE\.md;[^\n]*-->\s*$/;
+const STARTER_CLAUDE_MD = /^<!-- claude-nomad shared CLAUDE\.md;[^>\n]*-->\s*$/;
 
 /** Whether a directory holds nothing, or only an empty `.gitkeep`. */
 function isStarterDir(path: string): boolean {
