@@ -238,8 +238,8 @@ A pull-half failure (for example a wedged repo) stops the run immediately; no pu
 after a successful pull reports `pull: applied, push: failed (<reason>)` and exits non-zero; there
 is no rollback, since the pull half already retained everything and made local state strictly better
 than before. That includes a sync repo GitHub says is not private: the pull half still applies, and
-nothing is committed or pushed (see [`push`](#push)). A run where neither half changed anything prints a single compact `already in sync`
-line. If the pull half refused to overwrite `settings.json` (see [`pull`](#pull)), the run never
+nothing is committed or pushed (see [`push`](#push)). A run where neither half changed anything
+prints a single compact `already in sync` line. If the pull half refused to overwrite `settings.json` (see [`pull`](#pull)), the run never
 claims to be in sync: the Sync summary reads `settings.json not written` and the run exits 6. If the
 sync repo holds commits that never reached the remote (for example a push interrupted mid-run), the
 run does not claim to be in sync either; the Sync summary adds a `sync repo has unpushed commits`
@@ -637,9 +637,9 @@ prerequisite miss (non-GitHub origin, `gh` unauthed, public repo, or Actions alr
 
 The repo privacy check asks GitHub, through `gh`, whether each repo your pushes go to is private. It
 fails (`✗`, exit 1) when one is not. Until you make it private, `nomad push` refuses to run, and
-`nomad sync` still pulls but sends nothing. When it cannot check (`gh` is missing, logged out or offline, or the repo is not on
-`github.com`, which includes an SSH host alias), an info line says so, and the exit code does not change. Push says nothing in that
-case, so this line is where you find out.
+`nomad sync` still pulls but sends nothing. When it cannot check (`gh` is missing, logged out or
+offline, or the repo is not on `github.com`, which includes an SSH host alias), an info line says so
+and the exit code does not change. Push says nothing in that case.
 
 The settings merge-drift check (`⚠︎`-only, never exit 1) runs in the Settings section of
 `nomad doctor` immediately after the host-overrides row. It recomputes the same

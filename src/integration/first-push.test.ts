@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import {
+  existsSync,
   lstatSync,
   chmodSync,
   mkdirSync,
@@ -117,12 +118,15 @@ describe.skipIf(!hasBin('git', '--version') || !hasBin('gitleaks', 'version'))(
         const first = runNomad(a, ['push']);
         expect(first.status).toBe(1);
         expect(first.stderr).toContain('octo/config is not private');
+        const manifest = join(a.home, '.cache', 'claude-nomad', `push-manifest-${a.hostname}.json`);
+        expect(existsSync(manifest)).toBe(false);
         expect(() => gitOut(['rev-parse', '--verify', '-q', 'HEAD'], a.repo)).toThrow();
 
         // Once a push has landed. The local origin is not on GitHub, so it goes through silently.
         g(['config', '--unset', pushUrl[0]], a.repo);
         const ok = runNomad(a, ['push']);
         expect(ok.status, ok.stderr).toBe(0);
+        const recorded = readFileSync(manifest, 'utf8');
         expect(ok.stderr).not.toContain('private');
         g(['config', ...pushUrl], a.repo);
         writeFileSync(join(a.repo, 'shared', 'CLAUDE.md'), '# pending\n');
@@ -136,6 +140,7 @@ describe.skipIf(!hasBin('git', '--version') || !hasBin('gitleaks', 'version'))(
           // The preview still runs on a dry run.
           if (args.includes('--dry-run')) expect(run.stdout).toContain('shared/CLAUDE.md');
           expect(gitOut(['rev-list', '--count', 'HEAD'], a.repo).trim()).toBe('1');
+          expect(readFileSync(manifest, 'utf8')).toBe(recorded);
         }
         expect(gitOut(['rev-list', '--count', 'main'], origin).trim()).toBe('1');
         const doctor = runNomad(a, ['doctor']);

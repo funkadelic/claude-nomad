@@ -17,8 +17,9 @@ description: Install and configure claude-nomad in four steps.
   FATAL and shows install / `gh auth login` guidance. You do not need `gh` if you use your own repo
   with `nomad init --remote <url>` (see
   [Using a Git host other than GitHub](#using-a-git-host-other-than-github)). On hosts where the
-  private repo is already set up (all subsequent hosts), `gh` is optional: pull and push work without it, but nomad
-  then cannot check that a GitHub repo is still private, and `nomad doctor` skips its Actions check.
+  private repo is already set up (all subsequent hosts), `gh` is optional. Pull and push
+  work without it, but nomad then cannot check that a GitHub repo is still private, and
+  `nomad doctor` skips its Actions check.
 
 **Optional:**
 
@@ -75,8 +76,8 @@ on GitLab, Codeberg, Gitea, or a bare repo on your own server over SSH. Syncing 
 with GitHub, and you do not need `gh`.
 
 1. On your host, create an **empty, private** repo (no README, no license file, nothing in it).
-   nomad can only check this on `github.com`, so make sure it is private and stays that way: it will hold your
-   session transcripts.
+   nomad can only check this on `github.com`, so make sure it is private and stays
+   that way: it will hold your session transcripts.
 2. On your first machine, run `nomad init --remote <url>`, for example
    `nomad init --remote git@codeberg.org:you/claude-nomad-config.git`, then `nomad push`.
 3. On every other machine, clone your repo instead of using `gh repo clone`, then pull:
