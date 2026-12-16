@@ -70,17 +70,18 @@ describe.skipIf(!hasBin('git', '--version') || !hasBin('gitleaks', 'version'))(
       expect(pushed()).not.toContain('shared/hooks/gsd-foo.js');
     });
 
-    it('still pushes the removal of a gsd file that reached the repo earlier', () => {
+    it('leaves the removal of a tracked gsd file out of the push too', () => {
       put('hooks/gsd-old.js', '// gsd\n');
       g(['add', '-A'], host.repo);
       g(['commit', '-q', '-m', 'old'], host.repo);
       g(['push', '-q'], host.repo);
-      expect(pushed()).toContain('shared/hooks/gsd-old.js');
 
       rmSync(join(host.repo, 'shared', 'hooks', 'gsd-old.js'));
+      put('rules/mine.md', '# mine\n');
       const push = runNomad(host, ['push']);
       expect(push.status, push.stderr).toBe(0);
-      expect(pushed()).not.toContain('shared/hooks/gsd-old.js');
+      expect(pushed()).toContain('shared/rules/mine.md');
+      expect(pushed()).toContain('shared/hooks/gsd-old.js');
     });
   },
 );

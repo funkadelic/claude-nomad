@@ -399,7 +399,7 @@ export { KNOWN_SETTINGS_KEYS } from './settings-keys.ts';
  *
  * `shared/hooks/` and `shared/agents/` are intentionally absent: gsd owns
  * those dirs per-host and an out-of-band gsd write to those repo trees must
- * not be pushable. `shared/skills/` remains allowed because
+ * not be pushable (`isAllowed` lets only their scaffolded `.gitkeep` through). `shared/skills/` remains allowed because
  * user-authored skills live there.
  */
 export const PUSH_ALLOWED_STATIC = [
