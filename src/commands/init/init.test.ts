@@ -1,4 +1,12 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -17,6 +25,7 @@ type LogSpy = MockInstance<(...args: unknown[]) => void>;
 function makeInitEnv(): { testHome: string; logSpy: LogSpy } {
   const testHome = mkdtempSync(join(tmpdir(), 'nomad-init-'));
   process.env.HOME = testHome;
+  mkdirSync(join(testHome, 'claude-nomad', '.git'), { recursive: true });
   vi.resetModules();
   const logSpy = vi.spyOn(console, 'log').mockImplementation((..._args: unknown[]) => {
     /* captured */
@@ -175,6 +184,7 @@ describe('cmdInit empty-scaffold mode', () => {
     const run: SpawnSyncFn = (bin, args) => {
       const argv = Array.from(args);
       calls.push(`${bin} ${argv.join(' ')}`);
+      if (argv[0] === 'config') throw new Error('no origin');
       if (bin === 'git' && argv[0] === 'remote' && argv[1] === 'get-url') return Buffer.from(url);
       return Buffer.from('');
     };
@@ -580,6 +590,10 @@ function dispatchGit(opts: GhRunOpts, argv: string[]): Buffer {
     }
     return Buffer.from(opts.remote + '\n');
   }
+  // wireRemote: no stored origin yet, and a reachable, empty remote.
+  if (argv[0] === 'config') throw new Error('no origin');
+  if (argv[1] === '--get-url') return Buffer.from(argv[3]);
+  if (argv[0] === 'ls-remote') return Buffer.from('');
   // git init: used by ensureOriginRepo to initialize REPO_HOME before wiring
   // origin when it creates a new repo.
   if (argv[0] === 'init') {
@@ -616,6 +630,7 @@ function dispatchGhStatus(opts: GhRunOpts): Buffer {
 
 /** Handle `gh repo view` for isRepoPrivate. */
 function dispatchGhView(opts: GhRunOpts): Buffer {
+  if (opts.auth === 'not-installed' || opts.auth === 'not-authed') return dispatchGhStatus(opts);
   if (opts.isPrivateThrows === true) throw new Error('api error');
   return Buffer.from(JSON.stringify({ isPrivate: opts.isPrivate }));
 }
@@ -737,12 +752,94 @@ describe('maybeDisableRepoActions (via cmdInit opts.run)', () => {
     expect(joined).toContain('init complete');
   });
 
-  it('skips silently when the repo is public', async () => {
+  /** Every way to bring an existing repo to init, with and without `--keep-actions`. */
+  const ROUTES = [
+    ['cloned', false],
+    ['cloned', true],
+    ['--remote', false],
+    ['--remote', true],
+  ] as const;
+
+  /** Run init on `remote` by `route`; returns the error text, output and `gh` calls. */
+  async function initWith(
+    route: 'cloned' | '--remote',
+    keepActions: boolean,
+    remote: string,
+    gh: GhRunOpts,
+  ): Promise<{ thrown: string; out: string; ghCalls: string[] }> {
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const ghCalls: string[] = [];
+    const inner = makeGhRun({ ...gh, remote });
+    const run: SpawnSyncFn = (bin, args) => {
+      if (bin === 'gh') ghCalls.push(Array.from(args).join(' '));
+      return inner(bin, args);
+    };
     const { cmdInit } = await import('./init.ts');
-    cmdInit({
-      run: makeGhRun({ remote: 'https://github.com/a/b.git', auth: 'ok', isPrivate: false }),
+    let thrown = '';
+    try {
+      cmdInit({ keepActions, run, remoteUrl: route === '--remote' ? remote : undefined });
+    } catch (err) {
+      thrown = (err as Error).message;
+    }
+    const out = `${errSpy.mock.calls.flat().join('\n')}\n${joinedLog(env.logSpy)}`;
+    return { thrown, out, ghCalls };
+  }
+
+  describe.each(ROUTES)('privacy of a repo that is %s (--keep-actions: %s)', (route, keep) => {
+    it.each([
+      ['https://github.com/a/b.git'],
+      ['https://me:s3cret@github.com/a/b.git'],
+      ['git@github.com:a/b.git'],
+      ['ssh://git@ssh.github.com:443/a/b.git'],
+      ['https://www.github.com/a/b'],
+    ])('stops on a public %s before writing anything', async (remote) => {
+      const { thrown, out } = await initWith(route, keep, remote, { isPrivate: false });
+      expect(thrown).toContain('a/b is not private');
+      expect(thrown + out).not.toContain('s3cret');
+      expect(readdirSync(join(env.testHome, 'claude-nomad'))).toEqual(['.git']);
     });
-    expect(joinedLog(env.logSpy)).toContain('init complete');
+
+    it('accepts a private GitHub repo without a reminder', async () => {
+      const remote = 'git@github.com:a/b.git';
+      const { thrown, out, ghCalls } = await initWith(route, keep, remote, { isPrivate: true });
+      expect(thrown).toBe('');
+      expect(out).toContain('init complete');
+      expect(out).not.toContain('could not check');
+      if (keep) expect(ghCalls).toEqual(['repo view github.com/a/b --json isPrivate']);
+    });
+
+    it.each([
+      ['gh is missing', 'https://github.com/a/b.git', { auth: 'not-installed' }, 'a/b'],
+      ['gh is logged out', 'https://github.com/a/b.git', { auth: 'not-authed' }, 'a/b'],
+      ['the lookup fails', 'https://github.com/a/b.git', { isPrivateThrows: true }, 'a/b'],
+      ['it is behind an ssh alias', 'git@github-work:me/cfg.git', {}, 'your sync repo'],
+      [
+        'it is on another host',
+        'https://me:s3cret@git.example.com/me/cfg.git',
+        {},
+        'your sync repo',
+      ],
+      ['it is a local path', '/srv/git/cfg.git', {}, 'your sync repo'],
+    ] as const)('reminds to check when %s', async (_l, remote, gh, name) => {
+      const { thrown, out } = await initWith(route, keep, remote, gh);
+      expect(thrown).toBe('');
+      expect(out).toContain(`could not check that ${name} is private`);
+      expect(out).toContain('init complete');
+      expect(out).not.toContain('s3cret');
+    });
+  });
+
+  it('warns when the first privacy lookup fails and a later one says public', async () => {
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    let views = 0;
+    const run: SpawnSyncFn = (bin, args) => {
+      if (bin === 'gh' && args[1] === 'view' && ++views === 1) throw new Error('ETIMEDOUT');
+      return makeGhRun({ remote: 'https://github.com/a/b.git', isPrivate: false })(bin, args);
+    };
+    const { cmdInit } = await import('./init.ts');
+    cmdInit({ run });
+    expect(errSpy.mock.calls.flat().join('\n')).toContain('a/b is not private');
+    expect(joinedLog(env.logSpy)).not.toMatch(/disabled/i);
   });
 
   it('logs already-disabled message when actions are already off', async () => {
@@ -818,58 +915,16 @@ describe('maybeDisableRepoActions (via cmdInit opts.run)', () => {
     expect(ghCalls).toHaveLength(0);
   });
 
-  it('suppresses ALL gh auth and API calls on a GitHub remote when keepActions is true (kills L84/L143)', async () => {
-    // L84 `keepActions = opts.keepActions === true` mutated to always false, and
-    // L143 `if (!keepActions)` mutated to always true, both cause
-    // maybeDisableRepoActions to run even when keepActions is set. With a GitHub
-    // remote, that would trigger gh auth status, then API calls. Prove no gh
-    // call fires: use a run function that records every invocation and throws on
-    // any gh call.
+  it('only looks up privacy on a GitHub remote when keepActions is true', async () => {
     const calls: string[] = [];
+    const inner = makeGhRun({ remote: 'https://github.com/a/b.git', auth: 'ok', isPrivate: true });
     const run: SpawnSyncFn = (bin, args) => {
-      const argv = Array.from(args);
-      calls.push(`${bin} ${argv.join(' ')}`);
-      if (bin === 'gh')
-        throw new Error(`gh called unexpectedly with keepActions=true: ${argv.join(' ')}`);
-      if (bin === 'git' && argv[0] === 'remote' && argv[1] === 'get-url') {
-        // GitHub remote: origin exists, so ensureOriginRepo is a no-op.
-        return Buffer.from('https://github.com/owner/repo.git\n');
-      }
-      throw new Error(`Unexpected subprocess: ${bin} ${argv.join(' ')}`);
+      if (bin === 'gh') calls.push(Array.from(args).join(' '));
+      return inner(bin, args);
     };
     const { cmdInit } = await import('./init.ts');
-    // With keepActions=true and a GitHub remote, no gh call must fire.
-    expect(() => cmdInit({ keepActions: true, run })).not.toThrow();
-    const ghCalls = calls.filter((c) => c.startsWith('gh'));
-    expect(ghCalls).toHaveLength(0);
+    cmdInit({ keepActions: true, run });
+    expect(calls).toEqual(['repo view github.com/a/b --json isPrivate']);
     expect(joinedLog(env.logSpy)).toContain('init complete');
-  });
-
-  it('does NOT disable actions on a public repo (kills L203 ConditionalExpression false)', async () => {
-    // L203 `if (!isPrivate) return` forced to `false` would proceed past the
-    // public-repo guard and call isActionsEnabled/disableActions. Verify that
-    // when the repo is public, neither "already disabled" nor "disabled" log
-    // lines appear, and no disable API call is made.
-    const calls: string[] = [];
-    const baseRun = makeGhRun({
-      remote: 'https://github.com/a/b.git',
-      auth: 'ok',
-      isPrivate: false,
-    });
-    const run: SpawnSyncFn = (bin, args) => {
-      calls.push(`${bin} ${Array.from(args).join(' ')}`);
-      return baseRun(bin, args);
-    };
-    const { cmdInit } = await import('./init.ts');
-    cmdInit({ run });
-    const logged = joinedLog(env.logSpy);
-    // Public repo: no disabled/already-disabled messages.
-    expect(logged).not.toContain('already disabled');
-    expect(logged).not.toContain('disabled GitHub Actions');
-    expect(logged).not.toContain('could not auto-disable');
-    // No PUT calls (the Actions disable API).
-    const putCalls = calls.filter((c) => c.includes('PUT'));
-    expect(putCalls).toHaveLength(0);
-    expect(logged).toContain('init complete');
   });
 });

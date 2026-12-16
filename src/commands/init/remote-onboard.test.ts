@@ -17,7 +17,16 @@ type Behavior = {
   /** `git init` / `git remote add` failure stderr (message always embeds the URL). */
   initFails?: string;
   addFails?: string;
+  /** `git ls-remote --get-url` result; the URL itself when undefined. */
+  resolved?: string;
+  /** `git remote get-url --push --all origin` stdout. */
+  pushUrls?: string;
 };
+
+/** Answer the two address lookups: what a URL resolves to, and where origin pushes. */
+function addresses(b: Behavior, argv: string[]): string {
+  return argv[0] === 'remote' ? (b.pushUrls ?? '') : (b.resolved ?? argv[3]);
+}
 
 /** Build a fake runner plus its recorded `git <argv>` calls. */
 function makeRun(b: Behavior): { run: SpawnSyncFn; calls: string[] } {
@@ -34,6 +43,7 @@ function makeRun(b: Behavior): { run: SpawnSyncFn; calls: string[] } {
       if (b.origin === undefined) return fail();
       return Buffer.from(`${b.origin}\n`);
     }
+    if (argv[1].endsWith('get-url')) return Buffer.from(addresses(b, argv));
     if (argv[0] === 'ls-remote') {
       const r = b.lsRemote ?? '';
       return typeof r === 'string' ? Buffer.from(r) : fail(r.stderr);
@@ -161,6 +171,7 @@ describe('wireRemote', () => {
     expect(calls).toEqual([
       'config --get-all remote.origin.url',
       `ls-remote --heads -- ${CRED_URL}`,
+      'remote get-url --push --all origin',
     ]);
     expect(out).not.toContain(SECRET);
   });
@@ -171,6 +182,7 @@ describe('wireRemote', () => {
     expect(await wire('git@host:me/cfg.git', run)).toBe('');
     expect(calls).toEqual([
       'ls-remote --heads -- git@host:me/cfg.git',
+      'ls-remote --get-url -- git@host:me/cfg.git',
       'init -b main',
       'remote add origin git@host:me/cfg.git',
     ]);
@@ -183,6 +195,7 @@ describe('wireRemote', () => {
     expect(calls).toEqual([
       'config --get-all remote.origin.url',
       'ls-remote --heads -- git@host:me/cfg.git',
+      'ls-remote --get-url -- git@host:me/cfg.git',
       'init -b main',
       'remote add origin git@host:me/cfg.git',
     ]);
@@ -202,11 +215,37 @@ describe('wireRemote', () => {
     }
   });
 
+  it.each([
+    ['the typed URL resolves to', undefined, { resolved: 'https://github.com/me/cfg.git\n' }],
+    [
+      'the existing origin also pushes to',
+      'work:me/cfg.git',
+      { pushUrls: 'git@host:me/a.git\nhttps://github.com/me/cfg.git\n' },
+    ],
+  ])('stops, changing nothing, when %s a public GitHub repo', async (_l, origin, urls) => {
+    if (origin !== undefined) mkdirSync(join(repo, '.git'));
+    const { run: git, calls } = makeRun({ origin, ...urls });
+    const run: SpawnSyncFn = (bin, args) =>
+      bin === 'gh' ? Buffer.from('{"isPrivate":false}') : git(bin, args);
+    expect(await wire('work:me/cfg.git', run)).toContain('me/cfg is not private');
+    expect(calls.some((c) => c.startsWith('init') || c.startsWith('remote add'))).toBe(false);
+  });
+
+  it('checks the typed URL when git cannot resolve it', async () => {
+    const { run: git } = makeRun({});
+    const run: SpawnSyncFn = (bin, args) => {
+      if (bin === 'gh') return Buffer.from('{"isPrivate":false}');
+      if (args[1] === '--get-url') throw new Error('git failed');
+      return git(bin, args);
+    };
+    expect(await wire('https://github.com/me/cfg.git', run)).toContain('me/cfg is not private');
+  });
+
   it('wires origin after a clean probe and says it cannot verify privacy', async () => {
     const { run, calls } = makeRun({});
     expect(await wire('git@host:me/cfg.git', run)).toBe('');
     expect(calls[0]).toBe('ls-remote --heads -- git@host:me/cfg.git');
-    expect(out).toContain('cannot check whether that repo is private');
+    expect(out).toContain('could not check that your sync repo is private');
   });
 
   it('dies and leaves no origin behind when the probe fails', async () => {

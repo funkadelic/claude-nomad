@@ -66,7 +66,7 @@ describe.skipIf(
     g(['symbolic-ref', 'HEAD', 'refs/heads/master'], origin);
     const init = runNomad(a, ['init', '--remote', origin, '--keep-actions']);
     expect(init.status, `init failed:\n${init.stderr}`).toBe(0);
-    expect(init.stdout).toContain('cannot check whether that repo is private');
+    expect(init.stderr).toContain('could not check that your sync repo is private');
     expect(gitOut(['remote', 'get-url', 'origin'], a.repo)).toBe(origin);
 
     const push = runNomad(a, ['push']);

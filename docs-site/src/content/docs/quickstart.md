@@ -75,8 +75,8 @@ on GitLab, Codeberg, Gitea, or a bare repo on your own server over SSH. Syncing 
 with GitHub, and you do not need `gh`.
 
 1. On your host, create an **empty, private** repo (no README, no license file, nothing in it).
-   nomad cannot check whether the repo is private, so make sure it is: it will hold your session
-   transcripts.
+   nomad can only check this on `github.com`, so make sure it is private: it will hold your
+   session transcripts.
 2. On your first machine, run `nomad init --remote <url>`, for example
    `nomad init --remote git@codeberg.org:you/claude-nomad-config.git`, then `nomad push`.
 3. On every other machine, clone your repo instead of using `gh repo clone`, then pull:
@@ -244,7 +244,13 @@ other side:
 ## Privacy by default
 
 Your private sync repo must stay private. Session transcripts contain the full text of your
-conversations. `nomad init` disables Actions on the new repo as soon as it is created, via the
+conversations. If your GitHub account already has a repo with the name you pick, `nomad init` uses it
+only when it is private, and stops otherwise. The same goes for a GitHub repo you cloned yourself
+before running `nomad init`, or pass to `--remote`. When init cannot check your repo (`gh` is missing, logged out or
+fails, or the address is not on `github.com`), it carries on and reminds you to make sure the repo is
+private before you push.
+
+`nomad init` also disables Actions on the new repo as soon as it is created, via the
 GitHub API call `gh api -X PUT repos/<owner>/<repo>/actions/permissions -F enabled=false`. What
 this means for you: the repo `nomad init` creates ships no workflows of its own, so this is a
 precaution, not a fix for a known problem. It guarantees that no CI (which could echo transcript
