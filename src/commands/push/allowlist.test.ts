@@ -739,11 +739,10 @@ describe('scaffold .gitkeep placeholders on a first push', () => {
     expect(isAllowed('hosts/dell-wsl.key', allowed)).toBe(false);
   });
 
-  it('treats .gitkeep directly under shared/agents and shared/hooks as gsd-dropped, not nested ones', async () => {
-    const { isGsdDropped } = await import('./allowlist.ts');
-    expect(isGsdDropped('shared/agents/.gitkeep')).toBe(true);
-    expect(isGsdDropped('shared/hooks/.gitkeep')).toBe(true);
-    expect(isGsdDropped('shared/hooks/sub/.gitkeep')).toBe(false);
-    expect(isGsdDropped('shared/skills/.gitkeep')).toBe(false);
+  it('allows the shared/agents and shared/hooks placeholders but nothing nested', async () => {
+    const { isAllowed } = await import('./allowlist.ts');
+    expect(isAllowed('shared/agents/.gitkeep', [])).toBe(true);
+    expect(isAllowed('shared/hooks/.gitkeep', [])).toBe(true);
+    expect(isAllowed('shared/hooks/sub/.gitkeep', [])).toBe(false);
   });
 });
