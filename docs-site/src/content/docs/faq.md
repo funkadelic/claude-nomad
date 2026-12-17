@@ -151,20 +151,26 @@ number there does not by itself mean you lost work.
 
 ```bash
 $ cd ~/claude-nomad
+# Only if you have not run --force-remote (it already aborts the rebase or merge):
 $ git rebase --abort        # or: git merge --abort, if it was a merge
 
 # Safety check before discarding local state: what would be thrown away?
 $ git log --oneline origin/main..HEAD     # stranded local commits, if any
 $ git diff origin/main --stat             # uncommitted divergence
 
-# If nothing above touches config you care about (shared/, hosts/, path-map.json):
+# Not optional: this keeps every local commit on a branch you can return to.
+$ git branch nomad-rescue HEAD
+
+# Copy any uncommitted work out of the repo first; it exists nowhere else.
+
+# Then discard local state and pull:
 $ git reset --hard origin/main
 $ nomad pull
 ```
 
-If the safety check shows local-only commits that DO touch synced config, cherry-pick or copy
-those changes out before the `reset --hard`; they exist nowhere else. When in doubt, the repo is
-plain git, so anything discarded is still in `git reflog` until git prunes it.
+If the safety check shows local-only commits that DO touch synced config, they are kept on the
+`nomad-rescue` branch: cherry-pick them back (or copy the changes out) after the pull. When in
+doubt, the repo is plain git, so anything discarded is still in `git reflog` until git prunes it.
 
 ### State 2: unmerged index with no active operation
 
@@ -212,7 +218,7 @@ $ cd ~/claude-nomad
 $ git reset --mixed HEAD    # clear the stuck index; your working-tree edits are preserved
 
 # Review working-tree files for leftover conflict markers (<<<<<<<, =======, >>>>>>>):
-$ git diff --name-only      # files with unstaged changes likely still carry markers
+$ git status --short        # modified and untracked files can both still carry markers
 
 # If git stash list shows an autostash entry, decide what to do with it:
 $ git stash pop             # restore the autostashed changes (may re-conflict; review first)
@@ -385,7 +391,7 @@ Why this manual order works:
 
 1. **`nomad push` already does the pull's git half for you.** Before touching anything, push
    rebases your sync repo on the remote, so commits from other hosts are integrated first. Then
-   your local state (sessions, extras, hooks) is copied over the repo tree and pushed. When the
+   your local state (sessions, extras, skills) is copied over the repo tree and pushed. When the
    same file changed on both sides, your local copy wins (last-write-wins is the designed model).
    Conflicts that git cannot rebase cleanly stop the push at the rebase step so you can resolve
    them by hand.
@@ -396,8 +402,10 @@ Why this manual order works:
 
 Pulling first is no longer lossy, but it leaves more to clean up. A pull keeps your diverging local
 files instead of overwriting them (your local edit wins on conflict, and unpushed session
-transcripts are retained), so nothing is thrown away. What you get instead is a divergence warning
-that keeps firing until you push to reconcile:
+transcripts are retained), so nothing is thrown away. The one exception is a project's `.claude`
+extra: a pull replaces your local copy with the synced one (push first to keep your edits), and the
+replaced files are backed up under `~/.cache/claude-nomad/backup/`. What you get instead is a
+divergence warning that keeps firing until you push to reconcile:
 
 ```text
 local folder .planning/ in repo claude-nomad differs from the synced copy in 3 files; the next pull step will keep your local copy (push to reconcile; your current files are backed up to ~/.cache/claude-nomad/backup/<timestamp>/extras/<encoded-project-path>/)
@@ -450,11 +458,10 @@ it needs regardless of what is at that path.
 `nomad doctor` detects the leftover symlink and emits a migration hint:
 
 ```text
-⚠︎ ~/.claude/hooks is a symlink left over from the pre-upgrade sync era
-   gsd (@opengsd/gsd-core) now owns this directory and installs it per host via npm.
-   Remove the symlink and let gsd reinstall a real directory on its next run:
-   rm ~/.claude/hooks
+⚠︎ hooks: gsd now owns this dir per-host (was a nomad symlink); run `rm ~/.claude/hooks` and let gsd reinstall a real dir
 ```
+
+The same row appears for `agents`.
 
 To resolve it, run the command shown in the hint:
 

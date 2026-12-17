@@ -38,7 +38,6 @@ What `~/claude-nomad/` looks like on a configured host:
     - commands/
     - rules/
     - my-statusline.cjs any script you want symlinked into ~/.claude/
-    - .gitignore blocks `.claude.json`, `settings.local.json`, `*.token`, `*.key`, `*.pem`, `id_rsa`, `id_ed25519`, `.env`, `.env.*`
     - projects/ session transcripts under logical names
     - extras/ opt-in per-project content
   - hosts/
@@ -57,7 +56,7 @@ What `~/claude-nomad/` looks like on a configured host:
 | **Synced (filtered copy)** | `skills/` | Copied to/from `shared/skills/` on every pull/push; your own skills travel, `gsd-*` skills are excluded (they are installed per-host by the `@opengsd/gsd-core` tool via npm). |
 | **Generated** | `settings.json` | Deep-merge of `settings.base.json` with `hosts/<hostname>.json`; rewritten every pull. |
 | **Remapped** | `projects/` session transcripts | Copied with path translation per `path-map.json`. |
-| **Per-project extras** | Whitelisted dirs like `.planning/` or a project's own `<repo>/.claude/`, or a root file like `CLAUDE.md` | Opt-in via the `extras` field in `path-map.json`; copied to/from `shared/extras/<logical>/`. `.planning` syncs as an additive overlay (repo-only and local-only files survive); `.claude` keeps host-local files on pull; other extras mirror. |
+| **Per-project extras** | Whitelisted dirs like `.planning/` or a project's own `<repo>/.claude/`, or a root file like `CLAUDE.md` | Opt-in via the `extras` field in `path-map.json`; copied to/from `shared/extras/<logical>/`. `.planning` syncs as an additive overlay (repo-only and local-only files survive); `.claude` keeps host-local files on pull; a root file like `CLAUDE.md` is replaced in the repo on push, and on pull a copy you edited locally is kept (with a warning) until a push reconciles it. |
 | **Shared support dirs** | Opt-in global `~/.claude/` dirs that another tool installs (e.g. `my-tool/`) | Opt-in via the `sharedDirs` field in `path-map.json`; symlinked into `~/.claude/` from `shared/`. |
 | **gsd-owned (not synced)** | `hooks/`, `agents/` | Installed per-host by `@opengsd/gsd-core` via npm. Not synced; syncing them caused cross-host churn when two machines ran different gsd versions. |
 | **Never synced** | OAuth and MCP state, shell history, per-host overrides, caches, scratch dirs | Per-host ephemeral state; left untouched in both directions. |
@@ -105,7 +104,8 @@ Pointers and specifics:
   `path-map.json`); the **skills filtered copy** is driven by `src/sync/skills-sync.ts`
   (`syncSkillsPull`/`syncSkillsPush`); **whitelisted extras** names in `SUPPORTED_EXTRAS`
   (currently `.planning`, `CLAUDE.md`, and `.claude`); and the full **never-synced** set in
-  `NEVER_SYNC` (in `src/core/config.never-sync.ts`; the other three are in `src/core/config.ts`).
+  `NEVER_SYNC` (in `src/core/config.never-sync.ts`; `SHARED_LINKS` and `SUPPORTED_EXTRAS` are in
+  `src/core/config.ts`).
 - **Never synced**, in full: `~/.claude.json` (OAuth, MCP state), `.credentials.json` (OAuth
   credential store), `history.jsonl`, `settings.local.json` (per-host overrides),
   `stats-cache.json`, `todos/`, `shell-snapshots/`, `debug/`, `file-history/`, `plans/`,
@@ -267,8 +267,9 @@ How the copy treats files that exist on only one side depends on the extra:
   against, so only the overlay runs in those cases.
 - **`.claude`** mirrors the synced config on pull but preserves any host-local files already on
   disk (most importantly a project's own `settings.local.json`), as described above.
-- **Other extras** (such as a root `CLAUDE.md`) are an exact mirror: the destination is replaced
-  with the source.
+- **Other extras** (such as a root `CLAUDE.md`): push replaces the repo copy with your local file. On
+  pull, a copy you have edited locally is kept instead of overwritten, and you get a warning until
+  a push reconciles it.
 
 Your existing local content is backed up under `~/.cache/claude-nomad/backup/<ts>/extras/` before
 the pull copy lands, so an unexpected overwrite is always recoverable.

@@ -64,8 +64,8 @@ not opt in are untouched. The `.claude/` extra is filtered so only config travel
 `hooks/`, `agents/`, `skills/`, `commands/`, `rules/`); host-local and ephemeral state
 (`settings.local.json`, session transcripts, caches) is stripped on push. Opt a name in only when
 your project git-ignores it: if `.claude/` is committed to the project repo, the repo already syncs
-it, and adding nomad on top would clobber the committed copy. See [Usage](/claude-nomad/usage/) for
-how to opt a project in.
+it, and adding nomad on top would clobber the committed copy. See [Recipes](/claude-nomad/recipes/#per-project-extras-claude-sidecar)
+for how to opt a project in.
 
 If you run GSD (`@opengsd/gsd-core`), the `.planning` overlay sync and the handling of gsd-owned
 files are wired for you out of the box. See [GSD-aware sync](/claude-nomad/gsd-aware-sync/) for the
