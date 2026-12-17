@@ -11,6 +11,7 @@ import { EXIT } from '../../core/exit-codes.ts';
 
 import type * as childProcessModule from 'node:child_process';
 import type * as pushChecksModule from './checks.ts';
+import type * as firstPushModule from './first-push.ts';
 import type * as pushGlobalConfigModule from './global-config.ts';
 import type * as leakVerdictModule from './leak-verdict.ts';
 import type * as pushManifestModule from './manifest.ts';
@@ -596,6 +597,44 @@ describe('runPushCore compose mode', () => {
     expect(combined).toContain('push on host=');
     expect(combined).toContain('nothing to commit');
     expect(combined).toContain('Push summary');
+  });
+});
+
+describe('commitAndPush gsd unstage label', () => {
+  let env: PushEnv;
+
+  beforeEach(() => {
+    env = makePushEnv();
+  });
+
+  afterEach(() => {
+    vi.doUnmock('./first-push.ts');
+    teardownPushEnv(env);
+  });
+
+  it.each([
+    ['before the first commit', false, 'rm', 'git rm --cached'],
+    ['after the first commit', true, 'restore', 'git restore --staged'],
+  ])('names the command that ran %s', async (_l, resolves, verb, context) => {
+    vi.doMock('./first-push.ts', async (importOriginal) => {
+      const actual = await importOriginal<typeof firstPushModule>();
+      return { ...actual, headResolves: vi.fn(() => resolves) };
+    });
+    const gitOrFatalSpy = vi.fn();
+    mockCommitDeps({ statusLine: 'M  shared/hooks/gsd-prompt-guard.js\0', gitOrFatalSpy });
+    const { commitAndPush } = await import('./steps.ts');
+    await commitAndPush(
+      makeState(),
+      'ts',
+      { projects: {} },
+      NO_RESOLUTION,
+      env.repoUnderHome,
+      EMPTY_MANIFEST,
+      false,
+    );
+    const calls = gitOrFatalSpy.mock.calls as [string[], string][];
+    const call = calls.find((c) => c[0][0] === verb);
+    expect(call?.[1]).toBe(context);
   });
 });
 
