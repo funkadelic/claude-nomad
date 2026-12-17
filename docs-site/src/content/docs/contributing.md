@@ -216,9 +216,10 @@ Commit subject (a CI check enforces this).
 Releases are automated by release-please, which reads Conventional Commit types to decide both
 the version bump and the changelog grouping:
 
-- `feat` triggers a minor bump; a `!` suffix or a `BREAKING CHANGE:` footer triggers a major
-  bump; every other Conventional Commit type in the config (`fix`, `perf`, `docs`, `refactor`,
-  `test`, `build`, `ci`, `chore`, `style`, `deps`, `deps-dev`) triggers a patch bump.
+- `feat` triggers a minor bump; a `!` suffix or a `BREAKING CHANGE:` footer bumps minor while
+  the version is 0.x (major from 1.0 on); every other Conventional Commit type in the config
+  (`fix`, `perf`, `docs`, `refactor`, `test`, `build`, `ci`, `chore`, `style`, `deps`,
+  `deps-dev`) triggers a patch bump.
 - The type only decides which changelog section the entry lands in, not whether a release
   happens. None of these types is marked `hidden` in `release-please-config.json`, so any one of
   them landing on `main` is enough to cut a release. The full type-to-section mapping lives there.
