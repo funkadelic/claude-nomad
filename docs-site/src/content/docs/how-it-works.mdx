@@ -56,7 +56,7 @@ What `~/claude-nomad/` looks like on a configured host:
 | **Synced (filtered copy)** | `skills/` | Copied to/from `shared/skills/` on every pull/push; your own skills travel, `gsd-*` skills are excluded (they are installed per-host by the `@opengsd/gsd-core` tool via npm). |
 | **Generated** | `settings.json` | Deep-merge of `settings.base.json` with `hosts/<hostname>.json`; rewritten every pull. |
 | **Remapped** | `projects/` session transcripts | Copied with path translation per `path-map.json`. |
-| **Per-project extras** | Whitelisted dirs like `.planning/` or a project's own `<repo>/.claude/`, or a root file like `CLAUDE.md` | Opt-in via the `extras` field in `path-map.json`; copied to/from `shared/extras/<logical>/`. `.planning` syncs as an additive overlay (repo-only and local-only files survive); `.claude` keeps host-local files on pull; a root file like `CLAUDE.md` is replaced in the repo on push, and on pull a copy you edited locally is kept (with a warning) until a push reconciles it. |
+| **Per-project extras** | Whitelisted dirs like `.planning/` or a project's own `<repo>/.claude/`, or a root file like `CLAUDE.md` | Opt-in via the `extras` field in `path-map.json`; copied to/from `shared/extras/<logical>/`. `.planning` syncs as an additive overlay (repo-only and local-only files survive); `.claude` keeps host-local files on pull; a root file like `CLAUDE.md` is replaced in the repo on push, and on pull an existing local copy that differs is kept (with a warning). |
 | **Shared support dirs** | Opt-in global `~/.claude/` dirs that another tool installs (e.g. `my-tool/`) | Opt-in via the `sharedDirs` field in `path-map.json`; symlinked into `~/.claude/` from `shared/`. |
 | **gsd-owned (not synced)** | `hooks/`, `agents/` | Installed per-host by `@opengsd/gsd-core` via npm. Not synced; syncing them caused cross-host churn when two machines ran different gsd versions. |
 | **Never synced** | OAuth and MCP state, shell history, per-host overrides, caches, scratch dirs | Per-host ephemeral state; left untouched in both directions. |
@@ -230,8 +230,8 @@ block opts a project into syncing whitelisted directories (or a single root file
 ```
 
 :::note[Important]
-The host-label keys must match whatever you set `NOMAD_HOST=` to on each host. Mismatched
-labels silently skip remap, so sessions land in the wrong host's encoded dir.
+The host-label keys must be the lowercase form of whatever you set `NOMAD_HOST=` to on each host
+(nomad lowercases the label, so a key with capitals never matches). Mismatched labels silently skip remap, so sessions land in the wrong host's encoded dir.
 :::
 
 Use the literal string `"TBD"` for hosts you haven't onboarded yet; `remapPull` skips TBD entries
@@ -248,7 +248,7 @@ files stay.
 The `extras` block is additive and back-compatible: legacy `path-map.json` files without it keep
 working unchanged. Each value is an array of directory or root-file names (e.g. `.planning`,
 `CLAUDE.md`) checked against `SUPPORTED_EXTRAS` in `src/core/config.ts`; anything outside that
-whitelist is skipped with a log line, so an unrecognized name cannot widen the sync surface.
+whitelist is skipped, so an unrecognized name cannot widen the sync surface.
 
 On `nomad push`, opted-in content at `<localRoot>/<name>` (a directory subtree or a single file)
 is copied to `shared/extras/<logical>/<name>` and goes through the same staged-tree gitleaks scan
@@ -268,8 +268,13 @@ How the copy treats files that exist on only one side depends on the extra:
 - **`.claude`** mirrors the synced config on pull but preserves any host-local files already on
   disk (most importantly a project's own `settings.local.json`), as described above.
 - **Other extras** (such as a root `CLAUDE.md`): push replaces the repo copy with your local file. On
-  pull, a copy you have edited locally is kept instead of overwritten, and you get a warning until
-  a push reconciles it.
+  pull, an existing local copy that differs from the repo is kept, and you get a warning.
+
+For `.planning` files and root files, pull only compares contents, so it cannot tell your edit from
+an older copy you never touched. An update from another host therefore does not replace a file you
+already have, and your next push overwrites the newer version in the repo with yours. If the warning
+names a file you did not edit, copy the new version from `~/claude-nomad/shared/extras/<logical>/`
+into your project before you push.
 
 Your existing local content is backed up under `~/.cache/claude-nomad/backup/<ts>/extras/` before
 the pull copy lands, so an unexpected overwrite is always recoverable.

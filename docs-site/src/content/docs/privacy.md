@@ -23,12 +23,13 @@ never copies your configuration anywhere else.
 
 If nomad hits an unexpected bug, it writes a crash report to `~/.cache/claude-nomad/crash/` on the
 local machine only. The saved report is owner-readable-only (`0o600`) and redacted: a structural
-pass replaces your home directory and hostname, and a best-effort gitleaks scan then strips
-detectable secrets. That secret scan runs against a temporary, owner-only (`0o600`) copy that
+pass replaces your home directory and hostname and redacts credentials it recognizes (GitHub,
+GitLab, Slack and AWS keys, and logins embedded in URLs), and a best-effort gitleaks scan then
+strips other detectable secrets. That secret scan runs against a temporary, owner-only (`0o600`) copy that
 already has the structural pass applied; the scratch file is deleted right after the scan, so only
 the redacted report remains. Nothing is ever transmitted or auto-uploaded; the report exists
 solely for you to optionally attach to a bug report. If gitleaks is missing, fails or times out, the
-report carries only the home-directory and hostname replacement, and says so on its last line.
+report gets only the structural pass, and says so on its last line.
 
 ## Outbound network requests
 

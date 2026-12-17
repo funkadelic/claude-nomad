@@ -208,10 +208,11 @@ absolute path it lives at on each host:
 }
 ```
 
-The host keys (`laptop`, `desktop`) are the same labels you set in `NOMAD_HOST` on each machine.
-After editing `path-map.json`, `nomad push` publishes the matching sessions and `nomad pull` on
-another host copies them into place, rewriting the embedded file paths so `claude --resume` finds
-them at that host's path.
+The host keys (`laptop`, `desktop`) are the same labels you set in `NOMAD_HOST` on each machine, in
+lowercase (nomad lowercases the label, so a key with capitals never matches). After editing
+`path-map.json`, `nomad push` publishes the matching sessions and `nomad pull` on another host
+copies them into place, rewriting the embedded file paths so `claude --resume` finds them at that
+host's path.
 
 ### Changing settings
 

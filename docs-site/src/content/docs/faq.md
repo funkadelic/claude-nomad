@@ -156,9 +156,11 @@ $ git rebase --abort        # or: git merge --abort, if it was a merge
 
 # Safety check before discarding local state: what would be thrown away?
 $ git log --oneline origin/main..HEAD     # stranded local commits, if any
-$ git diff origin/main --stat             # uncommitted divergence
+$ git diff origin/main --stat             # everything that differs, committed or not
+$ git status --short                      # uncommitted work only
 
 # Not optional: this keeps every local commit on a branch you can return to.
+# If git says the branch already exists, use another name; do not skip this step.
 $ git branch nomad-rescue HEAD
 
 # Copy any uncommitted work out of the repo first; it exists nowhere else.
@@ -400,12 +402,13 @@ Why this manual order works:
    the base and host files, refreshes the symlinks, and copies down anything other hosts pushed
    that you did not have yet.
 
-Pulling first is no longer lossy, but it leaves more to clean up. A pull keeps your diverging local
-files instead of overwriting them (your local edit wins on conflict, and unpushed session
-transcripts are retained), so nothing is thrown away. The one exception is a project's `.claude`
-extra: a pull replaces your local copy with the synced one (push first to keep your edits), and the
-replaced files are backed up under `~/.cache/claude-nomad/backup/`. What you get instead is a
-divergence warning that keeps firing until you push to reconcile:
+Pulling first is no longer lossy, but it leaves more to clean up. A pull keeps your local
+copy of `.planning/` files and a project's root `CLAUDE.md` when they differ from the synced ones,
+and it retains unpushed session transcripts. It does replace your local edits to a project's
+`.claude` extra, your own skills, project memory files and `settings.json` with the synced version,
+so push first to keep edits to the first three (`settings.json` edits belong in the repo's base or
+host file). Replaced files are backed up under `~/.cache/claude-nomad/backup/`. For the files it
+keeps, you get a divergence warning that keeps firing until you push to reconcile:
 
 ```text
 local folder .planning/ in repo claude-nomad differs from the synced copy in 3 files; the next pull step will keep your local copy (push to reconcile; your current files are backed up to ~/.cache/claude-nomad/backup/<timestamp>/extras/<encoded-project-path>/)
