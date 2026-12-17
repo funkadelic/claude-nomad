@@ -61,7 +61,7 @@ $ nomad drop-session <id>
 ```
 
 Single positional id (the session filename minus `.jsonl`). Anything else (missing id, leading
-dash, extra arg) exits 1 with a `usage:` line.
+dash, extra arg) exits 2 with a `usage:` line.
 
 For each match in the staged tree, `cmdDropSession` (in `src/commands/drop-session/drop-session.ts`) classifies
 the entry as tracked-in-HEAD vs newly staged and unstages it via

@@ -490,7 +490,7 @@ emits, shown in the scan output).
 
 Idempotent: a fingerprint already present in `.gitleaksignore` is silently skipped. All inputs are
 validated up front: a single invalid fingerprint (empty, containing a newline, or over 512
-characters) aborts the whole command with exit 1 and writes nothing. No flags are accepted.
+characters) aborts the whole command with exit 2 and writes nothing. No flags are accepted.
 
 See [Recovery flows](/claude-nomad/recovery/) for the non-interactive push allow paths
 (`nomad push --allow <rule>` and `nomad push --allow-all`), which record fingerprints AND
@@ -523,7 +523,9 @@ ended up on. See [Usage](/claude-nomad/usage/).
 
 ## `doctor`
 
-`nomad doctor [--resume-cmd <id>] [--check-shared] [--check-schema] [--check-remote] [--verbose|--all|-v]`
+`nomad doctor [--check-shared] [--check-schema] [--check-remote] [--verbose|--all|-v]`
+
+`nomad doctor --resume-cmd <id>`
 
 Read-only health check. Each line carries a status glyph (`✓` pass, `✗` fail, `⚠︎` warn); any `✗`
 sets `process.exitCode = 1` (`⚠︎` does not). Output ends with a **Summary** section that repeats
@@ -601,7 +603,7 @@ for this host and any local project directories with no path-map entry (what `no
 
 | Flag                | Description                                                                                                                                                                            |
 | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `--resume-cmd <id>` | Print a host-local `cd ... && claude --resume <id>` line for a session. See [Usage](/claude-nomad/usage/).                                                                                         |
+| `--resume-cmd <id>` | Print a host-local `cd ... && claude --resume <id>` line for a session. Used on its own, not with other flags. See [Usage](/claude-nomad/usage/).                                                                                         |
 | `--check-shared`    | Read-only gitleaks preflight: stages the session transcripts a `push` would publish into a temp tree and scans them, failing (`✗`, exit 1) per affected session. Skips with a `⚠︎` when gitleaks is not on PATH. Also runs two separate, WARN-only advisories (`⚠︎`, exit code untouched) over content already committed to the sync repo: `memory/*.md` files and `shared/skills/**` files, both pointing at the push-recovery Redact step; a latent memory or skill secret never fails this check. See [Recovery flows](/claude-nomad/recovery/). |
 | `--check-schema`    | Read-only: fetches the live Claude Code settings schema and settings reference docs and lists any `~/.claude/settings.json` key documented by neither the schema nor the settings docs. Non-fatal and offline-tolerant: skips with a `⚠︎` when neither curl nor wget is available or the schema is unreachable, and checks against the schema alone when the docs page is unreachable or no longer parses. |
 | `--check-remote`    | Read-only: verifies `origin/main` has `shared/` and a valid `path-map.json`. Reads the locally cached remote-tracking ref (no network required when the ref is already cached); skips with a `⚠︎` when the ref is unavailable or `git` is not on PATH. Non-fatal in all cases. |
