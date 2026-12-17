@@ -381,6 +381,13 @@ If the pull half fails, `sync` stops before pushing; if the push half fails afte
 pull, it says so (`pull: applied, push: failed`) and nothing you had is lost. See the
 [command reference](/claude-nomad/commands/#sync) for the full behavior.
 
+One case to watch: nomad cannot tell a file you edited from an older copy you never touched. If
+another host updated a project's root `CLAUDE.md` or a `.planning/` file you already have, both
+`nomad sync` and `nomad push` copy your older version over the newer one. The newer version stays in
+the sync repo's git history. If you expect such an update, run `nomad pull` on its own first. When
+its warning names a file you did not edit, copy the new version from
+`~/claude-nomad/shared/extras/<logical>/` into your project before you push.
+
 If you drive the lower-level commands yourself instead, **push first, then pull**:
 
 ```bash
