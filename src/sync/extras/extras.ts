@@ -43,10 +43,10 @@ function divergingFor(
 ): string[] {
   const found = listDivergingModified(local, repoEntry);
   if (found !== null) return pullOverwritten(logical, dirname, found);
-  // A `.claude` extra is replaced either way, so only the others are left unchanged.
-  if (dryRun && !isClaudeExtraName(dirname)) {
+  // Only the `.planning` copy depends on this comparison.
+  if (dryRun && dirname === '.planning') {
     warn(
-      `pull would leave ${escapeUnsafe(local)} unchanged: could not compare it with the synced copy`,
+      `pull would not copy synced changes into ${escapeUnsafe(local)}: could not compare it with your copy`,
     );
   }
   return [];

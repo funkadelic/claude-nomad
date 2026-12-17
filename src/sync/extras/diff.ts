@@ -21,6 +21,12 @@ const NAME_STATUS_DIFF_TIMEOUT_MS = 3_000;
  */
 const PULL_DIFF_TIMEOUT_MS = 60_000;
 
+/** Output ceiling for the diff: one line per differing file must fit for large folders. */
+const DIFF_MAX_BUFFER_BYTES = 256 * 1024 * 1024;
+
+/** Folder pairs whose pull comparison already failed in this run, so it is not retried. */
+const failedPairs = new Set<string>();
+
 /** One parsed `--name-status` record: the status letter and the whole path. */
 type DiffEntry = { status: string; path: string };
 
@@ -131,6 +137,7 @@ function runNameStatusDiff(
       {
         stdio: ['ignore', 'pipe', 'pipe'],
         timeout: timeoutMs,
+        maxBuffer: DIFF_MAX_BUFFER_BYTES,
       },
     ).toString();
     return parse(stdout);
@@ -180,5 +187,15 @@ export function listDivergingFiles(a: string, b: string): string[] {
  *   overwrite nothing, since any local file may be an edit.
  */
 export function listDivergingModified(a: string, b: string): string[] | null {
-  return runNameStatusDiff(a, b, (stdout) => parseModifiedPaths(stdout, a), PULL_DIFF_TIMEOUT_MS);
+  // Pull compares the same folders twice; a failure already cost up to a minute and a WARN.
+  const key = `${a}\0${b}`;
+  if (failedPairs.has(key)) return null;
+  const found = runNameStatusDiff(
+    a,
+    b,
+    (stdout) => parseModifiedPaths(stdout, a),
+    PULL_DIFF_TIMEOUT_MS,
+  );
+  if (found === null) failedPairs.add(key);
+  return found;
 }

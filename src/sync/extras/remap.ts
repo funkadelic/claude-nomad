@@ -65,7 +65,7 @@ function runExtrasOp(
   dryRun: boolean,
   paths: (t: ExtrasTarget) => { src: string; dst: string },
   backup: (dst: string, localRoot: string, dirname: string) => void,
-  copy: (src: string, dst: string, dirname: string) => void,
+  copy: (src: string, dst: string, dirname: string) => boolean,
 ): ExtrasDetail {
   const counts: ExtrasCounts = { unmapped: 0, skipped: 0 };
   const done: string[] = [];
@@ -79,8 +79,7 @@ function runExtrasOp(
       continue;
     }
     backup(dst, t.localRoot, t.dirname);
-    copy(src, dst, t.dirname);
-    done.push(item);
+    if (copy(src, dst, t.dirname)) done.push(item);
   }
   return { ...counts, done, would };
 }
@@ -143,10 +142,11 @@ export function remapExtrasPush(
     //     config.never-sync.ts)
     //     remains the hard security boundary.
     //   All others: copyExtrasFiltered with per-extra denylist.
-    (src, dst, dirname) =>
-      dirname === '.planning'
-        ? copyExtrasOverlayFiltered(src, dst, extrasDenySet(dirname))
-        : copyExtrasFiltered(src, dst, extrasDenySet(dirname), extrasRootExcluder(dirname)),
+    (src, dst, dirname) => {
+      if (dirname === '.planning') copyExtrasOverlayFiltered(src, dst, extrasDenySet(dirname));
+      else copyExtrasFiltered(src, dst, extrasDenySet(dirname), extrasRootExcluder(dirname));
+      return true;
+    },
   );
   return { unmapped, skipped, pushed: done, wouldPush: would };
 }
@@ -219,13 +219,10 @@ export function remapExtrasPull(
     //     clobbering it, so the divergence WARN's keep-local promise holds for
     //     every extra, not just `.planning`.
     (src, dst, dirname) => {
-      if (dirname === '.claude')
-        return copyExtrasFilteredPreserving(
-          src,
-          dst,
-          extrasDenySet(dirname),
-          extrasRootExcluder(dirname),
-        );
+      if (dirname === '.claude') {
+        copyExtrasFilteredPreserving(src, dst, extrasDenySet(dirname), extrasRootExcluder(dirname));
+        return true;
+      }
       if (dirname === '.planning') {
         // divergedSet is the both-sides-modified set (local dst vs repo src);
         // those files are preserved local rather than overwritten.
@@ -233,13 +230,15 @@ export function remapExtrasPull(
         if (diverged === null) {
           // Without the comparison any local file may be an edit: copy nothing.
           warn(
-            `left ${escapeUnsafe(dst)} unchanged: could not compare it with the synced copy. Run nomad pull again; if this repeats, check that git works`,
+            `did not copy synced changes into ${escapeUnsafe(dst)}: could not compare it with your copy. Run nomad pull again; if this repeats, check that git works`,
           );
-          return;
+          return false;
         }
-        return copyExtrasOverlaySkipDiverged(src, dst, extrasDenySet(dirname), new Set(diverged));
+        copyExtrasOverlaySkipDiverged(src, dst, extrasDenySet(dirname), new Set(diverged));
+        return true;
       }
-      return copyExtrasFileSkipDiverged(src, dst);
+      copyExtrasFileSkipDiverged(src, dst);
+      return true;
     },
   );
 

@@ -279,17 +279,23 @@ describe('divergenceCheckExtras git-diff failure modes (listDivergingFiles)', ()
 
   it('gives the pull comparison 60 s and keeps 3 s for the doctor one', async () => {
     const calls: number[] = [];
+    const buffers: number[] = [];
     vi.doMock('node:child_process', () => ({
-      execFileSync: vi.fn((_cmd: string, _args: string[], opts: { timeout: number }) => {
-        calls.push(opts.timeout);
-        return Buffer.from('');
-      }),
+      execFileSync: vi.fn(
+        (_cmd: string, _args: string[], opts: { timeout: number; maxBuffer: number }) => {
+          calls.push(opts.timeout);
+          buffers.push(opts.maxBuffer);
+          return Buffer.from('');
+        },
+      ),
     }));
     const { listDivergingModified: modified, listDivergingFiles: files } =
       await import('./diff.ts');
     modified(projectRoot, repoUnderHome);
     files(projectRoot, repoUnderHome);
     expect(calls).toEqual([60_000, 3_000]);
+    // Room for a line per differing file in a large folder (the default is 1 MiB).
+    expect(buffers).toEqual([256 * 1024 * 1024, 256 * 1024 * 1024]);
   });
 
   it('pull keeps local .planning edits when the comparison fails', async () => {
@@ -300,7 +306,48 @@ describe('divergenceCheckExtras git-diff failure modes (listDivergingFiles)', ()
     remapExtrasPull('20261217-diff-fails');
     expect(readFileSync(join(projectRoot, '.planning', 'STATE.md'), 'utf8')).toBe('# local\n');
     const warned = warnSpy.mock.calls.map((args) => args.join(' ')).join('\n');
-    expect(warned).toContain('unchanged: could not compare it with the synced copy');
+    expect(warned).toContain('did not copy synced changes into');
+  });
+
+  it('a skipped folder is not reported as pulled, and the comparison runs once', async () => {
+    mapPlanning();
+    let gitCalls = 0;
+    vi.doMock('node:child_process', () => ({
+      execFileSync: vi.fn(() => {
+        gitCalls += 1;
+        const err = new Error('spawnSync git ETIMEDOUT') as NodeJS.ErrnoException;
+        err.code = 'ETIMEDOUT';
+        throw err;
+      }),
+    }));
+    const warnSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { divergenceCheckExtras, remapExtrasPull } = await import('./extras.ts');
+    divergenceCheckExtras('20261217-once');
+    const result = remapExtrasPull('20261217-once');
+    expect(result.pulled).toEqual([]);
+    expect(gitCalls).toBe(1);
+    const warned = warnSpy.mock.calls.map((args) => args.join(' ')).join('\n');
+    expect(warned.split('divergence check failed').length - 1).toBe(1);
+  });
+
+  it('the pull preview does not blame the comparison for a root CLAUDE.md', async () => {
+    const sharedExtras = join(repoUnderHome, 'shared', 'extras');
+    mkdirSync(join(sharedExtras, 'foo'), { recursive: true });
+    writeFileSync(join(sharedExtras, 'foo', 'CLAUDE.md'), 'shared\n');
+    writeFileSync(join(projectRoot, 'CLAUDE.md'), 'local\n');
+    writeFileSync(
+      mapPath,
+      JSON.stringify({
+        projects: { foo: { 'test-host': projectRoot } },
+        extras: { foo: ['CLAUDE.md'] },
+      }) + '\n',
+    );
+    failGit();
+    const warnSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { divergenceCheckExtras } = await import('./extras.ts');
+    divergenceCheckExtras('20261217-root-preview', undefined, true);
+    const dry = warnSpy.mock.calls.map((args) => args.join(' ')).join('\n');
+    expect(dry).not.toContain('pull would not copy');
   });
 
   it('pull still copies a .planning folder that does not exist locally yet', async () => {
@@ -332,7 +379,7 @@ describe('divergenceCheckExtras git-diff failure modes (listDivergingFiles)', ()
     divergenceCheckExtras('20261217-claude-preview', undefined, true);
     const dry = warnSpy.mock.calls.map((args) => args.join(' ')).join('\n');
     expect(dry).toContain('divergence check failed');
-    expect(dry).not.toContain('pull would leave');
+    expect(dry).not.toContain('pull would not copy');
   });
 
   it('the pull preview says the folder would be left unchanged; the real check does not', async () => {
@@ -342,10 +389,10 @@ describe('divergenceCheckExtras git-diff failure modes (listDivergingFiles)', ()
     const { divergenceCheckExtras } = await import('./extras.ts');
     divergenceCheckExtras('20261217-preview', undefined, true);
     const dry = warnSpy.mock.calls.map((args) => args.join(' ')).join('\n');
-    expect(dry).toContain('pull would leave');
+    expect(dry).toContain('pull would not copy synced changes into');
     warnSpy.mockClear();
     divergenceCheckExtras('20261217-wet');
     const wet = warnSpy.mock.calls.map((args) => args.join(' ')).join('\n');
-    expect(wet).not.toContain('pull would leave');
+    expect(wet).not.toContain('pull would not copy');
   });
 });
