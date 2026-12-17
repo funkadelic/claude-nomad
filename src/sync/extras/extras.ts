@@ -5,6 +5,7 @@ import { backupBase, deniedSegmentFor, isClaudeExtraName, repoHome } from '../..
 import { listDivergingModified } from './diff.ts';
 import { eachExtrasTarget, loadValidatedExtras, type ExtrasCounts } from './core.ts';
 import { warn } from '../../core/utils.ts';
+import { escapeUnsafe } from '../settings-classify.ts';
 import { encodePath } from '../../core/utils.json.ts';
 
 // Re-export `copyExtras` so import sites that pull it from this module's public
@@ -27,6 +28,28 @@ function pullOverwritten(logical: string, dirname: string, modified: string[]): 
   if (!isClaudeExtraName(dirname)) return modified;
   const repoRel = (f: string) => `shared/extras/${logical}/${dirname}/${f.split(sep).join('/')}`;
   return modified.filter((f) => deniedSegmentFor(repoRel(f)) === null);
+}
+
+/**
+ * Both-sides-modified files the pull overwrites or keeps; none when the comparison
+ * cannot run, since the pull then leaves the folder alone (the wet pull says so itself).
+ */
+function divergingFor(
+  local: string,
+  repoEntry: string,
+  logical: string,
+  dirname: string,
+  dryRun: boolean,
+): string[] {
+  const found = listDivergingModified(local, repoEntry);
+  if (found !== null) return pullOverwritten(logical, dirname, found);
+  // A `.claude` extra is replaced either way, so only the others are left unchanged.
+  if (dryRun && !isClaudeExtraName(dirname)) {
+    warn(
+      `pull would leave ${escapeUnsafe(local)} unchanged: could not compare it with the synced copy`,
+    );
+  }
+  return [];
 }
 
 /**
@@ -112,7 +135,7 @@ export function divergenceCheckExtras(
     // Repo-only (A) files are added by the pull and local-only (D) files survive
     // regardless, so neither is a conflict; counting them would over-state the
     // keep-local reassurance (the honest-count goal).
-    const modified = pullOverwritten(logical, dirname, listDivergingModified(local, repoEntry));
+    const modified = divergingFor(local, repoEntry, logical, dirname, dryRun);
     if (modified.length === 0) continue;
     if (isClaudeExtraName(dirname)) total.replaced += modified.length;
     else total.keptLocal += modified.length;

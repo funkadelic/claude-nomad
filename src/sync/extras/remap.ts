@@ -19,6 +19,8 @@ import {
 import { listDivergingModified } from './diff.ts';
 import { propagatePlanningDeletes } from './planning-deletes.ts';
 import { backupExtrasWrite, backupRepoWrite } from '../../core/utils.fs.ts';
+import { warn } from '../../core/utils.ts';
+import { escapeUnsafe } from '../settings-classify.ts';
 
 export { keptDeletePreview, keptDeleteWarnLine } from './planning-deletes.ts';
 
@@ -227,8 +229,15 @@ export function remapExtrasPull(
       if (dirname === '.planning') {
         // divergedSet is the both-sides-modified set (local dst vs repo src);
         // those files are preserved local rather than overwritten.
-        const divergedSet = new Set(listDivergingModified(dst, src));
-        return copyExtrasOverlaySkipDiverged(src, dst, extrasDenySet(dirname), divergedSet);
+        const diverged = existsSync(dst) ? listDivergingModified(dst, src) : [];
+        if (diverged === null) {
+          // Without the comparison any local file may be an edit: copy nothing.
+          warn(
+            `left ${escapeUnsafe(dst)} unchanged: could not compare it with the synced copy. Run nomad pull again; if this repeats, check that git works`,
+          );
+          return;
+        }
+        return copyExtrasOverlaySkipDiverged(src, dst, extrasDenySet(dirname), new Set(diverged));
       }
       return copyExtrasFileSkipDiverged(src, dst);
     },
