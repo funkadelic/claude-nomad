@@ -849,7 +849,7 @@ describe('maybeDisableRepoActions (via cmdInit opts.run)', () => {
   it('logs auth-login tip when gh is installed but not authed', async () => {
     const { cmdInit } = await import('./init.ts');
     cmdInit({ run: makeGhRun({ remote: 'https://github.com/a/b.git', auth: 'not-authed' }) });
-    expect(joinedLog(env.logSpy)).toContain('gh auth login');
+    expect(joinedLog(env.logSpy)).toContain('gh auth login --hostname github.com');
   });
 
   it('falls through to the privacy probe on a gh-probe-error, without the auth-login tip (#124)', async () => {

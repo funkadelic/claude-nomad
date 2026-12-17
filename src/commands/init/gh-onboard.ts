@@ -263,10 +263,12 @@ export function ensureOriginRepo(repoName: string, run: SpawnSyncFn = execFileSy
     );
   }
   if (ghStatus === 'gh-probe-error') {
-    die('could not verify gh CLI status (network issue?). Retry, or check `gh auth status`.');
+    die(
+      'could not verify gh CLI status (network issue?). Retry, or check `gh auth status --hostname github.com`.',
+    );
   }
   if (ghStatus !== null) {
-    die('gh CLI is not authenticated. Run `gh auth login` and retry.');
+    die('gh CLI is not authenticated. Run `gh auth login --hostname github.com` and retry.');
   }
 
   // Initialize the repo root as a git repo so `git remote add` below has a

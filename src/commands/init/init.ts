@@ -301,7 +301,7 @@ function maybeDisableRepoActions(repoHome: string, run?: SpawnSyncFn): void {
   }
   if (ghStatus === 'gh-not-authed') {
     log(
-      `tip: run 'gh auth login' then 'gh api -X PUT repos/${ref.owner}/${ref.repo}/actions/permissions -F enabled=false' to disable Actions on your private repo.`,
+      `tip: run 'gh auth login --hostname github.com' then 'gh api -X PUT repos/${ref.owner}/${ref.repo}/actions/permissions -F enabled=false' to disable Actions on your private repo.`,
     );
     return;
   }
