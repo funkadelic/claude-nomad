@@ -12,6 +12,7 @@ description: Pruning backups, dropping sessions, redacting secrets, and managing
 - [Recovery flow: push-time interactive menu](#recovery-flow-push-time-interactive-menu)
 - [Recovery flow: a secret in a memory note](#recovery-flow-a-secret-in-a-memory-note)
 - [Recovery flow: a secret in a synced skill](#recovery-flow-a-secret-in-a-synced-skill)
+- [Recovery flow: an unpushed commit holds a file over 100 MiB](#recovery-flow-an-unpushed-commit-holds-a-file-over-100-mib)
 - [.gitleaks.toml allowlist policy](#gitleakstoml-allowlist-policy)
 
 ## Pruning old backups
@@ -353,6 +354,29 @@ The same caveats apply: rotate the credential at its provider first, and scrubbi
 does not remove a secret a previous push already sent to the remote. `nomad doctor --check-shared`
 runs a read-only advisory over the `shared/skills/` files already committed to the sync repo and
 points you back at this Redact step; it warns only (`⚠︎`) and never fails the doctor run.
+
+## Recovery flow: an unpushed commit holds a file over 100 MiB
+
+`nomad push` leaves session files over 100 MiB out of new commits. A commit made by an older nomad
+version, or by hand, can still hold one. GitHub then rejects every push with a message like
+`File ... exceeds GitHub's file size limit of 100.00 MB`, even after the file itself is gone from
+the sync repo.
+
+To recover, undo the commits that never reached GitHub. This changes no files, only the history of
+your local sync repo:
+
+```bash
+cd ~/claude-nomad
+git fetch
+# optional: list the largest files in the unpushed commits
+git rev-list --objects origin/main..HEAD | git cat-file --batch-check='%(objectsize) %(rest)' | sort -rn | head
+git reset --soft "$(git merge-base HEAD origin/main)"
+nomad push
+```
+
+Push then makes one new commit with the same changes, without any oversized session file. That
+session stays on this machine under `~/.claude/projects/`. If the big file is not a session, push
+stops before committing and names it: remove or shrink it as the message says, then push again.
 
 ## .gitleaks.toml allowlist policy
 

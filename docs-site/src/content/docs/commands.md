@@ -182,7 +182,9 @@ removed, because GitHub rejects files over 100 MiB. Push warns and names the fil
 staged file is over 100 MiB, push stops before committing and names it. For a file under
 `shared/extras/`, remove or shrink the original in your project, since push copies it from there
 every time. For anything else, remove or shrink it in the sync repo (or run
-`nomad drop-session <id>` for a session) and push again.
+`nomad drop-session <id>` for a session) and push again. If GitHub still rejects the push, an earlier
+commit holds the file: see
+[Recovery flows](/claude-nomad/recovery/#recovery-flow-an-unpushed-commit-holds-a-file-over-100-mib).
 
 On native Windows, before any of that, push also carries your local edits back into the sync repo
 for names the repo already shares, the same as `nomad pull` does before it fetches. A directory the
