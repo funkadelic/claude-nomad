@@ -15,7 +15,7 @@ export { copyExtras } from './core.ts';
 // The two public remap ops live in the sibling module to hold the soft
 // line-cap; re-exported here so `./extras.ts` stays the public surface.
 export { remapExtrasPull, remapExtrasPush } from './remap.ts';
-import { keptDeletePreview, keptDeleteWarnLine } from './remap.ts';
+import { keptDeletePreview } from './remap.ts';
 
 /** Diverged-file counts by what the pull does with them. */
 export type DivergenceCounts = { keptLocal: number; replaced: number };
@@ -155,9 +155,7 @@ export function divergenceCheckExtras(
 
   // Delete-vs-edit keep-local preview (dry-run only; see the JSDoc note above).
   if (prePostHeads !== undefined) {
-    for (const { logical, relToLocal } of keptDeletePreview(v, prePostHeads, repo)) {
-      warn(keptDeleteWarnLine(logical, relToLocal, dryRun));
-    }
+    for (const line of keptDeletePreview(v, prePostHeads, repo, dryRun)) warn(line);
   }
   return total;
 }

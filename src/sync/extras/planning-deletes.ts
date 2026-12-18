@@ -3,13 +3,14 @@
  * `remap.ts` runs this after its extras copy loop, on the pull side only.
  */
 
-import { existsSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { dirname, join, sep } from 'node:path';
 
 import { eachExtrasTarget, type ExtrasTarget, type ValidatedExtras } from './core.ts';
 import { planningDeleteTargets } from './planning-diff.ts';
 import { backupExtrasWrite } from '../../core/utils.fs.ts';
 import { gitCaptureBuffer, gitCaptureRaw, NomadFatal, warn } from '../../core/utils.ts';
+import { escapeUnsafe } from '../settings-classify.ts';
 
 /**
  * Remove now-empty parent directories of `target` up to but not including
@@ -136,7 +137,7 @@ function deletePairsFor(t: ExtrasTarget, raw: string): DeletePair[] {
  * conflict. Shared by the wet pull and `pull --dry-run`; `dryRun` rewords the
  * backup clause, since a preview writes no backup.
  */
-export function keptDeleteWarnLine(logical: string, relToLocal: string, dryRun = false): string {
+function keptDeleteWarnLine(logical: string, relToLocal: string, dryRun = false): string {
   const backup = dryRun ? 'will be backed up when you pull' : 'is backed up';
   return (
     `keeping locally-edited ${relToLocal} in ${logical}: deleted upstream but ` +
@@ -144,18 +145,39 @@ export function keptDeleteWarnLine(logical: string, relToLocal: string, dryRun =
   );
 }
 
+/** Whether the project's `.planning` is itself a symlink (or a win32 junction). */
+function isLinkedRoot(planningRoot: string): boolean {
+  return lstatSync(planningRoot, { throwIfNoEntry: false })?.isSymbolicLink() === true;
+}
+
 /**
- * Read-only companion to `propagatePlanningDeletes`: the host-relative paths a
- * pull would KEEP rather than delete because the host edited them since the
- * last sync. Mirrors the wet skip decision without mutating, and a git failure
- * yields an empty list rather than throwing.
+ * The WARN lines for a symlinked `.planning`, whose files a pull never deletes:
+ * the backup would hold only the link. Empty when none of the files is present.
+ * Shared by the wet pull and the preview.
+ */
+function linkedRootWarnLines(planningRoot: string, pairs: DeletePair[]): string[] {
+  const count = pairs.filter(({ target }) => existsSync(target)).length;
+  if (count === 0) return [];
+  const [files, them] = count === 1 ? ['1 file', 'it'] : [`${count} files`, 'them'];
+  return [
+    `keeping ${files} deleted upstream in ${escapeUnsafe(planningRoot)}: the folder is a symlink, ` +
+      `and nomad does not delete through one (delete ${them} yourself if you no longer want ${them})`,
+  ];
+}
+
+/**
+ * Read-only companion to `propagatePlanningDeletes`: one WARN line per file a
+ * pull would KEEP rather than delete because the host edited it since the last
+ * sync, or one per symlinked `.planning`. Mirrors the wet skip decision without
+ * mutating, and a git failure yields no lines rather than throwing.
  */
 export function keptDeletePreview(
   v: ValidatedExtras,
   prePostHeads: { pre: string; post: string },
   repo: string,
-): { logical: string; relToLocal: string }[] {
-  const kept: { logical: string; relToLocal: string }[] = [];
+  dryRun: boolean,
+): string[] {
+  const kept: string[] = [];
   for (const t of eachExtrasTarget(v, { unmapped: 0, skipped: 0 })) {
     if (t.dirname !== '.planning') continue;
     let raw: string;
@@ -164,20 +186,62 @@ export function keptDeletePreview(
     } catch {
       continue; // tolerant preview: a git failure surfaces nothing rather than throwing
     }
-    for (const { target, relToLocal, repoRel } of deletePairsFor(t, raw)) {
+    const pairs = deletePairsFor(t, raw);
+    const planningRoot = join(t.localRoot, t.dirname);
+    if (isLinkedRoot(planningRoot)) {
+      kept.push(...linkedRootWarnLines(planningRoot, pairs));
+      continue;
+    }
+    for (const { target, relToLocal, repoRel } of pairs) {
       if (localDivergesFromPreDelete(target, prePostHeads.pre, repoRel, repo)) {
-        kept.push({ logical: t.logical, relToLocal });
+        kept.push(keptDeleteWarnLine(t.logical, relToLocal, dryRun));
       }
     }
   }
   return kept;
 }
 
+/** Apply one project's non-empty delete set: back up, then delete each file the host has not edited. */
+function applyPlanningDeletes(
+  t: ExtrasTarget,
+  pairs: DeletePair[],
+  ts: string,
+  pre: string,
+  repo: string,
+): void {
+  const planningRoot = join(t.localRoot, t.dirname);
+  if (isLinkedRoot(planningRoot)) {
+    for (const line of linkedRootWarnLines(planningRoot, pairs)) warn(line);
+    return;
+  }
+
+  // Snapshot the host-side .planning tree before any delete so locally-
+  // diverged edits can be recovered. cpSync force:false makes this
+  // idempotent if the overlay already took a snapshot for this ts.
+  backupExtrasWrite(planningRoot, ts, t.localRoot);
+
+  for (const { target, relToLocal, repoRel } of pairs) {
+    // Delete-vs-edit conflict: keep a file the host edited locally since the
+    // last sync. The dry-run preview emits the same WARN via
+    // keptDeletePreview; the wet pull emits it here.
+    if (localDivergesFromPreDelete(target, pre, repoRel, repo)) {
+      warn(keptDeleteWarnLine(t.logical, relToLocal));
+      continue;
+    }
+    deletePlanningTarget(
+      target,
+      planningRoot,
+      join(repo, 'shared', 'extras', t.logical, relToLocal),
+    );
+  }
+}
+
 /**
  * Remove host-side `.planning` files deleted upstream, per the
  * `git diff --name-status -z <pre> <post>` D set, snapshotting before the
  * first deletion. A file edited locally since the last sync is KEPT with a
- * WARN (push to reconcile); unmodified files are deleted.
+ * WARN (push to reconcile); unmodified files are deleted. Nothing is deleted
+ * when the project's `.planning` is a symlink.
  */
 export function propagatePlanningDeletes(
   v: ValidatedExtras,
@@ -185,7 +249,6 @@ export function propagatePlanningDeletes(
   prePostHeads: { pre: string; post: string },
   repo: string,
 ): void {
-  const repoExtras = join(repo, 'shared', 'extras');
   for (const t of eachExtrasTarget(v, { unmapped: 0, skipped: 0 })) {
     if (t.dirname !== '.planning') continue;
     let raw: string;
@@ -202,23 +265,6 @@ export function propagatePlanningDeletes(
       );
     }
     const pairs = deletePairsFor(t, raw);
-    if (pairs.length === 0) continue;
-
-    // Snapshot the host-side .planning tree before any delete so locally-
-    // diverged edits can be recovered. cpSync force:false makes this
-    // idempotent if the overlay already took a snapshot for this ts.
-    backupExtrasWrite(join(t.localRoot, t.dirname), ts, t.localRoot);
-
-    const planningRoot = join(t.localRoot, '.planning');
-    for (const { target, relToLocal, repoRel } of pairs) {
-      // Delete-vs-edit conflict: keep a file the host edited locally since the
-      // last sync. The dry-run preview emits the same WARN via
-      // keptDeletePreview; the wet pull emits it here.
-      if (localDivergesFromPreDelete(target, prePostHeads.pre, repoRel, repo)) {
-        warn(keptDeleteWarnLine(t.logical, relToLocal));
-        continue;
-      }
-      deletePlanningTarget(target, planningRoot, join(repoExtras, t.logical, relToLocal));
-    }
+    if (pairs.length > 0) applyPlanningDeletes(t, pairs, ts, prePostHeads.pre, repo);
   }
 }

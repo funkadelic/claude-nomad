@@ -1226,4 +1226,73 @@ describe('remapExtrasPull: prePostHeads delete-propagation (TDD acceptance)', ()
     ).not.toThrow();
     expect(writes.join('\n')).not.toContain('keeping locally-edited');
   });
+
+  describe('when the project .planning is a symlink', () => {
+    /** Point the project's `.planning` at a real folder holding `files`, all deleted upstream. */
+    const seedLinked = (files: string[]): { pre: string; post: string; real: string } => {
+      const real = join(testHome, 'real-planning');
+      const repoPlanning = join(sharedExtras, 'foo', '.planning');
+      mkdirSync(real, { recursive: true });
+      mkdirSync(repoPlanning, { recursive: true });
+      for (const f of files) {
+        writeFileSync(join(repoPlanning, f), `${f}\n`);
+        writeFileSync(join(real, f), `${f}\n`);
+      }
+      writeFileSync(join(sharedExtras, 'foo', 'CLAUDE.md'), '# rules\n');
+      git(['add', '.'], repoDir);
+      git(['commit', '-q', '-m', 'add planning'], repoDir);
+      const pre = gitOut(['rev-parse', 'HEAD'], repoDir);
+      git(['rm', '-q', '-r', join('shared', 'extras', 'foo', '.planning')], repoDir);
+      git(['commit', '-q', '-m', 'remove planning'], repoDir);
+      const post = gitOut(['rev-parse', 'HEAD'], repoDir);
+      symlinkSync(real, join(projectRoot, '.planning'), 'junction');
+      writeFileSync(
+        join(repoDir, 'path-map.json'),
+        JSON.stringify({
+          projects: { foo: { 'test-host': projectRoot } },
+          extras: { foo: ['.planning'] },
+        }) + '\n',
+      );
+      return { pre, post, real };
+    };
+
+    const captureWarnings = (): string[] => {
+      const lines: string[] = [];
+      vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
+        lines.push(args.map(String).join(' '));
+      });
+      return lines;
+    };
+
+    it('keeps the real files and says so, the same in the preview and the pull', async () => {
+      const { pre, post, real } = seedLinked(['A.md', 'B.md']);
+      const lines = captureWarnings();
+      const { divergenceCheckExtras, remapExtrasPull } = await import('./extras.ts');
+
+      divergenceCheckExtras('20261218-link', { pre, post }, true);
+      const preview = lines.splice(0);
+      remapExtrasPull('20261218-link', { prePostHeads: { pre, post } });
+
+      expect(readFileSync(join(real, 'A.md'), 'utf8')).toBe('A.md\n');
+      expect(readFileSync(join(real, 'B.md'), 'utf8')).toBe('B.md\n');
+      expect(lines).toEqual(preview);
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toContain('keeping 2 files deleted upstream');
+      expect(lines[0]).toContain('is a symlink');
+    });
+
+    it('counts only the files that are still there, and is silent when none are', async () => {
+      const { pre, post, real } = seedLinked(['A.md', 'B.md']);
+      const lines = captureWarnings();
+      const { remapExtrasPull } = await import('./extras.ts');
+
+      rmSync(join(real, 'B.md'));
+      remapExtrasPull('20261218-one', { prePostHeads: { pre, post } });
+      expect(lines.splice(0).join('\n')).toContain('keeping 1 file deleted upstream');
+
+      rmSync(join(real, 'A.md'));
+      remapExtrasPull('20261218-none', { prePostHeads: { pre, post } });
+      expect(lines).toEqual([]);
+    });
+  });
 });

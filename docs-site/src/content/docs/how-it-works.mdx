@@ -266,7 +266,8 @@ How the copy treats files that exist on only one side depends on the extra:
   pull. Genuine upstream deletions still propagate on pull: nomad diffs the repo's pre- and
   post-rebase HEADs and removes locally only the files the rebase actually deleted. That delete
   pass is skipped on `--dry-run` and on a fresh clone where there is no pre-rebase HEAD to diff
-  against, so only the overlay runs in those cases.
+  against, so only the overlay runs in those cases. It is also skipped, with a warning, when the
+  project's `.planning` is itself a symlink, so the files behind the link stay in place.
 - **`.claude`** mirrors the synced config on pull but preserves any host-local files already on
   disk (most importantly a project's own `settings.local.json`), as described above.
 - **Other extras** (such as a root `CLAUDE.md`): push replaces the repo copy with your local file. On
