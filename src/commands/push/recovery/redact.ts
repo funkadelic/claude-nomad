@@ -14,7 +14,7 @@
  */
 
 import { cpSync, existsSync, mkdirSync } from 'node:fs';
-import { dirname, join, relative, sep } from 'node:path';
+import { basename, dirname, join, relative, sep } from 'node:path';
 
 import type { PathMap } from '../../../core/config.ts';
 import { claudeHome, HOST, repoHome } from '../../../core/config.ts';
@@ -92,6 +92,20 @@ export function preflightRedactable(f: Finding, map: PathMap, nowMs: () => numbe
     return `session ${sid}: not mapped to a staged copy`;
   }
   return null;
+}
+
+/** Whether every file was scanned and at least one secret was found to rewrite. */
+function redacted(r: { total: number; failed: string[] } | null): boolean {
+  return r !== null && r.failed.length === 0 && r.total > 0;
+}
+
+/** Copy the transcript and its `<sid>/` folder, if any, over the staged copies. */
+function copySessionToStaged(localPath: string, sessionDir: string, stagedDir: string): void {
+  mkdirSync(stagedDir, { recursive: true });
+  cpSync(localPath, join(stagedDir, basename(localPath)), { force: true });
+  if (existsSync(sessionDir)) {
+    cpSync(sessionDir, join(stagedDir, basename(sessionDir)), { force: true, recursive: true });
+  }
 }
 
 /**
@@ -185,25 +199,24 @@ export function applyRedact(
   // comes from the first counted scan (null means it failed); subtree files are
   // scanned inside the shared helper. No rule filter in the recovery path.
   const stagedDir = relative(repo, stagedProjectDir);
-  const notes: string[] = [];
   const outcome = withRedactProgress(
     scan,
     subtreeFiles.length + 1,
-    (counted) => {
+    (counted, later) => {
       const mainFindings = counted(localPath, { stagedRel: join(stagedDir, `${sid}.jsonl`) });
       if (mainFindings === null) return null;
-      return applySubtreeRedactions(localPath, mainFindings, subtreeFiles, {
+      const result = applySubtreeRedactions(localPath, mainFindings, subtreeFiles, {
         ts,
         scan: counted,
         dryRun: false,
         stagedDir,
-        note: (msg) => notes.push(msg),
+        note: (msg) => later(() => log(msg)),
       });
+      if (redacted(result)) copySessionToStaged(localPath, sessionDir, stagedProjectDir);
+      return result;
     },
-    (r) => r !== null && r.failed.length === 0 && r.total > 0,
+    redacted,
   );
-  // Logged only now, after the spinner closed, so a warning never lands on the animated line.
-  for (const msg of notes) log(msg);
   if (outcome === null) {
     return refuse(`re-scan of the transcript failed; choose Skip or Drop session.`);
   }
@@ -214,14 +227,6 @@ export function applyRedact(
     return refuse(
       `nothing to redact in the local transcript for session ${sid}; choose Skip or Drop session.`,
     );
-  }
-
-  // Copy the whole session subtree back to the (already validated) staged tree.
-  mkdirSync(stagedProjectDir, { recursive: true });
-  cpSync(localPath, join(stagedProjectDir, `${sid}.jsonl`), { force: true });
-  // Copy the <sid>/ session dir (contains subagents/, tool-results/, etc.) if present.
-  if (existsSync(sessionDir)) {
-    cpSync(sessionDir, join(stagedProjectDir, sid), { force: true, recursive: true });
   }
 
   return true;

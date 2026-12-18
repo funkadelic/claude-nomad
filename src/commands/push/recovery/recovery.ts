@@ -111,9 +111,12 @@ export function printRecoveryLegend(print: (line: string) => void = console.log)
  * @returns The verdict from the re-scan, untouched.
  */
 function restageAndScan(scanVerdict: (repo: string) => LeakVerdict, repo: string): LeakVerdict {
-  return withSpinner('Re-scanning for secrets', () => {
+  return withSpinner('Re-scanning for secrets', (sp) => {
     gitOrFatal(['add', '-A'], 'git add', repo);
-    return scanVerdict(repo);
+    const verdict = scanVerdict(repo);
+    // A leak with no findings means the scan crashed, so show no check mark.
+    if (verdict.leak && verdict.findings.length === 0) sp.stop();
+    return verdict;
   });
 }
 

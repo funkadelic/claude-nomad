@@ -9,9 +9,10 @@ import type { ScanFn } from '../gitleaks.scan.ts';
 
 /**
  * Run `run` behind a `Redacting secrets` spinner. `run` gets a scan function that
- * counts each file and shows `scanning file N/TOTAL` (no file names), then
- * delegates to `scan`. When `applied` rejects the result, the line is cleared
- * with no check mark, so a refused redact never looks like a success.
+ * counts each file and shows `scanning file N/TOTAL` (no file names), and a
+ * `later` function that holds a message back until the line has closed, even
+ * when `run` throws. The check mark shows only when `run` returns and `applied`
+ * accepts the result, so do every write inside `run`.
  *
  * @param scan The real scan function to count and delegate to.
  * @param total Number of files the run is expected to scan.
@@ -22,18 +23,23 @@ import type { ScanFn } from '../gitleaks.scan.ts';
 export function withRedactProgress<T>(
   scan: ScanFn,
   total: number,
-  run: (counted: ScanFn) => T,
+  run: (counted: ScanFn, later: (print: () => void) => void) => T,
   applied: (result: T) => boolean,
 ): T {
-  return withSpinner('Redacting secrets', (sp) => {
-    let seen = 0;
-    const counted: ScanFn = (file, opts) => {
-      seen += 1;
-      sp.update(`scanning file ${seen}/${total}`);
-      return scan(file, opts);
-    };
-    const result = run(counted);
-    if (!applied(result)) sp.stop();
-    return result;
-  });
+  const held: (() => void)[] = [];
+  try {
+    return withSpinner('Redacting secrets', (sp) => {
+      let seen = 0;
+      const counted: ScanFn = (file, opts) => {
+        seen += 1;
+        sp.update(`scanning file ${seen}/${total}`);
+        return scan(file, opts);
+      };
+      const result = run(counted, (print) => held.push(print));
+      if (!applied(result)) sp.stop();
+      return result;
+    });
+  } finally {
+    for (const print of held) print();
+  }
 }

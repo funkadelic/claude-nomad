@@ -131,6 +131,20 @@ describe('recovery re-scan progress', () => {
     expect(events.join('|')).not.toContain('Redacting secrets');
   });
 
+  it('shows no done line when the re-scan crashes', async () => {
+    const { resolveLeakFindings } = await import('./recovery.ts');
+    await expect(
+      resolveLeakFindings(leakVerdict([makeFinding()]), 'ts', map, {
+        isTTYCheck: () => true,
+        makePrompt: () => () => Promise.resolve('a'),
+        printLegend: vi.fn(),
+        scanVerdict: scanReturning(leakVerdict([])),
+      }),
+    ).rejects.toMatchObject({ code: EXIT.LEAK_BLOCKED });
+    expect(events).toContain('Re-scanning for secrets...\n');
+    expect(events.join('|')).not.toContain('Re-scanning for secrets done');
+  });
+
   it('still blocks when the re-scan leaks, and prints no clean text', async () => {
     const { resolveLeakFindings } = await import('./recovery.ts');
     const finding = makeFinding();
@@ -347,6 +361,29 @@ describe('redact progress', () => {
     expect(doneIdx('Redacting secrets')).toBeLessThan(warning);
   });
 
+  it('shows no check mark when the copy to the staged tree fails', async () => {
+    useAnimatedSpinner();
+    const { transcript } = makeSession();
+    mkdirSync(join(testHome, 'shared', 'projects'), { recursive: true });
+    writeFileSync(join(testHome, 'shared', 'projects', 'myproject'), 'a file, not a folder');
+    const { applyRedact } = await import('./redact.ts');
+    expect(() => applyRedact(makeFinding(), 'ts', map, farFuture, scanHit(transcript))).toThrow();
+    expect(doneIdx('Redacting secrets')).toBe(-1);
+    expect(idx((e) => e === `out:${ERASE_LINE}`)).toBeGreaterThan(-1);
+  });
+
+  it('still prints a held warning when a later write fails', async () => {
+    useAnimatedSpinner();
+    const { transcript } = makeSession();
+    writeFileSync(join(testHome, 'shared'), 'a file, not a folder');
+    const { applyRedact } = await import('./redact.ts');
+    expect(() =>
+      applyRedact(makeFinding(), 'ts', map, farFuture, scanHit(transcript, 'not-in-file')),
+    ).toThrow();
+    expect(idx((e) => e.includes('no redaction applied'))).toBeGreaterThan(-1);
+    expect(doneIdx('Redacting secrets')).toBe(-1);
+  });
+
   it('refuses an active session without starting a spinner', async () => {
     useAnimatedSpinner();
     const { transcript } = makeSession();
@@ -381,6 +418,14 @@ describe('redact progress', () => {
       const f = makeFinding({ File: 'shared/skills/myskill/SKILL.md' });
       return { local, call: (scan) => applySkillRedact(f, 'ts', scan) };
     }
+
+    it('shows no check mark when the copy to the staged tree fails', async () => {
+      useAnimatedSpinner();
+      const { local, call } = await setup();
+      writeFileSync(join(testHome, 'shared'), 'a file, not a folder');
+      expect(() => call(scanHit(local))).toThrow();
+      expect(doneIdx('Redacting secrets')).toBe(-1);
+    });
 
     it.each([
       ['a hit', true, (l: string) => scanHit(l)],
