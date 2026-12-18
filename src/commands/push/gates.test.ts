@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -174,5 +174,31 @@ describe('cmdPush Phase 3 push-boundary safety', () => {
     expect(out).toMatch(/gitlink: shared\/evil\/\.git/);
     // Summary throw counts hits with singular "entry" for count === 1.
     expect(out).toMatch(/gitlink trap: 1 nested \.git entry in shared\//);
+  });
+
+  it('names the project folder for a nested .git copied from an extra', async () => {
+    const project = join(env.testHome, 'code', 'app');
+    const source = join(project, '.planning', 'w', '.git');
+    mkdirSync(source, { recursive: true });
+    writeFileSync(join(source, 'HEAD'), 'ref: refs/heads/main\n');
+    writeFileSync(
+      join(env.repoUnderHome, 'path-map.json'),
+      JSON.stringify({
+        projects: { app: { 'test-host': project } },
+        extras: { app: ['.planning'] },
+      }),
+    );
+    vi.doMock('./checks.ts', async (importOriginal) => ({
+      ...(await importOriginal<typeof pushChecksModule>()),
+      probeGitleaks: vi.fn(() => 'v8.18.2'),
+      rebaseBeforePush: vi.fn(),
+    }));
+    const { cmdPush } = await import('./push.ts');
+    await cmdPush();
+    expect(process.exitCode).toBe(1);
+    expect(errOutput(env)).toContain(
+      `first move or delete ${source} (every push copies it again), ` +
+        'then delete shared/extras/app/.planning/w/.git in the sync repo',
+    );
   });
 });

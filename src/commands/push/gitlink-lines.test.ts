@@ -11,10 +11,17 @@ describe('gitlinkLines', () => {
   let project: string;
 
   /** Write path-map.json mapping logical `app` to `path` on this host. */
-  const mapApp = (path: string): void =>
+  const mapApp = (path: string, extras: object = { app: ['.planning', '.claude'] }): void =>
     writeFileSync(
       join(repo, 'path-map.json'),
-      JSON.stringify({ projects: { app: { 'test-host': path } } }),
+      JSON.stringify({ projects: { app: { 'test-host': path } }, extras }),
+    );
+
+  /** Opt `app` into extras without mapping it to a path on this host. */
+  const mapOther = (): void =>
+    writeFileSync(
+      join(repo, 'path-map.json'),
+      JSON.stringify({ projects: {}, extras: { app: ['.planning'] } }),
     );
 
   /** Lines for repo-relative `.git` paths, created on disk under the sync repo. */
@@ -53,28 +60,46 @@ describe('gitlinkLines', () => {
     ]);
   });
 
-  it('puts many nested repos on one line naming the folder that holds them all', async () => {
-    mkdirSync(join(project, '.planning', 'w', 'm2', 'ra', '.git'), { recursive: true });
+  it('groups many entries per folder, apart from those only the sync repo still has', async () => {
     const base = 'shared/extras/app/.planning/w';
+    const onHost = ['m1/ra/.git', 'm1/rb/.git', 'm3/b/proj/.git'];
+    for (const rel of onHost) {
+      mkdirSync(join(project, '.planning', 'w', rel), { recursive: true });
+    }
     const lines = await linesFor(
-      `${base}/m1/ra/.git`,
-      `${base}/m1/rb/.git`,
-      `${base}/m2/ra/.git`,
-      `${base}/m3/b/proj/.git`,
+      ...onHost.map((rel) => `${base}/${rel}`),
+      `${base}/old/a/.git`,
+      `${base}/old/b/.git`,
     );
     expect(lines).toEqual([
-      `gitlink: 4 nested .git entries under ${base} would push as submodules ` +
-        `(first: ${base}/m1/ra/.git): first move or delete the nested repos in ` +
+      `gitlink: 3 nested .git entries under ${base} would push as submodules ` +
+        `(first: ${base}/m1/ra/.git): first move or delete those .git entries in ` +
         `${join(project, '.planning', 'w')} (every push copies it again), ` +
-        `then delete the nested repos under ${base} in the sync repo`,
+        `then delete those .git entries under ${base} in the sync repo`,
+      `gitlink: 2 nested .git entries under ${base}/old would push as submodules ` +
+        `(first: ${base}/old/a/.git): delete those .git entries under ${base}/old in the sync repo`,
+    ]);
+  });
+
+  it.each([
+    ['the extra is no longer opted in', '.planning', {}],
+    ['another extra is opted in', '.planning', { app: ['.claude'] }],
+    ['push filters the path out', join('.claude', 'worktrees'), { app: ['.claude'] }],
+  ])('never asks to delete a live host repo when %s', async (_n, folder, extras) => {
+    mapApp(project, extras);
+    mkdirSync(join(project, folder, 'wip', '.git'), { recursive: true });
+    const rel = `shared/extras/app/${folder.replaceAll('\\', '/')}/wip/.git`;
+    expect(await linesFor(rel)).toEqual([
+      `gitlink: ${rel} would push as submodule: delete ${rel} in the sync repo`,
     ]);
   });
 
   it('never names the project itself when the extra folder is its own repo', async () => {
     mkdirSync(join(project, '.planning', '.git'), { recursive: true });
+    mkdirSync(join(project, '.planning', 'sub', '.git'), { recursive: true });
     const base = 'shared/extras/app/.planning';
     const [line] = await linesFor(`${base}/.git`, `${base}/sub/.git`);
-    expect(line).toContain(`nested repos in ${join(project, '.planning')} (`);
+    expect(line).toContain(`those .git entries in ${join(project, '.planning')} (`);
   });
 
   it('points at the sync repo alone when the host copy is already gone', async () => {
@@ -94,7 +119,7 @@ describe('gitlinkLines', () => {
 
   it.each([
     ['TBD path', () => mapApp('TBD')],
-    ['no entry', () => writeFileSync(join(repo, 'path-map.json'), '{"projects":{}}')],
+    ['no entry', () => mapOther()],
     ['unreadable map', () => writeFileSync(join(repo, 'path-map.json'), '{oops')],
   ])('names only the sync repo copy when the project is not mapped here (%s)', async (_n, seed) => {
     seed();

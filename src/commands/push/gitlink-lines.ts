@@ -1,6 +1,6 @@
-import { join, relative } from 'node:path';
+import { join, relative, sep } from 'node:path';
 
-import { claudeHome, HOST, type PathMap } from '../../core/config.ts';
+import { claudeHome, HOST, isNeverSync, type PathMap } from '../../core/config.ts';
 import { classifyPresence } from '../../core/fs-presence.ts';
 import { encodePath, readPathMap } from '../../core/utils.json.ts';
 import { escapeUnsafe } from '../../sync/settings-classify.ts';
@@ -14,23 +14,41 @@ const COPIED_DEPTH: ReadonlyMap<string, number> = new Map([
   ['projects', 3],
 ]);
 
-/** `path-map.json` projects, or none when the file is missing or unreadable. */
-function mappedProjects(repo: string): PathMap['projects'] {
+/** Parsed `path-map.json`, or an empty map when the file is missing or unreadable. */
+function tolerantMap(repo: string): PathMap {
   try {
-    return readPathMap(join(repo, 'path-map.json')).projects;
+    return readPathMap(join(repo, 'path-map.json'));
   } catch {
-    return {};
+    return { projects: {} };
   }
 }
 
-/** The host folder a push copies `segments` from, or `undefined` when this host has none. */
-function hostPath(segments: string[], projects: PathMap['projects']): string | undefined {
+/** The host folder of the project `segments` belongs to, joined with the rest of the path. */
+function hostPath(segments: string[], map: PathMap): string | undefined {
   const [, region, logical, ...rest] = segments;
-  const root = Object.hasOwn(projects, logical) ? projects[logical][HOST] : undefined;
-  if (root === undefined || root === 'TBD') return undefined;
+  const root = Object.hasOwn(map.projects, logical) ? map.projects[logical][HOST] : undefined;
+  if (!root || root === 'TBD') return undefined;
   return region === 'extras'
     ? join(root, ...rest)
     : join(claudeHome(), 'projects', encodePath(root), ...rest);
+}
+
+/** Whether the next push copies this extra path: still opted in, and not a never-sync name. */
+function isCopiedExtra(segments: string[], map: PathMap): boolean {
+  const [, , logical, dirname] = segments;
+  const extras = map.extras ?? {};
+  return (
+    Object.hasOwn(extras, logical) &&
+    extras[logical].includes(dirname) &&
+    !isNeverSync(segments.join('/'))
+  );
+}
+
+/** Whether the next push would copy this `.git` entry from the host again. */
+function comesBack(segments: string[], map: PathMap): boolean {
+  if (segments[1] === 'extras' && !isCopiedExtra(segments, map)) return false;
+  const path = hostPath(segments, map);
+  return path !== undefined && classifyPresence(path) !== 'absent';
 }
 
 /** The leading segments every path in `paths` shares, leaving out the final `.git`. */
@@ -40,8 +58,8 @@ function commonFolder(paths: string[][]): string[] {
   return end === -1 ? first : first.slice(0, end);
 }
 
-/** The line for the nested repos found in one folder that push copies from the host. */
-function copiedLine(hits: string[][], projects: PathMap['projects']): string {
+/** The line for `.git` entries of one copied folder; `again` when push would copy them back. */
+function copiedLine(hits: string[][], map: PathMap, again: boolean): string {
   const one = hits.length === 1;
   // A single hit names its own `.git`; several name the folder that holds them all.
   const shown = one ? hits[0] : commonFolder(hits);
@@ -50,32 +68,28 @@ function copiedLine(hits: string[][], projects: PathMap['projects']): string {
     ? `gitlink: ${where} would push as submodule`
     : `gitlink: ${hits.length} nested .git entries under ${where} would push as submodules ` +
       `(first: ${escapeUnsafe(hits[0].join('/'))})`;
-  const repoFix = one ? `delete ${where}` : `delete the nested repos under ${where}`;
-  const folder = hostPath(shown, projects);
-  const onHost = (root: string): boolean =>
-    hits.some((hit) => classifyPresence(join(root, ...hit.slice(shown.length))) !== 'absent');
-  if (folder === undefined || !onHost(folder)) return `${what}: ${repoFix} in the sync repo`;
-  const source = escapeUnsafe(folder);
-  const hostFix = one ? `move or delete ${source}` : `move or delete the nested repos in ${source}`;
+  const repoFix = one ? `delete ${where}` : `delete those .git entries under ${where}`;
+  const source = again ? hostPath(shown, map) : undefined;
+  if (source === undefined) return `${what}: ${repoFix} in the sync repo`;
+  const hostFix = `move or delete ${one ? '' : 'those .git entries in '}${escapeUnsafe(source)}`;
   return `${what}: first ${hostFix} (every push copies it again), then ${repoFix} in the sync repo`;
 }
 
 /**
  * One line per problem for the nested `.git` entries `findGitlinks` reports.
- * Entries in a folder that push copies from this host are grouped into one line
- * that names the host folder to clean first, since deleting only the sync repo
- * copy is undone by the next push. Every other entry gets its own line.
+ * Entries under a project's extra or session folder are grouped. The ones the
+ * next push would copy from this host again name the host folder to clean first;
+ * the rest name only the sync repo copy. Every other entry gets its own line.
  *
  * @param repo - Sync repo root.
  * @param gitlinks - Absolute paths from `findGitlinks`.
  */
 export function gitlinkLines(repo: string, gitlinks: string[]): string[] {
-  const projects = mappedProjects(repo);
+  const map = tolerantMap(repo);
   const lines: string[] = [];
-  const copied = new Map<string, string[][]>();
+  const copied = new Map<string, { again: boolean; hits: string[][] }>();
   for (const path of gitlinks) {
-    // Git reports forward slashes on every platform; relative() is native.
-    const segments = relative(repo, path).replaceAll('\\', '/').split('/');
+    const segments = relative(repo, path).split(sep);
     const depth = COPIED_DEPTH.get(segments[1]) ?? Infinity;
     if (segments.length <= depth) {
       const rel = escapeUnsafe(segments.join('/'));
@@ -84,8 +98,11 @@ export function gitlinkLines(repo: string, gitlinks: string[]): string[] {
       );
       continue;
     }
-    const key = segments.slice(0, depth).join('/');
-    copied.set(key, [...(copied.get(key) ?? []), segments]);
+    const again = comesBack(segments, map);
+    const key = `${segments.slice(0, depth).join('/')}\0${again}`;
+    const group = copied.get(key) ?? { again, hits: [] };
+    group.hits.push(segments);
+    copied.set(key, group);
   }
-  return [...lines, ...[...copied.values()].map((hits) => copiedLine(hits, projects))];
+  return [...lines, ...[...copied.values()].map((g) => copiedLine(g.hits, map, g.again))];
 }
