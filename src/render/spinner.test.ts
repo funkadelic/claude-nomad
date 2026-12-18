@@ -256,7 +256,7 @@ describe('startSpinner (TTY animated path)', () => {
   it('posts {type:"start", label} to worker on start', () => {
     const deps = makeAnimatedDeps();
     startSpinner('Pushing', deps);
-    expect(deps.fakeWorker.messages[0]).toEqual({ type: 'start', label: 'Pushing' });
+    expect(deps.fakeWorker.messages[0]).toEqual({ type: 'start', text: 'Pushing\x1b[K' });
   });
 
   it('calls worker.unref() on start so worker does not block exit', () => {
@@ -350,7 +350,7 @@ describe('startSpinner (TTY animated path)', () => {
     });
     h.stop();
     expect(terminateCalled).toBe(true);
-    expect(messages).toContainEqual({ type: 'start', label: 'Pushing' });
+    expect(messages).toContainEqual({ type: 'start', text: 'Pushing\x1b[K' });
   });
 
   it('writes plain okGlyph (no color) when isTTYCheck returns false at stop time', () => {
@@ -519,5 +519,189 @@ describe('withSpinner', () => {
     ).toThrow('copy failed');
     // Aborted: only the start line, no success "done" line.
     expect(capturedOutput(deps.out)).toBe('Syncing sessions...\n');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// update(status) and width cutting
+// ---------------------------------------------------------------------------
+
+describe('SpinnerHandle.update', () => {
+  const ERASE = '\x1b[K';
+
+  /**
+   * Build animated deps whose output stream reports `columns`.
+   *
+   * @param columns Terminal width the fake stream reports (omit for unknown).
+   * @returns Spinner deps plus the capturing `out` and the fake worker.
+   */
+  function animatedDeps(columns?: number): SpinnerDeps & {
+    out: ReturnType<typeof makeOut>;
+    fakeWorker: ReturnType<typeof makeWorkerFake>['worker'];
+  } {
+    const out = Object.assign(makeOut(), { columns });
+    const { worker, factory } = makeWorkerFake();
+    return {
+      isTTYCheck: () => true,
+      env: {},
+      out,
+      makeWorker: factory,
+      now: makeClock(),
+      fakeWorker: worker,
+    };
+  }
+
+  /** Text of every start or update message posted to the worker, erase code stripped. */
+  function visibleTexts(w: { messages: unknown[] }): string[] {
+    return w.messages
+      .map((m) => (m as { text?: string }).text)
+      .filter((t): t is string => t !== undefined)
+      .map((t) => t.replace(ERASE, ''));
+  }
+
+  it('posts the label, two spaces, the status and the erase code', () => {
+    const deps = animatedDeps();
+    startSpinner('Redacting secrets', deps).update('scanning file 2/3');
+    expect(deps.fakeWorker.messages[1]).toEqual({
+      type: 'update',
+      text: `Redacting secrets  scanning file 2/3${ERASE}`,
+    });
+  });
+
+  it('cuts start and update text to columns minus three', () => {
+    const deps = animatedDeps(20);
+    startSpinner('Redacting secrets', deps).update('scanning file 2/3');
+    const [start, update] = visibleTexts(deps.fakeWorker);
+    expect(start).toBe('Redacting secrets');
+    expect(update).toHaveLength(17);
+    expect(update).toBe('Redacting secrets');
+  });
+
+  it('does not cut text of exactly columns minus three, and cuts one more', () => {
+    const exact = animatedDeps(20);
+    startSpinner('a'.repeat(17), exact);
+    expect(visibleTexts(exact.fakeWorker)[0]).toBe('a'.repeat(17));
+    const over = animatedDeps(20);
+    startSpinner('a'.repeat(18), over);
+    expect(visibleTexts(over.fakeWorker)[0]).toBe('a'.repeat(17));
+  });
+
+  it('sends empty text when the terminal is two columns wide', () => {
+    const deps = animatedDeps(2);
+    startSpinner('Pushing', deps);
+    expect(deps.fakeWorker.messages[0]).toEqual({ type: 'start', text: ERASE });
+  });
+
+  it.each([0, undefined])('cuts nothing when columns is %s', (columns) => {
+    const deps = animatedDeps(columns);
+    startSpinner('a'.repeat(200), deps);
+    expect(visibleTexts(deps.fakeWorker)[0]).toHaveLength(200);
+  });
+
+  it('writes and posts nothing on the plain path', () => {
+    const out = makeOut();
+    const makeWorker = vi.fn(() => makeWorkerFake().worker);
+    const h = startSpinner('Pushing', {
+      isTTYCheck: () => false,
+      env: {},
+      out,
+      makeWorker,
+      now: makeClock(),
+    });
+    h.update('3/9');
+    expect(capturedOutput(out)).toBe('Pushing...\n');
+    expect(makeWorker).not.toHaveBeenCalled();
+  });
+
+  it('writes and posts nothing when CI is set', () => {
+    const out = makeOut();
+    const makeWorker = vi.fn(() => makeWorkerFake().worker);
+    const h = startSpinner('Pushing', {
+      isTTYCheck: () => true,
+      env: { CI: '1' },
+      out,
+      makeWorker,
+      now: makeClock(),
+    });
+    h.update('3/9');
+    expect(capturedOutput(out)).toBe('Pushing...\n');
+    expect(makeWorker).not.toHaveBeenCalled();
+  });
+
+  it('writes nothing after a failed worker start', () => {
+    const out = makeOut();
+    const h = startSpinner('Pushing', {
+      isTTYCheck: () => true,
+      env: {},
+      out,
+      makeWorker: () => {
+        throw new Error('spawn failed');
+      },
+      now: makeClock(),
+    });
+    h.update('3/9');
+    expect(capturedOutput(out)).toBe('Pushing...\n');
+  });
+
+  it.each(['succeed', 'stop'] as const)('posts nothing after %s()', (finish) => {
+    const deps = animatedDeps();
+    const h = startSpinner('Pushing', deps);
+    h[finish]();
+    const before = deps.fakeWorker.messages.length;
+    h.update('3/9');
+    expect(deps.fakeWorker.messages).toHaveLength(before);
+  });
+
+  it('keeps the status out of the done line', () => {
+    const deps = animatedDeps();
+    const h = startSpinner('Pushing', deps);
+    h.update('3/9');
+    h.succeed();
+    expect(capturedOutput(deps.out)).toMatch(/Pushing \(1\.2s\)/);
+    expect(capturedOutput(deps.out)).not.toContain('3/9');
+  });
+});
+
+describe('withSpinner handle', () => {
+  it('passes the handle to the callback', () => {
+    const out = makeOut();
+    const { worker, factory } = makeWorkerFake();
+    withSpinner('Scanning', (sp) => sp.update('1/2'), {
+      isTTYCheck: () => true,
+      env: {},
+      out,
+      makeWorker: factory,
+      now: makeClock(),
+    });
+    expect(worker.messages).toContainEqual({ type: 'update', text: 'Scanning  1/2\x1b[K' });
+  });
+
+  it('returns the value of a callback that stops the line, with no done line (animated)', () => {
+    const out = makeOut();
+    const { factory } = makeWorkerFake();
+    const result = withSpinner(
+      'Scanning',
+      (sp) => {
+        sp.stop();
+        return 7;
+      },
+      { isTTYCheck: () => true, env: {}, out, makeWorker: factory, now: makeClock() },
+    );
+    expect(result).toBe(7);
+    expect(capturedOutput(out)).toBe('\r\x1b[K');
+  });
+
+  it('returns the value of a callback that stops the line, with no done line (plain)', () => {
+    const out = makeOut();
+    const result = withSpinner(
+      'Scanning',
+      (sp) => {
+        sp.stop();
+        return 7;
+      },
+      { isTTYCheck: () => false, env: {}, out, now: makeClock() },
+    );
+    expect(result).toBe(7);
+    expect(capturedOutput(out)).toBe('Scanning...\n');
   });
 });
