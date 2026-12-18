@@ -1,6 +1,6 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -84,11 +84,29 @@ describe('gitlinkLines', () => {
   it.each([
     ['the extra is no longer opted in', '.planning', {}],
     ['another extra is opted in', '.planning', { app: ['.claude'] }],
+    ['the extra name is not supported', 'docs', { app: ['docs'] }],
+    ['the extras value is null', '.planning', { app: null }],
+    ['the extras value is a string', '.planning', { app: '.planning' }],
     ['push filters the path out', join('.claude', 'worktrees'), { app: ['.claude'] }],
   ])('never asks to delete a live host repo when %s', async (_n, folder, extras) => {
     mapApp(project, extras);
     mkdirSync(join(project, folder, 'wip', '.git'), { recursive: true });
     const rel = `shared/extras/app/${folder.replaceAll('\\', '/')}/wip/.git`;
+    expect(await linesFor(rel)).toEqual([
+      `gitlink: ${rel} would push as submodule: delete ${rel} in the sync repo`,
+    ]);
+  });
+
+  it.each([
+    ['a folder inside the extra', ['.planning', 'w']],
+    ['the extra folder itself', ['.planning']],
+  ])('never asks to delete a live repo behind a link at %s', async (_n, at) => {
+    const real = join(home, 'real');
+    mkdirSync(join(real, 'wip', '.git'), { recursive: true });
+    const link = join(project, ...at);
+    mkdirSync(dirname(link), { recursive: true });
+    symlinkSync(real, link, 'junction');
+    const rel = ['shared/extras/app', ...at, 'wip/.git'].join('/');
     expect(await linesFor(rel)).toEqual([
       `gitlink: ${rel} would push as submodule: delete ${rel} in the sync repo`,
     ]);

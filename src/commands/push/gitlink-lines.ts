@@ -1,7 +1,14 @@
+import { lstatSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 
-import { claudeHome, HOST, isNeverSync, type PathMap } from '../../core/config.ts';
-import { classifyPresence } from '../../core/fs-presence.ts';
+import {
+  claudeHome,
+  HOST,
+  isNeverSync,
+  SUPPORTED_EXTRAS,
+  type PathMap,
+} from '../../core/config.ts';
+import { lexists } from '../../core/fs-presence.ts';
 import { encodePath, readPathMap } from '../../core/utils.json.ts';
 import { escapeUnsafe } from '../../sync/settings-classify.ts';
 
@@ -23,32 +30,46 @@ function tolerantMap(repo: string): PathMap {
   }
 }
 
-/** The host folder of the project `segments` belongs to, joined with the rest of the path. */
-function hostPath(segments: string[], map: PathMap): string | undefined {
+/** Where `segments` lives on this host: the folder push reads from, then the path inside it. */
+function hostParts(segments: string[], map: PathMap): [string, ...string[]] | undefined {
   const [, region, logical, ...rest] = segments;
   const root = Object.hasOwn(map.projects, logical) ? map.projects[logical][HOST] : undefined;
   if (!root || root === 'TBD') return undefined;
   return region === 'extras'
-    ? join(root, ...rest)
-    : join(claudeHome(), 'projects', encodePath(root), ...rest);
+    ? [root, ...rest]
+    : [join(claudeHome(), 'projects'), encodePath(root), ...rest];
 }
 
-/** Whether the next push copies this extra path: still opted in, and not a never-sync name. */
+/** Whether the next push copies this extra path: supported, still opted in, not never-sync. */
 function isCopiedExtra(segments: string[], map: PathMap): boolean {
   const [, , logical, dirname] = segments;
-  const extras = map.extras ?? {};
+  const extras: Record<string, unknown> = map.extras ?? {};
+  const names = Object.hasOwn(extras, logical) ? extras[logical] : undefined;
+  // readPathMap does not validate `extras`, so a hand-edited value can be any shape.
   return (
-    Object.hasOwn(extras, logical) &&
-    extras[logical].includes(dirname) &&
+    Array.isArray(names) &&
+    names.includes(dirname) &&
+    (SUPPORTED_EXTRAS as readonly string[]).includes(dirname) &&
     !isNeverSync(segments.join('/'))
   );
+}
+
+/** Whether a folder above the last part is a symlink (push copies only the link) or unreadable. */
+function isBehindLink([base, ...rest]: [string, ...string[]]): boolean {
+  try {
+    return rest
+      .slice(0, -1)
+      .some((_, i) => lstatSync(join(base, ...rest.slice(0, i + 1))).isSymbolicLink());
+  } catch {
+    return true;
+  }
 }
 
 /** Whether the next push would copy this `.git` entry from the host again. */
 function comesBack(segments: string[], map: PathMap): boolean {
   if (segments[1] === 'extras' && !isCopiedExtra(segments, map)) return false;
-  const path = hostPath(segments, map);
-  return path !== undefined && classifyPresence(path) !== 'absent';
+  const parts = hostParts(segments, map);
+  return parts !== undefined && !isBehindLink(parts) && lexists(join(...parts));
 }
 
 /** The leading segments every path in `paths` shares, leaving out the final `.git`. */
@@ -69,9 +90,9 @@ function copiedLine(hits: string[][], map: PathMap, again: boolean): string {
     : `gitlink: ${hits.length} nested .git entries under ${where} would push as submodules ` +
       `(first: ${escapeUnsafe(hits[0].join('/'))})`;
   const repoFix = one ? `delete ${where}` : `delete those .git entries under ${where}`;
-  const source = again ? hostPath(shown, map) : undefined;
+  const source = again ? hostParts(shown, map) : undefined;
   if (source === undefined) return `${what}: ${repoFix} in the sync repo`;
-  const hostFix = `move or delete ${one ? '' : 'those .git entries in '}${escapeUnsafe(source)}`;
+  const hostFix = `move or delete ${one ? '' : 'those .git entries in '}${escapeUnsafe(join(...source))}`;
   return `${what}: first ${hostFix} (every push copies it again), then ${repoFix} in the sync repo`;
 }
 
