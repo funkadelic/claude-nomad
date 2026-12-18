@@ -172,6 +172,18 @@ export function scrubStructural(text: string, homeDir: string, hostLabel: string
 }
 
 /**
+ * Replace the userinfo of a URL in one whitespace-free `word`, up to the last
+ * `@`. A plain scan, since a regex doing this is slow on a long run of `://`.
+ */
+function redactUrlUserinfo(word: string): string {
+  let start = word.indexOf('://');
+  while (start >= 0 && word.endsWith('file', start)) start = word.indexOf('://', start + 3);
+  const at = word.lastIndexOf('@');
+  if (start < 0 || at <= start + 3) return word;
+  return `${word.slice(0, start)}://<redacted>${word.slice(at)}`;
+}
+
+/**
  * Structural credential scrub applied to the composed report BEFORE the
  * gitleaks value-based pass. It is a fail-safe backstop for the gitleaks-less
  * host: when `scanFile` returns null (binary absent, common on a fresh host's
@@ -217,7 +229,7 @@ export function scrubCredentials(text: string): string {
     text
       .replace(/:\/\/[^\s/@]+@/g, '://<redacted>@')
       // Again up to the last `@`: a password may hold a raw `/` or `@`. `file://` stack frames are kept.
-      .replace(/(?<!file):\/\/\S+@/g, '://<redacted>@')
+      .replace(/\S+/g, (word) => redactUrlUserinfo(word))
       .replace(/\bgh[pousr]_[A-Za-z0-9]{20,}/g, '<redacted-token>')
       .replace(/\bgithub_pat_\w{20,}/g, '<redacted-token>')
       .replace(/\bglpat-[A-Za-z0-9_-]{20,}/g, '<redacted-token>')

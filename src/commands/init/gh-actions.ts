@@ -146,6 +146,11 @@ export function isActionsEnabled(ref: GhRepoRef, run: SpawnSyncFn = execFileSync
   return out === 'true';
 }
 
+/** The command a user can run to do what `disableActions` does, whatever `GH_HOST` is set to. */
+export function disableActionsCommand(ref: GhRepoRef): string {
+  return `gh api --hostname github.com -X PUT repos/${ref.owner}/${ref.repo}/actions/permissions -F enabled=false`;
+}
+
 /**
  * Disable GitHub Actions on a repo. Idempotent on GitHub's side: re-disabling
  * an already-disabled repo returns success. Throws on subprocess failure.

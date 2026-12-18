@@ -4,6 +4,7 @@ import { warnGlyph, yellow } from '../../render/color.ts';
 import { addItem, type DoctorSection } from './format.ts';
 import { repoHome } from '../../core/config.ts';
 import {
+  disableActionsCommand,
   ghAuthStatus,
   isActionsEnabled,
   isRepoPrivate,
@@ -86,6 +87,6 @@ export function reportActionsDrift(section: DoctorSection, run: SpawnSyncFn = ex
   // single yellow WARN with the exact disable command as the remediation hint.
   addItem(
     section,
-    `${yellow(warnGlyph)} Actions: enabled on private repo ${ref.owner}/${ref.repo} (re-disable with 'gh api -X PUT repos/${ref.owner}/${ref.repo}/actions/permissions -F enabled=false')`,
+    `${yellow(warnGlyph)} Actions: enabled on private repo ${ref.owner}/${ref.repo} (re-disable with '${disableActionsCommand(ref)}')`,
   );
 }

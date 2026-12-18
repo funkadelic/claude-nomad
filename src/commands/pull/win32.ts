@@ -27,6 +27,7 @@ import {
   stageLocalSharedEdits,
   type MirrorPreviewEvent,
 } from '../../sync/links.mirror.ts';
+import { holdsOwnFiles } from '../../sync/starter-content.ts';
 import { addItem, section, type DoctorSection } from '../../render/output-tree.ts';
 import { type SharedLinkPlans } from '../../render/preview.ts';
 import { warn } from '../../core/utils.ts';
@@ -572,7 +573,10 @@ export function describeSkippedMirrorDiscard(
     const captures: MirrorPreviewEvent[] = [];
     stageLocalSharedEdits(map, ts, {
       dryRun: true,
-      onPreview: (e) => captures.push(e),
+      // A name the pull keeps as it is gets no repo copy, so it is not counted.
+      onPreview: (e) => {
+        if (!holdsOwnFiles(e.localPath, e.repoPath)) captures.push(e);
+      },
       linkNames,
     });
     if (captures.length === 0) return null;

@@ -112,7 +112,7 @@ describe('Actions drift check', () => {
     expect(s.items).toHaveLength(1);
     expect(s.items[0]).toContain(warnGlyph);
     // Remediation hint: the exact gh api PUT shape plus owner/repo.
-    expect(s.items[0]).toContain('gh api -X PUT');
+    expect(s.items[0]).toContain('gh api --hostname github.com -X PUT');
     expect(s.items[0]).toContain('repos/octo/config/actions/permissions');
     expect(s.items[0]).toContain('enabled=false');
     expect(s.items[0]).toContain('octo/config');

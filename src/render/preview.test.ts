@@ -1243,6 +1243,47 @@ describe('computePreview orchestration', () => {
     expect(joined).toMatch(/would remove.*gone\.md/);
   });
 
+  it.each([
+    ['its own capture plan', undefined, true],
+    ['a supplied plan that captured it', ['commands'], true],
+    ['a supplied plan that did not capture it', [], false],
+  ])(
+    'replaces real files with an empty shared folder on win32 only when captured, with %s',
+    async (_label, names, replaces) => {
+      mkdirSync(join(sharedDir, 'commands'), { recursive: true });
+      writeFileSync(join(sharedDir, 'commands', '.gitkeep'), '');
+      mkdirSync(join(claudeDir, 'commands'), { recursive: true });
+      const own = join(claudeDir, 'commands');
+      writeFileSync(join(own, 'mine.md'), '# mine\n');
+      const plans = names && {
+        captures: names.map((name) => ({
+          kind: 'mirror' as const,
+          name,
+          localPath: own,
+          repoPath: join(sharedDir, name),
+        })),
+        deletions: [],
+        namesDerived: true,
+        derivedSharedDirs: undefined,
+      };
+      const out: string[] = [];
+      for (const stream of ['log', 'error'] as const) {
+        vi.spyOn(console, stream).mockImplementation((s: unknown) => void out.push(String(s)));
+      }
+      const realPlatform = process.platform;
+      stubPlatform('win32');
+      try {
+        const { computePreview } = await import('./preview.ts');
+        computePreview('20260803-000002', { projects: {} }, 'pull', plans);
+      } finally {
+        stubPlatform(realPlatform);
+      }
+      const joined = out.join('\n');
+      expect(/would copy.*commands/.test(joined)).toBe(replaces);
+      expect(joined.includes('keeping your own')).toBe(!replaces);
+    },
+  );
+
   it('mutates nothing and writes no baseline on a win32 dry-run with a pending capture and removal', async () => {
     writeFileSync(join(sharedDir, 'CLAUDE.md'), '# shared-old\n');
     writeFileSync(join(claudeDir, 'CLAUDE.md'), '# local-new\n');
