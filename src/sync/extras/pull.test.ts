@@ -1298,7 +1298,7 @@ describe('remapExtrasPull: prePostHeads delete-propagation (TDD acceptance)', ()
     it('does not report a file whose repo copy is still there (case-only rename)', async () => {
       const { pre, post } = seedLinked(['A.md']);
       mkdirSync(join(sharedExtras, 'foo', '.planning'));
-      writeFileSync(join(sharedExtras, 'foo', '.planning', 'A.md'), 'renamed\n');
+      writeFileSync(join(sharedExtras, 'foo', '.planning', 'A.md'), 'A.md\n');
       const lines = captureWarnings();
       const { divergenceCheckExtras } = await import('./extras.ts');
       divergenceCheckExtras('20261218-rename', { pre, post }, true);
