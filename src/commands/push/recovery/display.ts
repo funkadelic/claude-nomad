@@ -47,7 +47,7 @@ function sessionSuffix(finding: Finding): string {
   const basename = rawBasename.endsWith('.jsonl')
     ? rawBasename.slice(0, -'.jsonl'.length)
     : rawBasename;
-  return basename === sid ? '' : ` (session: ${sid})`;
+  return basename === sid ? '' : ` (session: ${escapeUnsafe(sid)})`;
 }
 
 /**
@@ -72,10 +72,12 @@ export function renderFindingBlock(
   // back to the whole match span, the rendered value is a different string,
   // so quoting the entropy beside it would describe something not shown.
   if (value !== null) {
-    lines.push(`  value: ${describeSecret(value, exact ? finding.Entropy : undefined)}`);
+    lines.push(
+      `  value: ${escapeUnsafe(describeSecret(value, exact ? finding.Entropy : undefined))}`,
+    );
   }
   const formattedNear = near !== null ? formatNear(near) : null;
-  if (formattedNear !== null) lines.push(`  near:  ${formattedNear}`);
+  if (formattedNear !== null) lines.push(`  near:  ${escapeUnsafe(formattedNear)}`);
   return lines;
 }
 

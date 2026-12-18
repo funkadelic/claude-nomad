@@ -815,3 +815,20 @@ describe('multi-line matches', () => {
     expect(rendered).not.toContain('entropy');
   });
 });
+
+describe('renderFindingBlock with unsafe characters', () => {
+  it('escapes them in the value and near lines and the session id', () => {
+    const match = '\u001b[2Kabcdefgh\u001b[2J';
+    const line = `\u202e\u009bkey=${match}`;
+    const finding = makeFinding({
+      File: 'shared/projects/p/s\nid/subagents/x.jsonl',
+      StartColumn: line.indexOf(match) + 1,
+      EndColumn: line.length,
+      Match: match,
+      Secret: match,
+    });
+    const lines = renderFindingBlock(finding, () => line);
+    expect(lines).toHaveLength(3);
+    expect(lines.join('')).not.toMatch(/[\p{Cc}\p{Cf}]/u);
+  });
+});

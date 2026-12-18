@@ -19,6 +19,7 @@ import {
 } from '../core/config.sharedDirs.guard.ts';
 import { fail, item, log, warn } from '../core/utils.ts';
 import { readPathMap } from '../core/utils.json.ts';
+import { shQuotePrintable } from '../sync/resume.ts';
 import {
   classifyName,
   errMessage,
@@ -35,16 +36,11 @@ export { errMessage };
 /** Roots `cmdEject` acts on; `cacheDir` absent means no host records to forget. */
 type EjectRoots = { claudeHome: string; repoHome: string; cacheDir?: string };
 
-/** Closes a single-quoted shell string, emits a literal `'`, and reopens it. */
-const ESCAPED_QUOTE = String.raw`'\''`;
-
 /**
- * A path as a single-quoted shell argument (so `$`, backticks and `"` stay
- * literal), with forward slashes on win32 so Git Bash does not eat the backslashes.
+ * A path as a quoted shell argument that also prints safely, with forward slashes on win32 so Git Bash does not eat the backslashes.
  */
 function shellPath(p: string): string {
-  const path = process.platform === 'win32' ? p.replaceAll('\\', '/') : p;
-  return `'${path.replaceAll("'", ESCAPED_QUOTE)}'`;
+  return shQuotePrintable(process.platform === 'win32' ? p.replaceAll('\\', '/') : p);
 }
 
 /**

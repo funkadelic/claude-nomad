@@ -1060,7 +1060,7 @@ describe.skipIf(!hasGit)('reconcileSharedLinksBeforePull denylist backstop', () 
     const { reconcileSharedLinksBeforePull } = await import('./win32.ts');
     reconcileSharedLinksBeforePull(repo, TS);
 
-    expect(warnings()).toContain(`git check-ignore -v -- "${spaced}"`);
+    expect(warnings()).toContain(`git check-ignore -v -- '${spaced}'`);
   });
 
   it('names the individual files inside an ignored DIRECTORY, not the directory', async () => {
@@ -1146,7 +1146,7 @@ describe.skipIf(!hasGit)('reconcileSharedLinksBeforePull denylist backstop', () 
     expect(gitOut(['diff', '--cached', '--name-status'], repo)).toBe(stagedBefore);
     expect(warnings()).toContain(DENIED);
     expect(warnings()).toContain('credentials');
-    expect(warnings()).toContain(`git checkout HEAD -- "${DENIED}"`);
+    expect(warnings()).toContain(`git checkout HEAD -- '${DENIED}'`);
     expect(warnings()).toContain('Nothing was changed');
   });
 

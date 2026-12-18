@@ -1611,7 +1611,7 @@ describe('gateDeniedMirrorPaths', () => {
         'shared/commands/credentials/notes.md is staged and has no committed version',
       );
       expect(warnings()).toContain('"credentials"');
-      expect(warnings()).toContain('git rm --cached -- "shared/commands/credentials/notes.md"');
+      expect(warnings()).toContain("git rm --cached -- 'shared/commands/credentials/notes.md'");
       expect(warnings()).toContain('Nothing was changed');
       // ...and it has to say what running that command leads to. Unstaging is
       // exactly what turns the path into an untracked record, which is the shape
@@ -1650,7 +1650,7 @@ describe('gateDeniedMirrorPaths', () => {
       expect(warnings()).toContain(
         'shared/commands/settings.local.json is staged and has no committed version',
       );
-      expect(warnings()).toContain('git rm --cached -- "shared/commands/settings.local.json"');
+      expect(warnings()).toContain("git rm --cached -- 'shared/commands/settings.local.json'");
     },
   );
 
@@ -1823,12 +1823,12 @@ describe('gateDeniedMirrorPaths', () => {
     expect(warnings()).toContain(
       'shared/commands/credentials/notes.md is tracked and has changes against HEAD',
     );
-    expect(warnings()).toContain('git checkout HEAD -- "shared/commands/credentials/notes.md"');
+    expect(warnings()).toContain("git checkout HEAD -- 'shared/commands/credentials/notes.md'");
     expect(warnings()).not.toContain('restored');
     // Both options the WARN opened with leave the denylisted content committed,
     // so the third one has to say how it comes out and be honest that nothing
     // local reaches a copy a previous push already published.
-    expect(warnings()).toContain('git rm -- "shared/commands/credentials/notes.md"');
+    expect(warnings()).toContain("git rm -- 'shared/commands/credentials/notes.md'");
     expect(warnings()).toContain('rotate');
     expect(warnings()).toContain('cannot scrub what a previous push already sent to the remote');
   });
@@ -1851,8 +1851,21 @@ describe('gateDeniedMirrorPaths', () => {
     gateDeniedMirrorPaths(repo, { tracked: [rel], untracked: [] }, TS);
 
     expect(stagedIndex()).toBe(before);
-    expect(warnings()).toContain(`git checkout HEAD -- "${rel}"`);
-    expect(warnings()).toContain(`git rm -- "${rel}"`);
+    expect(warnings()).toContain(`git checkout HEAD -- '${rel}'`);
+    expect(warnings()).toContain(`git rm -- '${rel}'`);
+  });
+
+  it.skipIf(!hasGit)('keeps shell syntax and a newline in a path harmless', async () => {
+    writeFileSync(join(repo, 'shared', 'commands', 'deploy.md'), '# deploy\n');
+    commitBase();
+    const { gateDeniedMirrorPaths } = await import('./links.mirror.ts');
+    const tracked = ['shared/$(touch x)/credentials', 'shared/a\nfake/credentials'];
+    gateDeniedMirrorPaths(repo, { tracked, untracked: ['shared/b\nfake/credentials'] }, TS);
+
+    expect(warnings()).toContain("git rm --cached -- 'shared/$(touch x)/credentials'");
+    expect(warnings()).toContain(String.raw`git rm --cached -- $'shared/a\012fake/credentials'`);
+    expect(warnings()).toContain(String.raw`removed for shared/b\u000afake/credentials`);
+    expect(warnings()).not.toContain('\nfake');
   });
 
   it.skipIf(!hasGit)('quotes a whitespace path in the staged arm command', async () => {
@@ -1868,12 +1881,12 @@ describe('gateDeniedMirrorPaths', () => {
     gateDeniedMirrorPaths(repo, { tracked: [rel], untracked: [] }, TS);
 
     expect(stagedIndex()).toBe(before);
-    expect(warnings()).toContain(`git rm --cached -- "${rel}"`);
+    expect(warnings()).toContain(`git rm --cached -- '${rel}'`);
     // The rename clause hands the user a placeholder to substitute, and what
     // goes in it is a sibling path in the same directory, so it carries the
     // same whitespace exposure as the interpolated one. Quoting one and not
     // the other in a single message is the worst of both.
-    expect(warnings()).toContain('git checkout HEAD -- "<source>"');
+    expect(warnings()).toContain("git checkout HEAD -- '<source>'");
     // No display quotes left on the two commands in that clause: having just
     // been shown that quotes around a path are real, the reader cannot tell a
     // typographic quote from a shell one, and copies it.
@@ -1890,7 +1903,7 @@ describe('gateDeniedMirrorPaths', () => {
     const { gateDeniedMirrorPaths } = await import('./links.mirror.ts');
     gateDeniedMirrorPaths(repo, { tracked: [rel], untracked: [] }, TS);
 
-    expect(warnings()).toContain(`git status -- "${rel}"`);
+    expect(warnings()).toContain(`git status -- '${rel}'`);
   });
 
   it.skipIf(!hasGit)(
@@ -1923,7 +1936,7 @@ describe('gateDeniedMirrorPaths', () => {
       expect(warnings()).toContain(
         'shared/commands/credentials is tracked and has changes against HEAD',
       );
-      expect(warnings()).toContain('git checkout HEAD -- "shared/commands/credentials"');
+      expect(warnings()).toContain("git checkout HEAD -- 'shared/commands/credentials'");
     },
   );
 
@@ -2004,7 +2017,7 @@ describe('gateDeniedMirrorPaths', () => {
     expect(warnings()).toContain(
       'could not check shared/commands/credentials/notes.md against HEAD',
     );
-    expect(warnings()).toContain('git status -- "shared/commands/credentials/notes.md"');
+    expect(warnings()).toContain("git status -- 'shared/commands/credentials/notes.md'");
     expect(warnings()).not.toContain('git rm --cached');
     expect(warnings()).not.toContain('git checkout HEAD');
   });

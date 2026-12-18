@@ -355,6 +355,17 @@ describe('cmdEject', () => {
     }
   });
 
+  it('ejectChecklist() prints a path with a hidden character as a command that still works', () => {
+    const originalRepo = process.env.NOMAD_REPO;
+    process.env.NOMAD_REPO = '/tmp/a\u200db';
+    try {
+      expect(ejectChecklist()).toContain(String.raw`rm -rf $'/tmp/a\342\200\215b'`);
+    } finally {
+      if (originalRepo === undefined) delete process.env.NOMAD_REPO;
+      else process.env.NOMAD_REPO = originalRepo;
+    }
+  });
+
   it('ejectChecklist() single-quotes paths so shell syntax in them stays literal', () => {
     const originalRepo = process.env.NOMAD_REPO;
     process.env.NOMAD_REPO = '/tmp/a$b`c"d\'e';

@@ -146,7 +146,7 @@ function deletePairsFor(t: ExtrasTarget, raw: string): DeletePair[] {
 function keptDeleteWarnLine(logical: string, relToLocal: string, dryRun = false): string {
   const backup = dryRun ? 'will be backed up when you pull' : 'is backed up';
   return (
-    `keeping locally-edited ${relToLocal} in ${logical}: deleted upstream but ` +
+    `keeping locally-edited ${escapeUnsafe(relToLocal)} in ${logical}: deleted upstream but ` +
     `changed locally (push to reconcile; your copy ${backup})`
   );
 }

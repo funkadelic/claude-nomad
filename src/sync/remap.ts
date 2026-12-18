@@ -5,6 +5,7 @@ import { assertSafeLogical } from '../core/config.sharedDirs.guard.ts';
 import { cpSyncGuarded, stripCollidingDstSymlinks } from './extras/core.ts';
 import { assertSafeLocalRoot } from './extras/guards.ts';
 import { claudeHome, repoHome, HOST, type PathMap } from '../core/config.ts';
+import { escapeUnsafe } from '../core/escape-unsafe.ts';
 import { type ManifestDiff } from './manifest.ts';
 import { forgetPushed, isGrownEntry, listGrownLocally } from './remap.grown.ts';
 import {
@@ -129,7 +130,7 @@ export function copyDirJsonlOnly(src: string, dst: string, cap?: number): void {
       if (rel.split(sep).length > 1) return true;
       if (statSync(srcPath).isDirectory()) return true;
       if (srcPath.endsWith('.jsonl')) return true;
-      item(`skip ${rel}: extension not in allowlist`);
+      item(`skip ${escapeUnsafe(rel)}: extension not in allowlist`);
       return false;
     },
   });

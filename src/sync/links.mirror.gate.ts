@@ -9,9 +9,11 @@ import { join } from 'node:path';
 
 import { deniedSegmentFor } from '../core/config.ts';
 import { errorText } from '../core/error-text.ts';
+import { escapeUnsafe } from '../core/escape-unsafe.ts';
 import { gitProbe } from '../core/git-probe.ts';
 import { warn } from '../core/utils.ts';
 import { backupRepoWrite } from '../core/utils.fs.ts';
+import { shQuotePrintable } from './resume.ts';
 
 /** `git status` snapshot {@link gateDeniedMirrorPaths} acts on; module-private since both call sites pass an object literal. */
 type DeniedGateStatus = {
@@ -42,10 +44,12 @@ function presentAt(abs: string): boolean {
  */
 function removeUntrackedDenied(repo: string, path: string, segment: string, ts: string): void {
   const abs = join(repo, path);
+  const shown = escapeUnsafe(path);
+  const shownAbs = escapeUnsafe(abs);
   const denied = `the path segment "${segment}" is on the never-sync list`;
   if (!presentAt(abs)) {
     warn(
-      `nothing was removed for ${path}: ${denied}, but nothing is at that path now. Either it went away after git listed it, in which case there is nothing left to do, or its name did not survive the decode of git's output and the real file is still in the sync repo under a name nomad cannot address. Look for it in ${repo} with "git status --untracked-files=all -- shared/"`,
+      `nothing was removed for ${shown}: ${denied}, but nothing is at that path now. Either it went away after git listed it, in which case there is nothing left to do, or its name did not survive the decode of git's output and the real file is still in the sync repo under a name nomad cannot address. Look for it in ${repo} with "git status --untracked-files=all -- shared/"`,
     );
     return;
   }
@@ -57,20 +61,20 @@ function removeUntrackedDenied(repo: string, path: string, segment: string, ts: 
     backupRepoWrite(abs, ts, repo);
   } catch (err) {
     warn(
-      `could not snapshot ${abs} before removing it (${errorText(err)}), so it was left in place: ${denied}, so remove it by hand`,
+      `could not snapshot ${shownAbs} before removing it (${errorText(err)}), so it was left in place: ${denied}, so remove it by hand`,
     );
     return;
   }
   try {
     rmSync(abs, { recursive: true, force: true });
     if (presentAt(abs)) {
-      warn(`could not remove ${abs}: ${denied}, so remove it by hand`);
+      warn(`could not remove ${shownAbs}: ${denied}, so remove it by hand`);
       return;
     }
     const where = snapshotted ? `. A copy was snapshotted under backup/${ts}/repo/ first` : '';
-    warn(`removed ${path} from the sync repo working tree: ${denied}${where}`);
+    warn(`removed ${shown} from the sync repo working tree: ${denied}${where}`);
   } catch (err) {
-    warn(`could not remove ${abs}: ${errorText(err)}`);
+    warn(`could not remove ${shownAbs}: ${errorText(err)}`);
   }
 }
 
@@ -82,22 +86,24 @@ function removeUntrackedDenied(repo: string, path: string, segment: string, ts: 
  */
 function reportTrackedDenied(repo: string, path: string, segment: string): void {
   const inHead = gitProbe(['ls-tree', '--name-only', 'HEAD', '--', path], repo);
+  const shown = escapeUnsafe(path);
+  const quoted = shQuotePrintable(path);
   const denied = `the path segment "${segment}" is on the never-sync list`;
   if (inHead === null) {
     warn(
-      `could not check ${path} against HEAD: ${denied}. Nothing was changed. Inspect it by running git status -- "${path}" and take it out of shared/ before committing`,
+      `could not check ${shown} against HEAD: ${denied}. Nothing was changed. Inspect it by running git status -- ${quoted} and take it out of shared/ before committing`,
     );
     return;
   }
   if (inHead.trim() === '') {
     warn(
-      `${path} is staged and has no committed version: ${denied}. Nothing was changed. Run git rm --cached -- "${path}" to take it out of the index; that leaves the file on disk but makes it untracked, which the next nomad pull removes from the sync repo working tree (snapshotting it into the backup cache first), so move it outside shared/ instead if you want to keep it. If it is the destination half of a staged rename, run git diff --cached --name-status to name the source, whose content IS committed, so restore that half with git checkout HEAD -- "<source>" rather than leaving its deletion staged`,
+      `${shown} is staged and has no committed version: ${denied}. Nothing was changed. Run git rm --cached -- ${quoted} to take it out of the index; that leaves the file on disk but makes it untracked, which the next nomad pull removes from the sync repo working tree (snapshotting it into the backup cache first), so move it outside shared/ instead if you want to keep it. If it is the destination half of a staged rename, run git diff --cached --name-status to name the source, whose content IS committed, so restore that half with git checkout HEAD -- '<source>' rather than leaving its deletion staged`,
     );
     return;
   }
   if (!presentAt(join(repo, path))) return;
   warn(
-    `${path} is tracked and has changes against HEAD: ${denied}. Nothing was changed. Run git checkout HEAD -- "${path}" to put the committed content back, or move the file outside shared/ if you want to keep it. Neither of those takes the committed copy out of the repo: git rm -- "${path}" and a commit does that going forward, and if it holds a real secret, rotate it and rewrite history, because nomad only changes your local worktree and index and cannot scrub what a previous push already sent to the remote`,
+    `${shown} is tracked and has changes against HEAD: ${denied}. Nothing was changed. Run git checkout HEAD -- ${quoted} to put the committed content back, or move the file outside shared/ if you want to keep it. Neither of those takes the committed copy out of the repo: git rm -- ${quoted} and a commit does that going forward, and if it holds a real secret, rotate it and rewrite history, because nomad only changes your local worktree and index and cannot scrub what a previous push already sent to the remote`,
   );
 }
 

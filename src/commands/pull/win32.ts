@@ -16,6 +16,7 @@ import {
   type PathMap,
   type ValidatedSharedNames,
 } from '../../core/config.ts';
+import { escapeUnsafe } from '../../core/escape-unsafe.ts';
 import { gitProbe } from '../../core/git-probe.ts';
 import {
   applySharedLinkDeletions,
@@ -29,6 +30,7 @@ import {
 } from '../../sync/links.mirror.ts';
 import { addItem, section, type DoctorSection } from '../../render/output-tree.ts';
 import { type SharedLinkPlans } from '../../render/preview.ts';
+import { shQuotePrintable } from '../../sync/resume.ts';
 import { warn } from '../../core/utils.ts';
 import { readPathMap } from '../../core/utils.json.ts';
 
@@ -238,7 +240,7 @@ function reportIgnoredDenied(repo: string): void {
     const segment = deniedSegmentFor(path);
     if (segment === null) continue;
     warn(
-      `${path} is inside shared/ but git ignores it: the path segment "${segment}" is on the never-sync list. Nothing was changed, and nothing published it: nomad only ever stages with "git add -A", which skips an ignored path, so it has not reached the index or the remote. It stays invisible to the rest of this gate for the same reason, so move it outside shared/ if you want it kept, or delete it. Note the ignore rule may come from your global core.excludesFile rather than from this repo; run git check-ignore -v -- "${path}" to see which file and line the rule came from`,
+      `${escapeUnsafe(path)} is inside shared/ but git ignores it: the path segment "${segment}" is on the never-sync list. Nothing was changed, and nothing published it: nomad only ever stages with "git add -A", which skips an ignored path, so it has not reached the index or the remote. It stays invisible to the rest of this gate for the same reason, so move it outside shared/ if you want it kept, or delete it. Note the ignore rule may come from your global core.excludesFile rather than from this repo; run git check-ignore -v -- ${shQuotePrintable(path)} to see which file and line the rule came from`,
     );
   }
 }

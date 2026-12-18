@@ -637,6 +637,27 @@ describe('partitionFindings (pure)', () => {
 });
 
 describe('buildSessionAwareFatal (pure)', () => {
+  it('escapes a newline in a session id', async () => {
+    const { partitionFindings, buildSessionAwareFatal } =
+      (await import('./gitleaks.ts')) as PushGitleaksModule;
+    const base = {
+      RuleID: 'r',
+      StartLine: 1,
+      StartColumn: 1,
+      EndColumn: 2,
+      Match: 'REDACTED',
+      Fingerprint: 'fp',
+    };
+    const { bySession, other } = partitionFindings([
+      { ...base, File: 'shared/projects/p/a\nFAKE.jsonl' },
+      { ...base, Fingerprint: 'fp2', File: 'shared/projects/p/b\nFAKE/subagents/x.jsonl' },
+    ]);
+    const msg = buildSessionAwareFatal(bySession, other);
+    expect(msg).toContain(String.raw`Session a\u000aFAKE:`);
+    expect(msg).toContain(String.raw`nomad redact b\u000aFAKE)`);
+    expect(msg).not.toContain('\nFAKE');
+  });
+
   it('single-session message contains the id, the RuleID with count, the drop-session hint, and the trailer', async () => {
     const { partitionFindings, buildSessionAwareFatal } =
       (await import('./gitleaks.ts')) as PushGitleaksModule;

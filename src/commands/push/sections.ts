@@ -22,6 +22,7 @@ import {
   warnGlyph,
   yellow,
 } from '../../render/color.ts';
+import { escapeUnsafe } from '../../core/escape-unsafe.ts';
 import type { remapExtrasPush } from '../../sync/extras/extras.ts';
 import { type DoctorSection, addItem, renderTree, section } from '../../render/output-tree.ts';
 import type { LeakVerdict } from './leak-verdict.ts';
@@ -153,7 +154,7 @@ export function buildExtrasSection(items: string[], extrasSkipped: number): Doct
 export function buildGlobalConfigSection(rows: GlobalConfigChange[]): DoctorSection {
   const s = section('Global config');
   for (const row of rows) {
-    addItem(s, `${green(okGlyph)} ${row.label} ${row.path}`);
+    addItem(s, `${green(okGlyph)} ${row.label} ${escapeUnsafe(row.path)}`);
   }
   return s;
 }
