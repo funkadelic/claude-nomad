@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { join } from 'node:path';
 
 import {
   blue,
@@ -19,6 +19,7 @@ import { addItem, type DoctorSection } from '../format.ts';
 import { classifyWedge, orphanedAutostashPresent } from '../../pull/wedge.ts';
 import { gitProbe } from '../../../core/git-probe.ts';
 import { findGitlinks } from '../../push/checks.ts';
+import { gitlinkLines } from '../../push/gitlink-lines.ts';
 import { stripUrlUserinfo } from '../../../core/strip-userinfo.ts';
 import { gitStatusPorcelainZ } from '../../../core/utils.ts';
 
@@ -62,21 +63,14 @@ export function reportGitleaksProbe(section: DoctorSection): boolean {
   }
 }
 
-/** Walks shared/ for nested .git gitlinks; emits failGlyph per gitlink found (sets exitCode=1), okGlyph when none. */
+/** Walks shared/ for nested .git gitlinks; emits a failGlyph row per `gitlinkLines` line (sets exitCode=1), okGlyph when none. */
 export function reportGitlinks(section: DoctorSection): void {
   const repo = repoHome();
   const sharedDir = join(repo, 'shared');
   if (existsSync(sharedDir)) {
     const gitlinks = findGitlinks(sharedDir);
-    for (const p of gitlinks) {
-      // Repo-relative paths are forward-slash on every platform (matches how
-      // git itself reports paths); relative() returns a native (backslash on
-      // win32) separator, so normalize before display.
-      const rel = relative(repo, p).replaceAll('\\', '/');
-      addItem(
-        section,
-        `${red(failGlyph)} gitlink: ${blue(rel)} would push as submodule (run: rm -rf ${rel} or remove the nested repo)`,
-      );
+    for (const line of gitlinkLines(repo, gitlinks)) {
+      addItem(section, `${red(failGlyph)} ${line}`);
     }
     if (gitlinks.length > 0) {
       process.exitCode = 1;
