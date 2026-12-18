@@ -3,6 +3,18 @@
 ## [0.70.0](https://github.com/funkadelic/claude-nomad/compare/v0.69.15...v0.70.0) (2026-12-18)
 
 
+### What's new
+
+* `nomad init --remote <url>` sets up your sync repo on any Git host, such as GitLab, Codeberg or your own server. Create an empty, private repo there first. You don't need the `gh` tool.
+* `nomad init`, `nomad push` and `nomad sync` now stop if GitHub says your sync repo is not private, because pushes include your full session transcripts. `nomad doctor` reports it too, and tells you when it can't check.
+* The first `nomad push` to an empty repo now works. Until then, `nomad pull` and `nomad sync` tell you to push first. If `nomad init` fails partway, you can fix the problem and run it again.
+* `nomad pull` and `nomad sync` no longer replace your own `CLAUDE.md`, `commands` or `rules` with the empty ones from `nomad init`. Run `nomad adopt <name>` to share yours.
+* `nomad push` no longer sends changes to gsd's own hooks and agents, because gsd installs them on each machine itself.
+* `nomad pull` no longer overwrites your `.planning` edits when it can't compare them with the synced copy. If your `.planning` folder is a symlink, pull no longer deletes the real files behind it when the folder is emptied on another machine.
+* When `nomad push` refuses because of a git repo nested inside your project files, it now tells you which folder in your project to clean first.
+* When several settings aren't in your sync repo yet, `nomad push` lists them one per line, with the command to save them at the end.
+
+
 ### Added
 
 * **init:** add --remote to set up on any Git host ([#777](https://github.com/funkadelic/claude-nomad/issues/777)) ([072795d](https://github.com/funkadelic/claude-nomad/commit/072795dc8f5fce1a2b982032e3ebe8c7fdf7473f))
