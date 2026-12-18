@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { hasExistingClaudeConfig, resolveSnapshotChoice } from './prompt.ts';
 
@@ -76,6 +76,19 @@ describe('init snapshot prompt helpers', () => {
       expect(await resolveSnapshotChoice(false, claude, confirm.fn)).toBe(false);
       expect(confirm.called()).toBe(false);
     });
+
+    it.skipIf(process.platform === 'win32' || process.stdin.isTTY)(
+      'escapes a newline in the config path in the non-interactive tip',
+      async () => {
+        const odd = join(claude, 'a\nb');
+        mkdirSync(odd);
+        writeFileSync(join(odd, 'settings.json'), '{}');
+        const logSpy = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+        expect(await resolveSnapshotChoice(false, odd)).toBe(false);
+        expect(String(logSpy.mock.calls[0][0])).toContain(String.raw`a\u000ab already has config`);
+        logSpy.mockRestore();
+      },
+    );
 
     it('defers to the confirm seam when existing config is present (accept)', async () => {
       writeFileSync(join(claude, 'settings.json'), '{}');

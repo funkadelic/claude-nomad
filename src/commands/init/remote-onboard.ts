@@ -4,8 +4,8 @@ import { join, resolve } from 'node:path';
 
 import { repoHome } from '../../core/config.ts';
 import { checkPrivate, originPushUrls, resolvePushUrl } from './gh-onboard.ts';
-import { stripUrlUserinfo, stripUserinfo } from '../../core/strip-userinfo.ts';
-import { die, log, NomadFatal } from '../../core/utils.ts';
+import { stripUrlUserinfo } from '../../core/strip-userinfo.ts';
+import { die, gitErrorText, log, NomadFatal } from '../../core/utils.ts';
 import type { SpawnSyncFn } from '../../core/spawn-sync.ts';
 
 /** True when `url` carries more than the bare user name of an ssh URL. */
@@ -26,7 +26,7 @@ function gitFatal(what: string, err: unknown, url: string): never {
   }
   // An `insteadOf` rewrite in the user's git config can still add a token to the URL git prints.
   const stderr = String((err as { stderr?: Buffer | string }).stderr ?? '');
-  const detail = stripUserinfo(stderr).trim();
+  const detail = gitErrorText(stderr).trim();
   throw new NomadFatal(detail === '' ? what : `${what}: ${detail}`);
 }
 

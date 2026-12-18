@@ -152,6 +152,11 @@ describe('wireRemote', () => {
     expect(msg).not.toContain(SECRET);
   });
 
+  it("escapes control characters in git's error", async () => {
+    const { run } = makeRun({ lsRemote: { stderr: 'remote: no\u001b[2K' } });
+    expect(await wire('work:me/cfg.git', run)).toContain(String.raw`remote: no\u001b[2K`);
+  });
+
   it('compares against the first URL when origin has several', async () => {
     mkdirSync(join(repo, '.git'));
     const { run } = makeRun({ origin: 'https://host/a.git\nhttps://mirror/b.git' });

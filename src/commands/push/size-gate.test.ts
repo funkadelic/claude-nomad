@@ -59,6 +59,11 @@ describe('assertStagedUnderCap', () => {
     expect(err.message).not.toContain('shared/extras/');
   });
 
+  it.skipIf(process.platform === 'win32')('escapes a newline in an over-cap file name', () => {
+    stage('big\n.jsonl', 64);
+    expect(thrown(16).message).toContain(String.raw`big\u000a.jsonl (1 MiB)`);
+  });
+
   it('points an over-cap extra at its project copy', () => {
     stage('shared/extras/foo/.planning/big.md', 64);
     expect(thrown(16).message).toContain('copied from your project on every push: change it there');

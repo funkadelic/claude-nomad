@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -497,5 +498,22 @@ describe('resumeCmd', () => {
     } finally {
       rmSync(testHome, { recursive: true, force: true });
     }
+  });
+});
+
+describe('shQuotePrintable', () => {
+  it('prints an unsafe path without its control characters, as the same path to the shell', async () => {
+    const { shQuotePrintable } = await import('./resume.ts');
+    const path = "a\u001b[2K\u202eb'c\\d\n1é";
+    const quoted = shQuotePrintable(path);
+    expect(quoted).toBe(String.raw`$'a\033[2K\342\200\256b\047c\134d\0121é'`);
+    expect(shQuotePrintable("it's")).toBe(String.raw`'it'\''s'`);
+  });
+
+  it.skipIf(process.platform === 'win32')('round-trips through bash', async () => {
+    const { shQuotePrintable } = await import('./resume.ts');
+    const path = "a\u001b[2K\u202eb'c\\d\n1é";
+    const out = execFileSync('bash', ['-c', `printf %s ${shQuotePrintable(path)}`]);
+    expect(out.toString()).toBe(path);
   });
 });

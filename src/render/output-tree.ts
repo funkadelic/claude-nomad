@@ -1,3 +1,4 @@
+import { printable } from '../core/escape-unsafe.ts';
 import { failGlyph, red } from './color.ts';
 
 /**
@@ -77,7 +78,7 @@ function sectionFailed(s: DoctorSection): boolean {
 /** Emit raw items: two-space indent, no connectors, no glyph prefix. */
 function renderRawItems(items: string[]): void {
   for (const item of items) {
-    console.log(item === '' ? '' : `  ${item}`);
+    console.log(item === '' ? '' : `  ${printable(item)}`);
   }
 }
 
@@ -106,8 +107,8 @@ function renderSection(s: DoctorSection): void {
   for (let j = 0; j < s.items.length; j++) {
     const item = s.items[j];
     if (item === '') console.log('');
-    else if (isChild(item)) console.log(renderChildLine(s.items, j));
-    else console.log(`${j === lastContent ? '  └ ' : '  ├ '}${item}`);
+    else if (isChild(item)) console.log(printable(renderChildLine(s.items, j)));
+    else console.log(`${j === lastContent ? '  └ ' : '  ├ '}${printable(item)}`);
   }
 }
 

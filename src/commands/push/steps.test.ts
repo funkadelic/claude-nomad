@@ -187,6 +187,22 @@ describe('commitAndPush render flag', () => {
     expect(errOutput(env)).not.toContain('gsd-new.js');
   });
 
+  it('names a deleted gsd file with a control character in a command that still works', async () => {
+    mockCommitDeps({ statusLine: 'D  shared/hooks/gsd-\u001bold.js\0' });
+    const { commitAndPush } = await import('./steps.ts');
+    await commitAndPush(
+      makeState(),
+      'ts',
+      { projects: {} },
+      NO_RESOLUTION,
+      '/repo',
+      EMPTY_MANIFEST,
+      false,
+    );
+    expect(errOutput(env)).toContain(String.raw`sync repo: shared/hooks/gsd-\u001bold.js.`);
+    expect(errOutput(env)).toContain(String.raw`-- $'shared/hooks/gsd-\033old.js'`);
+  });
+
   it('render: true on the gsd-only no-op logs "nothing to commit" and renders the no-scan tree', async () => {
     mockCommitDeps({ statusLine: 'M  shared/hooks/gsd-prompt-guard.js\0' });
     const { commitAndPush } = await import('./steps.ts');

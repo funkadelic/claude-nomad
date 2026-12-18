@@ -10,6 +10,7 @@ import {
   warnGlyph,
   yellow,
 } from '../render/color.ts';
+import { escapeUnsafe, printable } from './escape-unsafe.ts';
 import { EXIT, type ExitCode } from './exit-codes.ts';
 import { stripUserinfo } from './strip-userinfo.ts';
 
@@ -19,14 +20,14 @@ import { stripUserinfo } from './strip-userinfo.ts';
  * CLI shares one visual vocabulary instead of the prior `[nomad]` text prefix
  * coexisting with doctor's status glyphs.
  */
-export const log = (msg: string): void => console.log(`${dim(infoGlyph)} ${msg}`);
+export const log = (msg: string): void => console.log(`${dim(infoGlyph)} ${printable(msg)}`);
 
 /**
  * Print a success line prefixed with the green `✓` glyph to stdout. Use for
  * positive terminators (e.g., `summary: clean`) where a status confirmation is
  * load-bearing.
  */
-export const ok = (msg: string): void => console.log(`${green(okGlyph)} ${msg}`);
+export const ok = (msg: string): void => console.log(`${green(okGlyph)} ${printable(msg)}`);
 
 /**
  * Print a warning line prefixed with the yellow `⚠︎` glyph to stderr. Use for
@@ -35,7 +36,7 @@ export const ok = (msg: string): void => console.log(`${green(okGlyph)} ${msg}`)
  * `console.error` spies and `process.stderr.write` spies in tests catch it.
  */
 export const warn = (msg: string): void => {
-  console.error(`${yellow(warnGlyph)} ${msg}`);
+  console.error(`${yellow(warnGlyph)} ${printable(msg)}`);
 };
 
 /**
@@ -46,7 +47,7 @@ export const warn = (msg: string): void => {
  * `process.stderr.write` spies in tests catch it.
  */
 export const fail = (msg: string): void => {
-  console.error(`${red(failGlyph)} ${msg}`);
+  console.error(`${red(failGlyph)} ${printable(msg)}`);
 };
 
 /**
@@ -56,7 +57,7 @@ export const fail = (msg: string): void => {
  * sitting under a single glyph-prefixed summary line rather than each carrying
  * a redundant `ℹ︎`.
  */
-export const item = (msg: string): void => console.log(dim(`  ${msg}`));
+export const item = (msg: string): void => console.log(dim(`  ${printable(msg)}`));
 
 /**
  * Sentinel error class for fatal nomad failures. Thrown by `die()` and caught
@@ -219,9 +220,18 @@ export function gitCaptureBuffer(args: readonly string[], cwd?: string): Buffer 
   });
 }
 
-/** Print git's captured stderr, minus any credentials in the remote URL it names. */
+/**
+ * Git's captured stderr made safe to print: URL credentials cut and unsafe
+ * characters escaped. Line breaks and tabs stay, since git lays out its own text with them.
+ */
+export function gitErrorText(stderr: Buffer | string): string {
+  const text = stripUserinfo(stderr.toString()).replaceAll('\r\n', '\n');
+  return text.replace(/[^\n\t]+/g, (run) => escapeUnsafe(run));
+}
+
+/** Print git's captured stderr through `gitErrorText`. */
 export function forwardGitStderr(stderr: Buffer): void {
-  process.stderr.write(stripUserinfo(stderr.toString()));
+  process.stderr.write(gitErrorText(stderr));
 }
 
 /**

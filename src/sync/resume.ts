@@ -2,6 +2,7 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { claudeHome, repoHome, HOST, type PathMap } from '../core/config.ts';
+import { hasUnsafeChar } from '../core/escape-unsafe.ts';
 import { fail } from '../core/utils.ts';
 import { readJson, validatePathMapShape } from '../core/utils.json.ts';
 import { EXIT } from '../core/exit-codes.ts';
@@ -138,4 +139,17 @@ function lookupLocalPath(
 export function shQuote(s: string): string {
   const escaped = s.replaceAll("'", String.raw`'\''`);
   return `'${escaped}'`;
+}
+
+/**
+ * `shQuote` for a command the user reads and copies from the terminal: a path
+ * with unsafe characters comes out as bash/zsh `$'...'` with octal bytes, which
+ * prints safely and still names the same file.
+ */
+export function shQuotePrintable(s: string): string {
+  if (!hasUnsafeChar(s)) return shQuote(s);
+  const octal = (c: string): string =>
+    [...Buffer.from(c)].map((b) => `\\${b.toString(8).padStart(3, '0')}`).join('');
+  const body = [...s].map((c) => (hasUnsafeChar(c) || c === '\\' || c === "'" ? octal(c) : c));
+  return `$'${body.join('')}'`;
 }

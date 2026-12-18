@@ -8,6 +8,7 @@ import {
   type PathMap,
 } from '../../core/config.ts';
 import { assertSafeLogical, isValidSharedDir } from '../../core/config.sharedDirs.guard.ts';
+import { escapeUnsafe } from '../../core/escape-unsafe.ts';
 import { fail, NomadFatal } from '../../core/utils.ts';
 
 /** Empty-dir placeholders `nomad init` writes outside the allow-listed paths. */
@@ -198,10 +199,12 @@ export function enforceAllowList(statusPorcelain: string, map: PathMap): void {
   }
   if (neverSyncHits.length === 0 && violations.length === 0) return;
   for (const p of neverSyncHits) {
-    fail(`${p} is in NEVER_SYNC and must never be pushed`);
+    fail(`${escapeUnsafe(p)} is in NEVER_SYNC and must never be pushed`);
   }
   for (const p of violations) {
-    fail(`to sync ${p}, move it into a shared/ folder listed in sharedDirs in path-map.json`);
+    fail(
+      `to sync ${escapeUnsafe(p)}, move it into a shared/ folder listed in sharedDirs in path-map.json`,
+    );
   }
   throw new NomadFatal('push allow-list violations');
 }
