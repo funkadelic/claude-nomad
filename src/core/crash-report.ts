@@ -173,11 +173,14 @@ export function scrubStructural(text: string, homeDir: string, hostLabel: string
 
 /**
  * Replace the userinfo of a URL in one whitespace-free `word`, up to the last
- * `@`. A plain scan, since a regex doing this is slow on a long run of `://`.
+ * `@`, skipping `file://`. A plain scan, since a regex doing this is slow on a
+ * long run of `://`.
  */
 function redactUrlUserinfo(word: string): string {
   let start = word.indexOf('://');
-  while (start >= 0 && word.endsWith('file', start)) start = word.indexOf('://', start + 3);
+  const isFile = (end: number): boolean =>
+    word.endsWith('file', end) && !/[a-z\d+.-]/i.test(word.charAt(end - 5));
+  while (start >= 0 && isFile(start)) start = word.indexOf('://', start + 3);
   const at = word.lastIndexOf('@');
   if (start < 0 || at <= start + 3) return word;
   return `${word.slice(0, start)}://<redacted>${word.slice(at)}`;

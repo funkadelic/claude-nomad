@@ -68,6 +68,7 @@ describe('scrubCredentials', () => {
     expect(scrubCredentials('init --remote https://me:pa/s@s@host/x.git')).toBe(
       'init --remote https://<redacted>@host/x.git',
     );
+    expect(scrubCredentials('profile://me:pa/s@host')).toBe('profile://<redacted>@host');
     const frame = 'at file:///opt/node_modules/.pnpm/a@1.0.0/a.js:1:2';
     expect(scrubCredentials(frame)).toBe(frame);
   });
