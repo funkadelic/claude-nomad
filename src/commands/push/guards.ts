@@ -1,12 +1,13 @@
-import { join, relative } from 'node:path';
+import { join } from 'node:path';
 
 import { findGitlinks } from './checks.ts';
+import { gitlinkLines } from './gitlink-lines.ts';
 import { die, fail, NomadFatal } from '../../core/utils.ts';
 
 /**
  * Walk `shared/` for nested `.git` entries copied in from a host's encoded
  * session dir. A gitlink would otherwise push as a submodule via the
- * `shared/projects/<logical>/` prefix. Emits a per-hit FATAL line on stderr and
+ * `shared/projects/<logical>/` prefix. Emits the `gitlinkLines` on stderr and
  * throws a summarizing `NomadFatal` (caught by `cmdPush` so the lock releases).
  * Runs AFTER `remapPush` so it inspects the post-copy tree.
  *
@@ -15,13 +16,7 @@ import { die, fail, NomadFatal } from '../../core/utils.ts';
 export function guardGitlinks(repo: string): void {
   const gitlinks = findGitlinks(join(repo, 'shared'));
   if (gitlinks.length === 0) return;
-  for (const p of gitlinks) {
-    // Repo-relative paths are forward-slash on every platform (matches how
-    // git itself reports paths); relative() returns a native (backslash on
-    // win32) separator, so normalize before display.
-    const rel = relative(repo, p).replaceAll('\\', '/');
-    fail(`gitlink: ${rel} would push as submodule (run: rm -rf ${rel} or remove the nested repo)`);
-  }
+  for (const line of gitlinkLines(repo, gitlinks)) fail(line);
   const noun = gitlinks.length === 1 ? 'entry' : 'entries';
   throw new NomadFatal(
     `gitlink trap: ${gitlinks.length} nested .git ${noun} in shared/; remove before retry`,

@@ -56,6 +56,25 @@ describe('cmdDoctor gitlink scan', () => {
     expect(process.exitCode).toBe(1);
   });
 
+  it('names the project folder for a nested .git that push copies from this host', async () => {
+    const repo = join(env.testHome, 'claude-nomad');
+    const project = join(env.testHome, 'code', 'app');
+    const source = join(project, '.planning', 'w', '.git');
+    mkdirSync(source, { recursive: true });
+    mkdirSync(join(repo, 'shared', 'extras', 'app', '.planning', 'w', '.git'), { recursive: true });
+    writeFileSync(
+      join(repo, 'path-map.json'),
+      JSON.stringify({
+        projects: { app: { 'test-host': project } },
+        extras: { app: ['.planning'] },
+      }),
+    );
+    const { cmdDoctor } = await import('../doctor.ts');
+    cmdDoctor({ verbose: true });
+    expect(joinedLog(env.logSpy)).toContain(`first move or delete ${source} (`);
+    expect(process.exitCode).toBe(1);
+  });
+
   it('emits FAIL gitlink and exitCode=1 for a .git FILE (submodule gitlink pointer)', async () => {
     mkdirSync(join(env.testHome, 'claude-nomad', 'shared', 'sub'), { recursive: true });
     writeFileSync(
