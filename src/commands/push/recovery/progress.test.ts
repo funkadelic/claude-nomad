@@ -3,13 +3,15 @@
  * recovery choices: the re-scan after every resolution mode, and the Redact step.
  */
 
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { EXIT } from '../../../core/exit-codes.ts';
+import type * as spinnerModule from '../../../render/spinner.ts';
+import type * as utilsFsModule from '../../../core/utils.fs.ts';
 import type * as utilsModule from '../../../core/utils.ts';
 import type { PathMap } from '../../../core/config.ts';
 import type { Finding } from '../gitleaks.scan.ts';
@@ -141,5 +143,255 @@ describe('recovery re-scan progress', () => {
     const text = events.join('|');
     expect(text).not.toContain('no leaks');
     expect(text).not.toContain('clean');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Redact step
+// ---------------------------------------------------------------------------
+
+const ERASE_LINE = '\r\x1b[K';
+const SECRET = 'real-secret-value';
+
+describe('redact progress', () => {
+  let testHome: string;
+  let events: string[];
+  let workerTexts: string[];
+  let workersCreated: number;
+  const saved: Record<string, string | undefined> = {};
+  const map: PathMap = {
+    projects: { myproject: { 'test-host': '/home/norm/git/myproject' } },
+  };
+  /** Clock far enough ahead to pass the active-session guard. */
+  const farFuture = (): number => Date.now() + 10 * 60 * 1000;
+
+  beforeEach(() => {
+    for (const k of ['HOME', 'NOMAD_REPO', 'NOMAD_HOST', 'CI']) saved[k] = process.env[k];
+    testHome = mkdtempSync(join(tmpdir(), 'nomad-redact-progress-'));
+    process.env.HOME = testHome;
+    process.env.NOMAD_REPO = testHome;
+    process.env.NOMAD_HOST = 'test-host';
+    process.env.CI = '1';
+    events = [];
+    workerTexts = [];
+    workersCreated = 0;
+    vi.spyOn(process.stderr, 'write').mockImplementation((s: string | Uint8Array) => {
+      events.push(`err:${String(s)}`);
+      return true;
+    });
+    vi.spyOn(console, 'log').mockImplementation((m: unknown) => {
+      events.push(`log:${String(m)}`);
+    });
+    vi.resetModules();
+    vi.doMock('../../../core/utils.ts', async (importOriginal) => {
+      const actual = await importOriginal<typeof utilsModule>();
+      return { ...actual, gitOrFatal: vi.fn() };
+    });
+    vi.doMock('../../../core/utils.fs.ts', async (importOriginal) => {
+      const actual = await importOriginal<typeof utilsFsModule>();
+      return { ...actual, backupBeforeWrite: vi.fn() };
+    });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.doUnmock('../../../render/spinner.ts');
+    vi.doUnmock('../../../core/utils.ts');
+    vi.doUnmock('../../../core/utils.fs.ts');
+    rmSync(testHome, { recursive: true, force: true });
+    for (const [k, v] of Object.entries(saved)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  });
+
+  /** Route the real spinner through a fake terminal and a recording fake worker. */
+  function useAnimatedSpinner(): void {
+    vi.doMock('../../../render/spinner.ts', async (importOriginal) => {
+      const actual = await importOriginal<typeof spinnerModule>();
+      return {
+        ...actual,
+        withSpinner: <T>(label: string, fn: (sp: spinnerModule.SpinnerHandle) => T): T =>
+          actual.withSpinner(label, fn, {
+            isTTYCheck: () => true,
+            env: {},
+            out: { write: (s: string) => void events.push(`out:${s}`) },
+            makeWorker: () => {
+              workersCreated += 1;
+              return {
+                postMessage: (m: unknown) => {
+                  const text = (m as { text?: string }).text;
+                  if (text === undefined) return;
+                  workerTexts.push(text);
+                  events.push(`worker:${text}`);
+                },
+                terminate: vi.fn(),
+                unref: vi.fn(),
+              };
+            },
+          }),
+      };
+    });
+  }
+
+  /** Create a mapped session: a transcript with the secret plus two files under `sid123/`. */
+  function makeSession(): { transcript: string } {
+    const projectsDir = join(testHome, '.claude', 'projects', '-home-norm-git-myproject');
+    mkdirSync(join(projectsDir, 'sid123', 'subagents'), { recursive: true });
+    writeFileSync(join(testHome, 'path-map.json'), JSON.stringify(map));
+    const transcript = join(projectsDir, 'sid123.jsonl');
+    writeFileSync(transcript, `{"text":"${SECRET}"}\n`);
+    writeFileSync(join(projectsDir, 'sid123', 'subagents', 'agent-1.jsonl'), '{"text":"ok"}\n');
+    writeFileSync(join(projectsDir, 'sid123', 'subagents', 'agent-2.jsonl'), '{"text":"ok"}\n');
+    return { transcript };
+  }
+
+  /** A scan seam that reports `match` in `target` and nothing elsewhere. */
+  function scanHit(target: string, match = SECRET): (p: string) => Finding[] {
+    return (p) =>
+      p === target ? [{ ...makeFinding(), File: p, Match: match, Fingerprint: 'fp-local' }] : [];
+  }
+
+  /** Index of the first recorded event matching `pred`, or -1. */
+  const idx = (pred: (e: string) => boolean): number => events.findIndex(pred);
+  /** Index of the check-mark line for `label`, or -1. */
+  const doneIdx = (label: string): number => idx((e) => e.includes(`${label} (`));
+
+  it('counts files while redacting, then shows the done lines in order (interactive)', async () => {
+    useAnimatedSpinner();
+    const { transcript } = makeSession();
+    const { resolveLeakFindings } = await import('./recovery.ts');
+    await resolveLeakFindings(leakVerdict([makeFinding()]), 'ts', map, {
+      isTTYCheck: () => true,
+      makePrompt: () => () => Promise.resolve('r'),
+      printLegend: vi.fn(),
+      nowMs: farFuture,
+      scan: scanHit(transcript),
+      scanVerdict: () => CLEAN,
+    });
+    const counts = workerTexts.filter((t) => t.includes('scanning file'));
+    expect(counts.map((t) => t.replace('\x1b[K', ''))).toEqual([
+      'Redacting secrets  scanning file 1/3',
+      'Redacting secrets  scanning file 2/3',
+      'Redacting secrets  scanning file 3/3',
+    ]);
+    expect(workerTexts.some((t) => /sid123|jsonl|agent-|nomad-redact/.test(t))).toBe(false);
+    expect(doneIdx('Redacting secrets')).toBeGreaterThan(-1);
+    expect(doneIdx('Redacting secrets')).toBeLessThan(doneIdx('Re-scanning for secrets'));
+  });
+
+  it('prints plain start and done lines for both steps, with no per-file lines', async () => {
+    const { transcript } = makeSession();
+    const { resolveLeakFindings } = await import('./recovery.ts');
+    await resolveLeakFindings(leakVerdict([makeFinding()]), 'ts', map, {
+      isTTYCheck: () => true,
+      makePrompt: () => () => Promise.resolve('r'),
+      printLegend: vi.fn(),
+      nowMs: farFuture,
+      scan: scanHit(transcript),
+      scanVerdict: () => CLEAN,
+    });
+    const err = events.filter((e) => e.startsWith('err:')).join('');
+    expect(err).toContain('Redacting secrets...\n');
+    expect(err).toContain('Redacting secrets done (');
+    expect(err).toContain('Re-scanning for secrets...\n');
+    expect(err).toContain('Re-scanning for secrets done (');
+    expect(err).not.toContain('scanning file');
+    expect(err).not.toContain('\x1b');
+    expect(err).not.toContain('\r');
+  });
+
+  it('shows both steps under --redact-all', async () => {
+    useAnimatedSpinner();
+    const { transcript } = makeSession();
+    const { resolveLeakFindings } = await import('./recovery.ts');
+    await resolveLeakFindings(leakVerdict([makeFinding()]), 'ts', map, {
+      redactAll: true,
+      nowMs: farFuture,
+      scan: scanHit(transcript),
+      scanVerdict: () => CLEAN,
+    });
+    expect(doneIdx('Redacting secrets')).toBeGreaterThan(-1);
+    expect(doneIdx('Redacting secrets')).toBeLessThan(doneIdx('Re-scanning for secrets'));
+  });
+
+  it.each([
+    ['a failed transcript scan', (t: string) => (p: string) => (p === t ? null : [])],
+    [
+      'a failed session file scan',
+      (_t: string) => (p: string) => (p.endsWith('agent-2.jsonl') ? null : []),
+    ],
+    ['nothing found', (_t: string) => () => []],
+  ])('ends %s with no check mark, and clears the line before the refusal', async (_n, mk) => {
+    useAnimatedSpinner();
+    const { transcript } = makeSession();
+    const { applyRedact } = await import('./redact.ts');
+    const ok = applyRedact(makeFinding(), 'ts', map, farFuture, mk(transcript));
+    expect(ok).toBe(false);
+    expect(doneIdx('Redacting secrets')).toBe(-1);
+    const clear = idx((e) => e === `out:${ERASE_LINE}`);
+    const refusal = idx((e) => e.startsWith('log:'));
+    expect(clear).toBeGreaterThan(-1);
+    expect(clear).toBeLessThan(refusal);
+  });
+
+  it('warns about an unlocated finding only after the finished spinner line', async () => {
+    useAnimatedSpinner();
+    const { transcript } = makeSession();
+    const { applyRedact } = await import('./redact.ts');
+    const ok = applyRedact(makeFinding(), 'ts', map, farFuture, scanHit(transcript, 'not-in-file'));
+    expect(ok).toBe(true);
+    const warning = idx((e) => e.includes('no redaction applied'));
+    expect(warning).toBeGreaterThan(-1);
+    expect(doneIdx('Redacting secrets')).toBeGreaterThan(-1);
+    expect(doneIdx('Redacting secrets')).toBeLessThan(warning);
+  });
+
+  it('refuses an active session without starting a spinner', async () => {
+    useAnimatedSpinner();
+    const { transcript } = makeSession();
+    const { applyRedact } = await import('./redact.ts');
+    const ok = applyRedact(makeFinding(), 'ts', map, () => Date.now(), scanHit(transcript));
+    expect(ok).toBe(false);
+    expect(workersCreated).toBe(0);
+  });
+
+  describe.each([
+    ['memory file', 'memory'],
+    ['skill file', 'skill'],
+  ] as const)('%s', (_name, kind) => {
+    /** Create the local file, return a trigger finding and the redact call. */
+    async function setup(): Promise<{
+      local: string;
+      call: (scan: (p: string) => Finding[] | null) => boolean;
+    }> {
+      const dir =
+        kind === 'memory'
+          ? join(testHome, '.claude', 'projects', '-home-norm-git-myproject', 'memory')
+          : join(testHome, '.claude', 'skills', 'myskill');
+      mkdirSync(dir, { recursive: true });
+      const local = join(dir, kind === 'memory' ? 'note.md' : 'SKILL.md');
+      writeFileSync(local, `${SECRET}\n`);
+      if (kind === 'memory') {
+        const { applyMemoryRedact } = await import('./memory.ts');
+        const f = makeFinding({ File: 'shared/projects/myproject/memory/note.md' });
+        return { local, call: (scan) => applyMemoryRedact(f, 'ts', map, scan) };
+      }
+      const { applySkillRedact } = await import('./skills.ts');
+      const f = makeFinding({ File: 'shared/skills/myskill/SKILL.md' });
+      return { local, call: (scan) => applySkillRedact(f, 'ts', scan) };
+    }
+
+    it.each([
+      ['a hit', true, (l: string) => scanHit(l)],
+      ['a failed scan', false, () => () => null],
+      ['an empty scan', false, () => () => []],
+    ])('shows a check mark only for %s', async (_n, expected, mk) => {
+      useAnimatedSpinner();
+      const { local, call } = await setup();
+      expect(call(mk(local))).toBe(expected);
+      expect(doneIdx('Redacting secrets') > -1).toBe(expected);
+      expect(workerTexts.some((t) => t.includes('scanning file 1/1'))).toBe(true);
+    });
   });
 });

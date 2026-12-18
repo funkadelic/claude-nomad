@@ -25,6 +25,7 @@ import type { Finding, ScanFn } from '../gitleaks.scan.ts';
 import { scanFile } from '../gitleaks.scan.ts';
 import { encodePath } from '../../../core/utils.json.ts';
 import { log } from '../../../core/utils.ts';
+import { withRedactProgress } from './progress.ts';
 import { sessionIdFromFinding } from './seams.ts';
 
 /**
@@ -180,31 +181,36 @@ export function applyRedact(
     );
   }
 
-  // Re-scan main file first at its staged path; a null return means the scan failed.
+  // Scan and redact main + the whole subtree behind one progress line. mainFindings
+  // comes from the first counted scan (null means it failed); subtree files are
+  // scanned inside the shared helper. No rule filter in the recovery path.
   const stagedDir = relative(repo, stagedProjectDir);
-  const mainFindings = scan(localPath, { stagedRel: join(stagedDir, `${sid}.jsonl`) });
-  if (mainFindings === null) {
+  const notes: string[] = [];
+  const outcome = withRedactProgress(
+    scan,
+    subtreeFiles.length + 1,
+    (counted) => {
+      const mainFindings = counted(localPath, { stagedRel: join(stagedDir, `${sid}.jsonl`) });
+      if (mainFindings === null) return null;
+      return applySubtreeRedactions(localPath, mainFindings, subtreeFiles, {
+        ts,
+        scan: counted,
+        dryRun: false,
+        stagedDir,
+        note: (msg) => notes.push(msg),
+      });
+    },
+    (r) => r !== null && r.failed.length === 0 && r.total > 0,
+  );
+  // Logged only now, after the spinner closed, so a warning never lands on the animated line.
+  for (const msg of notes) log(msg);
+  if (outcome === null) {
     return refuse(`re-scan of the transcript failed; choose Skip or Drop session.`);
   }
-
-  // Redact main + the whole subtree via the shared helper. mainFindings is
-  // passed explicitly (already scanned above); subtree files are scanned
-  // inside the helper. No rule filter in the recovery path.
-  const { total: anyTotal, failed } = applySubtreeRedactions(
-    localPath,
-    mainFindings,
-    subtreeFiles,
-    {
-      ts,
-      scan,
-      dryRun: false,
-      stagedDir,
-    },
-  );
-  if (failed.length > 0) {
+  if (outcome.failed.length > 0) {
     return refuse(`re-scan of the session failed; choose Skip or Drop session.`);
   }
-  if (anyTotal === 0) {
+  if (outcome.total === 0) {
     return refuse(
       `nothing to redact in the local transcript for session ${sid}; choose Skip or Drop session.`,
     );

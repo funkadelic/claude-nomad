@@ -135,6 +135,8 @@ export type SubtreeRedactOptions = {
   dryRun: boolean;
   /** Repo-relative dir push stages the main file's dir at (`shared/projects/<logical>`). */
   stagedDir?: string;
+  /** Receives the no-redaction-applied warning (default: `log`). */
+  note?: (msg: string) => void;
 };
 
 /**
@@ -200,7 +202,7 @@ export function applySubtreeRedactions(
   subtreeFiles: string[],
   opts: SubtreeRedactOptions,
 ): { total: number; dirty: DirtyFile[]; failed: string[] } {
-  const { ts, dryRun } = opts;
+  const { ts, dryRun, note = log } = opts;
   const dirty: DirtyFile[] = [];
   if (mainFindings.length > 0) dirty.push({ path: mainPath, findings: mainFindings });
   const failed = scanSubtreeFiles(mainPath, subtreeFiles, opts, dirty);
@@ -217,7 +219,7 @@ export function applySubtreeRedactions(
       // findings, so a "redacted" report would be misleading. Surface it; the
       // staged-tree re-scan still blocks a real leak that slipped through.
       if (after === before) {
-        log(
+        note(
           `warning: no redaction applied to ${filePath}: finding match values were not located ` +
             `in the file. Inspect it manually; the push re-scan still blocks a real leak.`,
         );

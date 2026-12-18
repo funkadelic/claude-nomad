@@ -43,6 +43,7 @@ import { applyRedactions } from '../../redact/core.ts';
 import type { Finding, ScanFn } from '../gitleaks.scan.ts';
 import { scanFile } from '../gitleaks.scan.ts';
 import { isSafeRelPath } from '../../../core/rel-path-guard.ts';
+import { withRedactProgress } from './progress.ts';
 import { backupBeforeWrite } from '../../../core/utils.fs.ts';
 import { log, warn } from '../../../core/utils.ts';
 
@@ -219,7 +220,12 @@ export function applySkillRedact(f: Finding, ts: string, scan: ScanFn = scanFile
   }
 
   const stagedRel = join('shared', 'skills', name, ...relPath.split('/'));
-  const findings = scan(localPath, { stagedRel });
+  const findings = withRedactProgress(
+    scan,
+    1,
+    (counted) => counted(localPath, { stagedRel }),
+    (r) => r !== null && r.length > 0,
+  );
   if (findings === null) {
     return refuse(`re-scan of ${name}/${relPath} failed; choose Skip.`);
   }
