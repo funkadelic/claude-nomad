@@ -254,7 +254,9 @@ On `nomad push`, opted-in content at `<localRoot>/<name>` (a directory subtree o
 is copied to `shared/extras/<logical>/<name>` and goes through the same staged-tree gitleaks scan
 as everything else. On `nomad pull`, the reverse copy runs after `git pull --rebase`, and just
 before it writes your working tree a divergence check compares the incoming content against your
-local copy and prints a per-file WARN naming anything that differs.
+local copy and prints a per-file WARN naming anything that differs. If that check cannot run (git
+fails, or a large `.planning/` folder takes over a minute to compare), pull copies no synced
+changes into that folder and says so, instead of overwriting your edits.
 
 How the copy treats files that exist on only one side depends on the extra:
 

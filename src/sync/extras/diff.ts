@@ -14,6 +14,19 @@ import { warn } from '../../core/utils.ts';
  */
 const NAME_STATUS_DIFF_TIMEOUT_MS = 3_000;
 
+/**
+ * Ceiling (ms) for the comparison pull uses to decide which `.planning` files to keep.
+ * It is longer than the doctor one because pull leaves the folder unchanged when it runs
+ * out, and a large folder must not time out on every pull.
+ */
+const PULL_DIFF_TIMEOUT_MS = 60_000;
+
+/** Output ceiling for the diff: one line per differing file must fit for large folders. */
+const DIFF_MAX_BUFFER_BYTES = 256 * 1024 * 1024;
+
+/** Folder pairs whose pull comparison already failed in this run, so it is not retried. */
+const failedPairs = new Set<string>();
+
 /** One parsed `--name-status` record: the status letter and the whole path. */
 type DiffEntry = { status: string; path: string };
 
@@ -107,16 +120,24 @@ function parseModifiedPaths(stdout: string, a: string): string[] {
  * @param a - First path to compare (the local side, named in WARN messages).
  * @param b - Second path to compare (the repo side).
  * @param parse - Turns the captured stdout into the caller's result shape.
- * @returns The parsed diverging paths, or `[]` when identical or skipped.
+ * @param timeoutMs - Wall-clock ceiling for the git call.
+ * @returns The parsed diverging paths, `[]` when identical, or `null` when the
+ *   check could not run (after its WARN).
  */
-function runNameStatusDiff(a: string, b: string, parse: (stdout: string) => string[]): string[] {
+function runNameStatusDiff(
+  a: string,
+  b: string,
+  parse: (stdout: string) => string[],
+  timeoutMs: number,
+): string[] | null {
   try {
     const stdout = execFileSync(
       'git',
       ['diff', '--no-index', '--no-renames', '-z', '--name-status', a, b],
       {
         stdio: ['ignore', 'pipe', 'pipe'],
-        timeout: NAME_STATUS_DIFF_TIMEOUT_MS,
+        timeout: timeoutMs,
+        maxBuffer: DIFF_MAX_BUFFER_BYTES,
       },
     ).toString();
     return parse(stdout);
@@ -127,10 +148,10 @@ function runNameStatusDiff(a: string, b: string, parse: (stdout: string) => stri
     }
     if (e.code === 'ENOENT') {
       warn(`git not on PATH; divergence check skipped for ${a}`);
-      return [];
+      return null;
     }
     warn(`divergence check failed for ${a}: ${e.message ?? String(err)}`);
-    return [];
+    return null;
   }
 }
 
@@ -146,7 +167,7 @@ function runNameStatusDiff(a: string, b: string, parse: (stdout: string) => stri
  *   or skipped.
  */
 export function listDivergingFiles(a: string, b: string): string[] {
-  return runNameStatusDiff(a, b, parseDiffOutput);
+  return runNameStatusDiff(a, b, parseDiffOutput, NAME_STATUS_DIFF_TIMEOUT_MS) ?? [];
 }
 
 /**
@@ -156,13 +177,25 @@ export function listDivergingFiles(a: string, b: string): string[] {
  * content hash differs is kept local rather than overwritten. Files present on
  * only one side (status `A`/`D`) are excluded, since they are not a both-sides
  * conflict. Divergence is content-level (git compares bytes), never mtime, so a
- * git-checkout mtime rewrite cannot manufacture a false conflict.
+ * git-checkout mtime rewrite cannot manufacture a false conflict. Only pull and its
+ * previews use it, so it gets `PULL_DIFF_TIMEOUT_MS`.
  *
  * @param a - Local path (compared first; returned paths are relative to it).
  * @param b - Repo path (compared second).
- * @returns Root-relative paths of both-sides-modified files, or `[]` when
- *   identical or skipped.
+ * @returns Root-relative paths of both-sides-modified files, `[]` when
+ *   identical, or `null` when the check could not run: the caller must then
+ *   overwrite nothing, since any local file may be an edit.
  */
-export function listDivergingModified(a: string, b: string): string[] {
-  return runNameStatusDiff(a, b, (stdout) => parseModifiedPaths(stdout, a));
+export function listDivergingModified(a: string, b: string): string[] | null {
+  // Pull compares the same folders twice; a failure already cost up to a minute and a WARN.
+  const key = `${a}\0${b}`;
+  if (failedPairs.has(key)) return null;
+  const found = runNameStatusDiff(
+    a,
+    b,
+    (stdout) => parseModifiedPaths(stdout, a),
+    PULL_DIFF_TIMEOUT_MS,
+  );
+  if (found === null) failedPairs.add(key);
+  return found;
 }

@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -41,8 +41,8 @@ describe('listDivergingModified relative M-path output (git --name-status)', () 
     writeFileSync(join(repoDir, 'repoonly.md'), 'only repo\n');
     const result = listDivergingModified(localDir, repoDir);
     expect(result).toEqual(['both.md']);
-    expect(result.some((p) => p.includes('localonly'))).toBe(false);
-    expect(result.some((p) => p.includes('repoonly'))).toBe(false);
+    expect(result?.some((p) => p.includes('localonly'))).toBe(false);
+    expect(result?.some((p) => p.includes('repoonly'))).toBe(false);
   });
 
   it('returns [] for identical directories', () => {
@@ -241,5 +241,158 @@ describe('divergenceCheckExtras git-diff failure modes (listDivergingFiles)', ()
     expect(warned).toContain('divergence check failed');
     expect(warned).toContain('plain string failure');
     vi.doUnmock('node:child_process');
+  });
+
+  /** Map project foo's `.planning` to a synced copy that differs from the local one. */
+  function mapPlanning(): void {
+    const sharedExtras = join(repoUnderHome, 'shared', 'extras');
+    mkdirSync(join(sharedExtras, 'foo', '.planning'), { recursive: true });
+    writeFileSync(join(sharedExtras, 'foo', '.planning', 'STATE.md'), '# shared\n');
+    writeFileSync(
+      mapPath,
+      JSON.stringify({
+        projects: { foo: { 'test-host': projectRoot } },
+        extras: { foo: ['.planning'] },
+      }) + '\n',
+    );
+  }
+
+  /** Make every git call fail the way a timeout or a broken git does. */
+  function failGit(): void {
+    vi.doMock('node:child_process', () => ({
+      execFileSync: vi.fn(() => {
+        const err = new Error('spawnSync git ETIMEDOUT') as NodeJS.ErrnoException;
+        err.code = 'ETIMEDOUT';
+        throw err;
+      }),
+    }));
+  }
+
+  it('listDivergingModified returns null, not [], when the check cannot run', async () => {
+    failGit();
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { listDivergingModified: modified, listDivergingFiles: files } =
+      await import('./diff.ts');
+    expect(modified(join(projectRoot, '.planning'), repoUnderHome)).toBeNull();
+    expect(files(join(projectRoot, '.planning'), repoUnderHome)).toEqual([]);
+  });
+
+  it('gives the pull comparison 60 s and keeps 3 s for the doctor one', async () => {
+    const calls: number[] = [];
+    const buffers: number[] = [];
+    vi.doMock('node:child_process', () => ({
+      execFileSync: vi.fn(
+        (_cmd: string, _args: string[], opts: { timeout: number; maxBuffer: number }) => {
+          calls.push(opts.timeout);
+          buffers.push(opts.maxBuffer);
+          return Buffer.from('');
+        },
+      ),
+    }));
+    const { listDivergingModified: modified, listDivergingFiles: files } =
+      await import('./diff.ts');
+    modified(projectRoot, repoUnderHome);
+    files(projectRoot, repoUnderHome);
+    expect(calls).toEqual([60_000, 3_000]);
+    // Room for a line per differing file in a large folder (the default is 1 MiB).
+    expect(buffers).toEqual([256 * 1024 * 1024, 256 * 1024 * 1024]);
+  });
+
+  it('pull keeps local .planning edits when the comparison fails', async () => {
+    mapPlanning();
+    failGit();
+    const warnSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { remapExtrasPull } = await import('./extras.ts');
+    remapExtrasPull('20261217-diff-fails');
+    expect(readFileSync(join(projectRoot, '.planning', 'STATE.md'), 'utf8')).toBe('# local\n');
+    const warned = warnSpy.mock.calls.map((args) => args.join(' ')).join('\n');
+    expect(warned).toContain('did not copy synced changes into');
+  });
+
+  it('a skipped folder is not reported as pulled, and the comparison runs once', async () => {
+    mapPlanning();
+    let gitCalls = 0;
+    vi.doMock('node:child_process', () => ({
+      execFileSync: vi.fn(() => {
+        gitCalls += 1;
+        const err = new Error('spawnSync git ETIMEDOUT') as NodeJS.ErrnoException;
+        err.code = 'ETIMEDOUT';
+        throw err;
+      }),
+    }));
+    const warnSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { divergenceCheckExtras, remapExtrasPull } = await import('./extras.ts');
+    divergenceCheckExtras('20261217-once');
+    const result = remapExtrasPull('20261217-once');
+    expect(result.pulled).toEqual([]);
+    expect(gitCalls).toBe(1);
+    const warned = warnSpy.mock.calls.map((args) => args.join(' ')).join('\n');
+    expect(warned.split('divergence check failed').length - 1).toBe(1);
+  });
+
+  it('the pull preview does not blame the comparison for a root CLAUDE.md', async () => {
+    const sharedExtras = join(repoUnderHome, 'shared', 'extras');
+    mkdirSync(join(sharedExtras, 'foo'), { recursive: true });
+    writeFileSync(join(sharedExtras, 'foo', 'CLAUDE.md'), 'shared\n');
+    writeFileSync(join(projectRoot, 'CLAUDE.md'), 'local\n');
+    writeFileSync(
+      mapPath,
+      JSON.stringify({
+        projects: { foo: { 'test-host': projectRoot } },
+        extras: { foo: ['CLAUDE.md'] },
+      }) + '\n',
+    );
+    failGit();
+    const warnSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { divergenceCheckExtras } = await import('./extras.ts');
+    divergenceCheckExtras('20261217-root-preview', undefined, true);
+    const dry = warnSpy.mock.calls.map((args) => args.join(' ')).join('\n');
+    expect(dry).not.toContain('pull would not copy');
+  });
+
+  it('pull still copies a .planning folder that does not exist locally yet', async () => {
+    mapPlanning();
+    rmSync(join(projectRoot, '.planning'), { recursive: true, force: true });
+    failGit();
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { remapExtrasPull } = await import('./extras.ts');
+    remapExtrasPull('20261217-fresh-folder');
+    expect(readFileSync(join(projectRoot, '.planning', 'STATE.md'), 'utf8')).toBe('# shared\n');
+  });
+
+  it('the pull preview does not promise to leave a .claude extra unchanged', async () => {
+    const sharedExtras = join(repoUnderHome, 'shared', 'extras');
+    mkdirSync(join(sharedExtras, 'foo', '.claude'), { recursive: true });
+    writeFileSync(join(sharedExtras, 'foo', '.claude', 'a.md'), 'shared\n');
+    mkdirSync(join(projectRoot, '.claude'), { recursive: true });
+    writeFileSync(join(projectRoot, '.claude', 'a.md'), 'local\n');
+    writeFileSync(
+      mapPath,
+      JSON.stringify({
+        projects: { foo: { 'test-host': projectRoot } },
+        extras: { foo: ['.claude'] },
+      }) + '\n',
+    );
+    failGit();
+    const warnSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { divergenceCheckExtras } = await import('./extras.ts');
+    divergenceCheckExtras('20261217-claude-preview', undefined, true);
+    const dry = warnSpy.mock.calls.map((args) => args.join(' ')).join('\n');
+    expect(dry).toContain('divergence check failed');
+    expect(dry).not.toContain('pull would not copy');
+  });
+
+  it('the pull preview says the folder would be left unchanged; the real check does not', async () => {
+    mapPlanning();
+    failGit();
+    const warnSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { divergenceCheckExtras } = await import('./extras.ts');
+    divergenceCheckExtras('20261217-preview', undefined, true);
+    const dry = warnSpy.mock.calls.map((args) => args.join(' ')).join('\n');
+    expect(dry).toContain('pull would not copy synced changes into');
+    warnSpy.mockClear();
+    divergenceCheckExtras('20261217-wet');
+    const wet = warnSpy.mock.calls.map((args) => args.join(' ')).join('\n');
+    expect(wet).not.toContain('pull would not copy');
   });
 });
