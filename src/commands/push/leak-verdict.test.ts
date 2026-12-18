@@ -189,6 +189,22 @@ describe('push-leak-verdict: scanPushVerdict (real-push scan path)', () => {
     expect(v.findings).toEqual([f]);
   });
 
+  it('ignores findings in gsd files and keeps the rest', async () => {
+    const mine = { ...otherFinding('fp-mine'), File: 'shared/hooks/my-hook.js' };
+    const gsd = ['shared/hooks/gsd-a.js', 'shared/agents/gsd-b.md', 'shared/hooks/lib/c.js'].map(
+      (File) => ({ ...otherFinding(`fp-${File}`), File }),
+    );
+    let found: scanModule.Finding[] = [...gsd, mine];
+    vi.doMock('./gitleaks.ts', async (importOriginal) => {
+      const actual = await importOriginal<typeof scanModule>();
+      return { ...actual, scanStagedTree: vi.fn((): scanModule.Finding[] | null => found) };
+    });
+    const { scanPushVerdict } = await import('./leak-verdict.ts');
+    expect(scanPushVerdict('/repo').findings).toEqual([mine]);
+    found = gsd;
+    expect(scanPushVerdict('/repo')).toMatchObject({ leak: false, findings: [] });
+  });
+
   it('returns a leak verdict with the scan-failed recovery string on a null report', async () => {
     vi.doMock('./gitleaks.ts', async (importOriginal) => {
       const actual = await importOriginal<typeof scanModule>();
