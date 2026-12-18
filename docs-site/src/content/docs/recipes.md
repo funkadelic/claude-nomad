@@ -21,7 +21,9 @@ The repo layout these recipes assume:
 ```
 
 Your host label comes from the `NOMAD_HOST` environment variable (it falls back to the machine
-hostname, lowercased). Set it once per machine in your shell rc:
+hostname). The label is always lowercased, even if you set `NOMAD_HOST` with capitals, so the keys in
+`path-map.json` and the `hosts/<label>.json` file name must be lowercase. Set it once per machine in
+your shell rc:
 
 ```bash
 export NOMAD_HOST=macbook
@@ -47,7 +49,7 @@ Start here on the first machine, with nothing synced yet.
 npm i -g claude-nomad
 
 # 2. Create your private sync repo and scaffold it.
-nomad init --repo my-config   # or bare `nomad init` to be prompted (default: claude-nomad-config)
+nomad init --repo my-config   # bare `nomad init` names it claude-nomad-config
 
 # 3. Give this machine a stable label, then reload your shell.
 echo 'export NOMAD_HOST=macbook' >> ~/.zshrc && source ~/.zshrc

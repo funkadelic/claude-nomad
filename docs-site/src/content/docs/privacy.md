@@ -23,11 +23,13 @@ never copies your configuration anywhere else.
 
 If nomad hits an unexpected bug, it writes a crash report to `~/.cache/claude-nomad/crash/` on the
 local machine only. The saved report is owner-readable-only (`0o600`) and redacted: a structural
-pass replaces your home directory and hostname, and a best-effort gitleaks scan then strips
-detectable secrets. That secret scan runs against a temporary, owner-only (`0o600`) copy that
+pass replaces your home directory and hostname and redacts credentials it recognizes (GitHub,
+GitLab, Slack and AWS keys, and logins embedded in URLs), and a best-effort gitleaks scan then
+strips other detectable secrets. That secret scan runs against a temporary, owner-only (`0o600`) copy that
 already has the structural pass applied; the scratch file is deleted right after the scan, so only
-the fully redacted report remains. Nothing is ever transmitted or auto-uploaded; the report exists
-solely for you to optionally attach to a bug report.
+the redacted report remains. Nothing is ever transmitted or auto-uploaded; the report exists
+solely for you to optionally attach to a bug report. If gitleaks is missing, fails or times out, the
+report gets only the structural pass, and says so on its last line.
 
 ## Outbound network requests
 
@@ -53,7 +55,12 @@ three seconds. None sends any information about you or your configuration:
 
 The doctor also prints your configured Git remote, but that is a local read of `.git/config` (via
 `git remote get-url origin`), not a network request. Sync to that remote happens through `git` only
-when you explicitly run `nomad pull` or `nomad push`, against infrastructure you own and control.
+when you explicitly run `nomad pull`, `nomad push` or `nomad sync` (which does both), or ask the
+remote whether it is empty with `nomad init --remote <url>`, against infrastructure you own and
+control.
+
+`nomad update` runs `npm update -g claude-nomad`, which downloads the new release from the npm
+registry. It does this only when you run it.
 
 Like any HTTP request, the requests above reveal standard connection metadata (such as your IP
 address) to the endpoint you contact (GitHub, npm, the schema store, or the Claude Code docs). That is

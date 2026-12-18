@@ -106,8 +106,8 @@ $ npm i -g claude-nomad
 
 # 2. Create your private sync repo and scaffold it. If you already have a
 #    ~/.claude/ worth keeping, init offers to seed the repo from it.
-$ nomad init                   # prompts for a repo name (default: claude-nomad-config)
-$ nomad init --repo my-config  # set the repo name without the prompt
+$ nomad init                   # creates a private repo named claude-nomad-config
+$ nomad init --repo my-config  # use a different repo name
 $ nomad init --snapshot        # seed from existing ~/.claude/ without being asked
 $ nomad init --remote <url>    # use your own empty, private repo on any Git host (no gh needed)
 
@@ -208,10 +208,11 @@ absolute path it lives at on each host:
 }
 ```
 
-The host keys (`laptop`, `desktop`) are the same labels you set in `NOMAD_HOST` on each machine.
-After editing `path-map.json`, `nomad push` publishes the matching sessions and `nomad pull` on
-another host copies them into place, rewriting the embedded file paths so `claude --resume` finds
-them at that host's path.
+The host keys (`laptop`, `desktop`) are the same labels you set in `NOMAD_HOST` on each machine, in
+lowercase (nomad lowercases the label, so a key with capitals never matches). After editing
+`path-map.json`, `nomad push` publishes the matching sessions and `nomad pull` on another host
+copies them into place, rewriting the embedded file paths so `claude --resume` finds them at that
+host's path.
 
 ### Changing settings
 
@@ -289,7 +290,7 @@ In CI and when output is piped, only plain text lines are printed, with no ANSI 
 log output remains grep-stable.
 
 When `nomad push` detects a potential secret, it drops into an interactive menu (TTY) or aborts with
-a recovery hint (non-TTY/CI). Three non-interactive recovery paths are available without the menu:
+a recovery hint (non-TTY/CI). These non-interactive recovery paths are available without the menu:
 
 - `nomad push --full-scan`: ignore the per-host push manifest and rescan all transcripts, then
   rewrite the manifest on success. Use this after upgrading gitleaks, after editing a gitleaks

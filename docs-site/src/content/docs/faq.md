@@ -151,20 +151,28 @@ number there does not by itself mean you lost work.
 
 ```bash
 $ cd ~/claude-nomad
+# Only if you have not run --force-remote (it already aborts the rebase or merge):
 $ git rebase --abort        # or: git merge --abort, if it was a merge
 
 # Safety check before discarding local state: what would be thrown away?
 $ git log --oneline origin/main..HEAD     # stranded local commits, if any
-$ git diff origin/main --stat             # uncommitted divergence
+$ git diff origin/main --stat             # everything that differs, committed or not
+$ git status --short                      # uncommitted work only
 
-# If nothing above touches config you care about (shared/, hosts/, path-map.json):
+# Not optional: this keeps every local commit on a branch you can return to.
+# If git says the branch already exists, use another name; do not skip this step.
+$ git branch nomad-rescue HEAD
+
+# Copy any uncommitted work out of the repo first; it exists nowhere else.
+
+# Then discard local state and pull:
 $ git reset --hard origin/main
 $ nomad pull
 ```
 
-If the safety check shows local-only commits that DO touch synced config, cherry-pick or copy
-those changes out before the `reset --hard`; they exist nowhere else. When in doubt, the repo is
-plain git, so anything discarded is still in `git reflog` until git prunes it.
+If the safety check shows local-only commits that DO touch synced config, they are kept on the
+`nomad-rescue` branch: cherry-pick them back (or copy the changes out) after the pull. When in
+doubt, the repo is plain git, so anything discarded is still in `git reflog` until git prunes it.
 
 ### State 2: unmerged index with no active operation
 
@@ -212,7 +220,7 @@ $ cd ~/claude-nomad
 $ git reset --mixed HEAD    # clear the stuck index; your working-tree edits are preserved
 
 # Review working-tree files for leftover conflict markers (<<<<<<<, =======, >>>>>>>):
-$ git diff --name-only      # files with unstaged changes likely still carry markers
+$ git status --short        # modified and untracked files can both still carry markers
 
 # If git stash list shows an autostash entry, decide what to do with it:
 $ git stash pop             # restore the autostashed changes (may re-conflict; review first)
@@ -365,13 +373,24 @@ $ nomad sync   # pull first (keeps your local work), then push everything back u
 ```
 
 `sync` runs the pull half first and the push half second, under one lock. Pulling
-first is safe because a pull keeps rather than deletes your work: unpushed session transcripts are
-retained, and a project file synced as an extra (like `.planning/`) that changed on both sides is
-kept local with a warning (anything else a pull overwrites is backed up first). The push half then
-reconciles everything you have, including whatever the pull half just kept, back to the sync repo.
-If the pull half fails, `sync` stops before pushing; if the push half fails after a successful
-pull, it says so (`pull: applied, push: failed`) and nothing you had is lost. See the
+first is safe, with the one exception described below, because a pull keeps rather than deletes
+your work: unpushed session transcripts are retained, and a project file synced as an extra (like
+`.planning/`) that changed on both sides is kept local with a warning (anything else a pull
+overwrites is backed up first). The push half then reconciles everything you have, including
+whatever the pull half just kept, back to the sync repo. If the pull half fails, `sync` stops
+before pushing; if the push half fails after a successful pull, it says so
+(`pull: applied, push: failed`) and nothing you had is lost. See the
 [command reference](/claude-nomad/commands/#sync) for the full behavior.
+
+One case to watch: nomad cannot tell a file you edited from an older copy you never touched. If
+another host updated a project's root `CLAUDE.md` or a `.planning/` file you already have, both
+`nomad sync` and `nomad push` copy your older version over the newer one. A plain `nomad push` does
+the same to a project's `.claude` extra, and also removes files other hosts added to it. The newer
+version stays in the sync repo's git history. If you expect such an update, run `nomad pull` on its
+own first: it backs up your copy and warns about each file that differs. To see whether a listed
+file changed on another host, run `git -C ~/claude-nomad log -p -- shared/extras/<logical>/`. If
+you did not edit it, copy the new version from `~/claude-nomad/shared/extras/<logical>/.planning/`
+(or `~/claude-nomad/shared/extras/<logical>/CLAUDE.md`) into your project before you push.
 
 If you drive the lower-level commands yourself instead, **push first, then pull**:
 
@@ -385,7 +404,7 @@ Why this manual order works:
 
 1. **`nomad push` already does the pull's git half for you.** Before touching anything, push
    rebases your sync repo on the remote, so commits from other hosts are integrated first. Then
-   your local state (sessions, extras, hooks) is copied over the repo tree and pushed. When the
+   your local state (sessions, extras, skills) is copied over the repo tree and pushed. When the
    same file changed on both sides, your local copy wins (last-write-wins is the designed model).
    Conflicts that git cannot rebase cleanly stop the push at the rebase step so you can resolve
    them by hand.
@@ -394,10 +413,13 @@ Why this manual order works:
    the base and host files, refreshes the symlinks, and copies down anything other hosts pushed
    that you did not have yet.
 
-Pulling first is no longer lossy, but it leaves more to clean up. A pull keeps your diverging local
-files instead of overwriting them (your local edit wins on conflict, and unpushed session
-transcripts are retained), so nothing is thrown away. What you get instead is a divergence warning
-that keeps firing until you push to reconcile:
+Pulling first is no longer lossy, but it leaves more to clean up. A pull keeps your local
+copy of `.planning/` files and a project's root `CLAUDE.md` when they differ from the synced ones,
+and it retains unpushed session transcripts. It does replace your local edits to a project's
+`.claude` extra, your own skills, project memory files and `settings.json` with the synced version,
+so push first to keep edits to the first three (`settings.json` edits belong in the repo's base or
+host file). Replaced files are backed up under `~/.cache/claude-nomad/backup/`. For the files it
+keeps, you get a divergence warning that keeps firing until you push to reconcile:
 
 ```text
 local folder .planning/ in repo claude-nomad differs from the synced copy in 3 files; the next pull step will keep your local copy (push to reconcile; your current files are backed up to ~/.cache/claude-nomad/backup/<timestamp>/extras/<encoded-project-path>/)
@@ -418,7 +440,8 @@ $ cp ~/.cache/claude-nomad/backup/<timestamp>/extras/-home-you-code-myproject/.p
 One nuance: because push is last-write-wins, if the *same file* genuinely changed on two hosts,
 the host that pushes last clobbers the other's version in the sync repo (the older copy survives
 only in git history). If you suspect a real both-sides edit on something you care about, run
-`nomad diff` first and reconcile by hand before pushing.
+`nomad diff` first and reconcile by hand before pushing. The same happens when your copy is only
+older, not edited; see the case to watch above.
 
 ## gsd-owned directories: hooks/agents not synced
 
@@ -450,11 +473,10 @@ it needs regardless of what is at that path.
 `nomad doctor` detects the leftover symlink and emits a migration hint:
 
 ```text
-⚠︎ ~/.claude/hooks is a symlink left over from the pre-upgrade sync era
-   gsd (@opengsd/gsd-core) now owns this directory and installs it per host via npm.
-   Remove the symlink and let gsd reinstall a real directory on its next run:
-   rm ~/.claude/hooks
+⚠︎ hooks: gsd now owns this dir per-host (was a nomad symlink); run `rm ~/.claude/hooks` and let gsd reinstall a real dir
 ```
+
+The same row appears for `agents`.
 
 To resolve it, run the command shown in the hint:
 

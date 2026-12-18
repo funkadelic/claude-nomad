@@ -14,8 +14,8 @@ Create a private GitHub repo via `gh`, wire it as `origin`, disable Actions, and
 `hosts/`, `path-map.json`, and a root `.gitattributes` (`* -text`) that stops Git from rewriting
 line endings between hosts (what would otherwise happen on a native Windows checkout with the common
 `core.autocrlf=true` default; `nomad doctor` warns when an older repo lacks the guard). Does not
-commit or push; run `nomad push` afterward to publish. Prompts
-for a repo name (default: `claude-nomad-config`). `gh`
+commit or push; run `nomad push` afterward to publish. The repo is named `claude-nomad-config`
+unless you pass `--repo`. `gh`
 must be installed and authenticated; exits with FATAL otherwise, unless you pass `--remote <url>`
 to use your own repo on any Git host, in which case `gh` is not needed. Refuses to clobber existing
 scaffold. Without `--snapshot`, an interactive `init` that finds an existing `~/.claude/` (a
@@ -26,7 +26,7 @@ empty scaffold, and a non-interactive shell skips the prompt and prints a tip on
 
 | Flag             | Description                                                                                                                                                                            |
 | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `--repo <name>`  | Non-interactive: use `<name>` as the private repo name without prompting. Useful in scripts.                                                                                          |
+| `--repo <name>`  | Use `<name>` as the private repo name instead of `claude-nomad-config`.                                                                                          |
 | `--snapshot`     | Overlay current host's `~/.claude/` into `shared/` and write `~/.claude/settings.json` verbatim into `hosts/<NOMAD_HOST>.json`. Originals not modified. Same auto-disable behavior. An interactive `init` offers this automatically when it detects existing config. |
 | `--remote <url>` | Use your own empty, private repo on any Git host (GitLab, Codeberg, Gitea, or a bare repo on your own server) as `origin`, instead of creating a GitHub repo. `gh` is not needed. Refuses a remote that already has branches, and cannot be combined with `--repo`. For a `github.com` repo, nomad stops if `gh` says it is not private. For any other host, or without `gh`, it cannot check and reminds you to. See [Using a Git host other than GitHub](/claude-nomad/quickstart/#using-a-git-host-other-than-github). |
 | `--keep-actions` | Skip the Actions-disable step. Combinable with `--snapshot` and `--repo`. Use when an org policy already governs Actions, or you intentionally want CI on the private repo.           |
@@ -490,7 +490,7 @@ emits, shown in the scan output).
 
 Idempotent: a fingerprint already present in `.gitleaksignore` is silently skipped. All inputs are
 validated up front: a single invalid fingerprint (empty, containing a newline, or over 512
-characters) aborts the whole command with exit 1 and writes nothing. No flags are accepted.
+characters) aborts the whole command with exit 2 and writes nothing. No flags are accepted.
 
 See [Recovery flows](/claude-nomad/recovery/) for the non-interactive push allow paths
 (`nomad push --allow <rule>` and `nomad push --allow-all`), which record fingerprints AND
@@ -523,7 +523,9 @@ ended up on. See [Usage](/claude-nomad/usage/).
 
 ## `doctor`
 
-`nomad doctor [--resume-cmd <id>] [--check-shared] [--check-schema] [--check-remote] [--verbose|--all|-v]`
+`nomad doctor [--check-shared] [--check-schema] [--check-remote] [--verbose|--all|-v]`
+
+`nomad doctor --resume-cmd <id>`
 
 Read-only health check. Each line carries a status glyph (`✓` pass, `✗` fail, `⚠︎` warn); any `✗`
 sets `process.exitCode = 1` (`⚠︎` does not). Output ends with a **Summary** section that repeats
@@ -601,7 +603,7 @@ for this host and any local project directories with no path-map entry (what `no
 
 | Flag                | Description                                                                                                                                                                            |
 | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `--resume-cmd <id>` | Print a host-local `cd ... && claude --resume <id>` line for a session. See [Usage](/claude-nomad/usage/).                                                                                         |
+| `--resume-cmd <id>` | Print a host-local `cd ... && claude --resume <id>` line for a session. Used on its own, not with other flags. See [Usage](/claude-nomad/usage/).                                                                                         |
 | `--check-shared`    | Read-only gitleaks preflight: stages the session transcripts a `push` would publish into a temp tree and scans them, failing (`✗`, exit 1) per affected session. Skips with a `⚠︎` when gitleaks is not on PATH. Also runs two separate, WARN-only advisories (`⚠︎`, exit code untouched) over content already committed to the sync repo: `memory/*.md` files and `shared/skills/**` files, both pointing at the push-recovery Redact step; a latent memory or skill secret never fails this check. See [Recovery flows](/claude-nomad/recovery/). |
 | `--check-schema`    | Read-only: fetches the live Claude Code settings schema and settings reference docs and lists any `~/.claude/settings.json` key documented by neither the schema nor the settings docs. Non-fatal and offline-tolerant: skips with a `⚠︎` when neither curl nor wget is available or the schema is unreachable, and checks against the schema alone when the docs page is unreachable or no longer parses. |
 | `--check-remote`    | Read-only: verifies `origin/main` has `shared/` and a valid `path-map.json`. Reads the locally cached remote-tracking ref (no network required when the ref is already cached); skips with a `⚠︎` when the ref is unavailable or `git` is not on PATH. Non-fatal in all cases. |

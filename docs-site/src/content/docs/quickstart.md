@@ -39,8 +39,8 @@ $ npm i -g claude-nomad
 
 # 2. Create your private sync repo and scaffold it. nomad init uses gh to
 #    create the repo, wire origin, and disable Actions, then scaffolds locally.
-$ nomad init                   # prompts for a repo name (default: claude-nomad-config)
-$ nomad init --repo my-config  # non-interactive: use this name, no prompt
+$ nomad init                   # creates a private repo named claude-nomad-config
+$ nomad init --repo my-config  # use a different repo name
 
 # 3. Add a stable host label to ~/.zshrc or ~/.bashrc, then reload.
 export NOMAD_HOST=<your-host-label>
@@ -302,10 +302,11 @@ authenticated before you run it, unless you use your own repo with `nomad init -
 # Install the CLI.
 $ npm i -g claude-nomad
 
-# Create the private sync repo and scaffold it. You will be prompted for a
-# repo name (default: claude-nomad-config). Pass --repo to skip the prompt.
+# Create the private sync repo and scaffold it. It is named claude-nomad-config
+# unless you pass --repo. On a terminal, if ~/.claude/ already holds config,
+# you are asked whether to seed the new repo from it (default yes).
 $ nomad init
-# or non-interactively:
+# or pick a different repo name:
 $ nomad init --repo my-config
 
 # If ~/.claude/ is already populated on this host, capture it as the starting
