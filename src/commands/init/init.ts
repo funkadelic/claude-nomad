@@ -26,6 +26,7 @@ import { classifyPresence } from '../../core/fs-presence.ts';
 import { die, item, log, warn } from '../../core/utils.ts';
 import type { SpawnSyncFn } from '../../core/spawn-sync.ts';
 import { writeJsonAtomic } from '../../core/utils.fs.ts';
+import { escapeUnsafe } from '../../sync/settings-classify.ts';
 
 /**
  * The HTML comment line that anchors `shared/CLAUDE.md` on a fresh scaffold.
@@ -144,11 +145,11 @@ function moveScaffold(staging: string, repo: string): void {
   } catch (err) {
     const stuck = moved.flatMap((name) => {
       const why = tryRename(join(repo, name), join(staging, name));
-      return why === null ? [] : [`${name} (could not move it back: ${why})`];
+      return why === null ? [] : [`${name} (could not move it back: ${escapeUnsafe(why)})`];
     });
     const remove = stuck.length === 0 ? '' : `remove ${stuck.join(', ')} from that folder, `;
     die(
-      `could not move the new files into ${repo} (${(err as Error).message}). Fix what the error names, ${remove}then run 'nomad init' again.`,
+      `could not move the new files into ${escapeUnsafe(repo)} (${escapeUnsafe((err as Error).message)}). Fix what the error names, ${remove}then run 'nomad init' again.`,
     );
   }
 }

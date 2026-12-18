@@ -278,8 +278,8 @@ describe('cmdInit empty-scaffold mode', () => {
     vi.doMock('node:fs', async (importOriginal) => {
       const actual = await importOriginal<typeof fsModule>();
       const renameSync = (from: string, to: string): void => {
-        if (to === join(repo, 'path-map.json')) throw new Error('EPERM');
-        if (from === join(repo, 'shared')) throw new Error('EBUSY');
+        if (to === join(repo, 'path-map.json')) throw new Error('EPERM\u001b[2K');
+        if (from === join(repo, 'shared')) throw new Error('EBUSY\u001b[2K');
         actual.renameSync(from, to);
       };
       return { ...actual, renameSync };
@@ -287,7 +287,7 @@ describe('cmdInit empty-scaffold mode', () => {
     try {
       const { cmdInit } = await import('./init.ts');
       expect(() => cmdInit({ run: makeOriginExistsRun() })).toThrow(
-        /could not move.*EPERM.*, remove shared \(could not move it back: EBUSY\) from that folder, then run/,
+        /could not move.*EPERM\\u001b\[2K.*, remove shared \(could not move it back: EBUSY\\u001b\[2K\) from that folder, then run/,
       );
     } finally {
       vi.doUnmock('node:fs');

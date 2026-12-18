@@ -146,9 +146,15 @@ export function isActionsEnabled(ref: GhRepoRef, run: SpawnSyncFn = execFileSync
   return out === 'true';
 }
 
-/** The command a user can run to do what `disableActions` does, whatever `GH_HOST` is set to. */
+/** Arguments to `gh` that turn Actions off on a repo, whatever `GH_HOST` is set to. */
+function disableActionsArgs(ref: GhRepoRef): string[] {
+  const endpoint = `repos/${ref.owner}/${ref.repo}/actions/permissions`;
+  return ['api', '--hostname', 'github.com', '-X', 'PUT', endpoint, '-F', 'enabled=false'];
+}
+
+/** The command a user can run to do what `disableActions` does. */
 export function disableActionsCommand(ref: GhRepoRef): string {
-  return `gh api --hostname github.com -X PUT repos/${ref.owner}/${ref.repo}/actions/permissions -F enabled=false`;
+  return `gh ${disableActionsArgs(ref).join(' ')}`;
 }
 
 /**
@@ -156,20 +162,10 @@ export function disableActionsCommand(ref: GhRepoRef): string {
  * an already-disabled repo returns success. Throws on subprocess failure.
  */
 export function disableActions(ref: GhRepoRef, run: SpawnSyncFn = execFileSync): void {
-  run(
-    'gh',
-    [
-      'api',
-      '--hostname',
-      'github.com',
-      '-X',
-      'PUT',
-      `repos/${ref.owner}/${ref.repo}/actions/permissions`,
-      '-F',
-      'enabled=false',
-    ],
-    { stdio: ['ignore', 'ignore', 'pipe'], timeout: GH_TIMEOUT_MS },
-  );
+  run('gh', disableActionsArgs(ref), {
+    stdio: ['ignore', 'ignore', 'pipe'],
+    timeout: GH_TIMEOUT_MS,
+  });
 }
 
 /**

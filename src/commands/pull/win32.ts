@@ -526,8 +526,8 @@ export type MirrorDiscardSummary = {
  * mirror was therefore skipped to avoid fighting that reset. The count this
  * returns is the number of shared names present on both the host and the
  * repo, less those the pull keeps (`holdsOwnFiles`), with NO content comparison
- * anywhere on this path: it is not a count of edited or changed files, and is a
- * roughly constant number on a healthy host whether or not the user changed anything. `applySharedLinksWin32`
+ * anywhere on this path, so it is not a count of edited or changed files.
+ * `applySharedLinksWin32`
  * backs each of those names up and then overwrites the host copy with the
  * repo's later in the same pull (see that function's own doc comment), and
  * until this helper existed nothing told the user that happened or where the
