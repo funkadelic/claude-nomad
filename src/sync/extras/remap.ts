@@ -22,7 +22,7 @@ import { backupExtrasWrite, backupRepoWrite } from '../../core/utils.fs.ts';
 import { warn } from '../../core/utils.ts';
 import { escapeUnsafe } from '../settings-classify.ts';
 
-export { keptDeletePreview, keptDeleteWarnLine } from './planning-deletes.ts';
+export { keptDeletePreview } from './planning-deletes.ts';
 
 /** Detail lists returned by an extras op: items copied (wet) and would-copy (dry). */
 type ExtrasDetail = ExtrasCounts & { done: string[]; would: string[] };
