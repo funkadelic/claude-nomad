@@ -180,7 +180,7 @@ export function preflightMemoryRedactable(f: Finding, map: PathMap): string | nu
  *
  * When `applyRedactions` produces byte-identical output (the finding's `Match`
  * value could not be located in the file, e.g. a truncated/normalized span),
- * emits a no-op warning on the warning channel (`warn`) before writing, so the
+ * emits a no-op warning on the warning channel (`warn`) once the progress line closes, so the
  * operator is not misled by a silent "success"; the push re-scan still blocks a
  * leak that slipped through.
  *
