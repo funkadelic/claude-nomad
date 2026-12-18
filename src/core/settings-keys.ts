@@ -28,6 +28,7 @@ export const SCHEMA_KEYS = [
   'allowManagedHooksOnly',
   'allowManagedMcpServersOnly',
   'allowManagedPermissionRulesOnly',
+  'allowMobileSimulatorToolsOutsideSandbox',
   'allowNestedModelAccessUnderForceLogin',
   'alwaysThinkingEnabled',
   'apiKeyHelper',
