@@ -24,7 +24,7 @@ import { applySubtreeRedactions, isSubtreeActive, listSubtreeFiles } from '../..
 import type { Finding, ScanFn } from '../gitleaks.scan.ts';
 import { scanFile } from '../gitleaks.scan.ts';
 import { encodePath } from '../../../core/utils.json.ts';
-import { log } from '../../../core/utils.ts';
+import { log, warn } from '../../../core/utils.ts';
 import { withRedactProgress } from './progress.ts';
 import { sessionIdFromFinding } from './seams.ts';
 
@@ -210,7 +210,7 @@ export function applyRedact(
         scan: counted,
         dryRun: false,
         stagedDir,
-        note: (msg) => later(() => log(msg)),
+        note: (msg) => later(() => warn(msg)),
       });
       if (redacted(result)) copySessionToStaged(localPath, sessionDir, stagedProjectDir);
       return result;

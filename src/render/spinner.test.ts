@@ -253,7 +253,7 @@ describe('startSpinner (TTY animated path)', () => {
     };
   }
 
-  it('posts {type:"start", label} to worker on start', () => {
+  it('posts {type:"start", text} to worker on start', () => {
     const deps = makeAnimatedDeps();
     startSpinner('Pushing', deps);
     expect(deps.fakeWorker.messages[0]).toEqual({ type: 'start', text: 'Pushing\x1b[K' });

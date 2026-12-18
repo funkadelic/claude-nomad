@@ -16,7 +16,8 @@ import { dirname, join, relative } from 'node:path';
 import { applyRedactions, isRecentlyModified } from './core.ts';
 import type { ScanFn } from '../push/gitleaks.scan.ts';
 import { backupBeforeWrite } from '../../core/utils.fs.ts';
-import { log } from '../../core/utils.ts';
+import { warn } from '../../core/utils.ts';
+import { escapeUnsafe } from '../../sync/settings-classify.ts';
 
 /**
  * Recurse into `dir` and collect absolute paths of every regular file,
@@ -135,7 +136,7 @@ export type SubtreeRedactOptions = {
   dryRun: boolean;
   /** Repo-relative dir push stages the main file's dir at (`shared/projects/<logical>`). */
   stagedDir?: string;
-  /** Receives the no-redaction-applied warning (default: `log`). */
+  /** Receives the no-redaction-applied warning (default: `warn`). */
   note?: (msg: string) => void;
 };
 
@@ -202,7 +203,7 @@ export function applySubtreeRedactions(
   subtreeFiles: string[],
   opts: SubtreeRedactOptions,
 ): { total: number; dirty: DirtyFile[]; failed: string[] } {
-  const { ts, dryRun, note = log } = opts;
+  const { ts, dryRun, note = warn } = opts;
   const dirty: DirtyFile[] = [];
   if (mainFindings.length > 0) dirty.push({ path: mainPath, findings: mainFindings });
   const failed = scanSubtreeFiles(mainPath, subtreeFiles, opts, dirty);
@@ -220,7 +221,7 @@ export function applySubtreeRedactions(
       // staged-tree re-scan still blocks a real leak that slipped through.
       if (after === before) {
         note(
-          `warning: no redaction applied to ${filePath}: finding match values were not located ` +
+          `no redaction applied to ${escapeUnsafe(filePath)}: finding match values were not located ` +
             `in the file. Inspect it manually; the push re-scan still blocks a real leak.`,
         );
       }

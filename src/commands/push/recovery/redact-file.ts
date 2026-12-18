@@ -9,6 +9,7 @@ import { dirname, join } from 'node:path';
 import { repoHome } from '../../../core/config.ts';
 import { backupBeforeWrite } from '../../../core/utils.fs.ts';
 import { warn } from '../../../core/utils.ts';
+import { escapeUnsafe } from '../../../sync/settings-classify.ts';
 import { applyRedactions } from '../../redact/core.ts';
 import type { Finding, ScanFn } from '../gitleaks.scan.ts';
 import { withRedactProgress } from './progress.ts';
@@ -46,7 +47,7 @@ export function redactLocalFile(
       if (after === before) {
         later(() =>
           warn(
-            `no redaction applied to ${label}: finding match values were not located in the ` +
+            `no redaction applied to ${escapeUnsafe(label)}: finding match values were not located in the ` +
               `file. Inspect it manually; the push re-scan still blocks a real leak.`,
           ),
         );

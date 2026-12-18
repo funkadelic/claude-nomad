@@ -196,6 +196,9 @@ describe('redact progress', () => {
     vi.spyOn(console, 'log').mockImplementation((m: unknown) => {
       events.push(`log:${String(m)}`);
     });
+    vi.spyOn(console, 'error').mockImplementation((m: unknown) => {
+      events.push(`err:${String(m)}`);
+    });
     vi.resetModules();
     vi.doMock('../../../core/utils.ts', async (importOriginal) => {
       const actual = await importOriginal<typeof utilsModule>();
@@ -359,6 +362,15 @@ describe('redact progress', () => {
     expect(warning).toBeGreaterThan(-1);
     expect(doneIdx('Redacting secrets')).toBeGreaterThan(-1);
     expect(doneIdx('Redacting secrets')).toBeLessThan(warning);
+  });
+
+  it('escapes a newline in the file name of the no-redaction warning', async () => {
+    const { transcript } = makeSession();
+    const { redactLocalFile } = await import('./redact-file.ts');
+    const scan = scanHit(transcript, 'not-in-file');
+    redactLocalFile(transcript, 'shared/x.md', 'a\nb.md', 'ts', scan);
+    const warning = String.raw`no redaction applied to a\u000ab.md:`;
+    expect(idx((e) => e.includes(warning))).toBeGreaterThan(-1);
   });
 
   it('shows no check mark when the copy to the staged tree fails', async () => {

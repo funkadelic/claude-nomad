@@ -286,8 +286,8 @@ delete it as above and pull again.
 
 During `nomad push` and `nomad pull`, long-running steps (rebase, secret scan, redacting secrets,
 git push, session sync) show an animated progress indicator on an interactive terminal so the CLI
-does not look hung. Redacting secrets also shows a file count. In CI and when output is piped, only
-plain text lines are printed, with no ANSI control codes, so log output remains grep-stable.
+does not look hung, and redacting secrets also shows a file count. In CI and when output is piped,
+only plain text lines are printed, with no ANSI control codes, so log output remains grep-stable.
 
 When `nomad push` detects a potential secret, it drops into an interactive menu (TTY) or aborts with
 a recovery hint (non-TTY/CI). These non-interactive recovery paths are available without the menu:
