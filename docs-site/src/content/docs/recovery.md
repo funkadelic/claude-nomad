@@ -362,10 +362,10 @@ version, or by hand, can still hold one. GitHub then rejects every push and says
 100 MB limit, even after the file itself is gone from the sync repo.
 
 To recover, undo the commits that never reached GitHub and let nomad commit your changes again. Use
-Git Bash on native Windows. If `NOMAD_REPO` is set, use that folder instead of `~/claude-nomad`:
+Git Bash on native Windows:
 
 ```bash
-cd ~/claude-nomad &&
+cd "${NOMAD_REPO:-$HOME/claude-nomad}" &&
   git branch before-reset &&
   nomad pull &&
   git reset --soft origin/main &&
@@ -384,7 +384,9 @@ If push stops, it names the files in the way:
 - **Over 100 MiB and not a session from this machine:** remove or shrink the file as the message
   says, then push again.
 - **Not a file nomad syncs**, such as a `README.md` you committed by hand: send just that file with
-  `git commit -m "docs: update readme" -- README.md && git push`, then run `nomad push` again.
+  `git commit -m "docs: update readme" -- README.md && git push`, then run `nomad push` again. A
+  plain `git push` skips nomad's secret scan, so read the file first and make sure it holds no
+  passwords or keys.
 
 If nothing has ever been pushed to this repo, `origin/main` does not exist yet. Run `nomad push` on
 its own first. If it stops because of commits that were never sent, replace the `nomad pull` and
