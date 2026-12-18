@@ -358,25 +358,40 @@ points you back at this Redact step; it warns only (`⚠︎`) and never fails th
 ## Recovery flow: an unpushed commit holds a file over 100 MiB
 
 `nomad push` leaves session files over 100 MiB out of new commits. A commit made by an older nomad
-version, or by hand, can still hold one. GitHub then rejects every push with a message like
-`File ... exceeds GitHub's file size limit of 100.00 MB`, even after the file itself is gone from
-the sync repo.
+version, or by hand, can still hold one. GitHub then rejects every push and says the file is over its
+100 MB limit, even after the file itself is gone from the sync repo.
 
-To recover, undo the commits that never reached GitHub. This changes no files, only the history of
-your local sync repo:
+To recover, undo the commits that never reached GitHub and let nomad commit your changes again. Use
+Git Bash on native Windows. If `NOMAD_REPO` is set, use that folder instead of `~/claude-nomad`:
 
 ```bash
-cd ~/claude-nomad
-git fetch
-# optional: list the largest files in the unpushed commits
-git rev-list --objects origin/main..HEAD | git cat-file --batch-check='%(objectsize) %(rest)' | sort -rn | head
-git reset --soft "$(git merge-base HEAD origin/main)"
-nomad push
+cd ~/claude-nomad &&
+  git branch before-reset &&
+  nomad pull &&
+  git reset --soft origin/main &&
+  nomad push
 ```
 
-Push then makes one new commit with the same changes, without any oversized session file. That
-session stays on this machine under `~/.claude/projects/`. If the big file is not a session, push
-stops before committing and names it: remove or shrink it as the message says, then push again.
+- `git branch before-reset` keeps your old commits under another name, in case you need them.
+- `nomad pull` gets what your other machines pushed. If it stops on a conflict, fix the named files,
+  `git add` them, run `git rebase --continue`, then start again from `nomad pull`.
+- `git reset --soft` undoes the unpushed commits and keeps every file as it is.
+- `nomad push` makes one new commit from all those changes, without any oversized session file. That
+  session stays on this machine under `~/.claude/projects/`.
+
+If push stops, it names the files in the way:
+
+- **Over 100 MiB and not a session from this machine:** remove or shrink the file as the message
+  says, then push again.
+- **Not a file nomad syncs**, such as a `README.md` you committed by hand: send just that file with
+  `git commit -m "docs: update readme" -- README.md && git push`, then run `nomad push` again.
+
+If nothing has ever been pushed to this repo, `origin/main` does not exist yet. Run `nomad push` on
+its own first. If it stops because of commits that were never sent, replace the `nomad pull` and
+`git reset` lines above with `git update-ref -d HEAD`, which undoes every local commit and also keeps
+your files.
+
+Once the push succeeds, delete the old commits with `git branch -D before-reset`.
 
 ## .gitleaks.toml allowlist policy
 
