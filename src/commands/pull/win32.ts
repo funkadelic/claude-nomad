@@ -500,13 +500,13 @@ export function buildMirrorSection(
  * recovery run skipped, and where their pre-overwrite bytes were snapshotted.
  *
  * The mirror performs no content comparison anywhere on this path, so `count`
- * is the number of shared names present on BOTH sides (host and repo), not
- * the number of names whose bytes actually differ. A host whose `~/.claude/`
+ * is the number of shared names present on BOTH sides (host and repo), less
+ * those the pull keeps (`holdsOwnFiles`), not the number of names whose bytes actually differ. A host whose `~/.claude/`
  * already matches the repo still contributes its full shared-name count here.
  */
 export type MirrorDiscardSummary = {
-  /** Number of shared names present on both the host and the repo, counted
-   * without any content comparison; not a count of changed files. */
+  /** Number of shared names the pull takes from the repo, counted without
+   * comparing contents; not a count of changed files. */
   count: number;
   /** Absolute path under `~/.cache/claude-nomad/backup/<ts>/` holding the
    * pre-overwrite host-side bytes, the same location `applySharedLinksWin32`'s
@@ -524,7 +524,7 @@ export type MirrorDiscardSummary = {
  * `recoverForceRemote` genuinely reset the repo to `origin/main` and the
  * mirror was therefore skipped to avoid fighting that reset. The count this
  * returns is the number of shared names present on both the host and the
- * repo, with NO content comparison anywhere on this path: it is not a count
+ * repo, less those the pull keeps (`holdsOwnFiles`), with NO content comparison anywhere on this path: it is not a count
  * of edited or changed files, and is a roughly constant number on a healthy
  * host whether or not the user changed anything. `applySharedLinksWin32`
  * backs each of those names up and then overwrites the host copy with the

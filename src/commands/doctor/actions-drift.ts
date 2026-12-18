@@ -34,7 +34,7 @@ import type { SpawnSyncFn } from '../../core/spawn-sync.ts';
  *            (`reportRepoPrivacy` covers both)
  *   gate 5 - Actions are already disabled, or the Actions probe throws
  * Only when all five gates pass does it emit the single yellow WARN line with a
- * `gh api -X PUT ... -F enabled=false` remediation hint (the exact shape
+ * `gh api ... -X PUT ... -F enabled=false` remediation hint (the exact shape
  * `disableActions` would run). The three gh probes (gates 3-5) carry the shared
  * `GH_TIMEOUT_MS` internally; gates 1-2 are local (a `git remote get-url` config
  * read and a regex parse), so no network and no timeout needed. No new doctor
