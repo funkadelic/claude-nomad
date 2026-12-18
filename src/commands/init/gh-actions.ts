@@ -72,8 +72,9 @@ export function parseGitHubRemote(remoteUrl: string): GhRepoRef | null {
 
 /**
  * Check `gh` CLI availability and auth status in one call. Returns null on
- * success or a structured reason string. `gh auth status` exits 0 when the
- * user is authed against github.com and non-zero otherwise.
+ * success or a structured reason string. Names github.com, so `GH_HOST` and
+ * other logged-in hosts cannot change the answer: exits 0 only when the user
+ * is authed against github.com.
  *
  * The catch separates a definitive answer from an indeterminate one so callers
  * are not forced to treat a transient probe failure as "not authed":
@@ -86,7 +87,7 @@ export function parseGitHubRemote(remoteUrl: string): GhRepoRef | null {
  */
 export function ghAuthStatus(run: SpawnSyncFn = execFileSync): GhUnavailableReason | null {
   try {
-    run('gh', ['auth', 'status'], {
+    run('gh', ['auth', 'status', '--hostname', 'github.com'], {
       stdio: ['ignore', 'ignore', 'ignore'],
       timeout: GH_TIMEOUT_MS,
     });

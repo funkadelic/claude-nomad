@@ -123,6 +123,16 @@ describe('parseGitHubRemote', () => {
 // ---------------------------------------------------------------------------
 
 describe('ghAuthStatus', () => {
+  it('asks github.com, whatever GH_HOST says', () => {
+    const calls: string[] = [];
+    const run: SpawnSyncFn = (_bin, args) => {
+      calls.push(Array.from(args ?? []).join(' '));
+      return Buffer.from('');
+    };
+    expect(ghAuthStatus(run)).toBeNull();
+    expect(calls).toEqual(['auth status --hostname github.com']);
+  });
+
   it('returns "gh-not-installed" when the binary is missing (ENOENT)', () => {
     const run: SpawnSyncFn = (_bin, _args, _opts) => {
       const err = Object.assign(new Error('spawn gh ENOENT'), { code: 'ENOENT' });

@@ -352,7 +352,7 @@ describe('ensureOriginRepo', () => {
     try {
       ensureOriginRepo('my-repo', run);
     } catch (err) {
-      expect((err as Error).message).toContain('gh auth login');
+      expect((err as Error).message).toContain('gh auth login --hostname github.com');
     }
   });
 

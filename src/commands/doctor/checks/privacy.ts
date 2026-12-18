@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 
 import { blue, dim, failGlyph, green, infoGlyph, okGlyph, red } from '../../../render/color.ts';
 import { repoHome } from '../../../core/config.ts';
+import { EXIT } from '../../../core/exit-codes.ts';
 import type { SpawnSyncFn } from '../../../core/spawn-sync.ts';
 import { pushUrls, remotePrivacy } from '../../init/gh-onboard.ts';
 import { addItem, type DoctorSection } from '../format.ts';
@@ -30,7 +31,7 @@ export function reportRepoPrivacy(section: DoctorSection, run: SpawnSyncFn = exe
         section,
         `${red(failGlyph)} repo privacy: ${blue(name)} is not private, so your session transcripts could be exposed (make it private on GitHub; nomad push refuses until then)`,
       );
-      process.exitCode = 1;
+      process.exitCode = EXIT.GENERIC_FAILURE;
     }
   }
 }

@@ -54,7 +54,7 @@ function unstageGsdDropped(repo: string, opts: { report?: boolean } = {}): boole
     const unstage = headResolves(repo)
       ? ['restore', '--staged', '--', ...toDrop]
       : ['rm', '--cached', '-q', '-f', '--', ...toDrop];
-    gitOrFatal(unstage, 'git restore --staged', repo);
+    gitOrFatal(unstage, `git ${unstage.slice(0, 2).join(' ')}`, repo);
   }
   return staged.length === toDrop.length;
 }
