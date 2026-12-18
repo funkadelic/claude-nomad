@@ -1,5 +1,42 @@
 # Changelog
 
+## [0.70.0](https://github.com/funkadelic/claude-nomad/compare/v0.69.15...v0.70.0) (2026-12-18)
+
+
+### Added
+
+* **init:** add --remote to set up on any Git host ([#777](https://github.com/funkadelic/claude-nomad/issues/777)) ([072795d](https://github.com/funkadelic/claude-nomad/commit/072795dc8f5fce1a2b982032e3ebe8c7fdf7473f))
+* **push:** refuse to push when the sync repo is not private ([#785](https://github.com/funkadelic/claude-nomad/issues/785)) ([f7626f2](https://github.com/funkadelic/claude-nomad/commit/f7626f2ab466f473352adaab8e7ea3cf8e9cd3be))
+
+
+### Fixed
+
+* **adopt:** refuse when shared in the sync repo is a symlink ([#784](https://github.com/funkadelic/claude-nomad/issues/784)) ([98d92f3](https://github.com/funkadelic/claude-nomad/commit/98d92f3ab0c4936f1c9d32c7f7f89016512c4b8e))
+* check the github.com login when gh points at another server ([#786](https://github.com/funkadelic/claude-nomad/issues/786)) ([c1b4e84](https://github.com/funkadelic/claude-nomad/commit/c1b4e84043103b4f618df4bfe7ddd0ad3169641a))
+* **init:** let init run again after it fails partway ([#781](https://github.com/funkadelic/claude-nomad/issues/781)) ([51df8c2](https://github.com/funkadelic/claude-nomad/commit/51df8c285feab2f5942e8495f01bdd75be86e663))
+* **init:** refuse to reuse a GitHub repo that is not private ([#779](https://github.com/funkadelic/claude-nomad/issues/779)) ([a1772e4](https://github.com/funkadelic/claude-nomad/commit/a1772e4b701891c898e7dac872997855fbd9dee5))
+* **pull:** ask for a push first when nothing has been pushed yet ([#776](https://github.com/funkadelic/claude-nomad/issues/776)) ([25a3e3d](https://github.com/funkadelic/claude-nomad/commit/25a3e3dd8a4337c22c60c453a09942e6cc76d55a))
+* **pull:** keep .planning edits when nomad cannot compare the folder ([#789](https://github.com/funkadelic/claude-nomad/issues/789)) ([efd39f4](https://github.com/funkadelic/claude-nomad/commit/efd39f40fca2edda0f173a596d9668a684e423e2))
+* **pull:** keep the real files when a symlinked .planning is emptied upstream ([#791](https://github.com/funkadelic/claude-nomad/issues/791)) ([9bf1b24](https://github.com/funkadelic/claude-nomad/commit/9bf1b2453ab7866c3267c4bd7621d8e8c6de7697))
+* **pull:** keep your own files when the synced copy is still empty ([#778](https://github.com/funkadelic/claude-nomad/issues/778)) ([43001a6](https://github.com/funkadelic/claude-nomad/commit/43001a6074d10be5403357e39fddc81e5f546127))
+* **push:** keep gsd hooks and agents out of the pushed commit ([#775](https://github.com/funkadelic/claude-nomad/issues/775)) ([4d6ede0](https://github.com/funkadelic/claude-nomad/commit/4d6ede0ff2741fa95e38d40e70c2dd89439a00a7))
+* **push:** list unsaved settings one per line ([#793](https://github.com/funkadelic/claude-nomad/issues/793)) ([c96100d](https://github.com/funkadelic/claude-nomad/commit/c96100d3584c6a012f9c5d7c51619cd200cf0c87))
+* **push:** make the first push to an empty repo work ([#773](https://github.com/funkadelic/claude-nomad/issues/773)) ([9417144](https://github.com/funkadelic/claude-nomad/commit/9417144beeeb199de1c515a317ceefd438a528b8))
+* **push:** say which project folder to clean when push refuses a nested git repo ([#792](https://github.com/funkadelic/claude-nomad/issues/792)) ([6c1b0c8](https://github.com/funkadelic/claude-nomad/commit/6c1b0c83627c4dcc37a9de981ceb899d795a9090))
+
+
+### Changed
+
+* **doctor:** sync settings schema keys ([#780](https://github.com/funkadelic/claude-nomad/issues/780)) ([4062582](https://github.com/funkadelic/claude-nomad/commit/40625824a3dd197c68e6bef0ecc305d98bc97848))
+* **doctor:** sync settings schema keys ([#790](https://github.com/funkadelic/claude-nomad/issues/790)) ([f0f0605](https://github.com/funkadelic/claude-nomad/commit/f0f0605b7c9f70be8e8246a2cada17001b060681))
+
+
+### Documentation
+
+* cover other Git hosts and correct what the first pull replaces ([#782](https://github.com/funkadelic/claude-nomad/issues/782)) ([ac21bef](https://github.com/funkadelic/claude-nomad/commit/ac21bef989e67623e78699d58d63b4974962916d))
+* fix places where the docs were wrong about what nomad does ([#787](https://github.com/funkadelic/claude-nomad/issues/787)) ([7665146](https://github.com/funkadelic/claude-nomad/commit/7665146549c2bf1fdcd50e7263b4d8e96ac4837a))
+* **plugin:** correct the minimum CLI version to 0.57.0 ([#783](https://github.com/funkadelic/claude-nomad/issues/783)) ([70c9ac3](https://github.com/funkadelic/claude-nomad/commit/70c9ac30113733d0554127da704ffd4a81129a43))
+
 ## [0.69.15](https://github.com/funkadelic/claude-nomad/compare/v0.69.14...v0.69.15) (2026-12-15)
 
 
