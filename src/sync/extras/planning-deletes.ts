@@ -147,16 +147,23 @@ function keptDeleteWarnLine(logical: string, relToLocal: string, dryRun = false)
 
 /** Whether the project's `.planning` is itself a symlink (or a win32 junction). */
 function isLinkedRoot(planningRoot: string): boolean {
-  return lstatSync(planningRoot, { throwIfNoEntry: false })?.isSymbolicLink() === true;
+  try {
+    return lstatSync(planningRoot).isSymbolicLink();
+  } catch {
+    return false; // missing or unreachable: the per-file checks find nothing to delete
+  }
 }
 
 /**
  * The WARN lines for a symlinked `.planning`, whose files a pull never deletes:
- * the backup would hold only the link. Empty when none of the files is present.
+ * the backup would hold only the link. Counts the files still present whose
+ * repo counterpart is gone (a case-only rename still has one); empty when none.
  * Shared by the wet pull and the preview.
  */
-function linkedRootWarnLines(planningRoot: string, pairs: DeletePair[]): string[] {
-  const count = pairs.filter(({ target }) => existsSync(target)).length;
+function linkedRootWarnLines(planningRoot: string, pairs: DeletePair[], repo: string): string[] {
+  const count = pairs.filter(
+    ({ target, repoRel }) => existsSync(target) && !existsSync(join(repo, repoRel)),
+  ).length;
   if (count === 0) return [];
   const [files, them] = count === 1 ? ['1 file', 'it'] : [`${count} files`, 'them'];
   return [
@@ -189,7 +196,7 @@ export function keptDeletePreview(
     const pairs = deletePairsFor(t, raw);
     const planningRoot = join(t.localRoot, t.dirname);
     if (isLinkedRoot(planningRoot)) {
-      kept.push(...linkedRootWarnLines(planningRoot, pairs));
+      kept.push(...linkedRootWarnLines(planningRoot, pairs, repo));
       continue;
     }
     for (const { target, relToLocal, repoRel } of pairs) {
@@ -211,7 +218,7 @@ function applyPlanningDeletes(
 ): void {
   const planningRoot = join(t.localRoot, t.dirname);
   if (isLinkedRoot(planningRoot)) {
-    for (const line of linkedRootWarnLines(planningRoot, pairs)) warn(line);
+    for (const line of linkedRootWarnLines(planningRoot, pairs, repo)) warn(line);
     return;
   }
 

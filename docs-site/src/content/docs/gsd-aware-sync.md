@@ -36,7 +36,8 @@ keeps your local edit and warns you to push to reconcile (your edit is the last 
 Genuine upstream deletions still propagate: nomad diffs the repo's pre- and post-rebase HEADs and
 removes locally only the files the rebase actually deleted, but it keeps a file you edited locally
 even when the other host deleted it (again warning you to push). The delete pass is skipped on
-`--dry-run` and on a fresh clone where there is no pre-rebase HEAD to diff against.
+`--dry-run`, on a fresh clone where there is no pre-rebase HEAD to diff against, and when the
+project's `.planning` is itself a symlink.
 
 The practical effect: a live working tree of unpushed plans survives a pull from another host. A
 `.planning/` file that only the other host has pushed is added to your tree. Files you have edited

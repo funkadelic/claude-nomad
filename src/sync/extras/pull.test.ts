@@ -1294,5 +1294,27 @@ describe('remapExtrasPull: prePostHeads delete-propagation (TDD acceptance)', ()
       remapExtrasPull('20261218-none', { prePostHeads: { pre, post } });
       expect(lines).toEqual([]);
     });
+
+    it('does not report a file whose repo copy is still there (case-only rename)', async () => {
+      const { pre, post } = seedLinked(['A.md']);
+      mkdirSync(join(sharedExtras, 'foo', '.planning'));
+      writeFileSync(join(sharedExtras, 'foo', '.planning', 'A.md'), 'renamed\n');
+      const lines = captureWarnings();
+      const { divergenceCheckExtras } = await import('./extras.ts');
+      divergenceCheckExtras('20261218-rename', { pre, post }, true);
+      expect(lines).toEqual([]);
+    });
+
+    it('does not fail when the project path is a regular file', async () => {
+      const { pre, post } = seedLinked(['A.md']);
+      rmSync(projectRoot, { recursive: true, force: true });
+      writeFileSync(projectRoot, 'not a folder\n');
+      const lines = captureWarnings();
+      const { divergenceCheckExtras, remapExtrasPull } = await import('./extras.ts');
+      const heads = { pre, post };
+      expect(() => divergenceCheckExtras('20261218-file', heads, true)).not.toThrow();
+      expect(() => remapExtrasPull('20261218-file', { prePostHeads: heads })).not.toThrow();
+      expect(lines).toEqual([]);
+    });
   });
 });
