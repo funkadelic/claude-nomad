@@ -13,7 +13,7 @@ import { escapeUnsafe } from '../core/escape-unsafe.ts';
 import { gitProbe } from '../core/git-probe.ts';
 import { warn } from '../core/utils.ts';
 import { backupRepoWrite } from '../core/utils.fs.ts';
-import { shQuotePrintable } from './resume.ts';
+import { quoteForWindows } from './resume.ts';
 
 /** `git status` snapshot {@link gateDeniedMirrorPaths} acts on; module-private since both call sites pass an object literal. */
 type DeniedGateStatus = {
@@ -46,10 +46,10 @@ function removeUntrackedDenied(repo: string, path: string, segment: string, ts: 
   const abs = join(repo, path);
   const shown = escapeUnsafe(path);
   const shownAbs = escapeUnsafe(abs);
-  const denied = `the path segment "${segment}" is on the never-sync list`;
+  const denied = `the path segment "${escapeUnsafe(segment)}" is on the never-sync list`;
   if (!presentAt(abs)) {
     warn(
-      `nothing was removed for ${shown}: ${denied}, but nothing is at that path now. Either it went away after git listed it, in which case there is nothing left to do, or its name did not survive the decode of git's output and the real file is still in the sync repo under a name nomad cannot address. Look for it in ${repo} with "git status --untracked-files=all -- shared/"`,
+      `nothing was removed for ${shown}: ${denied}, but nothing is at that path now. Either it went away after git listed it, in which case there is nothing left to do, or its name did not survive the decode of git's output and the real file is still in the sync repo under a name nomad cannot address. Look for it in ${escapeUnsafe(repo)} with "git status --untracked-files=all -- shared/"`,
     );
     return;
   }
@@ -61,7 +61,7 @@ function removeUntrackedDenied(repo: string, path: string, segment: string, ts: 
     backupRepoWrite(abs, ts, repo);
   } catch (err) {
     warn(
-      `could not snapshot ${shownAbs} before removing it (${errorText(err)}), so it was left in place: ${denied}, so remove it by hand`,
+      `could not snapshot ${shownAbs} before removing it (${escapeUnsafe(errorText(err))}), so it was left in place: ${denied}, so remove it by hand`,
     );
     return;
   }
@@ -74,7 +74,7 @@ function removeUntrackedDenied(repo: string, path: string, segment: string, ts: 
     const where = snapshotted ? `. A copy was snapshotted under backup/${ts}/repo/ first` : '';
     warn(`removed ${shown} from the sync repo working tree: ${denied}${where}`);
   } catch (err) {
-    warn(`could not remove ${shownAbs}: ${errorText(err)}`);
+    warn(`could not remove ${shownAbs}: ${escapeUnsafe(errorText(err))}`);
   }
 }
 
@@ -87,8 +87,8 @@ function removeUntrackedDenied(repo: string, path: string, segment: string, ts: 
 function reportTrackedDenied(repo: string, path: string, segment: string): void {
   const inHead = gitProbe(['ls-tree', '--name-only', 'HEAD', '--', path], repo);
   const shown = escapeUnsafe(path);
-  const quoted = shQuotePrintable(path);
-  const denied = `the path segment "${segment}" is on the never-sync list`;
+  const quoted = quoteForWindows(path);
+  const denied = `the path segment "${escapeUnsafe(segment)}" is on the never-sync list`;
   if (inHead === null) {
     warn(
       `could not check ${shown} against HEAD: ${denied}. Nothing was changed. Inspect it by running git status -- ${quoted} and take it out of shared/ before committing`,

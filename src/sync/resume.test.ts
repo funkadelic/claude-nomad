@@ -452,6 +452,21 @@ describe('resumeCmd', () => {
     );
   });
 
+  it('prints a localPath with a hidden character as a command that still works', async () => {
+    env = makeEnv('test-host');
+    writeTranscript(env.testHome, '-orig-host-foo', 'abc-123', [
+      JSON.stringify({ type: 'user', cwd: '/orig/host/foo' }),
+    ]);
+    writePathMap(env.testHome, {
+      foo: { 'orig-host': '/orig/host/foo', 'test-host': '/local/a\u200db' },
+    });
+    const { resumeCmd } = await import('./resume.ts');
+    resumeCmd('abc-123');
+    expect(env.logSpy).toHaveBeenCalledWith(
+      String.raw`cd $'/local/a\342\200\215b' && claude --resume 'abc-123'`,
+    );
+  });
+
   // Single quotes in either argument get escaped via the POSIX '\''
   // pattern (close quote, escaped quote, reopen quote).
   it('escapes single quotes in localPath using the POSIX close-escape-reopen pattern', async () => {
@@ -515,5 +530,19 @@ describe('shQuotePrintable', () => {
     const path = "a\u001b[2K\u202eb'c\\d\n1é";
     const out = execFileSync('bash', ['-c', `printf %s ${shQuotePrintable(path)}`]);
     expect(out.toString()).toBe(path);
+  });
+});
+
+describe('quoteForWindows', () => {
+  it('double-quotes a plain name so cmd, PowerShell and Git Bash all read it', async () => {
+    const { quoteForWindows } = await import('./resume.ts');
+    expect(quoteForWindows("shared/it's my notes.md")).toBe('"shared/it\'s my notes.md"');
+  });
+
+  it('does not double-quote a name a shell would expand or a terminal would misprint', async () => {
+    const { quoteForWindows } = await import('./resume.ts');
+    expect(quoteForWindows('$(x)')).toBe("'$(x)'");
+    expect(quoteForWindows('%PATH%')).toBe("'%PATH%'");
+    expect(quoteForWindows('a\u200db')).toBe(String.raw`$'a\342\200\215b'`);
   });
 });

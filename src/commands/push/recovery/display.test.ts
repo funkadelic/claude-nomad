@@ -817,7 +817,7 @@ describe('multi-line matches', () => {
 });
 
 describe('renderFindingBlock with unsafe characters', () => {
-  it('escapes them in the value and near lines and the session id', () => {
+  it('escapes them in the file, value and near lines', () => {
     const match = '\u001b[2Kabcdefgh\u001b[2J';
     const line = `\u202e\u009bkey=${match}`;
     const finding = makeFinding({
@@ -828,7 +828,13 @@ describe('renderFindingBlock with unsafe characters', () => {
       Secret: match,
     });
     const lines = renderFindingBlock(finding, () => line);
-    expect(lines).toHaveLength(3);
+    expect(lines).toEqual([
+      expect.stringMatching(
+        /^ {2}file: {2}shared\/projects\/p\/s\\u000aid\/subagents\/x\.jsonl:\d+$/,
+      ),
+      expect.stringMatching(/^ {2}value: \\u001b\[2K\.\.\.\\u001b\[2J /),
+      String.raw`  near:  \u202e\u009bkey=`,
+    ]);
     expect(lines.join('')).not.toMatch(/[\p{Cc}\p{Cf}]/u);
   });
 });

@@ -212,7 +212,10 @@ describe('gitOrFatal (mocked child_process)', () => {
       print('name\u001b[2K');
     }
     expect(lines).toHaveLength(5);
-    for (const line of lines) expect(line).toContain(String.raw`name\u001b[2K`);
+    for (const line of lines) {
+      expect(line).toContain(String.raw`name\u001b[2K`);
+      expect(line).not.toContain('\u001b[2K');
+    }
   });
 
   it('throws NomadFatal without writing to stderr when err.stderr is absent', async () => {

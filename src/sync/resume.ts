@@ -79,7 +79,7 @@ export function resumeCmd(sessionId: string): void {
   // metachar in sessionId) survive `eval` and the cd ends up at the
   // intended directory rather than splitting on whitespace. Success line
   // has NO glyph prefix; meant to be `eval`'d by the user.
-  console.log(`cd ${shQuote(hit.localPath)} && claude --resume ${shQuote(sessionId)}`);
+  console.log(`cd ${shQuotePrintable(hit.localPath)} && claude --resume ${shQuote(sessionId)}`);
 }
 
 /** Walks `<projectsRoot>/<dir>/<sessionId>.jsonl` and returns the first existing path, or null. */
@@ -152,4 +152,13 @@ export function shQuotePrintable(s: string): string {
     [...Buffer.from(c)].map((b) => `\\${b.toString(8).padStart(3, '0')}`).join('');
   const body = [...s].map((c) => (hasUnsafeChar(c) || c === '\\' || c === "'" ? octal(c) : c));
   return `$'${body.join('')}'`;
+}
+
+/**
+ * Quote `s` for a command shown on native Windows. A plain name gets double
+ * quotes, which cmd, PowerShell and Git Bash all accept; a name one of them
+ * would expand or misprint falls back to `shQuotePrintable` (Git Bash only).
+ */
+export function quoteForWindows(s: string): string {
+  return hasUnsafeChar(s) || /["$`%!\\]/.test(s) ? shQuotePrintable(s) : `"${s}"`;
 }

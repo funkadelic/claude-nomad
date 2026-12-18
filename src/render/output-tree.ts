@@ -20,7 +20,7 @@ const FAIL_GLYPH_BARE = '✗';
  * Two rendering modes controlled by the optional `raw` flag on `DoctorSection`:
  *   - `raw: false` (default) renders the standard tree with `├`/`└` connectors
  *     and a `✗ ` fail-glyph prefix on the header when any item contains the
- *     fail glyph. Behavior is byte-identical to the prior implementation.
+ *     fail glyph. Control and format characters in an item are escaped.
  *   - `raw: true` renders each item as `  ${item}` (two-space indent, no
  *     connector). The header prints verbatim with no fail-glyph prefix. Used
  *     by the settings.json diff block in the dry-run/diff preview.
@@ -159,6 +159,6 @@ export function renderTree(sections: DoctorSection[]): void {
 /**
  * Back-compat alias for `renderTree`. Doctor's call site imports
  * `renderDoctor`; push/pull import `renderTree`. Both point at the same
- * implementation so doctor output stays byte-identical.
+ * implementation so doctor output matches theirs.
  */
 export const renderDoctor = renderTree;

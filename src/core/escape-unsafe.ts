@@ -7,7 +7,7 @@
 const UNSAFE_CHAR_RE = /[\p{Cc}\p{Cf}\u2028\u2029]/u;
 const UNSAFE_CHARS_RE = new RegExp(UNSAFE_CHAR_RE.source, 'gu');
 
-/** A color code from `render/color.ts` or git (reset is an empty one), or any unsafe character. */
+/** A color code from `render/color.ts`, git's empty reset code, or any unsafe character. */
 const PRINTED_RE = new RegExp(
   String.raw`${String.fromCodePoint(0x1b)}\[(?:1|2|22|3[12346]|39)?m|${UNSAFE_CHAR_RE.source}`,
   'gu',
