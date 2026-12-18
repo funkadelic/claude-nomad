@@ -373,20 +373,24 @@ $ nomad sync   # pull first (keeps your local work), then push everything back u
 ```
 
 `sync` runs the pull half first and the push half second, under one lock. Pulling
-first is safe because a pull keeps rather than deletes your work: unpushed session transcripts are
-retained, and a project file synced as an extra (like `.planning/`) that changed on both sides is
-kept local with a warning (anything else a pull overwrites is backed up first). The push half then
-reconciles everything you have, including whatever the pull half just kept, back to the sync repo.
-If the pull half fails, `sync` stops before pushing; if the push half fails after a successful
-pull, it says so (`pull: applied, push: failed`) and nothing you had is lost. See the
+first is safe, with the one exception described below, because a pull keeps rather than deletes
+your work: unpushed session transcripts are retained, and a project file synced as an extra (like
+`.planning/`) that changed on both sides is kept local with a warning (anything else a pull
+overwrites is backed up first). The push half then reconciles everything you have, including
+whatever the pull half just kept, back to the sync repo. If the pull half fails, `sync` stops
+before pushing; if the push half fails after a successful pull, it says so
+(`pull: applied, push: failed`) and nothing you had is lost. See the
 [command reference](/claude-nomad/commands/#sync) for the full behavior.
 
 One case to watch: nomad cannot tell a file you edited from an older copy you never touched. If
 another host updated a project's root `CLAUDE.md` or a `.planning/` file you already have, both
-`nomad sync` and `nomad push` copy your older version over the newer one. The newer version stays in
-the sync repo's git history. If you expect such an update, run `nomad pull` on its own first. When
-its warning names a file you did not edit, copy the new version from
-`~/claude-nomad/shared/extras/<logical>/` into your project before you push.
+`nomad sync` and `nomad push` copy your older version over the newer one. A plain `nomad push` does
+the same to a project's `.claude` extra, and also removes files other hosts added to it. The newer
+version stays in the sync repo's git history. If you expect such an update, run `nomad pull` on its
+own first: it backs up your copy and warns about each file that differs. To see whether a listed
+file changed on another host, run `git -C ~/claude-nomad log -p -- shared/extras/<logical>/`. If
+you did not edit it, copy the new version from `~/claude-nomad/shared/extras/<logical>/.planning/`
+(or `~/claude-nomad/shared/extras/<logical>/CLAUDE.md`) into your project before you push.
 
 If you drive the lower-level commands yourself instead, **push first, then pull**:
 
@@ -436,7 +440,8 @@ $ cp ~/.cache/claude-nomad/backup/<timestamp>/extras/-home-you-code-myproject/.p
 One nuance: because push is last-write-wins, if the *same file* genuinely changed on two hosts,
 the host that pushes last clobbers the other's version in the sync repo (the older copy survives
 only in git history). If you suspect a real both-sides edit on something you care about, run
-`nomad diff` first and reconcile by hand before pushing.
+`nomad diff` first and reconcile by hand before pushing. The same happens when your copy is only
+older, not edited; see the case to watch above.
 
 ## gsd-owned directories: hooks/agents not synced
 
