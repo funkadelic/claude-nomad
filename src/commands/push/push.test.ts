@@ -1312,6 +1312,45 @@ describe('reportSettingsAheadDrift', () => {
     expect(combined).toContain('nomad capture-settings');
   });
 
+  it('keeps one setting on one line, and lists several one per line with the fix last', async () => {
+    const { repoUnderHome, testHome } = env;
+    mkdirSync(join(repoUnderHome, 'shared'), { recursive: true });
+    const allow = { permissions: { allow: ['Bash(ls *)'] } };
+    writeFileSync(join(repoUnderHome, 'shared', 'settings.base.json'), JSON.stringify(allow));
+    const settingsPath = join(testHome, '.claude', 'settings.json');
+    const { reportSettingsAheadDrift } = await import('./push.ts');
+
+    writeFileSync(settingsPath, JSON.stringify({ ...allow, theme: 'dark' }));
+    reportSettingsAheadDrift(repoUnderHome);
+    const one = errOutput(env);
+    expect(one).not.toContain('\n');
+    expect(one).toContain(
+      "has 1 setting (theme) that is not yet in the repo; run 'nomad capture-settings' to save it",
+    );
+
+    env.errSpy.mockClear();
+    const longRule = 'Bash(gh api repos/owner/repo/pulls/1/comments, --paginate)';
+    writeFileSync(
+      settingsPath,
+      JSON.stringify({
+        permissions: { allow: ['Bash(ls *)', longRule] },
+        theme: 'dark',
+        'bad\u001b[2J': 1,
+      }),
+    );
+    reportSettingsAheadDrift(repoUnderHome);
+    const lines = errOutput(env).split('\n');
+    expect(lines[0]).toContain('your settings.json has 3 settings that are not yet in the repo:');
+    expect(lines.slice(1, -1).every((l) => /^ {4}\S/.test(l))).toBe(true);
+    expect(lines).toContain('    theme');
+    expect(lines).toContain(`    permissions.allow["${longRule}"]`);
+    expect(lines.join('')).not.toContain('\u001b[2J');
+    expect(lines).toHaveLength(5);
+    expect(lines.at(-1)).toBe(
+      "  run 'nomad capture-settings' to save them (or 'nomad capture-settings --host' for host-specific values).",
+    );
+  });
+
   it('warns about a new entry under an object key the repo already has', async () => {
     const { repoUnderHome, testHome } = env;
     mkdirSync(join(repoUnderHome, 'shared'), { recursive: true });

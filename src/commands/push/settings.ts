@@ -6,6 +6,7 @@ import {
   classifySettingsDrift,
   describeSettings,
   keyLabel,
+  keyList,
   partitionByCaptureExclusion,
 } from '../../sync/settings-classify.ts';
 import { blockedNestedEntries } from '../../sync/settings-guard.ts';
@@ -49,11 +50,30 @@ export function stripGsdHooksFromBase(repo: string, backup: string): void {
 }
 
 /**
+ * The warning for settings the repo does not have yet: one line for a single
+ * setting, otherwise one indented line per setting with the fix on its own line.
+ * @param labels - Labels already passed through `keyLabel` (non-empty).
+ */
+function aheadDriftMessage(labels: string[]): string {
+  if (labels.length === 1) {
+    return (
+      `your settings.json has ${describeSettings(labels).phrase} that is not yet in the repo; ` +
+      `run 'nomad capture-settings' to save it (or 'nomad capture-settings --host' for host-specific values).`
+    );
+  }
+  return [
+    `your settings.json has ${labels.length} settings that are not yet in the repo:`,
+    ...labels.map((label) => `    ${keyList([label])}`),
+    `  run 'nomad capture-settings' to save them (or 'nomad capture-settings --host' for host-specific values).`,
+  ].join('\n');
+}
+
+/**
  * Read-only ahead-drift check for the push flow. Loads the repo's base +
  * host settings, computes the expected merge, and compares it against the live
  * `~/.claude/settings.json`. When the live file has keys not present in the
- * merge (the host is AHEAD), emits one `warn` line naming the local-only keys
- * and pointing at `nomad capture-settings`.
+ * merge (the host is AHEAD), emits one `warn` naming the local-only keys and
+ * pointing at `nomad capture-settings`.
  *
  * Only keys capture would actually promote are reported: credential- and
  * secret-bearing keys (`CAPTURE_EXCLUDED_KEYS`) are filtered out, so the warning
@@ -87,11 +107,7 @@ export function reportSettingsAheadDrift(repo: string): void {
       ).map((e) => e.label),
     ];
     if (promotable.length === 0) return;
-    const { phrase, pronoun, verb } = describeSettings(promotable);
-    warn(
-      `your settings.json has ${phrase} that ${verb} not yet in the repo; ` +
-        `run 'nomad capture-settings' to save ${pronoun} (or 'nomad capture-settings --host' for host-specific values).`,
-    );
+    warn(aheadDriftMessage(promotable));
   } catch {
     // Malformed JSON or unreadable file: skip silently (best-effort).
   }
