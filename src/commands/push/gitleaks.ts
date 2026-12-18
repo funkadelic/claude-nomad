@@ -18,6 +18,7 @@
  */
 
 import { repoHome } from '../../core/config.ts';
+import { escapeUnsafe } from '../../core/escape-unsafe.ts';
 import { EXIT } from '../../core/exit-codes.ts';
 import { gitleaksInstallHint } from './checks.ts';
 import { type Finding, scanStagedTree } from './gitleaks.scan.ts';
@@ -154,7 +155,7 @@ export function partitionFindings(findings: Finding[]): {
 // fallow-ignore-next-line unused-export
 export function formatOtherFinding(f: Finding): string {
   const loc = Number.isInteger(f.StartLine) && f.StartLine > 0 ? `:${f.StartLine}` : '';
-  return `  ${f.File}${loc}  ${f.RuleID}`;
+  return `  ${escapeUnsafe(f.File)}${loc}  ${f.RuleID}`;
 }
 
 /**

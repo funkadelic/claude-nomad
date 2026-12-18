@@ -743,6 +743,20 @@ describe('buildSessionAwareFatal (pure)', () => {
     expect(row).toBe('  shared/projects/foo/subagents/agent-x.jsonl:208  github-pat');
   });
 
+  it('escapes a newline in the file name', async () => {
+    const { formatOtherFinding } = (await import('./gitleaks.ts')) as PushGitleaksModule;
+    const row = formatOtherFinding({
+      RuleID: 'github-pat',
+      File: 'shared/rules/a\nb.md',
+      StartLine: 1,
+      StartColumn: 1,
+      EndColumn: 10,
+      Match: 'REDACTED',
+      Fingerprint: 'fp',
+    });
+    expect(row).toBe(String.raw`  shared/rules/a\u000ab.md:1  github-pat`);
+  });
+
   it('drops the line suffix when StartLine is non-positive or absent', async () => {
     const { formatOtherFinding } = (await import('./gitleaks.ts')) as PushGitleaksModule;
     const base = {

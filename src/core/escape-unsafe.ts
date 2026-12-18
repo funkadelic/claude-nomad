@@ -7,9 +7,9 @@
 const UNSAFE_CHAR_RE = /[\p{Cc}\p{Cf}\u2028\u2029]/u;
 const UNSAFE_CHARS_RE = new RegExp(UNSAFE_CHAR_RE.source, 'gu');
 
-/** The color codes `render/color.ts` writes, a newline, a tab, or any unsafe character. */
+/** A color code from `render/color.ts` or git (reset is an empty one), or any unsafe character. */
 const PRINTED_RE = new RegExp(
-  String.raw`${String.fromCodePoint(0x1b)}\[(?:1|2|22|3[12346]|39)m|${UNSAFE_CHAR_RE.source}`,
+  String.raw`${String.fromCodePoint(0x1b)}\[(?:1|2|22|3[12346]|39)?m|${UNSAFE_CHAR_RE.source}`,
   'gu',
 );
 
@@ -34,13 +34,13 @@ export function escapeUnsafe(text: string): string {
 }
 
 /**
- * A whole composed message made safe to print: nomad's own colors, newlines and
+ * A whole composed message made safe to print: plain colors, line breaks and
  * tabs stay, every other unsafe character is escaped. A name inside the message
  * still needs `escapeUnsafe`, because a newline in it would pass.
  * @param message - The full text about to be printed.
  */
 export function printable(message: string): string {
-  return message.replace(PRINTED_RE, (m) =>
-    m.length > 2 || m === '\n' || m === '\t' ? m : escapeUnsafe(m),
-  );
+  return message
+    .replaceAll('\r\n', '\n')
+    .replace(PRINTED_RE, (m) => (m.length > 2 || m === '\n' || m === '\t' ? m : escapeUnsafe(m)));
 }

@@ -10,7 +10,7 @@ import {
   warnGlyph,
   yellow,
 } from '../render/color.ts';
-import { escapeUnsafe, printable } from './escape-unsafe.ts';
+import { printable } from './escape-unsafe.ts';
 import { EXIT, type ExitCode } from './exit-codes.ts';
 import { stripUserinfo } from './strip-userinfo.ts';
 
@@ -220,13 +220,9 @@ export function gitCaptureBuffer(args: readonly string[], cwd?: string): Buffer 
   });
 }
 
-/**
- * Git's captured stderr made safe to print: URL credentials cut and unsafe
- * characters escaped. Line breaks and tabs stay, since git lays out its own text with them.
- */
+/** Git's captured stderr made safe to print: URL credentials cut, unsafe characters escaped. */
 export function gitErrorText(stderr: Buffer | string): string {
-  const text = stripUserinfo(stderr.toString()).replaceAll('\r\n', '\n');
-  return text.replace(/[^\n\t]+/g, (run) => escapeUnsafe(run));
+  return printable(stripUserinfo(stderr.toString()));
 }
 
 /** Print git's captured stderr through `gitErrorText`. */

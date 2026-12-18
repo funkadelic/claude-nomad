@@ -468,6 +468,11 @@ describe('buildPromptHeader', () => {
     expect(header).toContain('2 occurrences, 1 ignore entry');
   });
 
+  it('escapes control characters in the file name', () => {
+    const header = buildPromptHeader([makeFinding({ File: 'x\u001b[2K\r\ny' })], 1, 1, nullReader);
+    expect(header).toContain(String.raw`file:  x\u001b[2K\u000d\u000ay:1`);
+  });
+
   it('omits the occurrence/ignore-entry summary for a single-member group', () => {
     const f1 = makeFinding();
     const header = buildPromptHeader([f1], 1, 1, nullReader);

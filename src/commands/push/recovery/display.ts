@@ -5,6 +5,7 @@
  * it and from the seams module, never the reverse.
  */
 
+import { escapeUnsafe } from '../../../core/escape-unsafe.ts';
 import type { Finding } from '../gitleaks.scan.ts';
 import { findingKey, sessionIdFromFinding } from './seams.ts';
 import { describeSecret, formatNear, resolveSecretContext } from './secret-shape.ts';
@@ -63,7 +64,9 @@ export function renderFindingBlock(
   readLine: (file: string, line: number) => string | null,
   siblings: Finding[] = [],
 ): string[] {
-  const lines = [`  file:  ${finding.File}:${finding.StartLine}${sessionSuffix(finding)}`];
+  const lines = [
+    `  file:  ${escapeUnsafe(finding.File)}:${finding.StartLine}${sessionSuffix(finding)}`,
+  ];
   const { value, near, exact } = resolveSecretContext(finding, readLine, siblings);
   // Entropy is computed by gitleaks on the REAL secret. When alignment fell
   // back to the whole match span, the rendered value is a different string,

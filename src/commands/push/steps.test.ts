@@ -1,3 +1,6 @@
+import { cpSync } from 'node:fs';
+import { join } from 'node:path';
+
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -583,6 +586,20 @@ describe('runPushCore compose mode', () => {
       );
     },
   );
+
+  it('names a sync repo path with a hidden character so the command still works', async () => {
+    mockPipeline('', { revListCount: '1\n' });
+    const odd = join(env.repoUnderHome, 'a\u200db');
+    cpSync(join(env.repoUnderHome, 'path-map.json'), join(odd, 'path-map.json'));
+    process.env.NOMAD_REPO = odd;
+    try {
+      const { runPushCore } = await import('./push.ts');
+      await runPushCore({});
+    } finally {
+      delete process.env.NOMAD_REPO;
+    }
+    expect(errOutput(env)).toContain(String.raw`a\342\200\215b' push`);
+  });
 
   it('standalone push with nothing new and nothing unsent prints no unsent warning', async () => {
     mockPipeline('');

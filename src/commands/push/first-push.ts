@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 
-import { shQuote } from '../../sync/resume.ts';
+import { shQuotePrintable } from '../../sync/resume.ts';
 import { NomadFatal } from '../../core/utils.ts';
 import { assertFirstPushPrivate } from './privacy-gate.ts';
 
@@ -91,9 +91,9 @@ export function prepareFirstPush(repo: string, dryRun: boolean): boolean {
     if (!dryRun) startUnborn(repo, target);
     return true;
   }
-  const q = `git -C ${shQuote(repo)}`;
+  const q = `git -C ${shQuotePrintable(repo)}`;
   throw new NomadFatal(
-    `the sync repo has commits that were never sent to the empty remote, and nomad has not necessarily scanned them for secrets. Review them with \`${q} log\`, then send them with \`${q} push -u origin ${shQuote(branch)}\` and run nomad push again.`,
+    `the sync repo has commits that were never sent to the empty remote, and nomad has not necessarily scanned them for secrets. Review them with \`${q} log\`, then send them with \`${q} push -u origin ${shQuotePrintable(branch)}\` and run nomad push again.`,
   );
 }
 
