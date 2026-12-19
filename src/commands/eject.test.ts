@@ -22,6 +22,7 @@ import {
   manifestPath,
   settingsWrittenPath,
   sharedBaselinePath,
+  syncedRecordPath,
   type PathMap,
 } from '../core/config.ts';
 import { stubPlatform } from '../test-support/platform.ts';
@@ -336,6 +337,7 @@ describe('cmdEject', () => {
       crashDir(),
       manifestPath(),
       sharedBaselinePath(),
+      syncedRecordPath(),
       settingsWrittenPath(),
     ]) {
       expect(p.startsWith(printed + sep)).toBe(true);
@@ -383,13 +385,16 @@ describe('cmdEject', () => {
       for (const d of cacheDirs.splice(0)) rmSync(d, { recursive: true, force: true });
     });
 
-    /** A cache dir holding the three per-host records plus a backup snapshot. */
+    /** A cache dir holding the per-host records plus a backup snapshot. */
     function makeCache(): { cacheDir: string; records: string[]; backup: string } {
       const cacheDir = mkdtempSync(join(tmpdir(), 'nomad-eject-cache-'));
       cacheDirs.push(cacheDir);
-      const records = [settingsWrittenPath(), sharedBaselinePath(), manifestPath()].map((p) =>
-        join(cacheDir, basename(p)),
-      );
+      const records = [
+        settingsWrittenPath(),
+        sharedBaselinePath(),
+        syncedRecordPath(),
+        manifestPath(),
+      ].map((p) => join(cacheDir, basename(p)));
       for (const r of records) writeFileSync(r, '{}');
       const backup = join(cacheDir, 'backup', '20260101-000000');
       mkdirSync(backup, { recursive: true });
