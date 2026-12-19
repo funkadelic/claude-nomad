@@ -399,7 +399,7 @@ export async function runPushCore(
   }
   // Classify only a non-empty status; an empty status (dry-run on a clean
   // repo) has nothing to gate.
-  if (status) enforceAllowList(status, map);
+  if (status) enforceAllowList(status, map, dryRun);
   // dryRun skips git add / commit / push: run the read-only leak preview,
   // which prints any recovery below the rendered tree. The manifest is never
   // written on a dry-run.

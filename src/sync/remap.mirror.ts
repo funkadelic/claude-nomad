@@ -1,9 +1,11 @@
-import { lstatSync, mkdirSync, rmSync } from 'node:fs';
+import { lstatSync, mkdirSync, readdirSync, rmdirSync, rmSync } from 'node:fs';
 import { dirname, join, relative, sep } from 'node:path';
 
+import { HOST, type PathMap } from '../core/config.ts';
 import { die, log } from '../core/utils.ts';
 import { renameAtomicRetry } from '../core/utils.fs.ts';
 import { type ManifestDiff } from './manifest.ts';
+import { restoreKept, type CompareWithHead, type Restore } from './remap.head.ts';
 import {
   applySelective,
   obstruction,
@@ -23,6 +25,8 @@ export type MirrorPlan = {
   staged: boolean;
   /** Repo files to remove. */
   remove: string[];
+  /** Kept files to put back to git HEAD's content. */
+  restore: Restore[];
   /** How many files that only the repo has stay there. */
   kept: number;
 };
@@ -45,13 +49,15 @@ function assertPlainLocalDir(localDir: string): void {
 
 /**
  * Decide a full re-copy of one project, writing nothing. A file only the repo has is kept unless
- * the local file is over `cap`, `deleted` names it, or it is a link `deleted` paths went through.
+ * the local file is over `cap`, `deleted` names it, it is a link `deleted` paths went through, or
+ * git HEAD does not have it. The last cannot come from another machine, as push rebases first.
  *
  * @param deleted - Absolute local paths the old manifest has and this machine no longer has.
  */
 export function planMirror(
   localDir: string,
   repoDst: string,
+  compareWithHead: CompareWithHead,
   deleted: readonly string[] = [],
   cap?: number,
 ): MirrorPlan {
@@ -76,25 +82,43 @@ export function planMirror(
     goneDirs.has(rel) && lstatSync(join(repoDst, rel)).isSymbolicLink();
 
   const remove: string[] = [];
-  let kept = 0;
+  const rest: string[] = [];
   for (const rel of listFiles(repoDst)) {
     if (isReplaced(rel)) continue;
-    if (overCap.has(rel) || gone.has(rel) || isDeletedLink(rel)) remove.push(rel);
-    else kept++;
+    const drop = overCap.has(rel) || gone.has(rel) || isDeletedLink(rel);
+    (drop ? remove : rest).push(rel);
   }
-  return { staged: staged.size > 0 || remove.length > 0, remove, kept };
+  const { leftover, restore } = compareWithHead(repoDst, rest);
+  remove.push(...leftover);
+  return {
+    staged: staged.size > 0 || remove.length > 0,
+    remove,
+    restore,
+    kept: rest.length - leftover.length,
+  };
+}
+
+/** Remove `dir` and the folders in it that hold no files, without following links. */
+function pruneEmptyDirs(dir: string): void {
+  for (const e of readdirSync(dir, { withFileTypes: true })) {
+    if (e.isDirectory()) pruneEmptyDirs(join(dir, e.name));
+  }
+  if (readdirSync(dir).length === 0) rmdirSync(dir);
 }
 
 /**
- * Apply `plan`. `copyLocal` fills the temp folder first, so a failed copy leaves the repo folder
- * alone; then each file is moved in with one rename, and files the plan keeps are never touched.
+ * Apply `plan`. Kept files go back to HEAD's content first, so a local file wins where two names
+ * are one file on disk. `copyLocal` then fills the temp folder, so a failed copy removes and
+ * replaces nothing; after that each file is moved in with one rename.
  */
 export function applyMirror(
   plan: MirrorPlan,
+  repo: string,
   repoDst: string,
   copyLocal: (tmp: string) => void,
 ): void {
   const tmp = `${repoDst}${TMP_SUFFIX}`;
+  restoreKept(plan.restore, repo, repoDst, tmp);
   copyLocal(tmp);
   for (const rel of plan.remove) rmSync(join(repoDst, rel), { force: true });
   for (const rel of listFiles(tmp)) {
@@ -105,14 +129,52 @@ export function applyMirror(
     renameAtomicRetry(join(tmp, rel), dst);
   }
   rmSync(tmp, { recursive: true, force: true });
+  // An empty `.git` left behind would make the gitlink guard refuse every later push.
+  if (lstatSync(repoDst, { throwIfNoEntry: false })?.isDirectory()) pruneEmptyDirs(repoDst);
+}
+
+/** The temp folders a full re-copy of `logical` uses: its own, and `copyDirJsonlOnly`'s inside that. */
+const tempNames = (logical: string): string[] =>
+  [1, 2].map((n) => `${logical}${TMP_SUFFIX.repeat(n)}`);
+
+/**
+ * Names under `shared/projects` that hold only what a stopped push left: the temp folders of each
+ * project mapped on this host, leaving out any name that is itself a project on some host.
+ */
+export function strayCopyPaths(map: PathMap): string[] {
+  return Object.entries(map.projects)
+    .filter(([, hosts]) => hosts[HOST] && hosts[HOST] !== 'TBD')
+    .flatMap(([logical]) => tempNames(logical))
+    .filter((name) => !Object.hasOwn(map.projects, name));
+}
+
+/** Remove the temp folders a stopped push left; the allow-list would refuse every later push. */
+export function clearStrayCopies(repoProjects: string, map: PathMap): void {
+  for (const name of strayCopyPaths(map)) {
+    rmSync(join(repoProjects, name), { recursive: true, force: true });
+  }
+}
+
+/** Refuse a full re-copy whose temp folder would replace another project's folder. */
+function assertTempNamesFree(logical: string, map: PathMap): void {
+  const taken = tempNames(logical).find((name) => Object.hasOwn(map.projects, name));
+  if (taken === undefined) return;
+  die(
+    `path-map.json has a project named ${escapeUnsafe(taken)}, the name push uses for its temporary copy of ${escapeUnsafe(logical)}. ` +
+      'Rename that project, then push again.',
+  );
 }
 
 /** What every project of one push shares. */
 export type PushContext = {
+  /** Sync repo root. */
+  repo: string;
+  map: PathMap;
   /** Manifest diff, or `undefined` to re-copy every project in full. */
   selection: ManifestDiff | undefined;
   /** Paths the old manifest has and this machine no longer has; `undefined` with no manifest. */
   deleted: readonly string[] | undefined;
+  compareWithHead: CompareWithHead;
   /** Copy one local project folder to a path that holds nothing. */
   copyLocal: (localDir: string, dst: string) => void;
 };
@@ -146,9 +208,10 @@ export function planProject(
       write: () => applySelective(sel, localDir, repoDst) > 0,
     };
   }
-  const plan = planMirror(localDir, repoDst, ctx.deleted);
+  assertTempNamesFree(logical, ctx.map);
+  const plan = planMirror(localDir, repoDst, ctx.compareWithHead, ctx.deleted);
   const write = (): boolean => {
-    applyMirror(plan, repoDst, (tmp) => ctx.copyLocal(localDir, tmp));
+    applyMirror(plan, ctx.repo, repoDst, (tmp) => ctx.copyLocal(localDir, tmp));
     return plan.staged;
   };
   return { logical, repoDst, kept: plan.kept, wouldStage: () => plan.staged, write };

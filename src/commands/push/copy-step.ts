@@ -18,8 +18,8 @@ export function isSystemError(err: unknown): boolean {
  * names the step. Anything else (a bug, a `NomadFatal`) is rethrown unchanged.
  *
  * The wet message recommends `--full-scan` because extras and skills are cleared
- * before they are copied, and a failed session mirror can leave a project dir
- * missing, which only a full mirror repairs.
+ * before they are copied, and a failed session copy can leave a project dir
+ * partly updated, which a full re-copy finishes.
  *
  * @param what - What is being copied, as shown to the user (e.g. `extras`).
  * @param dryRun - When `true`, nothing was written, so the recovery text is left out.

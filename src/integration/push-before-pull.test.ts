@@ -1,9 +1,11 @@
 import { execFileSync } from 'node:child_process';
 import {
   appendFileSync,
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   renameSync,
   rmSync,
@@ -16,7 +18,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { encodePath } from '../core/utils.json.ts';
-import { gitOut, pushUpstreamChange } from '../test-support/git.ts';
+import { g, gitOut, pushUpstreamChange } from '../test-support/git.ts';
 import { type Host, makeWorld, runNomad } from '../test-support/world.ts';
 
 /** Whether `bin` runs on this machine; push needs both git and gitleaks. */
@@ -172,6 +174,78 @@ describe.skipIf(!hasBinary('git', '--version') || !hasBinary('gitleaks', 'versio
         expect(r.stderr).toContain(`${local} is a link or a file`);
         expect(gitOut(['status', '--porcelain'], a.repo)).toBe('');
       }
+    });
+
+    describe('after a push that stopped partway', () => {
+      /** The project's folder in this machine's sync repo. */
+      const inRepo = (): string => join(a.repo, 'shared', 'projects', 'p');
+
+      it('--full-scan publishes nothing it left, and counts only the synced file', () => {
+        syncOther();
+        push();
+        rmSync(manifest);
+        for (const f of ['staged.jsonl', 'untracked.jsonl']) {
+          writeFileSync(join(inRepo(), f), '{}\n');
+          if (f === 'staged.jsonl') g(['add', '-A'], a.repo);
+        }
+        writeFileSync(join(local, 'new.jsonl'), '{}\n');
+        const before = [
+          'gone.jsonl',
+          'one.jsonl',
+          'other.jsonl',
+          'staged.jsonl',
+          'untracked.jsonl',
+        ];
+        expect(push('--full-scan', '--dry-run')).toContain('would keep 1 session file ');
+        expect(readdirSync(inRepo()).sort()).toEqual(before);
+        expect(push('--full-scan')).toContain('kept 1 session file ');
+        const after = ['gone.jsonl', 'new.jsonl', 'one.jsonl', 'other.jsonl'];
+        expect(inOrigin()).toEqual(after);
+        expect(readdirSync(inRepo()).sort()).toEqual(after);
+      });
+
+      it.each([
+        ['staged', false],
+        ['unstaged', true],
+      ])('a leak added here and then deleted never goes out (%s)', (_name, unstage) => {
+        syncOther();
+        expect(runNomad(a, ['pull']).status).toBe(0);
+        // Built at runtime so no secret sits in this file.
+        const secret = ['gh', 'p_', 'BCcU4rgWmX3aPlSt9bN6yKzD7vH2eF8oG1qZ'].join('');
+        appendFileSync(join(local, 'other.jsonl'), `{"text":"tok=${secret}"}\n`);
+        expect(runNomad(a, ['push']).status).toBe(5);
+        const path = `${SESSIONS}/other.jsonl`;
+        if (unstage) g(['restore', '--staged', path], a.repo);
+        rmSync(join(local, 'other.jsonl'));
+
+        const onDisk = (): string => readFileSync(join(inRepo(), 'other.jsonl'), 'utf8');
+        expect(push('--full-scan', '--dry-run')).toContain('no leaks');
+        expect(onDisk()).toContain(secret);
+        expect(push('--full-scan')).toContain('no leaks');
+        expect(onDisk()).toBe('{"o":1}\n');
+        expect(gitOut(['show', `main:${path}`], origin)).toBe('{"o":1}');
+        expect(gitOut(['status', '--porcelain'], a.repo)).toBe('');
+        const backups = join(a.home, '.cache', 'claude-nomad', 'backup');
+        const saved = readdirSync(backups)
+          .map((ts) => join(backups, ts, 'repo', path))
+          .filter((f) => existsSync(f) && readFileSync(f, 'utf8').includes(secret));
+        expect(saved).not.toEqual([]);
+      });
+
+      it('an ordinary push clears its temp folders and goes through', () => {
+        push();
+        const strays = ['p.nomad-tmp', 'p.nomad-tmp.nomad-tmp'].map((n) =>
+          join(a.repo, 'shared', 'projects', n),
+        );
+        for (const stray of strays) cpSync(local, stray, { recursive: true });
+        writeFileSync(join(local, 'new.jsonl'), '{}\n');
+        push('--dry-run');
+        expect(strays.map((stray) => existsSync(stray))).toEqual([true, true]);
+        push();
+        expect(strays.map((stray) => existsSync(stray))).toEqual([false, false]);
+        expect(inOrigin()).toContain('new.jsonl');
+        expect(gitOut(['ls-tree', '-r', '--name-only', 'main'], origin)).not.toContain('nomad-tmp');
+      });
     });
   },
 );

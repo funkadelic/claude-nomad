@@ -2000,6 +2000,17 @@ describe('remapPush when a full copy fails partway', () => {
     const { remapPush } = await import('./remap.ts');
     expect(() => remapPush('20261218-000000')).toThrow('EACCES: no');
     expect(inRepo()).toEqual(['new', 'old', 'other']);
+
+    // The temp folder it left would block every push; an ordinary one clears it.
+    expect(readdirSync(join(repoFoo, '..')).sort()).toEqual(['foo', 'foo.nomad-tmp']);
+    vi.doUnmock('../core/utils.fs.ts');
+    vi.resetModules();
+    const next = await import('./remap.ts');
+    const selection: ManifestDiff = { changed: new Set(), deleted: [] };
+    next.remapPush('20261218-000001', { dryRun: true, selection });
+    expect(readdirSync(join(repoFoo, '..')).sort()).toEqual(['foo', 'foo.nomad-tmp']);
+    next.remapPush('20261218-000002', { selection });
+    expect(readdirSync(join(repoFoo, '..'))).toEqual(['foo']);
   });
 });
 

@@ -7,7 +7,15 @@ import { assertSafeLocalRoot } from './extras/guards.ts';
 import { claudeHome, repoHome, HOST, type PathMap } from '../core/config.ts';
 import { type ManifestDiff } from './manifest.ts';
 import { forgetPushed, isGrownEntry, listGrownLocally } from './remap.grown.ts';
-import { planProject, reportKept, TMP_SUFFIX, type ProjectPush } from './remap.mirror.ts';
+import { headReader } from './remap.head.ts';
+import {
+  clearStrayCopies,
+  planProject,
+  reportKept,
+  TMP_SUFFIX,
+  type ProjectPush,
+  type PushContext,
+} from './remap.mirror.ts';
 import { assertPlainProjectsRoot, skipForSelection } from './remap.selective.ts';
 import { skipOversize } from './remap.size.ts';
 import { die, item, log } from '../core/utils.ts';
@@ -311,8 +319,9 @@ function writeProjects(projects: ProjectPush[], backup: (repoDst: string) => voi
  * stat-cache. When absent (cold start or full rescan), or when a project's repo
  * path holds a symlink, a file where a directory goes, or a directory where a
  * file goes (`selectionNeedsMirror`), the entire project dir is copied again.
- * That removes a repo file only when `opts.deleted` names it or its local copy
- * is over the size cap; other files only the repo has stay (another machine may
+ * That removes a repo file only when `opts.deleted` names it, its local copy is
+ * over the size cap, or git HEAD does not have it (a stopped push left it).
+ * Other files only the repo has stay with HEAD's content (another machine may
  * have added them), and are counted in a log line when there is no record.
  * A project dir that is a link or a file refuses a full copy.
  * A `shared/` or `shared/projects/` that is not a real directory refuses the
@@ -358,7 +367,14 @@ export function remapPush(
   assertPlainProjectsRoot(repo);
 
   const deleted = opts.selection?.deleted ?? opts.deleted;
-  const ctx = { selection: opts.selection, deleted, copyLocal: copyDirJsonlOnly };
+  const ctx: PushContext = {
+    repo,
+    map,
+    selection: opts.selection,
+    deleted,
+    compareWithHead: headReader(repo),
+    copyLocal: copyDirJsonlOnly,
+  };
   const projects: ProjectPush[] = [];
   for (const dir of readdirSync(localProjects)) {
     // Ignore staging dirs left by a copy interrupted before its rename swap;
@@ -380,6 +396,7 @@ export function remapPush(
   } else {
     // Created only now, so a refused push leaves no empty shared/projects/ behind.
     mkdirSync(repoProjects, { recursive: true });
+    clearStrayCopies(repoProjects, map);
     pushed.push(...writeProjects(projects, (dst) => backupRepoWrite(dst, ts, repo)));
   }
   if (deleted === undefined) {
