@@ -33,6 +33,8 @@ export type SyncedState = {
   replaced: string[];
   /** How many files another machine changed and push left alone. */
   left: number;
+  /** How many files only the sync repo has and push left there. */
+  kept: number;
   /** Repo paths not sent because git could not say whether a local `.gitignore` covers them. */
   unchecked: string[];
 };
@@ -114,6 +116,7 @@ export function readSynced(repo: string): SyncedState {
     modes: process.platform !== 'win32',
     replaced: [],
     left: 0,
+    kept: 0,
     unchecked: [],
   };
   // Without its own .git, git would answer for a repo further up.

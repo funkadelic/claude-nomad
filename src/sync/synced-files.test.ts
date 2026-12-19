@@ -224,6 +224,15 @@ describe.each(FOLDERS)('push of $name', ({ repo, local, push }) => {
     });
   });
 
+  it('counts the files only the sync repo has, leaving out what was replaced', async () => {
+    theirs({ 'x/a.md': 'a\n', 'y/b.md': 'b\n', z: 'z\n' });
+    mine({ 'z/c.md': 'c\n' });
+    execFileSync('mkfifo', [join(local(), 'pipe')]);
+    const synced = await send();
+    expect([synced.kept, synced.record]).toEqual([2, undefined]);
+    expect((await send()).record).toBeDefined();
+  });
+
   describe('with no real folder on this machine', () => {
     const backup = (): string => join(w.home, '.cache', 'claude-nomad', 'backup');
     const take = { missing: () => undefined, 'a link': () => symlinkSync(tmp, local()) };

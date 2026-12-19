@@ -82,6 +82,7 @@ export function pushFiles(root: SyncedRoot, state: SyncedState, dryRun = false):
   state.replaced.push(...plan.replaced.map((rel) => repoPathOf(root, rel)));
   state.unchecked.push(...plan.unchecked.map((rel) => repoPathOf(root, rel)));
   state.left += plan.left.length;
+  state.kept += plan.kept.length;
   if (dryRun) return;
   const target = join(state.repo, root.repo);
   const changes = new Set([...plan.copy, ...plan.remove]);
@@ -156,7 +157,7 @@ export function nameList(paths: readonly string[]): string {
 /** `1 file`, `2 files`. */
 export const fileCount = (n: number): string => `${n} ${n === 1 ? 'file' : 'files'}`;
 
-/** Tell the user what push replaced, left alone or held back, and what to do next. */
+/** Tell the user what push replaced, left alone, kept or held back, and what to do next. */
 export function reportPush(state: SyncedState, dryRun = false): void {
   if (state.replaced.length > 0) {
     const git = `git -C ${shQuotePrintable(state.repo)} log -p -- ${shQuotePrintable(state.replaced[0])}`;
@@ -171,8 +172,17 @@ export function reportPush(state: SyncedState, dryRun = false): void {
     );
   }
   if (state.left > 0) {
+    // A pull replaces edits that were not sent yet, so a dry run must not suggest it first.
+    const next = dryRun ? 'push first, then run `nomad pull`' : 'run `nomad pull`';
     log(
-      `${dryRun ? 'would keep' : 'kept'} another machine's changes to ${fileCount(state.left)}; run \`nomad pull\` to get them`,
+      `${dryRun ? 'would keep' : 'kept'} another machine's changes to ${fileCount(state.left)}; ${next} to get them`,
+    );
+  }
+  if (state.kept > 0 && state.firstCommit !== '' && state.record === undefined) {
+    log(
+      `${dryRun ? 'would keep' : 'kept'} ${fileCount(state.kept)} found in the sync repo but not on this machine. ` +
+        'nomad has no record yet of what this machine had, so it cannot tell a file you deleted from one another machine added. ' +
+        'Anything you did delete comes back on the next pull; delete it again then.',
     );
   }
 }

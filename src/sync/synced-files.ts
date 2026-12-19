@@ -48,6 +48,7 @@ export type SyncedPlan = {
   remove: string[];
   replaced: string[];
   left: string[];
+  kept: string[];
   held: string[];
   /** The part of `held` git could not check. */
   unchecked: string[];
@@ -201,6 +202,8 @@ export function planFiles(root: SyncedRoot, state: SyncedState): SyncedPlan {
     remove: [...inGit.filter(root.isExcluded), ...pick('delete'), ...inTheWay],
     replaced: [...pick('replace'), ...inTheWay],
     left: pick('leave'),
+    // Something that is neither a file nor a link is `keep` too, and not in the sync repo.
+    kept: pick('keep').filter((rel) => state.theirs.has(repoPathOf(root, rel)) && !isInTheWay(rel)),
     held: pick('hold'),
     unchecked,
   };
