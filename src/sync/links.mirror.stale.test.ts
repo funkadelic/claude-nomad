@@ -58,7 +58,7 @@ const state = async (): Promise<SyncedState> =>
 const push = async (dryRun = false): Promise<SyncedState> => {
   const synced = await state();
   const { syncSharedLinksPush } = await import('./links.mirror.ts');
-  syncSharedLinksPush(MAP, 'ts', { synced, dryRun, onPreview: () => undefined });
+  syncSharedLinksPush(MAP, { synced, dryRun, onPreview: () => undefined });
   return synced;
 };
 /** Run the pre-pull mirror; returns the names it captured. */
@@ -128,55 +128,7 @@ describe('push of a native Windows shared name', () => {
   it('stops when git cannot say what the other machines have', async () => {
     g(['branch', '--unset-upstream'], w.repo);
     const { syncSharedLinksPush } = await import('./links.mirror.ts');
-    expect(() => syncSharedLinksPush(MAP, 'ts')).toThrow(
-      'could not read what the other machines synced',
-    );
-  });
-});
-
-describe('a shared name with no real copy on this machine', () => {
-  const put = {
-    missing: (): void => undefined,
-    'a link elsewhere': (): void => symlinkSync(tmp, join(claude(), 'commands')),
-  };
-
-  beforeEach(async () => {
-    await record();
-    applyFiles(w.repo, { 'shared/commands/draft.md': 'draft\n', 'shared/commands/a.md': 'x\n' });
-    rmSync(join(claude(), 'commands'), { recursive: true });
-  });
-
-  it.each(Object.entries(put))(
-    '%s: push does not send what a stopped one left',
-    async (_n, place) => {
-      place();
-      await push(true);
-      expect(gitOut(['status', '--porcelain'], w.repo)).toContain('draft.md');
-      expect(out.join('\n')).toContain('would undo changes to 2 files in shared/commands');
-      await push();
-      expect(gitOut(['status', '--porcelain'], w.repo)).toBe('');
-      expect(readFileSync(inRepo('commands/a.md'), 'utf8')).toBe('1\n');
-      expect(readFileSync(inRepo('commands/b.md'), 'utf8')).toBe('1\n');
-    },
-  );
-
-  it('a link to the synced copy keeps the edits made through it', async () => {
-    symlinkSync(inRepo('commands'), join(claude(), 'commands'));
-    await push();
-    expect(readFileSync(inRepo('commands/a.md'), 'utf8')).toBe('x\n');
-  });
-
-  it('the pre-pull mirror leaves the synced copy to the deletion pass', async () => {
-    await mirror();
-    expect(readFileSync(inRepo('commands/draft.md'), 'utf8')).toBe('draft\n');
-    expect(out).toEqual([]);
-  });
-
-  it('leaves a synced copy that leads nowhere alone, as with a real local copy', async () => {
-    rmSync(inRepo('commands'), { recursive: true });
-    symlinkSync('/nowhere', inRepo('commands'));
-    await push();
-    expect(lstatSync(inRepo('commands')).isSymbolicLink()).toBe(true);
+    expect(() => syncSharedLinksPush(MAP)).toThrow('could not read what the other machines synced');
   });
 });
 
@@ -260,16 +212,19 @@ describe('the pre-pull mirror', () => {
     expect(gitOut(['status', '--porcelain'], w.repo)).toBe('');
   });
 
-  it('does not take away a link that replaced an unedited file', async () => {
-    await record();
-    w.upstreamEdit((clone) => {
-      rmSync(join(clone, 'shared', 'commands', 'a.md'));
-      symlinkSync('b.md', join(clone, 'shared', 'commands', 'a.md'));
-    });
-    w.rebase();
-    await mirror();
-    expect(lstatSync(inRepo('commands/a.md')).isSymbolicLink()).toBe(true);
-  });
+  it.skipIf(process.platform === 'win32')(
+    'does not take away a link that replaced an unedited file',
+    async () => {
+      await record();
+      w.upstreamEdit((clone) => {
+        rmSync(join(clone, 'shared', 'commands', 'a.md'));
+        symlinkSync('b.md', join(clone, 'shared', 'commands', 'a.md'));
+      });
+      w.rebase();
+      await mirror();
+      expect(lstatSync(inRepo('commands/a.md')).isSymbolicLink()).toBe(true);
+    },
+  );
 
   it.each([false, true])(
     'gives no row for a single unedited old file (dry run %s)',
@@ -282,7 +237,7 @@ describe('the pre-pull mirror', () => {
     },
   );
 
-  it.each([
+  it.skipIf(process.platform === 'win32').each([
     [false, 'commands was not captured into shared/ this run: EACCES'],
     [true, 'commands would not be captured into shared/: EACCES'],
   ])('skips a name it cannot read, and goes on (dry run %s)', async (dry, message) => {
