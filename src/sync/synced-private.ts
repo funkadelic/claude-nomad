@@ -134,7 +134,7 @@ export function planKept(
   let before: number;
   do {
     before = incoming.size;
-    for (const [rel, text] of [...incoming]) {
+    for (const [rel, text] of incoming) {
       next.set(rel, text);
       const shown = countShown();
       if (shown === 0) {
