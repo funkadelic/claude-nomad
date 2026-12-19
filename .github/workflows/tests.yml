@@ -23,7 +23,8 @@ jobs:
   test:
     name: test (${{ matrix.os }}, node ${{ matrix.node-version }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    # A slow Windows runner needs over 15 minutes; a cancelled job does not say which test failed.
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:

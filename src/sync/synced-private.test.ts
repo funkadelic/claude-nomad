@@ -61,7 +61,10 @@ const FOLDERS = [
   },
 ];
 
-describe.each(FOLDERS)('a pull of $name', ({ name, repo, local, step }) => {
+// Both go through the same code, and starting git is slow on Windows, so one is enough there.
+const TESTED = process.platform === 'win32' ? FOLDERS.slice(0, 1) : FOLDERS;
+
+describe.each(TESTED)('a pull of $name', ({ name, repo, local, step }) => {
   const mine = (files: Files): void => applyFiles(local(), files);
   const theirs = (files: Files): void =>
     w.upstream(Object.fromEntries(Object.entries(files).map(([f, c]) => [`${repo}/${f}`, c])));

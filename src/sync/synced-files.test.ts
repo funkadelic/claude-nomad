@@ -68,7 +68,10 @@ const FOLDERS = [
   },
 ];
 
-describe.each(FOLDERS)('push of $name', ({ repo, local, push }) => {
+// Both go through the same code, and starting git is slow on Windows, so one is enough there.
+const TESTED = process.platform === 'win32' ? FOLDERS.slice(0, 1) : FOLDERS;
+
+describe.each(TESTED)('push of $name', ({ repo, local, push }) => {
   /** The folder in this machine's sync repo. */
   const inRepo = (rel: string): string => join(w.repo, repo, rel);
   /** Other machine's change to the folder. */
