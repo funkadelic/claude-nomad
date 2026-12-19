@@ -171,6 +171,23 @@ setting in the sync repo's own git config still stops gitleaks from reading your
 `diff.orderFile` naming a missing file, say), push stops with a scan error rather than pushing
 unscanned.
 
+A full rescan copies every session on this machine into the sync repo again. Sessions that were
+never on this machine stay there, even if you have not pulled them yet. A session you deleted here
+is removed from the sync repo only if it was on this machine at your last push that sent something.
+Otherwise it stays, for example when you pulled it and deleted it before pushing, and it comes back
+on the next pull. If nothing has been sent from this machine yet, or its record of the last push is
+gone, push cannot tell what you deleted: it keeps every session already synced and, for projects
+that still have a folder here, tells you how many files that is.
+One exception: if a folder inside a project's session folder is a link here (a linked `memory/`, for
+example), a full rescan replaces that folder in the sync repo with the link, which removes any files
+only another machine had in it. The backup push makes first still has them.
+
+A full rescan stops, before it changes any session in the sync repo, if a project's own folder under
+`~/.claude/projects/` is a link or a file. Put the real folder at that path and push again. If the
+link points to a folder that is missing, such as one on an unplugged disk, an ordinary push stops
+too if this machine has pushed sessions from that project before. Reconnect the folder or remove the
+link.
+
 Before it commits anything, push asks GitHub (through `gh`) whether your sync repo is private, and
 stops if it is not. There is no flag to override this: make the repo private and push again. When
 push cannot check (`gh` is missing, logged out or offline, or the repo is not on `github.com`), it
@@ -202,7 +219,7 @@ broken pointer, because nothing checked where that entry leads. Neither warning 
 | Flag               | Description                                                                                                                                                                                                                                                        |
 | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `--dry-run`        | Run pre-push safety checks (gitleaks probe, rebase, remap preview, gitlink scan, allow-list) and a read-only gitleaks leak preview over a throwaway temp copy of the sessions, extras, and non-gsd user skills this host would stage. Exits with code 5 if a leak is found, or if the staged tree cannot be scanned cleanly (the scan ran but produced no parseable report); both fail closed with the same leak-blocked code a real push uses, so a scripted `$? == 5` pre-flight buckets them the same way. Only a scan that could not run at all (gitleaks or git missing, or the temp copy could not be written) exits 1. Also exits 1, and says a real run would be refused, when GitHub says the repo is not private. Writes nothing to `~/.claude/` and commits/pushes nothing, but the rebase above updates the sync repo (`~/claude-nomad/`) first.    |
-| `--full-scan`      | Ignore the per-host push manifest and rescan all transcripts, then rewrite the manifest on success. Use after a gitleaks upgrade, after editing a gitleaks config file, after a push that stopped partway (it rebuilds every project's copy in the sync repo), or when in doubt. Composes freely with `--dry-run` and all resolution modes. |
+| `--full-scan`      | Ignore the per-host push manifest and rescan all transcripts, then rewrite the manifest on success. Use after a gitleaks upgrade, after editing a gitleaks config file, after a push that stopped partway (it copies every session on this machine into the sync repo again and drops what the stopped push left there uncommitted for sessions that are gone here, as long as the project is mapped on this machine and its folder under `~/.claude/projects/` is still there and is not a link), or when in doubt. Composes freely with `--dry-run` and all resolution modes. |
 | `--redact-all`     | Redact all findings non-interactively (backup written first) without a TTY. Does not auto-Allow findings. After redaction re-stages and re-scans; aborts with the session-aware FATAL if any finding survives. Mutually exclusive with `--allow*`; cannot combine with `--dry-run`. See [Recovery flows](/claude-nomad/recovery/). |
 | `--allow <rule>`   | Append the fingerprint of every finding whose gitleaks rule id matches `<rule>` to `.gitleaksignore`, re-stage, and re-scan. Proceeds only when no finding survives. Never skips scanning. No TTY required. Mutually exclusive with `--redact-all` and `--allow-all`; cannot combine with `--dry-run`. See [Recovery flows](/claude-nomad/recovery/). |
 | `--allow-all`      | Append the fingerprint of every current finding to `.gitleaksignore`, re-stage, and re-scan. Proceeds only when no finding survives. Never skips scanning. No TTY required. Mutually exclusive with `--redact-all` and `--allow`; cannot combine with `--dry-run`. See [Recovery flows](/claude-nomad/recovery/). |

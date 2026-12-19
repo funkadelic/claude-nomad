@@ -59,7 +59,9 @@ function buildCurrentMap(map: PathMap | null): Record<string, { size: number; mt
  * @param scannerVersion - Current scanner version from `probeGitleaks()`.
  * @param configHash - Current config identity from `computeConfigHash()`.
  * @param fullScan - `true` when `--full-scan` was passed.
- * @returns `{ selection, newManifest }` ready for remapPush and writeManifest.
+ * @returns `{ selection, deleted, newManifest }` ready for remapPush and
+ *   writeManifest. `deleted` lists the paths `old` has and this machine no
+ *   longer has, full rescan or not; `undefined` when there is no `old`.
  */
 function computePushSelection(
   map: PathMap | null,
@@ -67,7 +69,7 @@ function computePushSelection(
   scannerVersion: string,
   configHash: string,
   fullScan: boolean,
-): { selection: ManifestDiff | undefined; newManifest: Manifest } {
+): { selection: ManifestDiff | undefined; deleted: string[] | undefined; newManifest: Manifest } {
   const current = buildCurrentMap(map);
   const fullRescan = shouldFullRescan(old, scannerVersion, configHash, fullScan);
   const hashCache = new Map<string, string>();
@@ -83,17 +85,18 @@ function computePushSelection(
   const delta: ManifestDiff = fullRescan
     ? { changed: new Set(Object.keys(current)), deleted: [] }
     : diffManifest(old, current, cachedHash);
+  // Not `diffManifest`: it reads each entry, and a full rescan must survive a corrupt one.
+  const deleted = old === null ? undefined : Object.keys(old.files).filter((k) => !(k in current));
   const files: Record<string, ManifestEntry> = {};
   for (const [key, meta] of Object.entries(current)) {
     const hash = delta.changed.has(key) ? cachedHash(key) : old!.files[key].hash;
     files[key] = { size: meta.size, mtime: meta.mtime, hash };
   }
-  // A full rescan returns NO selection so remapPush and the dry-run preview fall
-  // back to the full-directory mirror, which also prunes repo-side files no
-  // longer in the source. A populated full-rescan selection (deleted: []) would
-  // skip that cleanup and leave stale transcripts behind.
+  // A full rescan returns NO selection so remapPush and the dry-run preview copy
+  // every project in full; `deleted` then says which repo files may go.
   return {
     selection: fullRescan ? undefined : delta,
+    deleted,
     newManifest: buildManifest(files, scannerVersion, configHash),
   };
 }
@@ -112,7 +115,8 @@ function computePushSelection(
  * @param scannerVersion - Current scanner version from `probeGitleaks()`.
  * @param configHash - Current config identity from `computeConfigHash()`.
  * @param fullScan - `true` when `--full-scan` was passed.
- * @returns `{ map, selection, newManifest }` ready for remapPush and writeManifest.
+ * @returns `{ map, selection, deleted, newManifest }` ready for remapPush and
+ *   writeManifest; see `computePushSelection` for `deleted`.
  */
 export function loadSelectionForPush(
   mapPath: string,
@@ -120,14 +124,19 @@ export function loadSelectionForPush(
   scannerVersion: string,
   configHash: string,
   fullScan: boolean,
-): { map: PathMap | null; selection: ManifestDiff | undefined; newManifest: Manifest } {
+): {
+  map: PathMap | null;
+  selection: ManifestDiff | undefined;
+  deleted: string[] | undefined;
+  newManifest: Manifest;
+} {
   const map: PathMap | null = existsSync(mapPath) ? readPathMap(mapPath) : null;
-  const { selection, newManifest } = computePushSelection(
+  const { selection, deleted, newManifest } = computePushSelection(
     map,
     old,
     scannerVersion,
     configHash,
     fullScan,
   );
-  return { map, selection, newManifest };
+  return { map, selection, deleted, newManifest };
 }

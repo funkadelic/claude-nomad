@@ -7,27 +7,22 @@ import { assertSafeLocalRoot } from './extras/guards.ts';
 import { claudeHome, repoHome, HOST, type PathMap } from '../core/config.ts';
 import { type ManifestDiff } from './manifest.ts';
 import { forgetPushed, isGrownEntry, listGrownLocally } from './remap.grown.ts';
+import { headReader } from './remap.head.ts';
 import {
-  applySelective,
-  assertPlainProjectsRoot,
-  selectionNeedsMirror,
-  selectiveWouldChange,
-  skipForSelection,
-} from './remap.selective.ts';
-import { hasAnyFile, mirrorWouldStage, skipOversize } from './remap.size.ts';
+  clearStrayCopies,
+  planProject,
+  reportKept,
+  TMP_SUFFIX,
+  type ProjectPush,
+  type PushContext,
+} from './remap.mirror.ts';
+import { assertPlainProjectsRoot, skipForSelection } from './remap.selective.ts';
+import { skipOversize } from './remap.size.ts';
 import { die, item, log } from '../core/utils.ts';
 import { backupBeforeWrite, backupRepoWrite, renameAtomicRetry } from '../core/utils.fs.ts';
 import { encodePath, readPathMap } from '../core/utils.json.ts';
 
 export { scanLocalOnly } from './remap.scan.ts';
-
-/**
- * Suffix for the sibling staging directory used by `atomicMirror`. Stray dirs
- * with this suffix are leftovers from a copy interrupted before its final
- * rename; the next mirror of the same `dst` removes them, and the push readdir
- * loop skips them so they never count as projects.
- */
-const TMP_SUFFIX = '.nomad-tmp';
 
 /**
  * Atomic mirror copy: fully populate a sibling temp dir, then swap it into
@@ -54,12 +49,10 @@ function atomicMirror(src: string, dst: string, options: Parameters<typeof cpSyn
 }
 
 /**
- * Pull-only retain-merge overlay for a session dir. Unlike the push-side
- * mirror copy (which mirror-replaces `dst`, evicting local-only entries via
- * `atomicMirror`'s `rmSync(dst)`), this ADDS and OVERWRITES repo-tracked files
- * while NEVER
- * deleting a local-only entry: session transcripts, sibling `subagents/` dirs,
- * and `memory/` files that were never pushed survive the pull. It follows the
+ * Pull-only retain-merge overlay for a session dir. This ADDS and OVERWRITES
+ * repo-tracked files while NEVER deleting a local-only entry: session
+ * transcripts, sibling `subagents/` dirs, and `memory/` files that were never
+ * pushed survive the pull. It follows the
  * same copy-plus-path-translate approach as `copyExtrasFilteredPreserving`
  * MINUS the prune pass (retention means never delete local-only), so there is
  * no `rmSync(dst)` and no prune call.
@@ -69,8 +62,8 @@ function atomicMirror(src: string, dst: string, options: Parameters<typeof cpSyn
  * than written THROUGH to an external target (`~/.ssh`, `~/.bashrc`); the
  * `() => false` excludes nothing (sessions have no deny-set). `verbatimSymlinks:
  * true` is load-bearing so relative symlink targets are not rewritten across
- * hosts (see nodejs/node issue 41693). Pull-only: `remapPush` keeps the
- * exact-mirror `copyDirJsonlOnly` path unchanged.
+ * hosts (see nodejs/node issue 41693). Pull-only: `remapPush` merges through
+ * `planProject`.
  *
  * The copy runs through `cpSyncGuarded` so an upstream file/directory type flip
  * in a session tree (e.g. a `subagents/` dir replaced by a regular `subagents`
@@ -111,12 +104,10 @@ function overlaySessionDir(src: string, dst: string, kept: string[]): void {
  * and produce one dim, indented `skip <rel>: extension not in allowlist`
  * list line each. The filter must allow the source root explicitly: cpSync
  * invokes the filter on src === src first, and a false return
- * there would abort the whole copy. Used by remapPush only; remapPull
- * uses `overlaySessionDir` (retain-merge) because the repo side is already
- * curated by the push gate and local-only entries must survive. Uses the same
- * atomic temp-then-rename swap as the other push-side copies;
- * the filter keys off `relative(src, ...)` so it is unaffected by the staging
- * destination. Files over `cap` at any depth are skipped with a warn line.
+ * there would abort the whole copy. It REPLACES `dst`, so callers pass a path
+ * that holds nothing to keep: push a temp dir that `applyMirror` then merges,
+ * the leak preview and doctor a throwaway tree. The filter keys off
+ * `relative(src, ...)` so it is unaffected by the staging destination. Files over `cap` at any depth are skipped with a warn line.
  */
 export function copyDirJsonlOnly(src: string, dst: string, cap?: number): void {
   atomicMirror(src, dst, {
@@ -133,52 +124,6 @@ export function copyDirJsonlOnly(src: string, dst: string, cap?: number): void {
       return false;
     },
   });
-}
-
-/**
- * Copy one project into the repo, per file or as a full mirror (see
- * `remapPush`). Returns `false` when nothing was staged: every change was an
- * over-cap skip, or the mirror left an empty dir that held nothing before.
- * `backup` snapshots the repo side first: git history exists only after the
- * commit, so a corrupt local dir would otherwise have no rollback path.
- *
- * @param localDir - Absolute path of `~/.claude/projects/<encoded>/`.
- * @param repoDst - Absolute path of `shared/projects/<logical>/`.
- * @param sel - Manifest diff, or `undefined` for a full mirror.
- * @param backup - Runs before the first write.
- */
-function copyProject(
-  localDir: string,
-  repoDst: string,
-  sel: ManifestDiff | undefined,
-  backup: () => void,
-): boolean {
-  backup();
-  if (sel !== undefined && !selectionNeedsMirror(sel, localDir, repoDst)) {
-    return applySelective(sel, localDir, repoDst) > 0;
-  }
-  const had = hasAnyFile(repoDst);
-  copyDirJsonlOnly(localDir, repoDst);
-  return had || hasAnyFile(repoDst);
-}
-
-/**
- * Dry-run twin of `copyProject`: whether it would stage anything, with no copy
- * or warning.
- *
- * @param localDir - Absolute path of `~/.claude/projects/<encoded>/`.
- * @param repoDst - Absolute path of `shared/projects/<logical>/`.
- * @param sel - Manifest diff, or `undefined` for a full mirror.
- */
-function projectWouldChange(
-  localDir: string,
-  repoDst: string,
-  sel: ManifestDiff | undefined,
-): boolean {
-  if (sel !== undefined && !selectionNeedsMirror(sel, localDir, repoDst)) {
-    return selectiveWouldChange(sel, localDir, repoDst);
-  }
-  return hasAnyFile(repoDst) || mirrorWouldStage(localDir);
 }
 
 /**
@@ -341,6 +286,16 @@ function buildReverseMap(map: PathMap): Map<string, string> {
   return reverse;
 }
 
+/** Back up and write each project in turn; returns the names of those that staged anything. */
+function writeProjects(projects: ProjectPush[], backup: (repoDst: string) => void): string[] {
+  const staged: string[] = [];
+  for (const p of projects) {
+    backup(p.repoDst);
+    if (p.write()) staged.push(p.logical);
+  }
+  return staged;
+}
+
 /**
  * Push: copy local path-encoded dirs back to repo under logical names.
  *
@@ -354,8 +309,8 @@ function buildReverseMap(map: PathMap): Map<string, string> {
  * runs during the reverse-map build, so it fires under `dryRun` too.
  *
  * `opts.dryRun` (default `false`): when `true`, collect `wouldPush` without
- * calling `backupRepoWrite` + `copyDirJsonlOnly`. Collision detection runs
- * identically in both modes.
+ * writing. Both modes decide every project first (`planProject`), so the two
+ * lists agree and a refusal in any project stops the push before its first write.
  *
  * `opts.selection` (optional): a `ManifestDiff` from `diffManifest`. When
  * provided, only files in `selection.changed` are copied and only files in
@@ -363,28 +318,33 @@ function buildReverseMap(map: PathMap): Map<string, string> {
  * untouched so their destination inode and mtime remain valid for git's
  * stat-cache. When absent (cold start or full rescan), or when a project's repo
  * path holds a symlink, a file where a directory goes, or a directory where a
- * file goes (`selectionNeedsMirror`), the entire project dir is mirrored via
- * `copyDirJsonlOnly`, preserving today's behavior including stale-file cleanup.
+ * file goes (`selectionNeedsMirror`), the entire project dir is copied again.
+ * That removes a repo file only when `opts.deleted` names it, its local copy is
+ * over the size cap, or git HEAD does not have it (a stopped push left it).
+ * Other files only the repo has stay with HEAD's content (another machine may
+ * have added them), and are counted in a log line when there is no record.
+ * A project dir that is a link or a file refuses a full copy.
  * A `shared/` or `shared/projects/` that is not a real directory refuses the
  * push (`assertPlainProjectsRoot`), in dry runs too.
  *
  * Returns `pushed` (logical names actually copied, wet mode) and `wouldPush`
  * (logical names under `dryRun`) alongside the counts so cmdPush can render a
  * grouped tree. Both lists leave out a project the size cap leaves nothing to
- * stage. A mirrored project is listed when its repo copy holds files before or
- * after, even if the bytes come out identical (git status decides what
- * commits). This function no longer logs per-project `pushed X -> Y` /
- * `skip ... not in path-map` / `would push:` lines inline; the
+ * stage. A fully copied project is listed when any file is copied or removed,
+ * even if the bytes come out identical (git status decides what commits).
+ * This function no longer logs per-project `pushed X -> Y` / `skip ... not in path-map` / `would push:` lines inline; the
  * `copyDirJsonlOnly` extension-skip log is a separate file-filter concern and
  * is preserved, as are the degenerate early-return `log(...)` lines.
  *
  * @param ts - backup timestamp namespace.
  * @param opts.dryRun - when `true`, collect `wouldPush` without mutating.
- * @param opts.selection - manifest delta; when absent the full dir is mirrored.
+ * @param opts.selection - manifest delta; when absent the full dir is copied.
+ * @param opts.deleted - local paths the old manifest has and this machine no
+ *   longer has; taken from `selection` when there is one, `undefined` with no manifest.
  */
 export function remapPush(
   ts: string,
-  opts: { dryRun?: boolean; selection?: ManifestDiff } = {},
+  opts: { dryRun?: boolean; selection?: ManifestDiff; deleted?: readonly string[] } = {},
 ): { unmapped: number; collisions: number; pushed: string[]; wouldPush: string[] } {
   const dryRun = opts.dryRun === true;
   let unmapped = 0;
@@ -403,14 +363,22 @@ export function remapPush(
   const repoProjects = join(repo, 'shared', 'projects');
 
   const reverse = buildReverseMap(map);
-  if (!existsSync(localProjects)) return { unmapped, collisions: 0, pushed, wouldPush };
-  // Create the repo destination only after collision detection passes and we
-  // know there is something to push, so a failing or no-op push is fully
-  // side-effect-free (no empty shared/projects/ left behind).
   assertPlainProjectsRoot(repo);
-  if (!dryRun) mkdirSync(repoProjects, { recursive: true });
+  if (!existsSync(localProjects)) {
+    if (!dryRun) clearStrayCopies(repoProjects, map);
+    return { unmapped, collisions: 0, pushed, wouldPush };
+  }
 
-  const listed = dryRun ? wouldPush : pushed;
+  const deleted = opts.selection?.deleted ?? opts.deleted;
+  const ctx: PushContext = {
+    repo,
+    map,
+    selection: opts.selection,
+    deleted,
+    compareWithHead: headReader(repo),
+    copyLocal: copyDirJsonlOnly,
+  };
+  const projects: ProjectPush[] = [];
   for (const dir of readdirSync(localProjects)) {
     // Ignore staging dirs left by a copy interrupted before its rename swap;
     // they are not projects and a later remap of the real dir cleans them up.
@@ -424,11 +392,19 @@ export function remapPush(
     const repoDst = join(repoProjects, logical);
     // With a selection, skip logicals that have no changed or deleted files.
     if (skipForSelection(opts.selection, localDir)) continue;
-    const sel = opts.selection;
-    const staged = dryRun
-      ? projectWouldChange(localDir, repoDst, sel)
-      : copyProject(localDir, repoDst, sel, () => backupRepoWrite(repoDst, ts, repo));
-    if (staged) listed.push(logical);
+    projects.push(planProject(logical, localDir, repoDst, ctx));
+  }
+  if (dryRun) {
+    wouldPush.push(...projects.filter((p) => p.wouldStage()).map((p) => p.logical));
+  } else {
+    // Created only now, so a refused push leaves no empty shared/projects/ behind.
+    mkdirSync(repoProjects, { recursive: true });
+    clearStrayCopies(repoProjects, map);
+    pushed.push(...writeProjects(projects, (dst) => backupRepoWrite(dst, ts, repo)));
+  }
+  if (deleted === undefined) {
+    const kept = projects.reduce((n, p) => n + p.kept, 0);
+    reportKept(kept, dryRun);
   }
   return { unmapped, collisions: 0, pushed, wouldPush };
 }

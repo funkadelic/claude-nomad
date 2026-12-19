@@ -1,5 +1,5 @@
 import { lstatSync, readdirSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 
 import { MAX_SESSION_FILE_BYTES } from '../core/config.ts';
 import { warn } from '../core/utils.ts';
@@ -35,54 +35,43 @@ export function skipOversize(srcPath: string, cap = MAX_SESSION_FILE_BYTES): boo
 }
 
 /**
- * `true` when some non-directory entry under `root` satisfies `pred`. Never
- * descends into a symlink, matching `cpSync`, which copies a link as-is.
+ * Every non-directory entry under `root`, relative to it. Never enters a symlink, matching
+ * `cpSync`. An absent root gives none; a root that is not a real directory gives `''`.
  */
-function someEntry(root: string, pred: (path: string, atRoot: boolean) => boolean): boolean {
-  const walk = (dir: string): boolean =>
-    readdirSync(dir, { withFileTypes: true }).some((e) => {
-      const p = join(dir, e.name);
-      return e.isDirectory() ? walk(p) : pred(p, dir === root);
+export function listFiles(root: string): string[] {
+  const st = lstatSync(root, { throwIfNoEntry: false });
+  if (st === undefined) return [];
+  if (!st.isDirectory()) return [''];
+  const walk = (rel: string): string[] =>
+    readdirSync(join(root, rel), { withFileTypes: true }).flatMap((e) => {
+      const p = join(rel, e.name);
+      return e.isDirectory() ? walk(p) : [p];
     });
-  return walk(root);
+  return walk('');
 }
 
 /**
  * `true` when `dir` holds at least one non-directory entry at any depth, or is
- * itself something other than a directory (a mirror replaces it, which is a
- * change). `false` when it is absent.
+ * itself something other than a directory. `false` when it is absent.
  *
  * @param dir - Directory to inspect.
  */
 export function hasAnyFile(dir: string): boolean {
-  return rootHas(dir, () => true);
+  return listFiles(dir).length > 0;
 }
 
 /**
- * `someEntry` behind a root check: an absent root has nothing, and a root that
- * is not a real directory (a file, or a symlink `cpSync` copies as one link)
- * counts as one entry without being walked.
- */
-function rootHas(root: string, pred: (path: string, atRoot: boolean) => boolean): boolean {
-  const st = lstatSync(root, { throwIfNoEntry: false });
-  if (st === undefined) return false;
-  return !st.isDirectory() || someEntry(root, pred);
-}
-
-/**
- * `true` when `copyDirJsonlOnly(src, ...)` would stage at least one entry, with
- * its filter applied in the same order: under the cap, then anything below the
- * root, a root entry that stats as a directory (a symlinked dir is copied as a
- * link), or a root `*.jsonl`. A `src` that is itself a file or symlink is
- * copied whole, so it counts. Keep in step with `copyDirJsonlOnly`.
+ * The files `copyDirJsonlOnly(src, ...)` would copy, relative to `src`, with its filter applied
+ * in the same order: under the cap, then anything below the root, a root entry that stats as a
+ * directory (a symlinked dir is copied as a link), or a root `*.jsonl`. Keep the two in step.
  *
  * @param src - Local project dir.
  * @param cap - Per-file byte limit.
  */
-export function mirrorWouldStage(src: string, cap = MAX_SESSION_FILE_BYTES): boolean {
-  return rootHas(
-    src,
-    (p, atRoot) =>
-      !isOversize(p, cap) && (!atRoot || statSync(p).isDirectory() || p.endsWith('.jsonl')),
-  );
+export function stageableFiles(src: string, cap = MAX_SESSION_FILE_BYTES): string[] {
+  return listFiles(src).filter((rel) => {
+    const p = join(src, rel);
+    if (isOversize(p, cap)) return false;
+    return rel.includes(sep) || statSync(p).isDirectory() || p.endsWith('.jsonl');
+  });
 }

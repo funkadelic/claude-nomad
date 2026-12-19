@@ -9,6 +9,7 @@ import {
 } from '../../core/config.ts';
 import { assertSafeLogical, isValidSharedDir } from '../../core/config.sharedDirs.guard.ts';
 import { fail, NomadFatal } from '../../core/utils.ts';
+import { strayCopyPaths } from '../../sync/remap.mirror.ts';
 
 /** Empty-dir placeholders `nomad init` writes outside the allow-listed paths. */
 const SCAFFOLD_PLACEHOLDERS = new Set([
@@ -179,14 +180,18 @@ export function buildAllowList(map: PathMap): string[] {
  * A path that only leaves the repo (see `deletedPathsZ`) always passes, so a
  * newer deny rule or a dropped `path-map.json` entry cannot wedge every push.
  * Logs every violation, then throws `NomadFatal` so the caller releases the push lock.
+ *
+ * @param dryRun - Skip the temp folders of a stopped push, which a real push has removed by now.
  */
-export function enforceAllowList(statusPorcelain: string, map: PathMap): void {
+export function enforceAllowList(statusPorcelain: string, map: PathMap, dryRun = false): void {
   const allowed = buildAllowList(map);
   const deleted = deletedPathsZ(statusPorcelain);
+  const strays = dryRun ? strayCopyPaths(map).map((name) => `shared/projects/${name}`) : [];
+  const isStray = (p: string): boolean => strays.some((s) => p === s || p.startsWith(`${s}/`));
   const neverSyncHits: string[] = [];
   const violations: string[] = [];
   for (const path of parsePorcelainZ(statusPorcelain)) {
-    if (deleted.has(path)) continue;
+    if (deleted.has(path) || isStray(path)) continue;
     if (isNeverSync(path)) {
       neverSyncHits.push(path);
     } else if (isGsdDropped(path)) {

@@ -1,0 +1,125 @@
+import { existsSync, lstatSync, mkdirSync } from 'node:fs';
+import { join, relative, resolve, sep } from 'node:path';
+
+import { gitCaptureRaw, gitOrFatal } from '../core/utils.ts';
+import { renameAtomicRetry } from '../core/utils.fs.ts';
+
+/** A kept file to put back to its synced content: its path in the project folder, and in git HEAD. */
+export type Restore = { rel: string; headPath: string };
+
+/** What git HEAD says about a project's files that only the repo has. */
+type HeadVerdict = {
+  /** Not in HEAD, so a stopped push of this machine left them. */
+  leftover: string[];
+  /** In HEAD, but the copy on disk may differ from it. */
+  restore: Restore[];
+};
+
+/** Judges `rels`, files under the repo folder `repoDst`. Empty lists when git cannot answer. */
+export type CompareWithHead = (repoDst: string, rels: string[]) => HeadVerdict;
+
+/** The session files HEAD has. */
+type Head = {
+  /** HEAD's path, by that path and by its `looseKey`. */
+  paths: Map<string, string>;
+  /** Paths whose disk or index copy differs from HEAD; `undefined` when git cannot say. */
+  changed: Set<string> | undefined;
+};
+
+/** Most paths given to one git command, since Windows limits a command line to 32K characters. */
+const BATCH = 50;
+
+/** Key that ignores case and accent form, so a name git spells differently is never a leftover. */
+const looseKey = (path: string): string => path.normalize('NFC').toLowerCase();
+
+/** Run a git listing of `shared/projects`; `undefined` when git fails. */
+function listSessions(repo: string, args: string[]): string[] | undefined {
+  try {
+    const out = gitCaptureRaw([...args, '-z', 'HEAD', '--', 'shared/projects'], repo);
+    return out.split('\0').filter((path) => path !== '');
+  } catch {
+    return undefined;
+  }
+}
+
+/** Whether git answers that no ref has a commit. */
+function hasNoCommits(repo: string): boolean {
+  try {
+    return gitCaptureRaw(['rev-list', '-n', '1', '--all'], repo) === '';
+  } catch {
+    return false;
+  }
+}
+
+/** Read HEAD's session files: none in a repo with no commits, `undefined` when git cannot answer. */
+function readHead(repo: string): Head | undefined {
+  // Without its own .git, git would answer for a repo further up, which has none of these files.
+  if (!existsSync(join(repo, '.git'))) return undefined;
+  const paths = listSessions(repo, ['ls-tree', '-r', '--name-only']);
+  if (paths === undefined) {
+    return hasNoCommits(repo) ? { paths: new Map(), changed: new Set() } : undefined;
+  }
+  const changed = listSessions(repo, ['diff-index', '--name-only', '--no-renames']);
+  return {
+    // Exact paths last, so one wins over another path's loose key.
+    paths: new Map([
+      ...paths.map((p) => [looseKey(p), p] as const),
+      ...paths.map((p) => [p, p] as const),
+    ]),
+    changed: changed && new Set(changed),
+  };
+}
+
+/** Whether both paths are on disk as separate files, not one file under two spellings. */
+const areTwoFiles = (a: string, b: string): boolean =>
+  existsSync(a) && lstatSync(a, { bigint: true }).ino !== lstatSync(b, { bigint: true }).ino;
+
+/** Whether HEAD has files under `path`, as when a link stands where HEAD has a folder. */
+const hasFilesUnder = (head: Head, path: string): boolean =>
+  [...head.paths.keys()].some((p) => p.startsWith(`${path}/`));
+
+/** Compare repo files with git HEAD, which is read at most once and only when there are any. */
+export function headReader(repo: string): CompareWithHead {
+  let read: { head: Head | undefined } | undefined;
+  return (repoDst, rels) => {
+    const verdict: HeadVerdict = { leftover: [], restore: [] };
+    if (rels.length === 0) return verdict;
+    read ??= { head: readHead(repo) };
+    const { head } = read;
+    if (head === undefined) return verdict;
+    for (const rel of rels) {
+      const file = join(repoDst, rel);
+      const path = relative(repo, file).split(sep).join('/');
+      const headPath = head.paths.get(path) ?? head.paths.get(looseKey(path));
+      const respelled = headPath !== path;
+      if (headPath === undefined && hasFilesUnder(head, path)) continue;
+      if (headPath === undefined || (respelled && areTwoFiles(join(repo, headPath), file))) {
+        verdict.leftover.push(rel);
+      } else if (respelled || head.changed?.has(path) !== false) {
+        verdict.restore.push({ rel, headPath });
+      }
+    }
+    return verdict;
+  };
+}
+
+/** Put files back to HEAD's content through the temp folder `tmp`, one rename each. */
+export function restoreKept(restore: Restore[], repo: string, repoDst: string, tmp: string): void {
+  // `--work-tree` sends HEAD's files to `tmp` and leaves the index alone. Absolute, as git runs in `repo`.
+  // The temp path is longer than the final one, so let git go past the 260-character limit on Windows.
+  const config = ['-c', 'core.longpaths=true', '-c', 'core.autocrlf=false'];
+  const git = [...config, '--literal-pathspecs', `--work-tree=${resolve(tmp)}`];
+  const args = [...git, 'restore', '--source=HEAD', '--worktree', '--'];
+  let left = restore;
+  while (left.length > 0) {
+    mkdirSync(tmp, { recursive: true });
+    // One file per HEAD path each round: two repo files can share one, and each move uses it up.
+    const round = new Map(left.map((r) => [r.headPath, r.rel]));
+    const paths = [...round.keys()];
+    for (let i = 0; i < paths.length; i += BATCH) {
+      gitOrFatal([...args, ...paths.slice(i, i + BATCH)], 'git restore', repo);
+    }
+    for (const [headPath, rel] of round) renameAtomicRetry(join(tmp, headPath), join(repoDst, rel));
+    left = left.filter((r) => round.get(r.headPath) !== r.rel);
+  }
+}

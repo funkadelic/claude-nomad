@@ -746,3 +746,51 @@ describe('scaffold .gitkeep placeholders on a first push', () => {
     expect(isAllowed('shared/hooks/sub/.gitkeep', [])).toBe(false);
   });
 });
+
+describe('enforceAllowList and the temp folders of a stopped push', () => {
+  beforeEach(() => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  /** Run the gate over one untracked path, with project `p` mapped to `path` on `host`. */
+  const gate = async (
+    file: string,
+    dryRun?: boolean,
+    path = '/x',
+    host?: string,
+  ): Promise<() => void> => {
+    const { enforceAllowList } = await import('./allowlist.ts');
+    const { HOST } = await import('../../core/config.ts');
+    const map = { projects: { p: { [host ?? HOST]: path } } };
+    return () => enforceAllowList(`?? ${file}\0?? .gitleaksignore\0`, map, dryRun);
+  };
+
+  it.each([
+    'shared/projects/p.nomad-tmp',
+    'shared/projects/p.nomad-tmp/k',
+    'shared/projects/p.nomad-tmp.nomad-tmp/k',
+  ])('a dry run skips %s, a real run refuses it', async (file) => {
+    expect(await gate(file, true)).not.toThrow();
+    expect(await gate(file, false)).toThrow(/allow-list/);
+    expect(await gate(file)).toThrow(/allow-list/);
+  });
+
+  it('a dry run still refuses it for a project not mapped on this host', async () => {
+    const file = 'shared/projects/p.nomad-tmp/k';
+    expect(await gate(file, true, 'TBD')).toThrow(/allow-list/);
+    expect(await gate(file, true, '')).toThrow(/allow-list/);
+    expect(await gate(file, true, '/x', 'another-host')).toThrow(/allow-list/);
+    expect(await gate('shared/projects/q.nomad-tmp/k', true)).toThrow(/allow-list/);
+  });
+
+  it.each([
+    'other/projects/p.nomad-tmp/k',
+    'shared/projects/p.nomad-tmp.nomad-tmp.nomad-tmp/k',
+    'shared/projects/p.nomad-tmpx/k',
+  ])('a dry run still refuses %s, which no push clears', async (file) => {
+    expect(await gate(file, true)).toThrow(/allow-list/);
+  });
+});
