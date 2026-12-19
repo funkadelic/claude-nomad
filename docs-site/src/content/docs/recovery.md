@@ -12,6 +12,7 @@ description: Pruning backups, dropping sessions, redacting secrets, and managing
 - [Recovery flow: push-time interactive menu](#recovery-flow-push-time-interactive-menu)
 - [Recovery flow: a secret in a memory note](#recovery-flow-a-secret-in-a-memory-note)
 - [Recovery flow: a secret in a synced skill](#recovery-flow-a-secret-in-a-synced-skill)
+- [Recovery flow: an unpushed commit holds a file over 100 MiB](#recovery-flow-an-unpushed-commit-holds-a-file-over-100-mib)
 - [.gitleaks.toml allowlist policy](#gitleakstoml-allowlist-policy)
 
 ## Pruning old backups
@@ -352,6 +353,46 @@ The same caveats apply: rotate the credential at its provider first, and scrubbi
 does not remove a secret a previous push already sent to the remote. `nomad doctor --check-shared`
 runs a read-only advisory over the `shared/skills/` files already committed to the sync repo and
 points you back at this Redact step; it warns only (`⚠︎`) and never fails the doctor run.
+
+## Recovery flow: an unpushed commit holds a file over 100 MiB
+
+`nomad push` leaves session files over 100 MiB out of new commits. A commit made by an older nomad
+version, or by hand, can still hold one. GitHub then rejects every push and says the file is over its
+100 MB limit, even after the file itself is gone from the sync repo.
+
+To recover, undo the commits that never reached GitHub and let nomad commit your changes again. Use
+Git Bash on native Windows:
+
+```bash
+cd "${NOMAD_REPO:-$HOME/claude-nomad}" &&
+  git branch before-reset &&
+  nomad pull &&
+  git reset --soft origin/main &&
+  nomad push
+```
+
+- `git branch before-reset` keeps your old commits under another name, in case you need them.
+- `nomad pull` gets what your other machines pushed. If it stops on a conflict, fix the named files,
+  `git add` them, run `git rebase --continue`, then start again from `nomad pull`.
+- `git reset --soft` undoes the unpushed commits and keeps every file as it is.
+- `nomad push` makes one new commit from all those changes, without any oversized session file. That
+  session stays on this machine under `~/.claude/projects/`.
+
+If push stops, it names the files in the way:
+
+- **Over 100 MiB and not a session from this machine:** remove or shrink the file as the message
+  says, then push again.
+- **Not a file nomad syncs**, such as a `README.md` you committed by hand: send just that file with
+  `git commit -m "docs: update readme" -- README.md && git push`, then run `nomad push` again. A
+  plain `git push` skips nomad's secret scan, so read the file first and make sure it holds no
+  passwords or keys.
+
+If nothing has ever been pushed to this repo, `origin/main` does not exist yet. Run `nomad push` on
+its own first. If it stops because of commits that were never sent, replace the `nomad pull` and
+`git reset` lines above with `git update-ref -d HEAD`, which undoes every local commit and also keeps
+your files.
+
+Once the push succeeds, delete the old commits with `git branch -D before-reset`.
 
 ## .gitleaks.toml allowlist policy
 
