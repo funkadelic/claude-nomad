@@ -48,6 +48,14 @@ import { escapeUnsafe } from '../../sync/settings-classify.ts';
 import { isSystemError } from './copy-step.ts';
 import { encodePath } from '../../core/utils.json.ts';
 
+/** What a push already worked out before the preview. */
+export type PreviewOpts = {
+  /** Manifest diff; absent for a full scan. */
+  selection: ManifestDiff | undefined;
+  /** What push compares files with. */
+  synced: SyncedState;
+};
+
 /** Rendered neutral Leak scan row when there was nothing to scan. */
 const NOTHING_TO_SCAN_ROW = `${dim(infoGlyph)} nothing to scan, no leaks`;
 
@@ -177,9 +185,13 @@ function stageExtras(tmpRoot: string, map: PathMap, synced: SyncedState): number
  *
  * @returns Total number of entries staged.
  */
-function stageAll(tmpRoot: string, map: PathMap, selection: ManifestDiff | undefined): number {
+function stageAll(
+  tmpRoot: string,
+  map: PathMap,
+  { selection, synced: given }: Partial<PreviewOpts>,
+): number {
   mkdirSync(dirname(tmpRoot), { recursive: true });
-  const synced = readSynced(repoHome());
+  const synced = given ?? readSynced(repoHome());
   const staged =
     stageSessions(tmpRoot, map, selection) +
     stageExtras(tmpRoot, map, synced) +
@@ -230,20 +242,17 @@ function stageAll(tmpRoot: string, map: PathMap, selection: ManifestDiff | undef
  * @param opts - Optional `selection` from `ManifestDiff`; when provided only
  *   the changed files are staged (delta scan), omitting files unchanged since
  *   the last push. Omit or pass `{}` for a full scan (cold start or
- *   `--full-scan`).
+ *   `--full-scan`). `synced` is the state push already read.
  * @returns The structured verdict for the Leak scan section.
  */
-export function previewPushLeaks(
-  map: PathMap,
-  opts: { selection?: ManifestDiff } = {},
-): LeakVerdict {
+export function previewPushLeaks(map: PathMap, opts: Partial<PreviewOpts> = {}): LeakVerdict {
   const stamp = `${nowTimestamp()}-${process.pid}-${randomBytes(4).toString('hex')}`;
   const tmpRoot = join(homedir(), '.cache', 'claude-nomad', `push-preview-tree-${stamp}`);
 
   try {
     let staged: number;
     try {
-      staged = stageAll(tmpRoot, map, opts.selection);
+      staged = stageAll(tmpRoot, map, opts);
     } catch (err) {
       // Only filesystem errors are expected; a bug still reaches the crash report.
       if (err instanceof NomadFatal || !isSystemError(err)) throw err;

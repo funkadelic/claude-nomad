@@ -1,5 +1,5 @@
 import { HOST, manifestPath, type PathMap } from '../../core/config.ts';
-import { type Manifest, type ManifestDiff, writeManifest } from './manifest.ts';
+import { type Manifest, writeManifest } from './manifest.ts';
 import { deletedPathsZ, isGsdDropped, parsePorcelainZ } from './allowlist.ts';
 import { leakBlockedFatal, resolveLeakFindings } from './recovery/recovery.ts';
 import {
@@ -12,7 +12,7 @@ import {
 import { type DoctorSection, renderTree } from '../../render/output-tree.ts';
 import { collectGlobalConfigChanges } from './global-config.ts';
 import { scanPushVerdict } from './leak-verdict.ts';
-import { previewPushLeaks } from './preview.ts';
+import { previewPushLeaks, type PreviewOpts } from './preview.ts';
 import { headResolves } from './first-push.ts';
 import { assertStagedUnderCap } from './size-gate.ts';
 import { shQuotePrintable } from '../../sync/resume.ts';
@@ -189,15 +189,14 @@ export async function commitAndPush(
  * @param st - The collected push state for the tree render.
  * @param map - The parsed path-map, or `null` when a dry-run has no map.
  * @param repo - Resolved repo root path for collecting global-config changes.
- * @param selection - Manifest-driven selection; passed to previewPushLeaks so the
- *   dry-run scan covers only the same delta a real push would scan. `undefined`
- *   on a full rescan, so the preview stages the whole tree.
+ * @param opts - What push already worked out, so the preview scans the same delta a
+ *   real push would. `selection` is `undefined` on a full rescan.
  */
 export function runDryRunPreview(
   st: PushState,
   map: PathMap | null,
   repo: string,
-  selection: ManifestDiff | undefined,
+  opts: PreviewOpts,
 ): void {
   // Dry-run stages nothing, so diff against HEAD to capture working-tree changes.
   st.globalConfig = collectGlobalConfigChanges(repo, HOST, { staged: false, map });
@@ -205,7 +204,7 @@ export function runDryRunPreview(
     renderNoScanTree(st, { noMapHint: true });
     return;
   }
-  const verdict = withSpinner('Scanning for secrets', () => previewPushLeaks(map, { selection }));
+  const verdict = withSpinner('Scanning for secrets', () => previewPushLeaks(map, opts));
   renderPushTree(st, verdict);
   if (verdict.recovery !== null) fail(verdict.recovery);
 }
