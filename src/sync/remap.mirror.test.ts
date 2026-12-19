@@ -13,7 +13,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, relative } from 'node:path';
+import { dirname, join, relative, sep } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -115,7 +115,9 @@ describe('full re-copy of one project', () => {
     put(dst, 'a.jsonl');
     put(dirname(dst), 'q/a.jsonl');
     commit();
-    const keys = [`${local}/../q/a.jsonl`, `${local}/../a.jsonl`, `${local}-two/a.jsonl`];
+    // Not `join`, which would resolve the `..` away.
+    const up = `${local}${sep}..${sep}`;
+    const keys = [`${up}q${sep}a.jsonl`, `${up}a.jsonl`, `${local}-two${sep}a.jsonl`];
     expect(run(keys)).toMatchObject({ staged: false, remove: [], kept: 1 });
     expect(existsSync(join(dirname(dst), 'q', 'a.jsonl'))).toBe(true);
   });
@@ -144,6 +146,17 @@ describe('full re-copy of one project', () => {
     expect(run([], 4)).toMatchObject({ staged: true, remove: ['big.jsonl'], kept: 1 });
     expect(readdirSync(dst)).toEqual(['other.jsonl']);
     expect(git('status', '--porcelain')).toBe(' D shared/projects/p/big.jsonl\n');
+  });
+
+  it('removes a repo folder where an over-cap local file is', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    put(dst, 'big.jsonl/old');
+    put(dst, 'other.jsonl');
+    commit();
+    put(local, 'big.jsonl', '12345');
+    const old = join('big.jsonl', 'old');
+    expect(run([], 4)).toMatchObject({ staged: true, remove: [old], kept: 1 });
+    expect(readdirSync(dst)).toEqual(['other.jsonl']);
   });
 
   it('removes nothing when the local copy fails', () => {

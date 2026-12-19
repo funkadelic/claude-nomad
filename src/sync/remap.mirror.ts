@@ -87,6 +87,8 @@ export function planMirror(
   /** Whether the local copy replaces `rel`: same path, or one is a folder where the other is not. */
   const isReplaced = (rel: string): boolean =>
     staged.has(rel) || stagedDirs.has(rel) || parentsOf(rel).some((dir) => staged.has(dir));
+  /** Whether `rel` is the repo copy of an over-cap local file, or in a folder where that file is. */
+  const isOverCap = (rel: string): boolean => [rel, ...parentsOf(rel)].some((p) => overCap.has(p));
   const isDeletedLink = (rel: string): boolean =>
     goneDirs.has(rel) && lstatSync(join(repoDst, rel)).isSymbolicLink();
 
@@ -94,7 +96,7 @@ export function planMirror(
   const rest: string[] = [];
   for (const rel of listFiles(repoDst)) {
     if (isReplaced(rel)) continue;
-    const drop = overCap.has(rel) || gone.has(rel) || isDeletedLink(rel);
+    const drop = isOverCap(rel) || gone.has(rel) || isDeletedLink(rel);
     (drop ? remove : rest).push(rel);
   }
   const { leftover, restore } = compareWithHead(repoDst, rest);
