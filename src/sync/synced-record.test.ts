@@ -330,4 +330,50 @@ describe('what a pull removes', () => {
       expect(readdirSync(claude())).toEqual([]);
     });
   });
+
+  describe('skills another machine deleted', () => {
+    /** Pull the way `nomad pull` does, with the commits before and after its rebase. */
+    const pull = async (): Promise<void> => {
+      const pre = gitOut(['rev-parse', 'HEAD'], w.repo);
+      w.rebase();
+      const post = gitOut(['rev-parse', 'HEAD'], w.repo);
+      (await import('./skills-sync.ts')).syncSkillsPull('pull', { pre, post });
+    };
+    const deleteThere = (name: string): void =>
+      w.upstreamEdit((clone) => rmSync(join(clone, SKILLS, name), { recursive: true }));
+
+    it('keeps a local skill of the same name that was never in sync here', async () => {
+      w.upstream({ [`${SKILLS}/other/S.md`]: 'theirs\n' });
+      await send();
+      applyFiles(skills(), { 'other/S.md': 'mine\n' });
+      deleteThere('other');
+      await pull();
+      expect(readFileSync(join(skills(), 'other', 'S.md'), 'utf8')).toBe('mine\n');
+    });
+
+    it.each([
+      ['with a record', (): void => undefined],
+      ['without one', (): void => rmSync(recordPath())],
+      [
+        'when git cannot read the sync state',
+        (): void => g(['branch', '--unset-upstream'], w.repo),
+      ],
+    ])('removes a skill this machine had in sync, %s', async (_name, before) => {
+      deleteThere('x');
+      const pre = gitOut(['rev-parse', 'HEAD'], w.repo);
+      w.rebase();
+      before();
+      const post = gitOut(['rev-parse', 'HEAD'], w.repo);
+      (await import('./skills-sync.ts')).syncSkillsPull('pull', { pre, post });
+      expect(readdirSync(skills())).toEqual(['y']);
+    });
+
+    it('removes a skill that is a single file', async () => {
+      applyFiles(skills(), { 'one.md': '1\n' });
+      await send();
+      deleteThere('one.md');
+      await pull();
+      expect(readdirSync(skills())).toEqual(['x', 'y']);
+    });
+  });
 });
