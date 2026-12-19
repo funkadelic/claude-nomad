@@ -734,6 +734,24 @@ describe('previewPushLeaks: extras staging', () => {
     expect(existsSync(join(env.repoUnderHome, 'shared'))).toBe(false);
   });
 
+  it('stages `.claude` without its never-sync files', async () => {
+    const proj = join(env.testHome, 'proj');
+    mkdirSync(join(proj, '.claude'), { recursive: true });
+    writeFileSync(join(proj, '.claude', 'settings.json'), '{}\n');
+    writeFileSync(join(proj, '.claude', 'settings.local.json'), '{}\n');
+    let staged: string[] = [];
+    vi.doMock('./gitleaks.ts', async (importOriginal) => ({
+      ...(await importOriginal<typeof scanModule>()),
+      scanStagedTree: (dir: string) => {
+        staged = readdirSync(join(dir, 'shared', 'extras', 'p', '.claude'));
+        return [];
+      },
+    }));
+    const { previewPushLeaks } = await import('./preview.ts');
+    previewPushLeaks({ projects: { p: { 'test-host': proj } }, extras: { p: ['.claude'] } });
+    expect(staged).toEqual(['settings.json']);
+  });
+
   it('skips extras for logicals with no host path (nothing staged, no scan invoked)', async () => {
     const mapContent = {
       projects: { 'other-project': { 'other-host': '/remote/path' } },
