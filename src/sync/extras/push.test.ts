@@ -1,5 +1,6 @@
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -386,6 +387,34 @@ describe('remapExtrasPush (integration)', () => {
     expect(readFileSync(join(sharedExtras, 'foo', '.claude', 'kept.md'), 'utf8')).toBe('kept\n');
     expect(existsSync(join(sharedExtras, 'foo', '.claude', 'a.md'))).toBe(false);
   });
+
+  it.each([
+    [false, 'push sends what changed there as it is'],
+    [true, 'push would send what changed there as it is'],
+  ])(
+    '.claude that links to its own synced copy says what push does (dry run %s)',
+    async (dryRun, text) => {
+      const copy = join(sharedExtras, 'foo', '.claude');
+      mkdirSync(copy, { recursive: true });
+      writeFileSync(join(copy, 'a.md'), 'a\n');
+      symlinkSync(copy, join(projectRoot, '.claude'));
+      const projects = { foo: { 'test-host': projectRoot } };
+      writeFileSync(mapPath, JSON.stringify({ projects, extras: { foo: ['.claude'] } }));
+      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+      const { remapExtrasPush, remapExtrasPull } = await import('./extras.ts');
+      remapExtrasPush('20261218-live', { dryRun });
+
+      const said = errorSpy.mock.calls.flat().join('\n');
+      expect(said).toContain(text);
+      expect(said).not.toContain('nothing from it');
+      // The message promises that a pull puts a real folder there.
+      remapExtrasPull('20261218-live-pull');
+      expect(lstatSync(join(projectRoot, '.claude')).isDirectory()).toBe(true);
+      expect(readFileSync(join(projectRoot, '.claude', 'a.md'), 'utf8')).toBe('a\n');
+      expect(readFileSync(join(copy, 'a.md'), 'utf8')).toBe('a\n');
+    },
+  );
 
   it('.claude in a dry run is listed, with nothing written or backed up', async () => {
     mkdirSync(join(projectRoot, '.claude'));

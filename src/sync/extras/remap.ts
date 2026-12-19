@@ -22,7 +22,7 @@ import { propagatePlanningDeletes } from './planning-deletes.ts';
 import { backupExtrasWrite, backupRepoWrite } from '../../core/utils.fs.ts';
 import { warn } from '../../core/utils.ts';
 import { escapeUnsafe } from '../settings-classify.ts';
-import { keepUpstream, pushFiles } from '../synced-apply.ts';
+import { isLiveLink, keepUpstream, pushFiles } from '../synced-apply.ts';
 import { hasRealFolder, type SyncedRoot } from '../synced-files.ts';
 import { readSynced, type SyncedState } from '../synced-state.ts';
 
@@ -67,7 +67,11 @@ function pushClaude(root: SyncedRoot, synced: SyncedState, ts: string, dryRun: b
     pushFiles(root, synced, dryRun);
     return true;
   }
-  if (lstatSync(root.local, { throwIfNoEntry: false }) !== undefined) {
+  if (isLiveLink(root, synced)) {
+    warn(
+      `${escapeUnsafe(root.local)} is a link to the sync repo's own copy, so push ${dryRun ? 'would send' : 'sends'} what changed there as it is, without comparing it with other machines. \`nomad pull\` turns it into a real folder`,
+    );
+  } else if (lstatSync(root.local, { throwIfNoEntry: false }) !== undefined) {
     warn(
       `${escapeUnsafe(root.local)} is a link or a file, not a real folder, so push ${dryRun ? 'would send' : 'sent'} nothing from it. Put the real folder there, then push again.`,
     );
