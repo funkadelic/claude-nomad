@@ -10,7 +10,7 @@ import {
 } from '../core/config.ts';
 import { copyExtrasFilteredPreservingBy } from './extras/core.ts';
 import { trackedRootSkillsAt } from './skills-sync.tracked.ts';
-import { pushFiles } from './synced-apply.ts';
+import { keepUpstream, pushFiles } from './synced-apply.ts';
 import { hasRealFolder, syncedRoot, type SyncedRoot } from './synced-files.ts';
 import { readSynced, type SyncedState } from './synced-state.ts';
 import { backupBeforeWrite } from '../core/utils.fs.ts';
@@ -183,14 +183,19 @@ export function skillsRoot(): SyncedRoot {
  * here goes out, what another machine synced stays. Excluded names already in the repo folder,
  * such as `gsd-*` entries from the symlink era, are removed.
  *
- * Does nothing when the local folder is missing, or is a link: a symlink-era link points into
- * `shared/skills` itself, and the next `nomad pull` replaces it with a real folder.
+ * Sends nothing when the local folder is missing, or is a link (`keepUpstream`): a symlink-era
+ * link points into `shared/skills` itself, and the next `nomad pull` replaces it with a real folder.
  *
+ * @param ts - Backup timestamp namespace.
  * @param opts.synced - State to share with the other push steps; read here when absent.
  * @param opts.dryRun - When `true`, only count what would happen, writing nothing.
  */
-export function syncSkillsPush(opts: { synced?: SyncedState; dryRun?: boolean } = {}): void {
+export function syncSkillsPush(
+  ts: string,
+  opts: { synced?: SyncedState; dryRun?: boolean } = {},
+): void {
   const root = skillsRoot();
-  if (!hasRealFolder(root)) return;
-  pushFiles(root, opts.synced ?? readSynced(repoHome()), opts.dryRun);
+  const synced = opts.synced ?? readSynced(repoHome());
+  if (hasRealFolder(root)) pushFiles(root, synced, opts.dryRun);
+  else keepUpstream(root, synced, ts, opts.dryRun);
 }

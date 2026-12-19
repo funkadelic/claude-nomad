@@ -381,7 +381,7 @@ describe('remapExtrasPush (integration)', () => {
 
     expect([...result.pushed, ...result.wouldPush]).toEqual([]);
     expect(errorSpy.mock.calls.flat().join('\n')).toContain(
-      `${claude} is a link or a file, not a real folder, so push ${dryRun ? 'would leave' : 'left'} its synced copy alone.`,
+      `${claude} is a link or a file, not a real folder, so push ${dryRun ? 'would send' : 'sent'} nothing from it.`,
     );
     expect(readFileSync(join(sharedExtras, 'foo', '.claude', 'kept.md'), 'utf8')).toBe('kept\n');
     expect(existsSync(join(sharedExtras, 'foo', '.claude', 'a.md'))).toBe(false);

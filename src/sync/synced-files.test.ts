@@ -26,12 +26,15 @@ import { applyFiles, isThere, makeSyncedWorld, type SyncedWorld } from '../test-
 let tmp: string;
 let w: SyncedWorld;
 let pushes = 0;
+let log: string[];
+const said = (): string => log.join('\n');
 
 beforeEach(() => {
   tmp = mkdtempSync(join(tmpdir(), 'nomad-synced-'));
   w = makeSyncedWorld(tmp);
+  log = [];
   for (const stream of ['log', 'error'] as const) {
-    vi.spyOn(console, stream).mockImplementation(() => undefined);
+    vi.spyOn(console, stream).mockImplementation((m: string) => void log.push(m));
   }
 });
 
@@ -53,7 +56,7 @@ const FOLDERS = [
     repo: 'shared/skills',
     local: (): string => join(w.home, '.claude', 'skills'),
     push: async (synced: SyncedState, dryRun = false): Promise<void> =>
-      (await import('./skills-sync.ts')).syncSkillsPush({ synced, dryRun }),
+      (await import('./skills-sync.ts')).syncSkillsPush(`ts-${pushes++}`, { synced, dryRun }),
   },
   {
     name: '.claude',
@@ -218,6 +221,61 @@ describe.each(FOLDERS)('push of $name', ({ repo, local, push }) => {
       const tree = join(tmp, 'tree');
       expect(stageFiles(syncedRoot(local(), repo, new Set()), readSynced(w.repo), tree)).toBe(0);
       expect(isThere(tree)).toBe(false);
+    });
+  });
+
+  describe('with no real folder on this machine', () => {
+    const backup = (): string => join(w.home, '.cache', 'claude-nomad', 'backup');
+    const take = { missing: () => undefined, 'a link': () => symlinkSync(tmp, local()) };
+
+    beforeEach(async () => {
+      mine({ 'x/a.md': 'a\n' });
+      theirs({ 'other/b.md': 'b\n' });
+      await send();
+      applyFiles(w.repo, { [`${repo}/x/draft.md`]: 'draft\n', [`${repo}/x/a.md`]: 'draft\n' });
+      rmSync(inRepo('other'), { recursive: true });
+    });
+
+    it.each(Object.entries(take))(
+      '%s: leftovers do not go out, and nothing synced is removed',
+      async (_n, put) => {
+        rmSync(local(), { recursive: true });
+        put();
+        w.rebase();
+        const before = gitOut(['status', '--porcelain'], w.repo);
+        expect(before).not.toBe('');
+        const { readSynced } = await import('./synced-state.ts');
+        await push(readSynced(w.repo), true);
+        expect(gitOut(['status', '--porcelain'], w.repo)).toBe(before);
+        expect(said()).toContain(`would undo changes to 3 files in ${repo} of the sync repo`);
+
+        await push(readSynced(w.repo));
+
+        expect(gitOut(['status', '--porcelain'], w.repo)).toBe('');
+        expect(readFileSync(inRepo('x/a.md'), 'utf8')).toBe('a\n');
+        expect(said()).toContain(`undid changes to 3 files in ${repo} of the sync repo`);
+        const saved = readdirSync(backup()).map((ts) =>
+          join(backup(), ts, 'repo', repo, 'x/draft.md'),
+        );
+        expect(saved.filter(isThere)).toHaveLength(1);
+        log.length = 0;
+        await push(readSynced(w.repo));
+        expect(said()).not.toContain('undid');
+      },
+    );
+
+    it('a link to the repo folder itself keeps the edits made through it', async () => {
+      rmSync(local(), { recursive: true });
+      symlinkSync(join(w.repo, repo), local());
+      await copy();
+      expect(readFileSync(inRepo('x/a.md'), 'utf8')).toBe('draft\n');
+    });
+
+    it('changes nothing before the first push, when there is nothing to go back to', async () => {
+      rmSync(local(), { recursive: true });
+      const { readSynced } = await import('./synced-state.ts');
+      await push({ ...readSynced(w.repo), firstCommit: '', theirs: new Map() });
+      expect(readFileSync(inRepo('x/draft.md'), 'utf8')).toBe('draft\n');
     });
   });
 

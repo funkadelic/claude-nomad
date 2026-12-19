@@ -365,7 +365,7 @@ export async function runPushCore(
   // era) creates its own pending change and is not short-circuited by the
   // empty-status early return. The rewritten base is on PUSH_ALLOWED_STATIC so
   // no allow-list change is needed. Both calls are idempotent.
-  copyStep('skills', dryRun, () => syncSkillsPush({ synced, dryRun }));
+  copyStep('skills', dryRun, () => syncSkillsPush(ts, { synced, dryRun }));
   // Derive once here rather than let syncSharedLinksPush derive it
   // internally, so an invalid sharedDirs entry WARNs exactly once per push
   // instead of once per call site.

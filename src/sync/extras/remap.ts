@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { repoHome } from '../../core/config.ts';
@@ -22,8 +22,8 @@ import { propagatePlanningDeletes } from './planning-deletes.ts';
 import { backupExtrasWrite, backupRepoWrite } from '../../core/utils.fs.ts';
 import { warn } from '../../core/utils.ts';
 import { escapeUnsafe } from '../settings-classify.ts';
-import { pushFiles } from '../synced-apply.ts';
-import { hasRealFolder } from '../synced-files.ts';
+import { keepUpstream, pushFiles } from '../synced-apply.ts';
+import { hasRealFolder, type SyncedRoot } from '../synced-files.ts';
 import { readSynced, type SyncedState } from '../synced-state.ts';
 
 export { keptDeletePreview } from './planning-deletes.ts';
@@ -42,7 +42,7 @@ type ExtrasDetail = ExtrasCounts & { done: string[]; would: string[] };
  * @param dryRun - when `true`, items go to `would` instead of `done`.
  * @param paths - resolves `{ src, dst }` for one target (side-specific).
  * @param apply - backs up and copies one target, or only plans it under a dry
- *   run. Returns `false` when the target is left alone, which keeps it off the list.
+ *   run. Returns `false` when there was nothing to copy, which keeps it off the list.
  * @returns the counts plus the done/would detail lists.
  */
 function runExtrasOp(
@@ -55,9 +55,25 @@ function runExtrasOp(
   const items: string[] = [];
   for (const t of eachExtrasTarget(v, counts)) {
     const { src, dst } = paths(t);
-    if (existsSync(src) && apply(src, dst, t)) items.push(`${t.logical}/${t.dirname}`);
+    if (apply(src, dst, t)) items.push(`${t.logical}/${t.dirname}`);
   }
   return { ...counts, done: dryRun ? [] : items, would: dryRun ? items : [] };
+}
+
+/** Push one project's `.claude`. Returns `false` when this machine has no real folder to send. */
+function pushClaude(root: SyncedRoot, synced: SyncedState, ts: string, dryRun: boolean): boolean {
+  if (hasRealFolder(root)) {
+    if (!dryRun) backupRepoWrite(join(synced.repo, root.repo), ts, synced.repo);
+    pushFiles(root, synced, dryRun);
+    return true;
+  }
+  if (lstatSync(root.local, { throwIfNoEntry: false }) !== undefined) {
+    warn(
+      `${escapeUnsafe(root.local)} is a link or a file, not a real folder, so push ${dryRun ? 'would send' : 'sent'} nothing from it. Put the real folder there, then push again.`,
+    );
+  }
+  keepUpstream(root, synced, ts, dryRun);
+  return false;
 }
 
 /**
@@ -110,18 +126,13 @@ export function remapExtrasPush(
       dst: join(repoExtras, logical, dirname),
     }),
     (src, dst, { dirname, logical, localRoot }) => {
-      const claude = dirname === '.claude' ? claudeExtraRoot(logical, localRoot) : undefined;
-      if (claude !== undefined && !hasRealFolder(claude)) {
-        const verb = dryRun ? 'would leave' : 'left';
-        warn(
-          `${escapeUnsafe(src)} is a link or a file, not a real folder, so push ${verb} its synced copy alone. Put the real folder there, then push again.`,
-        );
-        return false;
+      if (dirname === '.claude') {
+        return pushClaude(claudeExtraRoot(logical, localRoot), synced, ts, dryRun);
       }
-      if (!dryRun) backupRepoWrite(dst, ts, repo);
-      if (claude !== undefined) pushFiles(claude, synced, dryRun);
-      else if (dryRun) return true;
-      else if (dirname === '.planning') copyExtrasOverlayFiltered(src, dst, extrasDenySet(dirname));
+      if (!existsSync(src)) return false;
+      if (dryRun) return true;
+      backupRepoWrite(dst, ts, repo);
+      if (dirname === '.planning') copyExtrasOverlayFiltered(src, dst, extrasDenySet(dirname));
       else copyExtrasFiltered(src, dst, extrasDenySet(dirname), extrasRootExcluder(dirname));
       return true;
     },
@@ -194,6 +205,7 @@ export function remapExtrasPull(
     //     clobbering it, so the divergence WARN's keep-local promise holds for
     //     every extra, not just `.planning`.
     (src, dst, { dirname, localRoot }) => {
+      if (!existsSync(src)) return false;
       if (dryRun) return true;
       // Snapshot the host-side dst BEFORE the copy step touches it. Anchor on
       // localRoot so the backup tree mirrors the project layout.
