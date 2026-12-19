@@ -21,33 +21,35 @@ concurrency:
 
 jobs:
   test:
-    name: test (${{ matrix.os }}, node ${{ matrix.node-version }})
+    name: test (${{ matrix.os }}, node ${{ matrix.node-version }}${{ matrix.shard && format(', shard {0}', matrix.shard) }})
     runs-on: ${{ matrix.os }}
-    # A slow Windows runner needs over 15 minutes; a cancelled job does not say which test failed.
-    timeout-minutes: 25
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
         # Bracket the supported range: 22.x covers the install.sh minimum
         # (22.22.1+), 24.x is the recommended runtime, 26.x is current.
-        # If the floor moves, bump the '22' entry here and in the exclude list.
+        # If the floor moves, bump the '22' entry.
         node-version: ['22', '24', '26']
+        os: [ubuntu-latest]
         # windows-latest is the only win32 verification channel for this
         # project (no local Windows host); it runs the same suite as
         # ubuntu-latest, minus coverage/Sonar/Codecov (see the OS-gated
         # steps below).
-        os: [ubuntu-latest, windows-latest]
+        #
         # Node-version regressions surface on the ubuntu legs; the windows
         # leg guards platform behavior, which does not vary by node line.
-        # One windows leg (24, the recommended runtime) keeps the platform
-        # signal at a third of the flake surface. Branch protection requires
-        # all four remaining legs; update it in the same change if this list
-        # moves again.
-        exclude:
+        # Windows runs on 24 only (the recommended runtime), in two shards
+        # because starting processes is slow there. Branch protection requires
+        # the ubuntu legs and the `test-windows` job below; update it in the
+        # same change if a name moves.
+        include:
           - os: windows-latest
-            node-version: '22'
+            node-version: '24'
+            shard: 1/2
           - os: windows-latest
-            node-version: '26'
+            node-version: '24'
+            shard: 2/2
     # Every leg diffs the same commits, so it does not matter which one sets this.
     outputs:
       skip: ${{ steps.gate.outputs.skip }}
@@ -270,7 +272,7 @@ jobs:
         if: steps.gate.outputs.skip != 'true' && matrix.os == 'windows-latest'
         env:
           NO_COLOR: '1'
-        run: npx vitest run --reporter=default --reporter=junit --outputFile.junit=${{ env.JUNIT_REPORT }}
+        run: npx vitest run --shard=${{ matrix.shard }} --reporter=default --reporter=junit --outputFile.junit=${{ env.JUNIT_REPORT }}
 
       # Codecov Test Analytics: failure rates, flake detection and per-test
       # timing over the JUnit XML the steps above write. Same action and pin as
@@ -442,3 +444,21 @@ jobs:
         uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
         with:
           args: -Dsonar.projectVersion=${{ steps.pkgver.outputs.version }}
+
+  # Reports the windows shards under the one name branch protection requires.
+  # `needs` has a single result for the whole matrix, so a failed ubuntu leg
+  # fails this too. `always()` because a skipped required check counts as passed.
+  test-windows:
+    name: test (windows-latest, node 24)
+    needs: test
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Check the test legs
+        env:
+          RESULT: ${{ needs.test.result }}
+        run: |
+          echo "test legs: $RESULT"
+          [ "$RESULT" = "success" ]
