@@ -37,14 +37,17 @@ export function skipOversize(srcPath: string, cap = MAX_SESSION_FILE_BYTES): boo
 /**
  * Every non-directory entry under `root`, relative to it. Never enters a symlink, matching
  * `cpSync`. An absent root gives none; a root that is not a real directory gives `''`.
+ *
+ * @param skip - Entries to leave out, by relative path; a folder it matches is never opened.
  */
-export function listFiles(root: string): string[] {
+export function listFiles(root: string, skip: (rel: string) => boolean = () => false): string[] {
   const st = lstatSync(root, { throwIfNoEntry: false });
   if (st === undefined) return [];
   if (!st.isDirectory()) return [''];
   const walk = (rel: string): string[] =>
     readdirSync(join(root, rel), { withFileTypes: true }).flatMap((e) => {
       const p = join(rel, e.name);
+      if (skip(p)) return [];
       return e.isDirectory() ? walk(p) : [p];
     });
   return walk('');

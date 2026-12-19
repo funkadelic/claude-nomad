@@ -1,4 +1,12 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -349,6 +357,30 @@ describe('remapExtrasPush (integration)', () => {
     expect(existsSync(join(sharedExtras, 'foo', '.claude', 'commands', 'worktrees', 'a.md'))).toBe(
       true,
     );
+  });
+
+  it.each(['link', 'file'])('.claude that is a %s is left alone with a warning', async (kind) => {
+    const outside = join(testHome, 'outside');
+    mkdirSync(outside);
+    writeFileSync(join(outside, 'a.md'), 'outside\n');
+    const claude = join(projectRoot, '.claude');
+    if (kind === 'link') symlinkSync(outside, claude);
+    else writeFileSync(claude, 'file\n');
+    mkdirSync(join(sharedExtras, 'foo', '.claude'), { recursive: true });
+    writeFileSync(join(sharedExtras, 'foo', '.claude', 'kept.md'), 'kept\n');
+    const projects = { foo: { 'test-host': projectRoot } };
+    writeFileSync(mapPath, JSON.stringify({ projects, extras: { foo: ['.claude'] } }));
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    const { remapExtrasPush } = await import('./extras.ts');
+    const result = remapExtrasPush('20261218-link');
+
+    expect(result.pushed).toEqual([]);
+    expect(errorSpy.mock.calls.flat().join('\n')).toContain(
+      `${claude} is a link or a file, not a real folder, so push left its synced copy alone.`,
+    );
+    expect(readFileSync(join(sharedExtras, 'foo', '.claude', 'kept.md'), 'utf8')).toBe('kept\n');
+    expect(existsSync(join(sharedExtras, 'foo', '.claude', 'a.md'))).toBe(false);
   });
 
   it('.planning push excludes ALWAYS_NEVER_SYNC files from the repo working tree', async () => {

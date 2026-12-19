@@ -1,0 +1,182 @@
+/** Reads what `synced-files.ts` compares: the upstream commit, this machine's record, file ids. */
+
+import { createHash } from 'node:crypto';
+import { existsSync, lstatSync, readFileSync, readlinkSync } from 'node:fs';
+import { join } from 'node:path';
+
+import { syncedRecordPath } from '../core/config.ts';
+import { die, gitCaptureRaw } from '../core/utils.ts';
+import { readManifest, type ManifestEntry } from './manifest.ts';
+import { shQuotePrintable } from './resume.ts';
+
+/** Producer tag of the record; a file written by anything else counts as no record. */
+export const SYNCED_RECORD_KIND = 'synced-files/1';
+
+/** Most paths given to one git command, since Windows limits a command line to 32K characters. */
+const BATCH = 50;
+
+/** What push compares the local files with, plus what it has to tell the user. */
+export type SyncedState = {
+  repo: string;
+  /** First commit of the upstream branch, which tells one sync repo from another. Empty: no upstream. */
+  firstCommit: string;
+  /** Git ids of the upstream commit's files, by repo path. */
+  theirs: Map<string, string>;
+  /** The record's entries, by `recordKey`. */
+  record: Record<string, ManifestEntry | undefined>;
+  /** `core.autocrlf`. */
+  autocrlf: string;
+  /** Whether git tracks the exec bit here. */
+  modes: boolean;
+  /** Repo paths this machine's copy replaced although another machine may have changed them. */
+  replaced: string[];
+  /** How many files another machine changed and push left alone. */
+  left: number;
+};
+
+/** A file to identify, with the ids the caller would compare it with. */
+type Candidate = { abs: string; repoPath: string; wanted: readonly (string | undefined)[] };
+
+/** Run a git query, stopping the command on failure: "git failed" must not read as "git has nothing". */
+function ask(repo: string, args: readonly string[]): string {
+  try {
+    return gitCaptureRaw(args, repo);
+  } catch {
+    return die(
+      `could not read what the other machines synced. Check the sync repo with \`git -C ${shQuotePrintable(repo)} status\`, then try again.`,
+    );
+  }
+}
+
+/** Whether the branch's upstream commit is known here. */
+function hasUpstream(repo: string): boolean {
+  try {
+    gitCaptureRaw(['rev-parse', '--verify', '-q', '@{u}'], repo);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Whether the remote this branch tracks has no branches yet, so no file is another machine's. */
+function isRemoteEmpty(repo: string): boolean {
+  const branch = ask(repo, ['symbolic-ref', '--short', 'HEAD']).trim();
+  const remoteOf = ['config', '--default', 'origin', '--get', `branch.${branch}.remote`];
+  const remote = ask(repo, remoteOf).trim();
+  return ask(repo, ['for-each-ref', '--count=1', `refs/remotes/${remote}`]) === '';
+}
+
+/** Git's own name for file content: its mode and blob id. */
+function gitId(state: Pick<SyncedState, 'modes'>, mode: string, bytes: Buffer): string {
+  // eslint-disable-next-line sonarjs/hashing -- git's blob id, not used for security
+  const blob = createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
+  return `${state.modes ? mode : '100644'} ${blob}`;
+}
+
+/** Ids of the upstream commit's files under `shared/`, sessions left out. */
+function readTheirs(repo: string, modes: boolean): Map<string, string> {
+  const out = ask(repo, ['ls-tree', '-r', '-z', '@{u}', '--', 'shared/']);
+  const theirs = new Map<string, string>();
+  for (const line of out.split('\0')) {
+    const tab = line.indexOf('\t');
+    const path = line.slice(tab + 1);
+    if (tab === -1 || path.startsWith('shared/projects/')) continue;
+    const [mode, , blob] = line.slice(0, tab).split(' ');
+    theirs.set(path, `${modes ? mode : '100644'} ${blob}`);
+  }
+  return theirs;
+}
+
+/** Entries of this machine's record, or none when it is missing, damaged or about another sync repo. */
+function readRecord(firstCommit: string): SyncedState['record'] {
+  const record = readManifest(syncedRecordPath());
+  return record?.scannerVersion === SYNCED_RECORD_KIND && record.configHash === firstCommit
+    ? record.files
+    : {};
+}
+
+/**
+ * Read what the other machines have, as of the last fetch. Before the first push there is no
+ * upstream commit, so nothing is another machine's. Any other git failure is a `NomadFatal`.
+ *
+ * @param repo - Sync repo root.
+ */
+export function readSynced(repo: string): SyncedState {
+  const state: SyncedState = {
+    repo,
+    firstCommit: '',
+    theirs: new Map(),
+    record: {},
+    autocrlf: 'false',
+    modes: process.platform !== 'win32',
+    replaced: [],
+    left: 0,
+  };
+  // Without its own .git, git would answer for a repo further up.
+  if (!existsSync(join(repo, '.git'))) return state;
+  if (!hasUpstream(repo) && isRemoteEmpty(repo)) return state;
+  const config = (type: string, fallback: string, key: string): string =>
+    ask(repo, ['config', `--type=${type}`, '--default', fallback, '--get', key]).trim();
+  const roots = ask(repo, ['rev-list', '--max-parents=0', '@{u}']).trim().split('\n');
+  roots.sort((a, b) => a.localeCompare(b));
+  const firstCommit = roots.join(' ');
+  const modes = state.modes && config('bool', 'true', 'core.filemode') === 'true';
+  return {
+    ...state,
+    firstCommit,
+    modes,
+    theirs: readTheirs(repo, modes),
+    record: readRecord(firstCommit),
+    autocrlf: config('bool-or-str', 'false', 'core.autocrlf'),
+  };
+}
+
+/** Repo paths whose CRLF line endings git turns into LF when it stores the file. */
+function convertedPaths(state: SyncedState, paths: string[]): Set<string> {
+  const converted = new Set<string>();
+  for (let i = 0; i < paths.length; i += BATCH) {
+    const batch = paths.slice(i, i + BATCH);
+    const out = ask(state.repo, ['check-attr', '-z', 'text', 'eol', 'crlf', '--', ...batch]);
+    const fields = out.split('\0');
+    batch.forEach((path, n) => {
+      // Three path, attribute, value records per path.
+      const [text, eol, crlf] = [2, 5, 8].map((at) => fields[n * 9 + at]);
+      const decides = text === 'unspecified' ? crlf : text;
+      const byDefault = eol !== 'unspecified' || /^(true|input)$/.test(state.autocrlf);
+      if (decides === 'unspecified' ? byDefault : decides !== 'unset') converted.add(path);
+    });
+  }
+  return converted;
+}
+
+/** Target of a link as git stores it. */
+function linkText(abs: string): string {
+  const target = readlinkSync(abs);
+  return process.platform === 'win32' ? target.replaceAll('\\', '/') : target;
+}
+
+/**
+ * Git ids of files on disk: none when a path holds no file or link, two when git would also store
+ * the file with LF line endings. Links are read as text, never followed.
+ */
+export function idsOnDisk(state: SyncedState, files: Candidate[]): string[][] {
+  const withLf = new Map<string, string>();
+  const ids = files.map(({ abs, repoPath, wanted }) => {
+    const st = lstatSync(abs, { throwIfNoEntry: false });
+    if (st?.isSymbolicLink()) return [gitId(state, '120000', Buffer.from(linkText(abs)))];
+    if (!st?.isFile()) return [];
+    const mode = st.mode & 0o100 ? '100755' : '100644';
+    const bytes = readFileSync(abs);
+    const id = gitId(state, mode, bytes);
+    const lf = Buffer.from(bytes.toString('latin1').replaceAll('\r\n', '\n'), 'latin1');
+    const lfId = gitId(state, mode, lf);
+    // Only ask git about a file where the answer changes the outcome; most machines have none.
+    if (lfId !== id && wanted.includes(lfId)) withLf.set(repoPath, lfId);
+    return [id];
+  });
+  const converted = convertedPaths(state, [...withLf.keys()]);
+  return ids.map((own, i) => {
+    const { repoPath } = files[i];
+    return converted.has(repoPath) ? [...own, withLf.get(repoPath)!] : own;
+  });
+}

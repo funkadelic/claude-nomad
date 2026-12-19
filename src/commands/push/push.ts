@@ -15,6 +15,9 @@ import type { DoctorSection } from '../../render/output-tree.ts';
 import { remapExtrasPush } from '../../sync/extras/extras.ts';
 import { syncSharedLinksPush } from '../../sync/links.mirror.ts';
 import { syncSkillsPush } from '../../sync/skills-sync.ts';
+import { reportPush } from '../../sync/synced-apply.ts';
+import { readSynced } from '../../sync/synced-state.ts';
+import { recordSynced } from '../../sync/synced-record.ts';
 import { probeGitleaks, rebaseBeforePush } from './checks.ts';
 import { remapPush } from '../../sync/remap.ts';
 import { shQuotePrintable } from '../../sync/resume.ts';
@@ -330,6 +333,9 @@ export async function runPushCore(
   // user's committed state, not against in-flight remapPush copies. Runs
   // under dryRun too so the network round-trip mirrors a real push.
   withSpinner('Rebasing onto origin', () => rebaseBeforePush(repo, dryRun));
+  // What the other machines have, and what was last in sync here. After the rebase, so it is
+  // current, and before any copy, so a git failure stops the push with nothing written.
+  const synced = readSynced(repo);
   // Collision-resistant ts for remapPush's pre-copy snapshot of repo-side state.
   const ts = freshBackupTs(backup);
   // remapPush runs BEFORE the empty-status check: it produces the diffs status
@@ -346,7 +352,7 @@ export async function runPushCore(
   // both the gitlink walk and the downstream allow-list classification.
   // dryRun is forwarded so a preview push reports the same skipped count.
   const extras = withSpinner('Syncing extras', () =>
-    copyStep('extras', dryRun, () => remapExtrasPush(ts, { dryRun })),
+    copyStep('extras', dryRun, () => remapExtrasPush(ts, { dryRun, synced })),
   );
   // syncSkillsPush and syncSharedLinksPush run between remapExtrasPush and
   // guardGitlinks so the shared/skills and shared/<name> content they produce
@@ -363,7 +369,7 @@ export async function runPushCore(
   // empty-status early return. The rewritten base is on PUSH_ALLOWED_STATIC so
   // no allow-list change is needed. Both calls are idempotent.
   if (!dryRun) {
-    copyStep('skills', false, syncSkillsPush);
+    copyStep('skills', false, () => syncSkillsPush({ synced }));
     // Derive once here rather than let syncSharedLinksPush derive it
     // internally, so an invalid sharedDirs entry WARNs exactly once per push
     // instead of once per call site.
@@ -373,6 +379,7 @@ export async function runPushCore(
       stripGsdHooksFromBase(repo, backup);
     });
   }
+  reportPush(synced);
   const st: PushState = { dryRun, remap, extras, globalConfig: [] };
   guardGitlinks(repo);
   // Routed through the shell-free, untrimmed helper because `sh` would .trim()
@@ -387,7 +394,10 @@ export async function runPushCore(
   // REAL-PUSH-ONLY early return: a dry-run copies nothing into shared/, so an
   // empty status is the normal headline case (clean repo, new mapped
   // sessions) and must still reach the dry-run preview below.
-  if (!dryRun && !status) return emptyStatusResult(st, compose, repo);
+  if (!dryRun && !status) {
+    recordSynced();
+    return emptyStatusResult(st, compose, repo);
+  }
   // A dry-run with no map cannot enforce nor scan: render the no-scan tree and
   // return without dying. A real push with a non-empty status still dies.
   if (map === null) {
@@ -421,6 +431,9 @@ export async function runPushCore(
     newManifest,
     render,
   );
+  // If nomad is stopped before this write, or it fails, the old record stays, and a change undone
+  // here before the next sync can be taken for another machine's.
+  recordSynced();
   return toPushCoreResult(outcome, sections, compose, repo, st);
 }
 

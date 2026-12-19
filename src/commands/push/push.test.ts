@@ -285,7 +285,10 @@ describe('cmdPush: extras pipeline integration', () => {
     });
     const { cmdPush } = await import('./push.ts');
     expect(() => cmdPush({ dryRun: true })).not.toThrow();
-    expect(remapExtrasPushMock).toHaveBeenCalledWith(expect.any(String), { dryRun: true });
+    expect(remapExtrasPushMock).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ dryRun: true }),
+    );
   });
 });
 

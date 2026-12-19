@@ -129,6 +129,15 @@ export function sharedBaselinePath(): string {
 }
 
 /**
+ * Per-host record of the skills and project `.claude` files that were last in sync:
+ * `~/.cache/claude-nomad/synced-files-<HOST>.json`. Same call-time HOME and HOST-encoding
+ * conventions as `sharedBaselinePath()`. Missing means push deletes nothing it cannot explain.
+ */
+export function syncedRecordPath(): string {
+  return join(home(), '.cache', 'claude-nomad', `synced-files-${encodeURIComponent(HOST)}.json`);
+}
+
+/**
  * Per-host record of the top-level keys the last successful settings write
  * produced: `~/.cache/claude-nomad/settings-written-<HOST>.json`. Same
  * call-time HOME and HOST-encoding conventions as `sharedBaselinePath()`.

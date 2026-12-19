@@ -13,6 +13,7 @@ import { remapExtrasPull } from '../../sync/extras/extras.ts';
 import { applySharedLinks, regenerateSettings } from '../../sync/links.ts';
 import { writeSharedBaseline } from '../../sync/links.baseline.ts';
 import { syncSkillsPull } from '../../sync/skills-sync.ts';
+import { recordSynced } from '../../sync/synced-record.ts';
 import { section, addItem, type DoctorSection } from '../../render/output-tree.ts';
 import { remapPull, scanLocalOnly } from '../../sync/remap.ts';
 import { withSpinner } from '../../render/spinner.ts';
@@ -59,6 +60,8 @@ export function buildWetPullSections(
   syncSkillsPull(ts, prePostHeads);
   const remapResult = withSpinner('Syncing sessions', () => remapPull(ts));
   const extrasResult = remapExtrasPull(ts, { prePostHeads });
+  // Last, so it records what this machine has after every other step.
+  recordSynced();
   // Retain-merge never changes the local-only set, so counting after the
   // copy matches counting before it.
   const localOnly = scanLocalOnly();
