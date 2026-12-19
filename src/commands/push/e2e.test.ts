@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -122,5 +122,24 @@ describe.skipIf(!hasGitleaks)('cmdPush end-to-end (real git + real gitleaks)', (
     const verify = join(tmp, 'verify');
     g(['clone', '-q', origin, verify], tmp);
     expect(existsSync(join(verify, 'shared', 'projects', 'testproj', `${sid}.jsonl`))).toBe(false);
+  });
+
+  it('pushes past a secret in a gsd file, which stays out of the commit', async () => {
+    const { local, origin, projectRoot } = buildPushRepo(tmp);
+    process.env.HOME = tmp;
+    process.env.NOMAD_REPO = local;
+    const fakePat = ['gh', 'p_', 'BCcU4rgWmX3aPlSt9bN6yKzD7vH2eF8oG1qZ'].join('');
+    mkdirSync(join(local, 'shared', 'hooks'), { recursive: true });
+    writeFileSync(join(local, 'shared', 'hooks', 'gsd-x.js'), `// token=${fakePat}\n`);
+    const sid = plantLocalSession(tmp, projectRoot, '{"role":"user","text":"hello world"}\n');
+
+    const { cmdPush } = await import('./push.ts');
+    await cmdPush();
+
+    expect(process.exitCode).toBe(0);
+    const verify = join(tmp, 'verify');
+    g(['clone', '-q', origin, verify], tmp);
+    expect(existsSync(join(verify, 'shared', 'projects', 'testproj', `${sid}.jsonl`))).toBe(true);
+    expect(existsSync(join(verify, 'shared', 'hooks', 'gsd-x.js'))).toBe(false);
   });
 });

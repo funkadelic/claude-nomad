@@ -20,6 +20,7 @@
 
 import { failGlyph, green, okGlyph, red } from '../../render/color.ts';
 import { EXIT } from '../../core/exit-codes.ts';
+import { isGsdDropped } from './allowlist.ts';
 import { gitleaksInstallHint } from './checks.ts';
 import {
   type Finding,
@@ -148,6 +149,8 @@ export function verdictScanError(text: string): LeakVerdict {
  * throwing. This lets `cmdPush` render the grouped tree with the ✗ Leak scan
  * row BEFORE re-raising the FATAL so the recovery block prints below the tree.
  *
+ * Findings in gsd's own files (`isGsdDropped`) are ignored: push never sends them.
+ *
  * On findings: `leak=true`, `verdictRow` is the ✗ row, `recovery` is the
  * `buildSessionAwareFatal` body. On a clean scan: `✓ no leaks`. On a null
  * report (scanner crash, malformed JSON): a ✗ scan-failed verdict with
@@ -161,7 +164,9 @@ export function verdictScanError(text: string): LeakVerdict {
 export function scanPushVerdict(repo: string): LeakVerdict {
   let findings: Finding[] | null;
   try {
-    findings = scanStagedTree(repo, true);
+    const found = scanStagedTree(repo, true);
+    // commitAndPush unstages gsd's own files after this scan, so they never leave the host.
+    findings = found === null ? null : found.filter((f) => !isGsdDropped(f.File));
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
       return {
