@@ -306,11 +306,12 @@ export function claudeExtraRoot(logical: string, localRoot: string): SyncedRoot 
 }
 
 /**
- * Filtered mirror copy into the sync repo (root files and `nomad adopt`): behaves like `copyExtras` but skips
- * any non-root entry whose basename is in `blockSet`. The root `src` entry is
- * always kept (the denylist applies to contents, not the source dir itself), so
- * a source whose own basename collides with a denied name is still mirrored
- * rather than silently producing an empty `dst`. Callers select `blockSet` via
+ * Filtered mirror copy into the sync repo, for root files and `nomad adopt`:
+ * behaves like `copyExtras` but skips any non-root entry whose basename is in
+ * `blockSet`. The root `src` entry is always kept (the denylist applies to
+ * contents, not the source dir itself), so a source whose own basename collides
+ * with a denied name is still mirrored rather than silently producing an empty
+ * `dst`. Callers select `blockSet` via
  * `extrasDenySet(dirname)`. The unfiltered `copyExtras` is intentionally left
  * unchanged so callers wanting an exact byte-mirror keep it.
  *

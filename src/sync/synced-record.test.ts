@@ -261,10 +261,13 @@ describe('what a pull removes', () => {
   });
 
   it('removes `.claude` files one by one', async () => {
-    w.upstream({ [`${CLAUDE}/commands/a.md`]: null });
+    applyFiles(claude(), { 'top.md': 'top\n' });
+    await send();
+    w.upstream({ [`${CLAUDE}/commands/a.md`]: null, [`${CLAUDE}/top.md`]: null });
     w.rebase();
     applyFiles(claude(), { 'commands/b.md': 'mine\n' });
     await record('pull');
+    expect(readdirSync(claude())).toEqual(['commands']);
     expect(readdirSync(join(claude(), 'commands'))).toEqual(['b.md']);
   });
 
