@@ -359,7 +359,11 @@ describe('remapExtrasPush (integration)', () => {
     );
   });
 
-  it.each(['link', 'file'])('.claude that is a %s is left alone with a warning', async (kind) => {
+  it.each([
+    ['link', false],
+    ['file', false],
+    ['link', true],
+  ])('.claude that is a %s is left alone with a warning (dry run %s)', async (kind, dryRun) => {
     const outside = join(testHome, 'outside');
     mkdirSync(outside);
     writeFileSync(join(outside, 'a.md'), 'outside\n');
@@ -373,11 +377,11 @@ describe('remapExtrasPush (integration)', () => {
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
 
     const { remapExtrasPush } = await import('./extras.ts');
-    const result = remapExtrasPush('20261218-link');
+    const result = remapExtrasPush('20261218-link', { dryRun });
 
-    expect(result.pushed).toEqual([]);
+    expect([...result.pushed, ...result.wouldPush]).toEqual([]);
     expect(errorSpy.mock.calls.flat().join('\n')).toContain(
-      `${claude} is a link or a file, not a real folder, so push left its synced copy alone.`,
+      `${claude} is a link or a file, not a real folder, so push ${dryRun ? 'would leave' : 'left'} its synced copy alone.`,
     );
     expect(readFileSync(join(sharedExtras, 'foo', '.claude', 'kept.md'), 'utf8')).toBe('kept\n');
     expect(existsSync(join(sharedExtras, 'foo', '.claude', 'a.md'))).toBe(false);

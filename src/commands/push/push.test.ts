@@ -15,6 +15,7 @@ import { errOutput, makePushEnv, teardownPushEnv, type PushEnv } from './test-he
 import { stubPlatform } from '../../test-support/platform.ts';
 
 import type * as childProcessModule from 'node:child_process';
+import type * as skillsSyncModule from '../../sync/skills-sync.ts';
 import type * as linksMirrorModule from '../../sync/links.mirror.ts';
 import type * as pushChecksModule from './checks.ts';
 import type * as pushAllowlistModule from './allowlist.ts';
@@ -640,11 +641,11 @@ describe('cmdPush: skills pipeline integration', () => {
     expect(syncSkillsPushMock).toHaveBeenCalled();
   });
 
-  it('dry-run push: syncSkillsPush is NOT called (zero-mutation contract)', async () => {
-    // dryRun forwards false to syncSkillsPush via the `if (!dryRun)` guard,
-    // so no files are written to shared/skills on a dry-run.
+  it('dry-run push: syncSkillsPush only plans (zero-mutation contract)', async () => {
+    // It runs so the dry run announces what the real push would, and writes nothing.
     const syncSkillsPushMock = vi.fn();
-    vi.doMock('../../sync/skills-sync.ts', () => ({
+    vi.doMock('../../sync/skills-sync.ts', async (importOriginal) => ({
+      ...(await importOriginal<typeof skillsSyncModule>()),
       syncSkillsPull: vi.fn(),
       syncSkillsPush: syncSkillsPushMock,
     }));
@@ -678,8 +679,7 @@ describe('cmdPush: skills pipeline integration', () => {
     const { cmdPush } = await import('./push.ts');
     await expect(cmdPush({ dryRun: true })).resolves.toBeUndefined();
 
-    // dry-run: syncSkillsPush must NOT have been called.
-    expect(syncSkillsPushMock).not.toHaveBeenCalled();
+    expect(syncSkillsPushMock).toHaveBeenCalledWith(expect.objectContaining({ dryRun: true }));
   });
 
   it('WET push: syncSkillsPush is called after remapExtrasPush (call order)', async () => {
@@ -942,7 +942,7 @@ describe('cmdPush: shared-links push mirror integration', () => {
     expect(rejectionCalls).toHaveLength(1);
   });
 
-  it('dry-run push: syncSharedLinksPush is NOT called (zero-mutation contract)', async () => {
+  it('dry-run push: syncSharedLinksPush only plans (zero-mutation contract)', async () => {
     const syncSharedLinksPushMock = vi.fn();
     stubPlatform('win32');
     vi.doMock('../../sync/links.mirror.ts', async (importOriginal) => {
@@ -967,7 +967,8 @@ describe('cmdPush: shared-links push mirror integration', () => {
       remapExtrasPull: vi.fn(),
       divergenceCheckExtras: vi.fn(),
     }));
-    vi.doMock('../../sync/skills-sync.ts', () => ({
+    vi.doMock('../../sync/skills-sync.ts', async (importOriginal) => ({
+      ...(await importOriginal<typeof skillsSyncModule>()),
       syncSkillsPull: vi.fn(),
       syncSkillsPush: vi.fn(),
     }));
@@ -983,7 +984,10 @@ describe('cmdPush: shared-links push mirror integration', () => {
     const { cmdPush } = await import('./push.ts');
     await expect(cmdPush({ dryRun: true })).resolves.toBeUndefined();
 
-    expect(syncSharedLinksPushMock).not.toHaveBeenCalled();
+    expect(syncSharedLinksPushMock).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ dryRun: true }),
+    );
   });
 
   it('WET push: syncSharedLinksPush is called after syncSkillsPush and before the gitlink walk (call order)', async () => {

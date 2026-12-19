@@ -45,11 +45,14 @@ function restoreStaying(root: SyncedRoot, state: SyncedState, plan: SyncedPlan):
  * Bring one synced folder of the sync repo to what its plan says: send what changed here, remove
  * what was deleted here, and leave the rest as the other machines have it. Files a stopped push
  * left behind are removed first.
+ *
+ * @param dryRun - When `true`, only count what would be replaced or left, writing nothing.
  */
-export function pushFiles(root: SyncedRoot, state: SyncedState): void {
+export function pushFiles(root: SyncedRoot, state: SyncedState, dryRun = false): void {
   const plan = planFiles(root, state);
   state.replaced.push(...plan.replaced.map((rel) => repoPathOf(root, rel)));
   state.left += plan.left.length;
+  if (dryRun) return;
   const target = join(state.repo, root.repo);
   for (const rel of listFiles(target)) {
     if (!state.theirs.has(repoPathOf(root, rel))) rmSync(join(target, rel), { force: true });
@@ -63,6 +66,17 @@ export function pushFiles(root: SyncedRoot, state: SyncedState): void {
   if (lstatSync(target, { throwIfNoEntry: false })?.isDirectory()) pruneEmptyDirs(target);
 }
 
+/**
+ * Copy what a push would send from one synced folder into the throwaway tree `tmpRoot`, at the
+ * same repo paths. Returns how many files that was.
+ */
+export function stageFiles(root: SyncedRoot, state: SyncedState, tmpRoot: string): number {
+  const { copy } = planFiles(root, state);
+  const target = join(tmpRoot, root.repo);
+  for (const rel of copy) copyEntry(join(root.local, rel), target, join(target, rel));
+  return copy.length;
+}
+
 /** File names for one message, made safe to print, the rest as a count. */
 export function nameList(paths: readonly string[]): string {
   const names = paths.slice(0, MAX_NAMES).map(escapeUnsafe).join(', ');
@@ -74,17 +88,17 @@ export function nameList(paths: readonly string[]): string {
 export const fileCount = (n: number): string => `${n} ${n === 1 ? 'file' : 'files'}`;
 
 /** Tell the user which repo files their copy replaced, and how many were left for the next pull. */
-export function reportPush(state: SyncedState): void {
+export function reportPush(state: SyncedState, dryRun = false): void {
   if (state.replaced.length > 0) {
     const git = `git -C ${shQuotePrintable(state.repo)} log -p -- ${shQuotePrintable(state.replaced[0])}`;
     warn(
-      `this machine's copy replaced ${fileCount(state.replaced.length)} that another machine may have changed: ${nameList(state.replaced)}. ` +
+      `this machine's copy ${dryRun ? 'would replace' : 'replaced'} ${fileCount(state.replaced.length)} that another machine may have changed: ${nameList(state.replaced)}. ` +
         `To see earlier versions, run for example \`${git}\``,
     );
   }
   if (state.left > 0) {
     log(
-      `kept another machine's changes to ${fileCount(state.left)}; run \`nomad pull\` to get them`,
+      `${dryRun ? 'would keep' : 'kept'} another machine's changes to ${fileCount(state.left)}; run \`nomad pull\` to get them`,
     );
   }
 }

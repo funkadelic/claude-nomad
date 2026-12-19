@@ -69,6 +69,10 @@ export function syncedRoot(
   return { local, repo, isExcluded };
 }
 
+/** Whether the local side is a real folder: not missing, not a link, not a file. */
+export const hasRealFolder = (root: SyncedRoot): boolean =>
+  lstatSync(root.local, { throwIfNoEntry: false })?.isDirectory() === true;
+
 /** Repo path of `rel` in `root`. */
 export const repoPathOf = (root: SyncedRoot, rel: string): string =>
   rel === '' ? root.repo : `${root.repo}/${rel.split(sep).join('/')}`;

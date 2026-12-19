@@ -141,6 +141,77 @@ describe.skipIf(!hasBinary('git', '--version') || !hasBinary('gitleaks', 'versio
       expect(said).toContain(`${CLAUDE}/commands/edit.md`);
     });
 
+    it('a dry run writes nothing and announces what the real push then does', () => {
+      change(b, { 'edit.md': 'b\n', 'same.md': 'b\n' });
+      nomad(b, ['push']);
+      change(a, { 'edit.md': 'a\n', 'mine.md': 'a\n' });
+      const dry = nomad(a, ['push', '--dry-run']);
+      expect(gitOut(['status', '--porcelain'], a.repo)).toBe('');
+      const real = nomad(a, ['push']);
+      const about = (said: string): string[] =>
+        said.split('\n').filter((l) => l.includes('another machine'));
+      expect(about(real)).toHaveLength(2);
+      const would = about(real).map((l) =>
+        l
+          .replace('copy replaced', 'copy would replace')
+          .replace('kept another', 'would keep another'),
+      );
+      expect(about(dry)).toEqual(would);
+    });
+
+    it('a dry run does not scan a file that would not be sent', () => {
+      const secret = ['gh', 'p_', 'BCcU4rgWmX3aPlSt9bN6yKzD7vH2eF8oG1qZ'].join('');
+      change(a, { '.env': `tok=${secret}\n` });
+      expect(nomad(a, ['push', '--dry-run'])).toContain('nothing to scan');
+      change(a, { 'mine.md': `tok=${secret}\n` });
+      nomad(a, ['push', '--dry-run'], 5);
+    });
+
+    it('works the same for shared names on a native Windows path', () => {
+      // Only the platform value is faked, so this says nothing about a real Windows file system.
+      const script = "Object.defineProperty(process, 'platform', { value: 'win32' });";
+      const preload = ['--import', `data:text/javascript,${encodeURIComponent(script)}`];
+      const asWindows = (h: Host, ...args: string[]): string => {
+        const host = { ...h, env: { ...h.env, USERPROFILE: h.home } };
+        const r = runNomad(host, args, preload);
+        expect(r.status, r.stdout + r.stderr).toBe(0);
+        return r.stdout + r.stderr;
+      };
+      const theirs = (files: Record<string, string>): void =>
+        Object.entries(files).forEach(([path, text]) =>
+          pushUpstreamChange(origin, tmp, `shared/${path}`, text, 'theirs'),
+        );
+      theirs({ 'CLAUDE.md': '1\n', 'commands/x.md': '1\n' });
+      asWindows(a, 'pull');
+      theirs({ 'CLAUDE.md': '2\n', 'commands/x.md': '2\n', 'commands/new.md': '2\n' });
+
+      expect(asWindows(a, 'push', '--dry-run')).toContain('would keep another machine');
+      expect(asWindows(a, 'push')).toContain("kept another machine's changes to 2 files");
+
+      const inMain = (path: string): string => gitOut(['show', `main:shared/${path}`], origin);
+      for (const path of ['CLAUDE.md', 'commands/x.md', 'commands/new.md']) {
+        expect(inMain(path)).toBe('2');
+      }
+      asWindows(a, 'pull');
+      for (const path of ['CLAUDE.md', 'commands/x.md', 'commands/new.md']) {
+        expect(readFileSync(join(a.claudeHome, path), 'utf8')).toBe('2\n');
+        expect(inMain(path)).toBe('2');
+      }
+      expect(gitOut(['status', '--porcelain'], a.repo)).toBe('');
+    });
+
+    it('a pull after such a push removes the unchanged files another machine deleted', () => {
+      nomad(b, ['pull']);
+      change(b, { 'edit.md': null, 'gone.md': null, 'same.md': null });
+      nomad(b, ['push']);
+      nomad(a, ['push']);
+      expect(read(a, 'same.md')).toEqual(both('1\n'));
+      expect(nomad(a, ['pull'])).toContain('another machine deleted: ');
+      expect(existsSync(join(skillsOf(a), 'tool'))).toBe(false);
+      expect(read(a, 'same.md')).toEqual(both(undefined));
+      expect(nomad(a, ['push'])).not.toContain("another machine's");
+    });
+
     describe('the record', () => {
       it('does not move on a refused push, a leak, or a dry run', () => {
         const before = readFileSync(recordOf(a), 'utf8');

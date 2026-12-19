@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 
 import {
@@ -8,10 +8,10 @@ import {
   isDeniedName,
   repoHome,
 } from '../core/config.ts';
-import { copyExtrasFiltered, copyExtrasFilteredPreservingBy } from './extras/core.ts';
+import { copyExtrasFilteredPreservingBy } from './extras/core.ts';
 import { trackedRootSkillsAt } from './skills-sync.tracked.ts';
 import { pushFiles } from './synced-apply.ts';
-import { syncedRoot, type SyncedRoot } from './synced-files.ts';
+import { hasRealFolder, syncedRoot, type SyncedRoot } from './synced-files.ts';
 import { readSynced, type SyncedState } from './synced-state.ts';
 import { backupBeforeWrite } from '../core/utils.fs.ts';
 
@@ -69,19 +69,6 @@ const ROOT_EXCLUDED_SKILLS_DIRS = new Set(['synced', '.trash', '.staging']);
  */
 export function isRootSkillExcluded(name: string): boolean {
   return isSkillExcluded(name) || ROOT_EXCLUDED_SKILLS_DIRS.has(name.toLowerCase());
-}
-
-/**
- * Copy the user skills in `src` to `dst`, replacing `dst`. Only the dry-run preview uses it, on a
- * throwaway folder; the real push is `syncSkillsPush`. `src` must be a real directory.
- */
-export function copySkillsPush(src: string, dst: string): void {
-  const srcNames = readdirSync(src, { encoding: 'utf8' });
-  const blockSet = new Set<string>([
-    ...srcNames.filter((n) => isGsdOwned(n)),
-    ...ALWAYS_NEVER_SYNC,
-  ]);
-  copyExtrasFiltered(src, dst, blockSet, isRootSkillExcluded);
 }
 
 /**
@@ -200,9 +187,10 @@ export function skillsRoot(): SyncedRoot {
  * `shared/skills` itself, and the next `nomad pull` replaces it with a real folder.
  *
  * @param opts.synced - State to share with the other push steps; read here when absent.
+ * @param opts.dryRun - When `true`, only count what would happen, writing nothing.
  */
-export function syncSkillsPush(opts: { synced?: SyncedState } = {}): void {
+export function syncSkillsPush(opts: { synced?: SyncedState; dryRun?: boolean } = {}): void {
   const root = skillsRoot();
-  if (lstatSync(root.local, { throwIfNoEntry: false })?.isDirectory() !== true) return;
-  pushFiles(root, opts.synced ?? readSynced(repoHome()));
+  if (!hasRealFolder(root)) return;
+  pushFiles(root, opts.synced ?? readSynced(repoHome()), opts.dryRun);
 }

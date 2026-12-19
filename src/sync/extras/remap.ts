@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { repoHome } from '../../core/config.ts';
@@ -23,6 +23,7 @@ import { backupExtrasWrite, backupRepoWrite } from '../../core/utils.fs.ts';
 import { warn } from '../../core/utils.ts';
 import { escapeUnsafe } from '../settings-classify.ts';
 import { pushFiles } from '../synced-apply.ts';
+import { hasRealFolder } from '../synced-files.ts';
 import { readSynced, type SyncedState } from '../synced-state.ts';
 
 export { keptDeletePreview } from './planning-deletes.ts';
@@ -34,62 +35,29 @@ type ExtrasDetail = ExtrasCounts & { done: string[]; would: string[] };
  * Shared copy loop for `remapExtrasPush` / `remapExtrasPull`. Walks every
  * surviving extras target (counts mutated via `eachExtrasTarget`; skips are
  * counted silently, no per-skip log line), resolves src/dst through the
- * side-specific `paths(...)`, and either records the would-copy item under
- * `dryRun` or backs up + copies and records the done item. Returns
- * `{ unmapped, skipped, done, would }`; the public wrappers rename
- * `done`/`would` to push/pull-specific field names. No per-item log lines: the
- * detail arrays carry that information to the tree renderer.
+ * side-specific `paths(...)`, and lets `apply` handle it. No per-item log lines:
+ * the detail arrays carry that information to the tree renderer.
  *
  * @param v - validated path-map plus its extras block.
- * @param dryRun - when `true`, collect `would` without mutating.
+ * @param dryRun - when `true`, items go to `would` instead of `done`.
  * @param paths - resolves `{ src, dst }` for one target (side-specific).
- * @param backup - snapshots the dst before clobber (side-specific).
- * @param copy - copies one target, receiving it so it can pick a per-extra copy. Returns
- *   `false` when it left the target alone, which then is not listed. Push sends only changes
- *   for `.claude` (`pushFiles`), overlays `.planning` (`copyExtrasOverlayFiltered`; repo-only
- *   files survive) and replaces a root file (`copyExtrasFiltered`). Pull routes `.claude`
- *   through `copyExtrasFilteredPreserving` (keeps host-local deny-set files already on disk
- *   at any depth while mirror-pruning synced files absent from src), `.planning` through
- *   `copyExtrasOverlaySkipDiverged` (local-only and diverged files survive; the git-diff
- *   delete pass in `remapExtrasPull` propagates upstream deletions separately), and a root
- *   file through `copyExtrasFileSkipDiverged` so a local edit is kept.
+ * @param apply - backs up and copies one target, or only plans it under a dry
+ *   run. Returns `false` when the target is left alone, which keeps it off the list.
  * @returns the counts plus the done/would detail lists.
  */
 function runExtrasOp(
   v: ValidatedExtras,
   dryRun: boolean,
   paths: (t: ExtrasTarget) => { src: string; dst: string },
-  backup: (dst: string, localRoot: string, dirname: string) => void,
-  copy: (src: string, dst: string, target: ExtrasTarget) => boolean,
+  apply: (src: string, dst: string, target: ExtrasTarget) => boolean,
 ): ExtrasDetail {
   const counts: ExtrasCounts = { unmapped: 0, skipped: 0 };
-  const done: string[] = [];
-  const would: string[] = [];
+  const items: string[] = [];
   for (const t of eachExtrasTarget(v, counts)) {
     const { src, dst } = paths(t);
-    if (!existsSync(src)) continue;
-    const item = `${t.logical}/${t.dirname}`;
-    if (dryRun) {
-      would.push(item);
-      continue;
-    }
-    backup(dst, t.localRoot, t.dirname);
-    if (copy(src, dst, t)) done.push(item);
+    if (existsSync(src) && apply(src, dst, t)) items.push(`${t.logical}/${t.dirname}`);
   }
-  return { ...counts, done, would };
-}
-
-/** Push one project's `.claude`. Returns `false`, with a warning, when it is not a real folder. */
-function pushClaude(logical: string, localRoot: string, synced: SyncedState): boolean {
-  const root = claudeExtraRoot(logical, localRoot);
-  if (!lstatSync(root.local).isDirectory()) {
-    warn(
-      `${escapeUnsafe(root.local)} is a link or a file, not a real folder, so push left its synced copy alone. Put the real folder there, then push again.`,
-    );
-    return false;
-  }
-  pushFiles(root, synced);
-  return true;
+  return { ...counts, done: dryRun ? [] : items, would: dryRun ? items : [] };
 }
 
 /**
@@ -141,10 +109,19 @@ export function remapExtrasPush(
       src: join(localRoot, dirname),
       dst: join(repoExtras, logical, dirname),
     }),
-    (dst) => backupRepoWrite(dst, ts, repo),
     (src, dst, { dirname, logical, localRoot }) => {
-      if (dirname === '.claude') return pushClaude(logical, localRoot, synced);
-      if (dirname === '.planning') copyExtrasOverlayFiltered(src, dst, extrasDenySet(dirname));
+      const claude = dirname === '.claude' ? claudeExtraRoot(logical, localRoot) : undefined;
+      if (claude !== undefined && !hasRealFolder(claude)) {
+        const verb = dryRun ? 'would leave' : 'left';
+        warn(
+          `${escapeUnsafe(src)} is a link or a file, not a real folder, so push ${verb} its synced copy alone. Put the real folder there, then push again.`,
+        );
+        return false;
+      }
+      if (!dryRun) backupRepoWrite(dst, ts, repo);
+      if (claude !== undefined) pushFiles(claude, synced, dryRun);
+      else if (dryRun) return true;
+      else if (dirname === '.planning') copyExtrasOverlayFiltered(src, dst, extrasDenySet(dirname));
       else copyExtrasFiltered(src, dst, extrasDenySet(dirname), extrasRootExcluder(dirname));
       return true;
     },
@@ -203,9 +180,6 @@ export function remapExtrasPull(
       src: join(repo, 'shared', 'extras', logical, dirname),
       dst: join(localRoot, dirname),
     }),
-    // Snapshot the host-side dst BEFORE the copy step touches it. Anchor on
-    // localRoot so the backup tree mirrors the project layout.
-    (dst, localRoot, dirname) => backupExtrasWrite(dst, ts, localRoot, extrasRootExcluder(dirname)),
     // Pull routing per extra type:
     //   `.claude`: copyExtrasFilteredPreserving preserves host-local deny-set
     //     files (e.g. settings.local.json) while mirror-pruning synced entries.
@@ -219,7 +193,11 @@ export function remapExtrasPull(
     //     copyExtrasFileSkipDiverged keeps a locally-edited file rather than
     //     clobbering it, so the divergence WARN's keep-local promise holds for
     //     every extra, not just `.planning`.
-    (src, dst, { dirname }) => {
+    (src, dst, { dirname, localRoot }) => {
+      if (dryRun) return true;
+      // Snapshot the host-side dst BEFORE the copy step touches it. Anchor on
+      // localRoot so the backup tree mirrors the project layout.
+      backupExtrasWrite(dst, ts, localRoot, extrasRootExcluder(dirname));
       if (dirname === '.claude') {
         copyExtrasFilteredPreserving(src, dst, extrasDenySet(dirname), extrasRootExcluder(dirname));
         return true;

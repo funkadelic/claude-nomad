@@ -44,6 +44,12 @@ describe('reportPush', () => {
     );
   });
 
+  it('says would in a dry run', () => {
+    reportPush(state(['a'], 1), true);
+    expect(lines[0]).toContain("this machine's copy would replace 1 file that");
+    expect(lines[1]).toContain("would keep another machine's changes to 1 file;");
+  });
+
   it('uses the plural', () => {
     reportPush(state(['a', 'b'], 2));
     expect(lines[0]).toContain('replaced 2 files that');

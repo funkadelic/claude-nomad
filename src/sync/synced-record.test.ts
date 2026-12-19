@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -47,7 +47,8 @@ const blobOf = (content: string): string =>
     .toString()
     .trim();
 
-const record = async (): Promise<void> => (await import('./synced-record.ts')).recordSynced();
+const record = async (ts?: string): Promise<void> =>
+  (await import('./synced-record.ts')).recordSynced(null, ts);
 /** Copy skills and extras into the sync repo, as push does. */
 const copy = async (): Promise<SyncedState> => {
   w.rebase();
@@ -196,5 +197,103 @@ describe('a record that is not about these files', () => {
     expectPlainSend(await send());
     expect(w.inOrigin(SKILLS)).toEqual({ 'x/a.md': 'a', 'x/b.md': 'b' });
     expect(gitOut(['status', '--porcelain'], w.repo)).toBe('');
+  });
+});
+
+describe('what a pull removes', () => {
+  const CLAUDE = 'shared/extras/p/.claude';
+  const claude = (): string => join(w.proj, '.claude');
+  const backup = (rel: string): string =>
+    join(w.home, '.cache', 'claude-nomad', 'backup', 'pull', rel);
+
+  beforeEach(async () => {
+    applyFiles(skills(), { 'x/S.md': 's\n', 'x/ref/r.md': 'r\n', 'y/S.md': 'y\n' });
+    applyFiles(claude(), { 'commands/a.md': 'a\n', 'commands/b.md': 'b\n' });
+    await send();
+  });
+
+  /** The other machine deletes `paths`, and this one pushes before it pulls. */
+  const deletedThere = async (...paths: string[]): Promise<void> => {
+    w.upstreamEdit((clone) => {
+      for (const p of paths) rmSync(join(clone, p), { recursive: true });
+    });
+    expect((await send()).left).toBeGreaterThan(0);
+  };
+
+  it('removes an unchanged skill with a backup, names it, and leaves the others', async () => {
+    await deletedThere(`${SKILLS}/x`);
+    out.length = 0;
+    await record('pull');
+    expect(readdirSync(skills())).toEqual(['y']);
+    expect(readFileSync(backup('skills/x/ref/r.md'), 'utf8')).toBe('r\n');
+    expect(out.join('\n')).toContain('removed 2 files another machine deleted: ');
+    expect(out.join('\n')).toContain(join(skills(), 'x', 'S.md'));
+    expect(out.join('\n')).toContain(`Copies are in ${backup('')}`.slice(0, -1));
+    expect(Object.keys(recorded())).not.toContain(`${SKILLS}/x/S.md`);
+    expect((await send()).left).toBe(0);
+  });
+
+  it('removes nothing outside a pull', async () => {
+    await deletedThere(`${SKILLS}/x`);
+    await record();
+    expect(readdirSync(skills())).toEqual(['x', 'y']);
+  });
+
+  it('works when the whole folder is gone from the sync repo', async () => {
+    await deletedThere(SKILLS, CLAUDE);
+    await record('pull');
+    expect(readdirSync(skills())).toEqual([]);
+    expect(readdirSync(claude())).toEqual([]);
+    const encoded = readdirSync(backup('extras'))[0];
+    const saved = join(backup('extras'), encoded, '.claude', 'commands', 'a.md');
+    expect(readFileSync(saved, 'utf8')).toBe('a\n');
+  });
+
+  it.each([
+    ['edited', { 'x/S.md': 'mine\n' }],
+    ['new', { 'x/new.md': 'mine\n' }],
+  ])('keeps the whole skill when one of its files is %s', async (_name, files) => {
+    w.upstreamEdit((clone) => rmSync(join(clone, SKILLS, 'x'), { recursive: true }));
+    w.rebase();
+    applyFiles(skills(), files);
+    await record('pull');
+    expect(readFileSync(join(skills(), 'x', 'ref', 'r.md'), 'utf8')).toBe('r\n');
+  });
+
+  it('removes `.claude` files one by one', async () => {
+    w.upstream({ [`${CLAUDE}/commands/a.md`]: null });
+    w.rebase();
+    applyFiles(claude(), { 'commands/b.md': 'mine\n' });
+    await record('pull');
+    expect(readdirSync(join(claude(), 'commands'))).toEqual(['b.md']);
+  });
+
+  it('leaves a never-sync file in a removed skill, and push says nothing about it', async () => {
+    applyFiles(skills(), { 'x/.env': 'TOKEN=1\n' });
+    await deletedThere(`${SKILLS}/x`);
+    await record('pull');
+    expect(readdirSync(join(skills(), 'x'))).toEqual(['.env']);
+    const synced = await send();
+    expect([synced.left, synced.replaced]).toEqual([0, []]);
+  });
+
+  it('removes nothing without a record, or after the project was renamed', async () => {
+    const map = { projects: { q: { 'test-host': w.proj } }, extras: { q: ['.claude'] } };
+    w.upstream({ 'path-map.json': JSON.stringify(map), [`${SKILLS}/x/S.md`]: null });
+    w.upstreamEdit((clone) => rmSync(join(clone, CLAUDE), { recursive: true }));
+    w.rebase();
+    rmSync(recordPath());
+    await record('pull');
+    expect(readdirSync(join(claude(), 'commands'))).toEqual(['a.md', 'b.md']);
+    expect(readdirSync(join(skills(), 'x'))).toEqual(['S.md', 'ref']);
+  });
+
+  it('keeps a file that a project over the home folder still has in the sync repo', async () => {
+    const map = { projects: { h: { 'test-host': w.home } }, extras: { h: ['.claude'] } };
+    w.upstream({ 'path-map.json': JSON.stringify(map) });
+    await send();
+    await deletedThere(`${SKILLS}/x`);
+    await record('pull');
+    expect(readdirSync(skills())).toEqual(['x', 'y']);
   });
 });

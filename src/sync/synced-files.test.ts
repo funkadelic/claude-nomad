@@ -79,7 +79,7 @@ describe.each(FOLDERS)('push of $name', ({ repo, local, push }) => {
     await push(synced);
     return synced;
   };
-  const record = async (): Promise<void> => (await import('./synced-record.ts')).recordSynced();
+  const record = async (): Promise<void> => (await import('./synced-record.ts')).recordSynced(null);
   /** A whole push that reaches origin. */
   const send = async (): Promise<SyncedState> => {
     const synced = await copy();
@@ -381,14 +381,21 @@ describe.each(FOLDERS)('push of $name', ({ repo, local, push }) => {
 describe('names only one folder leaves out', () => {
   it('skills: removes gsd skills and Claude Code folders from the repo, and never sends them', async () => {
     const [skills] = FOLDERS;
-    const files = { 'gsd-a/S.md': 'x\n', 'synced/S.md': 'x\n', 'mine/synced/S.md': 'x\n' };
-    applyFiles(skills.local(), files);
+    const hidden = ['gsd-a', 'synced', '.trash', '.staging'];
+    const own = ['mine/synced', 'mine/.trash'];
+    applyFiles(
+      skills.local(),
+      Object.fromEntries([...hidden, ...own].map((dir) => [`${dir}/S.md`, 'x\n'])),
+    );
     w.upstreamEdit((clone) => applyFiles(join(clone, skills.repo), { 'gsd-b/S.md': 'x\n' }));
     w.rebase();
     const { readSynced } = await import('./synced-state.ts');
     await skills.push(readSynced(w.repo));
     w.commit();
-    expect(gitOut(['ls-files', skills.repo], w.repo)).toBe('shared/skills/mine/synced/S.md');
+    expect(gitOut(['ls-files', skills.repo], w.repo).split('\n')).toEqual([
+      'shared/skills/mine/.trash/S.md',
+      'shared/skills/mine/synced/S.md',
+    ]);
   });
 
   it('.claude: never opens worktrees/ or projects/', async () => {

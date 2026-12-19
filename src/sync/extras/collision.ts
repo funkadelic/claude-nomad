@@ -44,19 +44,19 @@ export function isRootExcludedEntry(
  *
  * @param src - Source directory (repo side on pull).
  * @param dst - Destination directory (host side on pull).
- * @param isExcluded - Returns `true` for a basename the copy filter skips.
+ * @param isExcluded - Returns `true` for a basename (or its `src` path) the copy filter skips.
  * @param isRootExcluded - Optional root-depth-only predicate; a matching
  *   name is skipped at this call depth only (not forwarded to recursion).
  */
 export function stripCollidingDstSymlinks(
   src: string,
   dst: string,
-  isExcluded: (name: string) => boolean,
+  isExcluded: (name: string, srcPath: string) => boolean,
   isRootExcluded?: (name: string) => boolean,
 ): void {
   if (!existsSync(dst)) return;
   for (const name of readdirSync(src)) {
-    if (isExcluded(name) || isRootExcluded?.(name) === true) continue;
+    if (isExcluded(name, join(src, name)) || isRootExcluded?.(name) === true) continue;
     const dstPath = join(dst, name);
     const dstStat = lstatSync(dstPath, { throwIfNoEntry: false });
     if (dstStat === undefined) continue;
