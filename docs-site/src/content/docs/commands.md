@@ -44,6 +44,12 @@ repo-tracked extras file you have edited locally
 is kept (not overwritten) when it diverges from the incoming copy, with a warning to push and
 reconcile.
 
+If you pushed before pulling, push may already have taken in files another machine deleted. The next
+pull then removes your copies of them from your skills and from a project's `.claude`, as long as
+you have not changed them since they were last synced. It backs them up first and names them. A
+skill goes only as a whole, when none of its files were changed or added here. `nomad diff` and
+`--dry-run` do not list these removals.
+
 On native Windows, where shared config is a real copy rather than a symlink, pull first mirrors
 those copies into the repo, before the rebase, and reports what it took in a leading `Symlinks`
 section (one `captured  <local> -> <repo>` row per name), so the copy is visible rather than
@@ -188,6 +194,29 @@ link points to a folder that is missing, such as one on an unplugged disk, an or
 too if this machine has pushed sessions from that project before. Reconnect the folder or remove the
 link.
 
+For your own skills, a project's `.claude` extra and, on native Windows, shared config, push sends
+only what you changed or deleted on this machine since it last synced. To tell, it keeps a record on
+this machine of which files were last the same here and in the sync repo:
+
+- A file another machine added stays in the sync repo.
+- A file another machine changed or deleted, and you did not touch, stays the way they left it. Push
+  tells you how many there are; run `nomad pull` to get those changes.
+- If you deleted a file here and another machine changed it since, their version stays.
+- If you and another machine both changed a file, push sends yours and names it. The other version
+  stays in the sync repo's git history.
+
+Without a record (the first push after you install or upgrade nomad, switch to another sync repo, or
+map a project to another folder), push deletes nothing. It does send every file that differs, even
+if yours is the older copy, and names each one it replaced. Running `nomad pull` once creates the
+record, but it replaces edits to these files that you have not pushed (it backs them up first). A
+machine that still runs an older nomad replaces these folders in the sync repo with its own copy on
+every push, so upgrade all of your machines.
+
+If GitHub refuses a push, change or undo the files on this machine and run `nomad push` again; it
+sends what you have now. Make changes to these files in their own folders too, not in the sync repo:
+a commit you make there by hand and have not sent yet is undone by the next push, and then exists
+only in the git history.
+
 Before it commits anything, push asks GitHub (through `gh`) whether your sync repo is private, and
 stops if it is not. There is no flag to override this: make the repo private and push again. When
 push cannot check (`gh` is missing, logged out or offline, or the repo is not on `github.com`), it
@@ -203,12 +232,11 @@ every time. For anything else, remove or shrink it in the sync repo (or run
 commit holds the file: see
 [Recovery flows](/claude-nomad/recovery/#recovery-flow-an-unpushed-commit-holds-a-file-over-100-mib).
 
-On native Windows, before any of that, push also carries your local edits back into the sync repo
-for names the repo already shares, the same as `nomad pull` does before it fetches. A directory the
-repo does not carry yet stays on this machine until you run `nomad adopt <name>`, the same as on
-macOS, Linux, and WSL2: publishing a directory to every other host is something you ask for, not a
-side effect of the next push. A name you have already shared is unaffected and keeps publishing your
-edits on every push.
+On native Windows, push also carries your local edits to shared config back into the sync repo, for
+names the repo already shares. A directory the repo does not carry yet stays on this machine until
+you run `nomad adopt <name>`, the same as on macOS, Linux, and WSL2: publishing a directory to every
+other host is something you ask for, not a side effect of the next push. A name you have already
+shared is unaffected and keeps publishing your edits on every push.
 
 If a name you have already shared ends up with a broken pointer in the sync repo instead, for
 example because a machine that shared it no longer has the original, push skips writing through it

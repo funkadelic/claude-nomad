@@ -384,13 +384,14 @@ before pushing; if the push half fails after a successful pull, it says so
 
 One case to watch: nomad cannot tell a file you edited from an older copy you never touched. If
 another host updated a project's root `CLAUDE.md` or a `.planning/` file you already have, both
-`nomad sync` and `nomad push` copy your older version over the newer one. A plain `nomad push` does
-the same to a project's `.claude` extra, and also removes files other hosts added to it. The newer
-version stays in the sync repo's git history. If you expect such an update, run `nomad pull` on its
-own first: it backs up your copy and warns about each file that differs. To see whether a listed
-file changed on another host, run `git -C ~/claude-nomad log -p -- shared/extras/<logical>/`. If
-you did not edit it, copy the new version from `~/claude-nomad/shared/extras/<logical>/.planning/`
-(or `~/claude-nomad/shared/extras/<logical>/CLAUDE.md`) into your project before you push.
+`nomad sync` and `nomad push` copy your older version over the newer one. (Your own skills and a
+project's `.claude` extra are not affected: nomad keeps a record of those and [sends only what you
+changed](/claude-nomad/commands/#push).) The newer version stays in the sync repo's git history. If
+you expect such an update, run `nomad pull` on its own first: it backs up your copy and warns about
+each file that differs. To see whether a listed file changed on another host, run
+`git -C ~/claude-nomad log -p -- shared/extras/<logical>/`. If you did not edit it, copy the new
+version from `~/claude-nomad/shared/extras/<logical>/.planning/` (or
+`~/claude-nomad/shared/extras/<logical>/CLAUDE.md`) into your project before you push.
 
 If you drive the lower-level commands yourself instead, **push first, then pull**:
 
@@ -402,12 +403,13 @@ $ nomad pull   # apply the merged repo state back to ~/.claude/
 
 Why this manual order works:
 
-1. **`nomad push` already does the pull's git half for you.** Before touching anything, push
-   rebases your sync repo on the remote, so commits from other hosts are integrated first. Then
-   your local state (sessions, extras, skills) is copied over the repo tree and pushed. When the
-   same file changed on both sides, your local copy wins (last-write-wins is the designed model).
-   Conflicts that git cannot rebase cleanly stop the push at the rebase step so you can resolve
-   them by hand.
+1. **`nomad push` already does the pull's git half for you.** Before touching anything, push rebases
+   your sync repo on the remote, so commits from other hosts are integrated first. Then your local
+   changes (sessions, extras, skills) are copied into the repo and pushed. When the same file
+   changed on both sides, your local copy wins (last-write-wins is the designed model). For skills
+   and a project's `.claude` files, push names each file where that happened, and leaves alone the
+   ones you did not touch. Conflicts that git cannot rebase cleanly stop the push at the rebase step
+   so you can resolve them by hand.
 
 2. **`nomad pull` then applies the merged result locally**: it regenerates `settings.json` from
    the base and host files, refreshes the symlinks, and copies down anything other hosts pushed
@@ -437,11 +439,11 @@ $ cp ~/.cache/claude-nomad/backup/<timestamp>/extras/-home-you-code-myproject/.p
      ~/code/myproject/.planning/ROADMAP.md
 ```
 
-One nuance: because push is last-write-wins, if the *same file* genuinely changed on two hosts,
-the host that pushes last clobbers the other's version in the sync repo (the older copy survives
-only in git history). If you suspect a real both-sides edit on something you care about, run
-`nomad diff` first and reconcile by hand before pushing. The same happens when your copy is only
-older, not edited; see the case to watch above.
+One nuance: because push is last-write-wins, if the *same file* genuinely changed on two hosts, the
+host that pushes last clobbers the other's version in the sync repo (the older copy survives only in
+git history). If you suspect a real both-sides edit on something you care about, run `nomad diff`
+first and reconcile by hand before pushing. For `.planning/` files and a root `CLAUDE.md`, the same
+happens when your copy is only older, not edited; see the case to watch above.
 
 ## gsd-owned directories: hooks/agents not synced
 
