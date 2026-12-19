@@ -284,10 +284,10 @@ A machine that has not finished a pull yet, or whose cache folder was cleared, h
 There a removal that reached the repo earlier is still listed as a setting you added. Save it or
 delete it as above and pull again.
 
-During `nomad push` and `nomad pull`, long-running steps (rebase, secret scan, git push, session
-sync) show an animated progress indicator on an interactive terminal so the CLI does not look hung.
-In CI and when output is piped, only plain text lines are printed, with no ANSI control codes, so
-log output remains grep-stable.
+During `nomad push` and `nomad pull`, long-running steps (rebase, secret scan, redacting secrets,
+git push, session sync) show an animated progress indicator on an interactive terminal so the CLI
+does not look hung, and redacting secrets also shows a file count. In CI and when output is piped,
+only plain text lines are printed, with no ANSI control codes, so log output remains grep-stable.
 
 When `nomad push` detects a potential secret, it drops into an interactive menu (TTY) or aborts with
 a recovery hint (non-TTY/CI). These non-interactive recovery paths are available without the menu:

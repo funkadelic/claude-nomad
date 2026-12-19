@@ -246,11 +246,11 @@ describe('applySubtreeRedactions', () => {
 
   it('warns and leaves the file unchanged when a finding match is not located', async () => {
     const { applySubtreeRedactions } = await import('./subtree.ts');
-    const mainPath = join(tmpDir, 'sid.jsonl');
+    const mainPath = join(tmpDir, 'sid\u200b.jsonl');
     const original = '{"text":"clean content"}\n';
     writeFileSync(mainPath, original);
     const logged: string[] = [];
-    const spy = vi.spyOn(console, 'log').mockImplementation((m?: unknown) => {
+    const spy = vi.spyOn(console, 'error').mockImplementation((m?: unknown) => {
       logged.push(String(m));
     });
 
@@ -267,7 +267,7 @@ describe('applySubtreeRedactions', () => {
     expect(total).toBe(1);
     const { readFileSync } = await import('node:fs');
     expect(readFileSync(mainPath, 'utf8')).toBe(original);
-    expect(logged.some((l) => l.includes('no redaction applied'))).toBe(true);
+    expect(logged.join('')).toContain(String.raw`sid\u200b.jsonl: finding match values`);
   });
 
   it('redacts a subtree file when scan returns a finding', async () => {

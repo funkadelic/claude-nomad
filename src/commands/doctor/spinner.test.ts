@@ -60,7 +60,7 @@ describe('cmdDoctor spinner', () => {
   it('starts the spinner once with "Running checks", stops once, and never calls succeed', async () => {
     const stop = vi.fn();
     const succeed = vi.fn();
-    const factory = vi.fn((_label: string): SpinnerHandle => ({ stop, succeed }));
+    const factory = vi.fn((_label: string): SpinnerHandle => ({ stop, succeed, update: vi.fn() }));
 
     const { cmdDoctor } = await import('./doctor.ts');
     cmdDoctor({ startSpinner: factory });
@@ -85,7 +85,11 @@ describe('cmdDoctor spinner', () => {
     env.logSpy.mockImplementation(() => {
       sequence.push('log');
     });
-    const factory = (_label: string): SpinnerHandle => ({ stop, succeed: vi.fn() });
+    const factory = (_label: string): SpinnerHandle => ({
+      stop,
+      succeed: vi.fn(),
+      update: vi.fn(),
+    });
 
     const { cmdDoctor } = await import('./doctor.ts');
     cmdDoctor({ startSpinner: factory });
@@ -100,7 +104,11 @@ describe('cmdDoctor spinner', () => {
   });
 
   it('renders the normal report to stdout without leaking the spinner label', async () => {
-    const factory = (_label: string): SpinnerHandle => ({ stop: vi.fn(), succeed: vi.fn() });
+    const factory = (_label: string): SpinnerHandle => ({
+      stop: vi.fn(),
+      succeed: vi.fn(),
+      update: vi.fn(),
+    });
 
     const { cmdDoctor } = await import('./doctor.ts');
     // verbose: render the full tree so the always-passing Repository section is

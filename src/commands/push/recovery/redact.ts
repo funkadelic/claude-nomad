@@ -14,7 +14,7 @@
  */
 
 import { cpSync, existsSync, mkdirSync } from 'node:fs';
-import { dirname, join, relative, sep } from 'node:path';
+import { basename, dirname, join, relative, sep } from 'node:path';
 
 import type { PathMap } from '../../../core/config.ts';
 import { claudeHome, HOST, repoHome } from '../../../core/config.ts';
@@ -24,7 +24,8 @@ import { applySubtreeRedactions, isSubtreeActive, listSubtreeFiles } from '../..
 import type { Finding, ScanFn } from '../gitleaks.scan.ts';
 import { scanFile } from '../gitleaks.scan.ts';
 import { encodePath } from '../../../core/utils.json.ts';
-import { log } from '../../../core/utils.ts';
+import { log, warn } from '../../../core/utils.ts';
+import { withRedactProgress } from './progress.ts';
 import { sessionIdFromFinding } from './seams.ts';
 
 /**
@@ -91,6 +92,20 @@ export function preflightRedactable(f: Finding, map: PathMap, nowMs: () => numbe
     return `session ${sid}: not mapped to a staged copy`;
   }
   return null;
+}
+
+/** Whether every file was scanned and at least one secret was found to rewrite. */
+function redacted(r: { total: number; failed: string[] } | null): boolean {
+  return r !== null && r.failed.length === 0 && r.total > 0;
+}
+
+/** Copy the transcript and its `<sid>/` folder, if any, over the staged copies. */
+function copySessionToStaged(localPath: string, sessionDir: string, stagedDir: string): void {
+  mkdirSync(stagedDir, { recursive: true });
+  cpSync(localPath, join(stagedDir, basename(localPath)), { force: true });
+  if (existsSync(sessionDir)) {
+    cpSync(sessionDir, join(stagedDir, basename(sessionDir)), { force: true, recursive: true });
+  }
 }
 
 /**
@@ -180,42 +195,38 @@ export function applyRedact(
     );
   }
 
-  // Re-scan main file first at its staged path; a null return means the scan failed.
+  // Scan and redact main + the whole subtree behind one progress line. mainFindings
+  // comes from the first counted scan (null means it failed); subtree files are
+  // scanned inside the shared helper. No rule filter in the recovery path.
   const stagedDir = relative(repo, stagedProjectDir);
-  const mainFindings = scan(localPath, { stagedRel: join(stagedDir, `${sid}.jsonl`) });
-  if (mainFindings === null) {
+  const outcome = withRedactProgress(
+    scan,
+    subtreeFiles.length + 1,
+    (counted, later) => {
+      const mainFindings = counted(localPath, { stagedRel: join(stagedDir, `${sid}.jsonl`) });
+      if (mainFindings === null) return null;
+      const result = applySubtreeRedactions(localPath, mainFindings, subtreeFiles, {
+        ts,
+        scan: counted,
+        dryRun: false,
+        stagedDir,
+        note: (msg) => later(() => warn(msg)),
+      });
+      if (redacted(result)) copySessionToStaged(localPath, sessionDir, stagedProjectDir);
+      return result;
+    },
+    redacted,
+  );
+  if (outcome === null) {
     return refuse(`re-scan of the transcript failed; choose Skip or Drop session.`);
   }
-
-  // Redact main + the whole subtree via the shared helper. mainFindings is
-  // passed explicitly (already scanned above); subtree files are scanned
-  // inside the helper. No rule filter in the recovery path.
-  const { total: anyTotal, failed } = applySubtreeRedactions(
-    localPath,
-    mainFindings,
-    subtreeFiles,
-    {
-      ts,
-      scan,
-      dryRun: false,
-      stagedDir,
-    },
-  );
-  if (failed.length > 0) {
+  if (outcome.failed.length > 0) {
     return refuse(`re-scan of the session failed; choose Skip or Drop session.`);
   }
-  if (anyTotal === 0) {
+  if (outcome.total === 0) {
     return refuse(
       `nothing to redact in the local transcript for session ${sid}; choose Skip or Drop session.`,
     );
-  }
-
-  // Copy the whole session subtree back to the (already validated) staged tree.
-  mkdirSync(stagedProjectDir, { recursive: true });
-  cpSync(localPath, join(stagedProjectDir, `${sid}.jsonl`), { force: true });
-  // Copy the <sid>/ session dir (contains subagents/, tool-results/, etc.) if present.
-  if (existsSync(sessionDir)) {
-    cpSync(sessionDir, join(stagedProjectDir, sid), { force: true, recursive: true });
   }
 
   return true;

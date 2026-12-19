@@ -2,9 +2,10 @@
  * Animated progress spinner for long-running synchronous operations.
  *
  * On an interactive TTY (stdin+stdout both TTY, CI env unset), `startSpinner`
- * posts a `{type:'start', label}` message to a `worker_threads` worker that
- * writes braille animation frames to stderr. The worker keeps animating while
- * the main thread is blocked inside `execFileSync`. On `stop()`, the main
+ * posts a `{type:'start', text}` message to a `worker_threads` worker that
+ * writes braille animation frames to stderr, and `update(status)` posts
+ * `{type:'update', text}` to change the text beside the glyph. The worker keeps
+ * animating while the main thread is blocked inside `execFileSync`. On `stop()`, the main
  * thread clears the animated line and writes a final `<glyph> <label> (elapsed)`
  * line.
  *
@@ -40,7 +41,7 @@ export type SpinnerDeps = {
   /** Process env override (default: `process.env`). */
   env?: NodeJS.ProcessEnv;
   /** Output stream override (default: `process.stderr`). */
-  out?: { write(s: string): void };
+  out?: { write(s: string): void; columns?: number };
   /** Worker factory override (default: real Worker constructor). */
   makeWorker?: () => SpinnerWorker;
   /** Clock override (default: `Date.now`). */
@@ -49,6 +50,13 @@ export type SpinnerDeps = {
 
 /** Handle returned by `startSpinner`. */
 export type SpinnerHandle = {
+  /**
+   * Show `status` beside the label on the animated line. Does nothing on the
+   * plain path, after a failed worker start, or once the spinner has finished.
+   *
+   * @param status Short progress text (for example `scanning file 2/9`).
+   */
+  update(status: string): void;
   /**
    * Finalize with success: clears the animated line and writes
    * `"<glyph> <label> (elapsed)"` on TTY, or `"<label> done (elapsed)"` on the
@@ -69,6 +77,17 @@ export type SpinnerHandle = {
 /** Format elapsed milliseconds as `"1.2s"`. */
 function formatElapsed(ms: number): string {
   return `${(ms / 1000).toFixed(1)}s`;
+}
+
+/**
+ * Cut `text` to fit a terminal `columns` wide and append the erase-to-end-of-line
+ * code so a shorter text leaves nothing behind. Three columns stay free for the
+ * glyph, its space and the last column (kept empty so the line never wraps).
+ * Unknown (0 or undefined) width cuts nothing.
+ */
+function fitToWidth(text: string, columns: number | undefined): string {
+  const room = columns ? Math.max(0, columns - 3) : text.length;
+  return `${text.slice(0, room)}\x1b[K`;
 }
 
 /** Write a plain (no ANSI) start line for non-TTY/CI paths. */
@@ -154,7 +173,7 @@ export function startSpinner(label: string, deps: SpinnerDeps = {}): SpinnerHand
     try {
       worker = factory();
       worker.unref?.();
-      worker.postMessage({ type: 'start', label });
+      worker.postMessage({ type: 'start', text: fitToWidth(label, out.columns) });
     } catch {
       degraded = true;
       worker = null;
@@ -193,6 +212,8 @@ export function startSpinner(label: string, deps: SpinnerDeps = {}): SpinnerHand
   }
 
   return {
+    update: (status: string) =>
+      worker?.postMessage({ type: 'update', text: fitToWidth(`${label}  ${status}`, out.columns) }),
     succeed: (doneLabel?: string) => finalize(true, doneLabel),
     stop: () => finalize(false),
   };
@@ -205,14 +226,15 @@ export function startSpinner(label: string, deps: SpinnerDeps = {}): SpinnerHand
  * unchanged. The success glyph is shown only when `fn` returns.
  *
  * @param label Short description of the step (e.g., "Syncing sessions").
- * @param fn The synchronous, event-loop-blocking work to run.
+ * @param fn The synchronous, event-loop-blocking work to run. It receives the
+ *   spinner handle, so it can `update` the status or `stop` the line early.
  * @param deps Optional injected dependencies (forwarded to `startSpinner`).
  * @returns Whatever `fn` returns.
  */
-export function withSpinner<T>(label: string, fn: () => T, deps?: SpinnerDeps): T {
+export function withSpinner<T>(label: string, fn: (sp: SpinnerHandle) => T, deps?: SpinnerDeps): T {
   const sp = startSpinner(label, deps);
   try {
-    const result = fn();
+    const result = fn(sp);
     sp.succeed();
     return result;
   } finally {

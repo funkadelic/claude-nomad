@@ -24,27 +24,18 @@
  * `path-map.json` host-mapping lookup (`PathMap`/`HOST`/`encodePath`).
  */
 
-import {
-  cpSync,
-  lstatSync,
-  mkdirSync,
-  readFileSync,
-  realpathSync,
-  statSync,
-  writeFileSync,
-} from 'node:fs';
-import { dirname, join, sep } from 'node:path';
+import { lstatSync, realpathSync, statSync } from 'node:fs';
+import { join, sep } from 'node:path';
 
 import type { PathMap } from '../../../core/config.ts';
-import { claudeHome, HOST, repoHome } from '../../../core/config.ts';
+import { claudeHome, HOST } from '../../../core/config.ts';
 import { assertSafeLogical } from '../../../core/config.sharedDirs.guard.ts';
-import { applyRedactions } from '../../redact/core.ts';
 import type { Finding, ScanFn } from '../gitleaks.scan.ts';
 import { scanFile } from '../gitleaks.scan.ts';
 import { isSafeRelPath } from '../../../core/rel-path-guard.ts';
-import { backupBeforeWrite } from '../../../core/utils.fs.ts';
+import { redactLocalFile } from './redact-file.ts';
 import { encodePath } from '../../../core/utils.json.ts';
-import { log, warn } from '../../../core/utils.ts';
+import { log } from '../../../core/utils.ts';
 
 /**
  * Matches a repo-relative POSIX finding path of the form
@@ -189,7 +180,7 @@ export function preflightMemoryRedactable(f: Finding, map: PathMap): string | nu
  *
  * When `applyRedactions` produces byte-identical output (the finding's `Match`
  * value could not be located in the file, e.g. a truncated/normalized span),
- * emits a no-op warning on the warning channel (`warn`) before writing, so the
+ * emits a no-op warning on the warning channel (`warn`) once the progress line closes, so the
  * operator is not misled by a silent "success"; the push re-scan still blocks a
  * leak that slipped through.
  *
@@ -228,35 +219,13 @@ export function applyMemoryRedact(
   }
 
   const stagedRel = join('shared', 'projects', logical, 'memory', ...relPath.split('/'));
-  const findings = scan(localPath, { stagedRel });
+  const findings = redactLocalFile(localPath, stagedRel, `${logical}/memory/${relPath}`, ts, scan);
   if (findings === null) {
     return refuse(`re-scan of ${logical}/memory/${relPath} failed; choose Skip.`);
   }
   if (findings.length === 0) {
     return refuse(`nothing to redact in ${logical}/memory/${relPath}; choose Skip.`);
   }
-
-  backupBeforeWrite(localPath, ts);
-  const before = readFileSync(localPath, 'utf8');
-  const after = applyRedactions(before, findings);
-  // applyRedactions locates secrets by their `Match` value, not by column. If a
-  // finding's Match cannot be found in the file (a truncated or normalized span
-  // from the scanner), the file is unchanged despite a non-empty scan, so a
-  // silent "redacted" return would mislead the operator into thinking Redact
-  // worked. Surface it, mirroring the session-subtree path
-  // (`commands.redact.subtree.ts`); the staged-tree re-scan still blocks a real
-  // leak that slipped through.
-  if (after === before) {
-    warn(
-      `no redaction applied to ${logical}/memory/${relPath}: finding match values were not ` +
-        `located in the file. Inspect it manually; the push re-scan still blocks a real leak.`,
-    );
-  }
-  writeFileSync(localPath, after, 'utf8');
-
-  const dest = join(repoHome(), stagedRel);
-  mkdirSync(dirname(dest), { recursive: true });
-  cpSync(localPath, dest, { force: true });
 
   return true;
 }

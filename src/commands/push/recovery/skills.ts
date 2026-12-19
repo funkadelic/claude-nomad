@@ -26,25 +26,16 @@
  * `commands/push/recovery/redact-all.ts`.
  */
 
-import {
-  cpSync,
-  lstatSync,
-  mkdirSync,
-  readFileSync,
-  realpathSync,
-  statSync,
-  writeFileSync,
-} from 'node:fs';
-import { dirname, join, sep } from 'node:path';
+import { lstatSync, realpathSync, statSync } from 'node:fs';
+import { join, sep } from 'node:path';
 
-import { claudeHome, repoHome } from '../../../core/config.ts';
+import { claudeHome } from '../../../core/config.ts';
 import { isGsdOwned } from '../../../sync/skills-sync.ts';
-import { applyRedactions } from '../../redact/core.ts';
 import type { Finding, ScanFn } from '../gitleaks.scan.ts';
 import { scanFile } from '../gitleaks.scan.ts';
 import { isSafeRelPath } from '../../../core/rel-path-guard.ts';
-import { backupBeforeWrite } from '../../../core/utils.fs.ts';
-import { log, warn } from '../../../core/utils.ts';
+import { redactLocalFile } from './redact-file.ts';
+import { log } from '../../../core/utils.ts';
 
 /**
  * Matches a repo-relative POSIX finding path of the form
@@ -187,7 +178,7 @@ export function preflightSkillRedactable(f: Finding): string | null {
  *
  * When `applyRedactions` produces byte-identical output (the finding's `Match`
  * value could not be located in the file, e.g. a truncated/normalized span),
- * emits a no-op warning on the warning channel (`warn`) before writing, so the
+ * emits a no-op warning on the warning channel (`warn`) once the progress line closes, so the
  * operator is not misled by a silent "success"; the push re-scan still blocks a
  * leak that slipped through.
  *
@@ -219,35 +210,13 @@ export function applySkillRedact(f: Finding, ts: string, scan: ScanFn = scanFile
   }
 
   const stagedRel = join('shared', 'skills', name, ...relPath.split('/'));
-  const findings = scan(localPath, { stagedRel });
+  const findings = redactLocalFile(localPath, stagedRel, `${name}/${relPath}`, ts, scan);
   if (findings === null) {
     return refuse(`re-scan of ${name}/${relPath} failed; choose Skip.`);
   }
   if (findings.length === 0) {
     return refuse(`nothing to redact in ${name}/${relPath}; choose Skip.`);
   }
-
-  backupBeforeWrite(localPath, ts);
-  const before = readFileSync(localPath, 'utf8');
-  const after = applyRedactions(before, findings);
-  // applyRedactions locates secrets by their `Match` value, not by column. If a
-  // finding's Match cannot be found in the file (a truncated or normalized span
-  // from the scanner), the file is unchanged despite a non-empty scan, so a
-  // silent "redacted" return would mislead the operator into thinking Redact
-  // worked. Surface it, mirroring the session-subtree path
-  // (`commands.redact.subtree.ts`); the staged-tree re-scan still blocks a real
-  // leak that slipped through.
-  if (after === before) {
-    warn(
-      `no redaction applied to ${name}/${relPath}: finding match values were not located in ` +
-        `the file. Inspect it manually; the push re-scan still blocks a real leak.`,
-    );
-  }
-  writeFileSync(localPath, after, 'utf8');
-
-  const dest = join(repoHome(), stagedRel);
-  mkdirSync(dirname(dest), { recursive: true });
-  cpSync(localPath, dest, { force: true });
 
   return true;
 }

@@ -42,6 +42,7 @@ import { buildSessionAwareFatal, partitionFindings } from '../gitleaks.ts';
 import type { LeakVerdict } from '../leak-verdict.ts';
 import { NomadFatal, gitOrFatal, log } from '../../../core/utils.ts';
 import { isTTY } from '../../../core/tty.ts';
+import { withSpinner } from '../../../render/spinner.ts';
 
 export type { FindingAction };
 
@@ -103,6 +104,23 @@ export function printRecoveryLegend(print: (line: string) => void = console.log)
 }
 
 /**
+ * Re-stage the working tree and run the scan verdict behind a progress line.
+ *
+ * @param scanVerdict Injectable scan function (receives the resolved repo root).
+ * @param repo Repository root path for `git add -A` and the re-scan.
+ * @returns The verdict from the re-scan, untouched.
+ */
+function restageAndScan(scanVerdict: (repo: string) => LeakVerdict, repo: string): LeakVerdict {
+  return withSpinner('Re-scanning for secrets', (sp) => {
+    gitOrFatal(['add', '-A'], 'git add', repo);
+    const verdict = scanVerdict(repo);
+    // A leak with no findings means the scan crashed, so show no check mark.
+    if (verdict.leak && verdict.findings.length === 0) sp.stop();
+    return verdict;
+  });
+}
+
+/**
  * Re-stage the working tree and run the scan verdict. Throws `NomadFatal` when
  * the re-scan still reports a leak; returns the clean verdict otherwise. Used by
  * all non-interactive resolution modes (`--redact-all`, `--allow-all`,
@@ -116,8 +134,7 @@ function applyThenRescan(
   scanVerdict: (repo: string) => LeakVerdict,
   repoHome: string,
 ): LeakVerdict {
-  gitOrFatal(['add', '-A'], 'git add', repoHome);
-  const next = scanVerdict(repoHome);
+  const next = restageAndScan(scanVerdict, repoHome);
   if (next.leak) {
     const { bySession, other } = partitionFindings(next.findings);
     throw new NomadFatal(buildSessionAwareFatal(bySession, other), { code: EXIT.LEAK_BLOCKED });
@@ -289,8 +306,7 @@ export async function resolveLeakFindings(
     }
 
     dispatchActions(current.findings, actions, { ts, map, nowMs, repo, scan });
-    gitOrFatal(['add', '-A'], 'git add', repo);
-    current = scanVerdict(repo);
+    current = restageAndScan(scanVerdict, repo);
   }
   // The post-action re-scan above can itself crash, yielding another leak
   // verdict with zero findings. That shape exits the loop condition rather
