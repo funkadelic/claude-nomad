@@ -9,6 +9,7 @@ import {
   repoHome,
   settingsWrittenPath,
   sharedBaselinePath,
+  syncedRecordPath,
   sharedDirEntries,
   type PathMap,
 } from '../core/config.ts';
@@ -63,7 +64,7 @@ export function ejectChecklist(): string {
 
 /**
  * Remove this host's sync records (settings written-keys, shared-links
- * baseline, push manifest) from `cacheDir`, so a later setup on this host
+ * baseline, synced files, push manifest) from `cacheDir`, so a later setup on this host
  * starts fresh instead of trusting them; the settings record can authorize a
  * pull to delete settings. A removal failure warns and carries on.
  *
@@ -72,7 +73,8 @@ export function ejectChecklist(): string {
  */
 function forgetHostRecords(cacheDir: string | undefined, dryRun: boolean): void {
   if (cacheDir === undefined) return;
-  for (const record of [settingsWrittenPath(), sharedBaselinePath(), manifestPath()]) {
+  const records = [settingsWrittenPath(), sharedBaselinePath(), syncedRecordPath(), manifestPath()];
+  for (const record of records) {
     const p = join(cacheDir, basename(record));
     if (dryRun) {
       if (existsSync(p)) item(`would remove sync record: ${p}`);
