@@ -176,10 +176,16 @@ never on this machine stay there, even if you have not pulled them yet. A sessio
 is removed from the sync repo only if it was on this machine at your last push that sent something.
 Otherwise it stays, for example when you pulled it and deleted it before pushing, and it comes back
 on the next pull. If nothing has been sent from this machine yet, or its record of the last push is
-gone, push cannot tell what you deleted: it keeps all of them and tells you how many files that is.
+gone, push cannot tell what you deleted: it keeps every session already synced and tells you how many
+files that is.
 One exception: if a folder inside a project's session folder is a link here (a linked `memory/`, for
 example), a full rescan puts that link in place of the same folder in the sync repo, along with any
 files only another machine had in it. The backup push makes first still has them.
+
+A full rescan stops, before it changes any session in the sync repo, if a project's own folder under
+`~/.claude/projects/` is a link. Put the real folder at that path and push again. If the link points
+to a folder that is missing, such as one on an unplugged disk, an ordinary push stops too, until
+you reconnect the folder or remove the link.
 
 Before it commits anything, push asks GitHub (through `gh`) whether your sync repo is private, and
 stops if it is not. There is no flag to override this: make the repo private and push again. When

@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import {
   existsSync,
+  linkSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -145,6 +146,18 @@ describe('full re-copy of one project', () => {
     expect(git('status', '--porcelain')).toBe(' D shared/projects/p/big.jsonl\n');
   });
 
+  it('removes nothing when the local copy fails', () => {
+    put(dst, 'gone.jsonl');
+    commit();
+    const p = plan([join(local, 'gone.jsonl')]);
+    expect(p.remove).toEqual(['gone.jsonl']);
+    const fail = (): never => {
+      throw new Error('disk full');
+    };
+    expect(() => applyMirror(p, repo, dst, fail)).toThrow('disk full');
+    expect(readdirSync(dst)).toEqual(['gone.jsonl']);
+  });
+
   it('refuses a local project folder that is a link or a file', () => {
     rmSync(local, { recursive: true });
     symlinkSync(root, local, 'junction');
@@ -252,19 +265,31 @@ describe('full re-copy of one project', () => {
     });
 
     it.for(['synced\n', 'changed\n'])(
-      'an extra name beside a synced one holding %j gets the synced content',
+      'an extra name beside a synced one holding %j is removed',
       (upper, ctx) => {
         put(dst, 'M.md', 'synced\n');
         commit();
         if (!bothCases(upper, 'mine\n')) ctx.skip();
-        expect(run()).toMatchObject({ remove: [], kept: 2 });
-        expect([read('M.md'), read('m.md')]).toEqual(['synced\n', 'synced\n']);
+        expect(run()).toMatchObject({ remove: ['m.md'], kept: 1 });
+        expect(readdirSync(dst)).toEqual(['M.md']);
+        expect(read('M.md')).toBe('synced\n');
       },
     );
+
+    it('one file under two spellings is never a leftover', (ctx) => {
+      if (!bothCases('synced\n', 'x\n')) ctx.skip();
+      rmSync(join(dst, 'm.md'));
+      commit();
+      // A hard link stands in for a disk that ignores case: both names reach one file.
+      linkSync(join(dst, 'M.md'), join(dst, 'm.md'));
+      expect(run()).toMatchObject({ remove: [], kept: 2 });
+      expect([read('M.md'), read('m.md')]).toEqual(['synced\n', 'synced\n']);
+    });
   });
 
   describe('a kept file with uncommitted changes', () => {
-    const NAME = ':other[1]*.jsonl';
+    // Windows allows neither `:` nor `*` in a name.
+    const NAME = process.platform === 'win32' ? 'other[1].jsonl' : ':other[1]*.jsonl';
 
     it.each<[string, () => void]>([
       ['unstaged', () => undefined],

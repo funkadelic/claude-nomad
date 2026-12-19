@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync } from 'node:fs';
 import { join, relative, resolve, sep } from 'node:path';
 
 import { gitCaptureRaw, gitOrFatal } from '../core/utils.ts';
@@ -70,6 +70,10 @@ function readHead(repo: string): Head | undefined {
   };
 }
 
+/** Whether both paths are on disk as separate files, not one file under two spellings. */
+const areTwoFiles = (a: string, b: string): boolean =>
+  existsSync(a) && lstatSync(a, { bigint: true }).ino !== lstatSync(b, { bigint: true }).ino;
+
 /** Compare repo files with git HEAD, which is read at most once and only when there are any. */
 export function headReader(repo: string): CompareWithHead {
   let read: { head: Head | undefined } | undefined;
@@ -80,10 +84,13 @@ export function headReader(repo: string): CompareWithHead {
     const { head } = read;
     if (head === undefined) return verdict;
     for (const rel of rels) {
-      const path = relative(repo, join(repoDst, rel)).split(sep).join('/');
+      const file = join(repoDst, rel);
+      const path = relative(repo, file).split(sep).join('/');
       const headPath = head.paths.get(path) ?? head.paths.get(looseKey(path));
-      if (headPath === undefined) verdict.leftover.push(rel);
-      else if (headPath !== path || head.changed?.has(path) !== false) {
+      const respelled = headPath !== path;
+      if (headPath === undefined || (respelled && areTwoFiles(join(repo, headPath), file))) {
+        verdict.leftover.push(rel);
+      } else if (respelled || head.changed?.has(path) !== false) {
         verdict.restore.push({ rel, headPath });
       }
     }

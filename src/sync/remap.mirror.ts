@@ -117,8 +117,8 @@ function pruneEmptyDirs(dir: string): void {
 
 /**
  * Apply `plan`. Kept files go back to HEAD's content first, so a local file wins where two names
- * are one file on disk. `copyLocal` then fills the temp folder, so a failed copy removes and
- * replaces nothing; after that each file is moved in with one rename.
+ * are one file on disk. `copyLocal` then fills the temp folder, so a failed copy removes
+ * nothing and copies nothing in; after that each file is moved in with one rename.
  */
 export function applyMirror(
   plan: MirrorPlan,
