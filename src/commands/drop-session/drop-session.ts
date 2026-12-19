@@ -6,7 +6,8 @@ import { repoHome } from '../../core/config.ts';
 import { expandStagedDir, isInIndex, isTrackedInHead } from './git.ts';
 import { reportScrubHint } from './scrub-hint.ts';
 import { warnIfSessionPushed } from '../pushed-history.ts';
-import { die, fail, item, NomadFatal } from '../../core/utils.ts';
+import { escapeUnsafe } from '../../core/escape-unsafe.ts';
+import { die, fail, gitErrorText, item, NomadFatal } from '../../core/utils.ts';
 import { acquireLock, releaseLock } from '../../core/utils.lockfile.ts';
 import { EXIT } from '../../core/exit-codes.ts';
 
@@ -136,7 +137,7 @@ function unstageOne(rel: string, repo: string): void {
   // removed the entry from the index but left the working tree file in
   // place).
   if (!isInIndex(rel, repo)) {
-    item(`dropped ${rel} (already absent from index)`);
+    item(`dropped ${escapeUnsafe(rel)} (already absent from index)`);
     return;
   }
   try {
@@ -162,8 +163,8 @@ function unstageOne(rel: string, repo: string): void {
     // for the typical install path. Excluded from coverage.
     const e = err as NodeJS.ErrnoException & { stderr?: Buffer };
     /* c8 ignore next */
-    const detail = e.stderr?.toString().trim() ?? e.message;
-    throw new NomadFatal(`git failed to unstage ${rel}: ${detail}`);
+    const detail = gitErrorText(e.stderr ?? e.message).trim();
+    throw new NomadFatal(`git failed to unstage ${escapeUnsafe(rel)}: ${detail}`);
   }
-  item(`dropped ${rel}`);
+  item(`dropped ${escapeUnsafe(rel)}`);
 }

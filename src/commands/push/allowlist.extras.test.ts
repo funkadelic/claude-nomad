@@ -72,6 +72,18 @@ describe('enforceAllowList: extras prefix', () => {
     );
   });
 
+  it('escapes a newline in a refused path', async () => {
+    const { enforceAllowList } = await import('./allowlist.ts');
+    const status = 'A  shared/odd/a\nb\0A  shared/extras/foo/.planning/x\ny/.credentials.json\0';
+    expect(() => enforceAllowList(status, { projects: {} })).toThrow();
+    expect(errorSpy).toHaveBeenCalledWith(
+      expect.stringContaining(String.raw`to sync shared/odd/a\u000ab,`),
+    );
+    expect(errorSpy).toHaveBeenCalledWith(
+      expect.stringContaining(String.raw`x\u000ay/.credentials.json is in NEVER_SYNC`),
+    );
+  });
+
   it('legacy path-map.json without extras key produces no extras allow-list entries', async () => {
     const { enforceAllowList } = await import('./allowlist.ts');
     const { NomadFatal } = await import('../../core/utils.ts');

@@ -52,6 +52,15 @@ describe('prepareFirstPush / headResolves (real git)', () => {
     expect(cfg('branch.main.remote')).toBe('');
   });
 
+  it('names a repo path with a hidden character so the command still works', () => {
+    const odd = join(tmp, 'a\u200db');
+    mkdirSync(odd);
+    gitInit(odd);
+    g(['commit', '-q', '--allow-empty', '-m', 'hand-made'], odd);
+    g(['remote', 'add', 'origin', origin], odd);
+    expect(() => prepareFirstPush(odd, false)).toThrow(String.raw`a\342\200\215b' log`);
+  });
+
   it("undoes nomad's own leftover commit so a retry rescans it, keeping the files", () => {
     g(['remote', 'add', 'origin', origin], repo);
     writeFileSync(join(repo, 'f'), 'x');

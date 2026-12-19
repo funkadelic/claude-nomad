@@ -5,6 +5,7 @@
  * it and from the seams module, never the reverse.
  */
 
+import { escapeUnsafe } from '../../../core/escape-unsafe.ts';
 import type { Finding } from '../gitleaks.scan.ts';
 import { findingKey, sessionIdFromFinding } from './seams.ts';
 import { describeSecret, formatNear, resolveSecretContext } from './secret-shape.ts';
@@ -46,7 +47,7 @@ function sessionSuffix(finding: Finding): string {
   const basename = rawBasename.endsWith('.jsonl')
     ? rawBasename.slice(0, -'.jsonl'.length)
     : rawBasename;
-  return basename === sid ? '' : ` (session: ${sid})`;
+  return basename === sid ? '' : ` (session: ${escapeUnsafe(sid)})`;
 }
 
 /**
@@ -63,16 +64,20 @@ export function renderFindingBlock(
   readLine: (file: string, line: number) => string | null,
   siblings: Finding[] = [],
 ): string[] {
-  const lines = [`  file:  ${finding.File}:${finding.StartLine}${sessionSuffix(finding)}`];
+  const lines = [
+    `  file:  ${escapeUnsafe(finding.File)}:${finding.StartLine}${sessionSuffix(finding)}`,
+  ];
   const { value, near, exact } = resolveSecretContext(finding, readLine, siblings);
   // Entropy is computed by gitleaks on the REAL secret. When alignment fell
   // back to the whole match span, the rendered value is a different string,
   // so quoting the entropy beside it would describe something not shown.
   if (value !== null) {
-    lines.push(`  value: ${describeSecret(value, exact ? finding.Entropy : undefined)}`);
+    lines.push(
+      `  value: ${escapeUnsafe(describeSecret(value, exact ? finding.Entropy : undefined))}`,
+    );
   }
   const formattedNear = near !== null ? formatNear(near) : null;
-  if (formattedNear !== null) lines.push(`  near:  ${formattedNear}`);
+  if (formattedNear !== null) lines.push(`  near:  ${escapeUnsafe(formattedNear)}`);
   return lines;
 }
 

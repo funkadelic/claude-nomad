@@ -9,7 +9,13 @@ import { dirname, join, sep } from 'node:path';
 import { eachExtrasTarget, type ExtrasTarget, type ValidatedExtras } from './core.ts';
 import { planningDeleteTargets } from './planning-diff.ts';
 import { backupExtrasWrite } from '../../core/utils.fs.ts';
-import { gitCaptureBuffer, gitCaptureRaw, NomadFatal, warn } from '../../core/utils.ts';
+import {
+  forwardGitStderr,
+  gitCaptureBuffer,
+  gitCaptureRaw,
+  NomadFatal,
+  warn,
+} from '../../core/utils.ts';
 import { escapeUnsafe } from '../settings-classify.ts';
 
 /**
@@ -140,7 +146,7 @@ function deletePairsFor(t: ExtrasTarget, raw: string): DeletePair[] {
 function keptDeleteWarnLine(logical: string, relToLocal: string, dryRun = false): string {
   const backup = dryRun ? 'will be backed up when you pull' : 'is backed up';
   return (
-    `keeping locally-edited ${relToLocal} in ${logical}: deleted upstream but ` +
+    `keeping locally-edited ${escapeUnsafe(relToLocal)} in ${logical}: deleted upstream but ` +
     `changed locally (push to reconcile; your copy ${backup})`
   );
 }
@@ -264,7 +270,7 @@ export function propagatePlanningDeletes(
     } catch (err) {
       const e = err as Error & { stderr?: Buffer };
       /* c8 ignore start -- stderr is always piped to a Buffer here; guard is defensive */
-      if (e.stderr) process.stderr.write(e.stderr);
+      if (e.stderr) forwardGitStderr(e.stderr);
       /* c8 ignore stop */
       throw new NomadFatal(
         `git diff failed while propagating .planning deletes for ${t.logical}; ` +

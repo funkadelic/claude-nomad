@@ -18,6 +18,7 @@
  */
 
 import { repoHome } from '../../core/config.ts';
+import { escapeUnsafe } from '../../core/escape-unsafe.ts';
 import { EXIT } from '../../core/exit-codes.ts';
 import { gitleaksInstallHint } from './checks.ts';
 import { type Finding, scanStagedTree } from './gitleaks.scan.ts';
@@ -154,7 +155,7 @@ export function partitionFindings(findings: Finding[]): {
 // fallow-ignore-next-line unused-export
 export function formatOtherFinding(f: Finding): string {
   const loc = Number.isInteger(f.StartLine) && f.StartLine > 0 ? `:${f.StartLine}` : '';
-  return `  ${f.File}${loc}  ${f.RuleID}`;
+  return `  ${escapeUnsafe(f.File)}${loc}  ${f.RuleID}`;
 }
 
 /**
@@ -177,7 +178,8 @@ export function otherFindingHint(f: Finding): string {
     // Defensive: regex guarantees group 1 when m !== null; unreachable at runtime.
     /* c8 ignore next */
     if (sid === undefined) return '  Review with: git diff --cached, then unstage manually.';
-    return `  Recover with: nomad drop-session ${sid}  (or: nomad redact ${sid})`;
+    const shown = escapeUnsafe(sid);
+    return `  Recover with: nomad drop-session ${shown}  (or: nomad redact ${shown})`;
   }
   return '  Review with: git diff --cached, then unstage manually.';
 }
@@ -236,7 +238,8 @@ export function buildSessionAwareFatal(
       `gitleaks detected secrets in ${bySession.size} session transcript(s).`,
       "nomad drop-session also clears each session's sibling subagent transcript directory.",
     );
-    for (const [sid, counts] of bySession) {
+    for (const [rawSid, counts] of bySession) {
+      const sid = escapeUnsafe(rawSid);
       const summary = [...counts.entries()].map(([rule, n]) => `${rule} (${n})`).join(', ');
       lines.push(
         '',

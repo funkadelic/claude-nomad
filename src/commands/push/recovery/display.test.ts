@@ -468,6 +468,11 @@ describe('buildPromptHeader', () => {
     expect(header).toContain('2 occurrences, 1 ignore entry');
   });
 
+  it('escapes control characters in the file name', () => {
+    const header = buildPromptHeader([makeFinding({ File: 'x\u001b[2K\r\ny' })], 1, 1, nullReader);
+    expect(header).toContain(String.raw`file:  x\u001b[2K\u000d\u000ay:1`);
+  });
+
   it('omits the occurrence/ignore-entry summary for a single-member group', () => {
     const f1 = makeFinding();
     const header = buildPromptHeader([f1], 1, 1, nullReader);
@@ -808,5 +813,28 @@ describe('multi-line matches', () => {
     expect(rendered).toContain('  file:  ');
     expect(rendered).not.toContain('value:');
     expect(rendered).not.toContain('entropy');
+  });
+});
+
+describe('renderFindingBlock with unsafe characters', () => {
+  it('escapes them in the file, value and near lines', () => {
+    const match = '\u001b[2Kabcdefgh\u001b[2J';
+    const line = `\u202e\u009bkey=${match}`;
+    const finding = makeFinding({
+      File: 'shared/projects/p/s\nid/subagents/x.jsonl',
+      StartColumn: line.indexOf(match) + 1,
+      EndColumn: line.length,
+      Match: match,
+      Secret: match,
+    });
+    const lines = renderFindingBlock(finding, () => line);
+    expect(lines).toEqual([
+      expect.stringMatching(
+        /^ {2}file: {2}shared\/projects\/p\/s\\u000aid\/subagents\/x\.jsonl:\d+$/,
+      ),
+      expect.stringMatching(/^ {2}value: \\u001b\[2K\.\.\.\\u001b\[2J /),
+      String.raw`  near:  \u202e\u009bkey=`,
+    ]);
+    expect(lines.join('')).not.toMatch(/[\p{Cc}\p{Cf}]/u);
   });
 });

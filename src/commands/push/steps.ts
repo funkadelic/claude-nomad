@@ -15,7 +15,7 @@ import { scanPushVerdict } from './leak-verdict.ts';
 import { previewPushLeaks } from './preview.ts';
 import { headResolves } from './first-push.ts';
 import { assertStagedUnderCap } from './size-gate.ts';
-import { shQuote } from '../../sync/resume.ts';
+import { shQuotePrintable } from '../../sync/resume.ts';
 import { escapeUnsafe } from '../../sync/settings-classify.ts';
 import { withSpinner } from '../../render/spinner.ts';
 import { fail, gitOrFatal, gitStatusPorcelainZ, log, warn } from '../../core/utils.ts';
@@ -27,13 +27,14 @@ import { fail, gitOrFatal, gitStatusPorcelainZ, log, warn } from '../../core/uti
 function warnKeptGsdFiles(repo: string, status: string): void {
   const kept = [...deletedPathsZ(status)].filter((p) => isGsdDropped(p));
   if (kept.length === 0) return;
-  const git = `git -C ${shQuote(repo)}`;
-  const paths = kept.map((p) => shQuote(p)).join(' ');
-  const text =
-    `nomad does not push changes to gsd's own files, so these deleted ones stay in your sync repo: ${kept.join(', ')}. ` +
-    `To remove them there, run \`${git} commit -m 'chore: remove gsd files' -- ${paths}\`, then \`${git} push\`. ` +
-    `To put them back, run \`${git} checkout -- ${paths}\`.`;
-  warn(escapeUnsafe(text));
+  const git = `git -C ${shQuotePrintable(repo)}`;
+  const paths = kept.map((p) => shQuotePrintable(p)).join(' ');
+  const names = kept.map((p) => escapeUnsafe(p)).join(', ');
+  warn(
+    `nomad does not push changes to gsd's own files, so these deleted ones stay in your sync repo: ${names}. ` +
+      `To remove them there, run \`${git} commit -m 'chore: remove gsd files' -- ${paths}\`, then \`${git} push\`. ` +
+      `To put them back, run \`${git} checkout -- ${paths}\`.`,
+  );
 }
 
 /**

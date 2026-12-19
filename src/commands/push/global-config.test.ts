@@ -478,6 +478,12 @@ describe('buildGlobalConfigSection', () => {
     expect(result.items).toHaveLength(0);
   });
 
+  it('escapes a newline in a path', async () => {
+    const { buildGlobalConfigSection } = await import('./sections.ts');
+    const result = buildGlobalConfigSection([{ status: 'A', label: 'add', path: 'shared/a\nb' }]);
+    expect(result.items[0]).toContain(String.raw`add shared/a\u000ab`);
+  });
+
   it('produces one green-ok-glyph row per change with "<label> <path>" text', async () => {
     const { buildGlobalConfigSection } = await import('./sections.ts');
     const rows = [

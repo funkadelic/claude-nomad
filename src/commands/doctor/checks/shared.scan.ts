@@ -17,6 +17,7 @@ import { join } from 'node:path';
 import { green, red, dim, bold, okGlyph, failGlyph } from '../../../render/color.ts';
 import { addItem, type DoctorSection } from '../format.ts';
 import { claudeHome } from '../../../core/config.ts';
+import { escapeUnsafe } from '../../../core/escape-unsafe.ts';
 import { type Finding, partitionFindings, scanStagedTree } from '../../push/gitleaks.ts';
 
 /**
@@ -56,7 +57,7 @@ function reportSessionFindings(
  */
 function reportOtherFindings(section: DoctorSection, other: Finding[]): void {
   for (const f of other) {
-    addItem(section, `${red(failGlyph)} ${red(f.RuleID)} leak in ${f.File}`);
+    addItem(section, `${red(failGlyph)} ${red(f.RuleID)} leak in ${escapeUnsafe(f.File)}`);
   }
   process.exitCode = 1;
 }

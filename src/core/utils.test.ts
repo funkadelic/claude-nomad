@@ -196,6 +196,28 @@ describe('gitOrFatal (mocked child_process)', () => {
     expect(stderrSpy).toHaveBeenCalledWith("fatal: unable to access 'https://host/x.git/'\n");
   });
 
+  it("escapes control characters in git's error but keeps its line breaks and tabs", async () => {
+    const { forwardGitStderr } = await import('./utils.ts');
+    forwardGitStderr(Buffer.from('remote: a\u001b[2Jb\r\n\tfile\rx\n'));
+    expect(stderrSpy).toHaveBeenCalledWith('remote: a\\u001b[2Jb\n\tfile\\u000dx\n');
+  });
+
+  it('escapes control characters in every message printer', async () => {
+    const utils = await import('./utils.ts');
+    const lines: string[] = [];
+    for (const name of ['log', 'error'] as const) {
+      vi.spyOn(console, name).mockImplementation((s: unknown) => void lines.push(String(s)));
+    }
+    for (const print of [utils.log, utils.ok, utils.warn, utils.fail, utils.item]) {
+      print('name\u001b[2K');
+    }
+    expect(lines).toHaveLength(5);
+    for (const line of lines) {
+      expect(line).toContain(String.raw`name\u001b[2K`);
+      expect(line).not.toContain('\u001b[2K');
+    }
+  });
+
   it('throws NomadFatal without writing to stderr when err.stderr is absent', async () => {
     vi.doMock('node:child_process', async (importOriginal) => {
       const actual = await importOriginal<typeof cpModule>();

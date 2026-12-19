@@ -230,6 +230,18 @@ describe('cmdDoctor remote URL', () => {
     expect(out).not.toContain('s3cret');
   });
 
+  it('escapes a control character in the origin URL', async () => {
+    execFileSync('git', ['remote', 'add', 'origin', 'https://example.com/x\u001b[2K.git'], {
+      cwd: join(env.testHome, 'claude-nomad'),
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    const { cmdDoctor } = await import('../doctor.ts');
+    cmdDoctor({ verbose: true });
+    expect(joinedLog(env.logSpy)).toContain(
+      String.raw`remote origin: https://example.com/x\u001b[2K.git`,
+    );
+  });
+
   it('logs "remote origin: not configured" when no remote is set', async () => {
     const { cmdDoctor } = await import('../doctor.ts');
     cmdDoctor({ verbose: true });

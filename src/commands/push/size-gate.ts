@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 
 import { MAX_SESSION_FILE_BYTES } from '../../core/config.ts';
+import { escapeUnsafe } from '../../core/escape-unsafe.ts';
 import { EXIT } from '../../core/exit-codes.ts';
 import { gitCaptureRaw, NomadFatal } from '../../core/utils.ts';
 import { mib } from '../../sync/remap.size.ts';
@@ -65,7 +66,7 @@ export function assertStagedUnderCap(repo: string, cap = MAX_SESSION_FILE_BYTES)
   }
   const over = sizes.filter((s) => s.size > cap);
   if (over.length === 0) return;
-  const list = over.map((s) => `  ${s.path} (${mib(s.size)} MiB)`).join('\n');
+  const list = over.map((s) => `  ${escapeUnsafe(s.path)} (${mib(s.size)} MiB)`).join('\n');
   // Push re-copies shared/extras/ from each project, so a repo-side edit would not stick.
   const extras = over.some((s) => s.path.startsWith('shared/extras/'))
     ? 'A file under shared/extras/ is copied from your project on every push: change it there. '

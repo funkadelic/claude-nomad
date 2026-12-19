@@ -17,7 +17,7 @@ import { syncSharedLinksPush } from '../../sync/links.mirror.ts';
 import { syncSkillsPush } from '../../sync/skills-sync.ts';
 import { probeGitleaks, rebaseBeforePush } from './checks.ts';
 import { remapPush } from '../../sync/remap.ts';
-import { shQuote } from '../../sync/resume.ts';
+import { shQuotePrintable } from '../../sync/resume.ts';
 import { withSpinner } from '../../render/spinner.ts';
 import {
   die,
@@ -99,7 +99,7 @@ function aheadOfUpstream(repo: string): boolean {
  */
 function warnIfUnsent(repo: string): void {
   if (!aheadOfUpstream(repo)) return;
-  const git = `git -C ${shQuote(repo)}`;
+  const git = `git -C ${shQuotePrintable(repo)}`;
   warn(
     `the sync repo has commits an earlier push did not send; review them with \`${git} log @{u}..\`, then send them with \`${git} push\``,
   );

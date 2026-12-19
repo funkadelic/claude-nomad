@@ -2,6 +2,7 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { claudeHome, repoHome, HOST, type PathMap } from '../core/config.ts';
+import { hasUnsafeChar } from '../core/escape-unsafe.ts';
 import { fail } from '../core/utils.ts';
 import { readJson, validatePathMapShape } from '../core/utils.json.ts';
 import { EXIT } from '../core/exit-codes.ts';
@@ -78,7 +79,7 @@ export function resumeCmd(sessionId: string): void {
   // metachar in sessionId) survive `eval` and the cd ends up at the
   // intended directory rather than splitting on whitespace. Success line
   // has NO glyph prefix; meant to be `eval`'d by the user.
-  console.log(`cd ${shQuote(hit.localPath)} && claude --resume ${shQuote(sessionId)}`);
+  console.log(`cd ${shQuotePrintable(hit.localPath)} && claude --resume ${shQuote(sessionId)}`);
 }
 
 /** Walks `<projectsRoot>/<dir>/<sessionId>.jsonl` and returns the first existing path, or null. */
@@ -135,7 +136,29 @@ function lookupLocalPath(
  * metacharacters in the resume output from being interpreted by the user's
  * shell when they pipe the output through `eval`.
  */
-export function shQuote(s: string): string {
+function shQuote(s: string): string {
   const escaped = s.replaceAll("'", String.raw`'\''`);
   return `'${escaped}'`;
+}
+
+/**
+ * `shQuote` for a command the user reads and copies from the terminal: a path
+ * with unsafe characters comes out as bash/zsh `$'...'` with octal bytes, which
+ * prints safely and still names the same file.
+ */
+export function shQuotePrintable(s: string): string {
+  if (!hasUnsafeChar(s)) return shQuote(s);
+  const octal = (c: string): string =>
+    [...Buffer.from(c)].map((b) => `\\${b.toString(8).padStart(3, '0')}`).join('');
+  const body = [...s].map((c) => (hasUnsafeChar(c) || c === '\\' || c === "'" ? octal(c) : c));
+  return `$'${body.join('')}'`;
+}
+
+/**
+ * Quote `s` for a command shown on native Windows. A plain name gets double
+ * quotes, which cmd, PowerShell and Git Bash all accept; a name one of them
+ * would expand or misprint falls back to `shQuotePrintable` (Git Bash only).
+ */
+export function quoteForWindows(s: string): string {
+  return hasUnsafeChar(s) || /["$`%!\\]/.test(s) ? shQuotePrintable(s) : `"${s}"`;
 }

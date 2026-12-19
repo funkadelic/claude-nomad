@@ -150,7 +150,7 @@ export function divergenceCheckExtras(
         dryRun,
       }),
     );
-    for (const f of modified) warn(`  ${f}`);
+    for (const f of modified) warn(`  ${escapeUnsafe(f)}`);
   }
 
   // Delete-vs-edit keep-local preview (dry-run only; see the JSDoc note above).

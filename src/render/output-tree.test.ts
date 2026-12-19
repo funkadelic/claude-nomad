@@ -43,6 +43,17 @@ describe('renderTree blank-line and elbow handling', () => {
     expect(lines[lines.length - 1]).toBe('');
   });
 
+  it('escapes control characters in rows, child rows and raw rows', () => {
+    const tree = section('Tree');
+    addItem(tree, 'row\u001b[2K');
+    addChildItem(tree, 'child\u001b[2K');
+    const raw = section('Raw', true);
+    addItem(raw, 'raw\u001b[2K');
+    const out = captureLog(() => renderTree([tree, raw])).join('\n');
+    for (const name of ['row', 'child', 'raw']) expect(out).toContain(`${name}\\u001b[2K`);
+    expect(out).not.toContain('\u001b[2K');
+  });
+
   it('skips empty sections and writes one blank line between rendered sections', () => {
     const first = section('First');
     addItem(first, 'a');

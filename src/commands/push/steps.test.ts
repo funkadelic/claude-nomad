@@ -1,3 +1,6 @@
+import { cpSync } from 'node:fs';
+import { join } from 'node:path';
+
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -185,6 +188,22 @@ describe('commitAndPush render flag', () => {
     expect(outcome).toBe('nothing');
     expect(errOutput(env)).toContain("-- 'shared/hooks/gsd-old.js'");
     expect(errOutput(env)).not.toContain('gsd-new.js');
+  });
+
+  it('names a deleted gsd file with a control character in a command that still works', async () => {
+    mockCommitDeps({ statusLine: 'D  shared/hooks/gsd-\u001bold.js\0' });
+    const { commitAndPush } = await import('./steps.ts');
+    await commitAndPush(
+      makeState(),
+      'ts',
+      { projects: {} },
+      NO_RESOLUTION,
+      '/repo',
+      EMPTY_MANIFEST,
+      false,
+    );
+    expect(errOutput(env)).toContain(String.raw`sync repo: shared/hooks/gsd-\u001bold.js.`);
+    expect(errOutput(env)).toContain(String.raw`-- $'shared/hooks/gsd-\033old.js'`);
   });
 
   it('render: true on the gsd-only no-op logs "nothing to commit" and renders the no-scan tree', async () => {
@@ -567,6 +586,20 @@ describe('runPushCore compose mode', () => {
       );
     },
   );
+
+  it('names a sync repo path with a hidden character so the command still works', async () => {
+    mockPipeline('', { revListCount: '1\n' });
+    const odd = join(env.repoUnderHome, 'a\u200db');
+    cpSync(join(env.repoUnderHome, 'path-map.json'), join(odd, 'path-map.json'));
+    process.env.NOMAD_REPO = odd;
+    try {
+      const { runPushCore } = await import('./push.ts');
+      await runPushCore({});
+    } finally {
+      delete process.env.NOMAD_REPO;
+    }
+    expect(errOutput(env)).toContain(String.raw`a\342\200\215b' push`);
+  });
 
   it('standalone push with nothing new and nothing unsent prints no unsent warning', async () => {
     mockPipeline('');

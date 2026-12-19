@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 
 import { SHARED_LINKS } from '../../core/config.ts';
+import { escapeUnsafe } from '../../core/escape-unsafe.ts';
 import { log } from '../../core/utils.ts';
 
 /**
@@ -68,11 +69,11 @@ export function hasExistingClaudeConfig(claudeHome: string): boolean {
 async function confirmSnapshotDefault(claudeHome: string): Promise<boolean> {
   if (process.stdin.isTTY !== true || process.stdout.isTTY !== true) {
     log(
-      `tip: ${claudeHome} already has config, which this run does not copy. To share a file or folder from it, run 'nomad adopt <name>'; for settings, run 'nomad capture-settings'.`,
+      `tip: ${escapeUnsafe(claudeHome)} already has config, which this run does not copy. To share a file or folder from it, run 'nomad adopt <name>'; for settings, run 'nomad capture-settings'.`,
     );
     return false;
   }
-  log(`Found existing config in ${claudeHome}.`);
+  log(`Found existing config in ${escapeUnsafe(claudeHome)}.`);
   const rl = createInterface({ input: process.stdin, output: process.stdout });
   try {
     const answer = await rl.question('Seed the new repo from it? [Y/n] ');

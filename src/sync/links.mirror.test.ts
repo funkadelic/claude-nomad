@@ -1855,6 +1855,19 @@ describe('gateDeniedMirrorPaths', () => {
     expect(warnings()).toContain(`git rm -- "${rel}"`);
   });
 
+  it.skipIf(!hasGit)('keeps shell syntax and a newline in a path harmless', async () => {
+    writeFileSync(join(repo, 'shared', 'commands', 'deploy.md'), '# deploy\n');
+    commitBase();
+    const { gateDeniedMirrorPaths } = await import('./links.mirror.ts');
+    const tracked = ['shared/$(touch x)/credentials', 'shared/a\nfake/credentials'];
+    gateDeniedMirrorPaths(repo, { tracked, untracked: ['shared/b\nfake/credentials'] }, TS);
+
+    expect(warnings()).toContain("git rm --cached -- 'shared/$(touch x)/credentials'");
+    expect(warnings()).toContain(String.raw`git rm --cached -- $'shared/a\012fake/credentials'`);
+    expect(warnings()).toContain(String.raw`removed for shared/b\u000afake/credentials`);
+    expect(warnings()).not.toContain('\nfake');
+  });
+
   it.skipIf(!hasGit)('quotes a whitespace path in the staged arm command', async () => {
     const rel = 'shared/commands/credentials/my notes.md';
     writeFileSync(join(repo, 'shared', 'commands', 'deploy.md'), '# deploy\n');
@@ -1873,7 +1886,7 @@ describe('gateDeniedMirrorPaths', () => {
     // goes in it is a sibling path in the same directory, so it carries the
     // same whitespace exposure as the interpolated one. Quoting one and not
     // the other in a single message is the worst of both.
-    expect(warnings()).toContain('git checkout HEAD -- "<source>"');
+    expect(warnings()).toContain("git checkout HEAD -- '<source>'");
     // No display quotes left on the two commands in that clause: having just
     // been shown that quotes around a path are real, the reader cannot tell a
     // typographic quote from a shell one, and copies it.
