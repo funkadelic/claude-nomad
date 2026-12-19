@@ -238,14 +238,12 @@ function toPushCoreResult(
  * whose `verdictRow` lands in the Leak scan section and whose `recovery` (if
  * any) prints below the tree; `process.exitCode = 1` is set on findings.
  *
- * Dry-run skills leak parity: `previewPushLeaks` stages non-gsd user skills
- * into its throwaway tree (`stageSkills`, mirroring `syncSkillsPush`) and scans
- * them, so a secret in a skill file is caught by `nomad push --dry-run` at the
- * same fidelity as a real push, without any `shared/skills/` mutation. The
- * zero-mutation dry-run contract still holds: `syncSkillsPush()` (the real
- * `shared/skills/` write) remains gated behind `if (!dryRun)`, so the dry-run
- * "Global config" section still does NOT list pending skills edits (a
- * presentation gap, not a scan gap).
+ * Dry-run skills leak parity: `previewPushLeaks` stages the user skill files a
+ * real push would send into its throwaway tree and scans them, so a secret in a
+ * skill file is caught by `nomad push --dry-run` without any `shared/skills/`
+ * mutation. `syncSkillsPush` only counts under `dryRun`, so the dry-run "Global
+ * config" section still does NOT list pending skills edits (a presentation gap,
+ * not a scan gap).
  *
  * The dry-run preview runs REGARDLESS of `REPO_HOME` `git status`: in dry-run
  * nothing is copied into `shared/`, so an empty status is the normal case for
@@ -358,28 +356,26 @@ export async function runPushCore(
   // guardGitlinks so the shared/skills and shared/<name> content they produce
   // is visible to both the gitlink walk and the downstream allow-list
   // classification. dryRun is forwarded: under dryRun, neither writes
-  // anything (mirroring remapPush/remapExtrasPush). syncSharedLinksPush is a
-  // win32-only mirror (it returns immediately on darwin/linux and when
-  // path-map.json is absent), so it is safe to call unconditionally here.
-  // All steps are real-push-only (zero-mutation dry-run contract). Run them
-  // together so their shared !dryRun guard counts as one branch in sonarjs.
-  // stripGsdHooksFromBase runs BEFORE the status snapshot (below) so a host
+  // anything (mirroring remapPush/remapExtrasPush), they only count what
+  // reportPush announces. syncSharedLinksPush is a win32-only mirror (it
+  // returns immediately on darwin/linux and when path-map.json is absent), so
+  // it is safe to call unconditionally here.
+  // stripGsdHooksFromBase is real-push-only and runs BEFORE the status snapshot (below) so a host
   // whose only outstanding change is a dirty base (gsd entries from an earlier
   // era) creates its own pending change and is not short-circuited by the
   // empty-status early return. The rewritten base is on PUSH_ALLOWED_STATIC so
   // no allow-list change is needed. Both calls are idempotent.
-  if (!dryRun) {
-    copyStep('skills', false, () => syncSkillsPush({ synced }));
-    // Derive once here rather than let syncSharedLinksPush derive it
-    // internally, so an invalid sharedDirs entry WARNs exactly once per push
-    // instead of once per call site.
-    const linkNames = map !== null ? allSharedLinks(map) : undefined;
-    copyStep('shared config', false, () => {
-      syncSharedLinksPush(map, { linkNames });
-      stripGsdHooksFromBase(repo, backup);
-    });
-  }
-  reportPush(synced);
+  copyStep('skills', dryRun, () => syncSkillsPush({ synced, dryRun }));
+  // Derive once here rather than let syncSharedLinksPush derive it
+  // internally, so an invalid sharedDirs entry WARNs exactly once per push
+  // instead of once per call site.
+  const linkNames = map !== null ? allSharedLinks(map) : undefined;
+  copyStep('shared config', dryRun, () => {
+    // The sink keeps a dry run from printing a line per shared name, as the real push prints none.
+    syncSharedLinksPush(map, { linkNames, synced, dryRun, onPreview: () => undefined });
+    if (!dryRun) stripGsdHooksFromBase(repo, backup);
+  });
+  reportPush(synced, dryRun);
   const st: PushState = { dryRun, remap, extras, globalConfig: [] };
   guardGitlinks(repo);
   // Routed through the shell-free, untrimmed helper because `sh` would .trim()
@@ -395,7 +391,7 @@ export async function runPushCore(
   // empty status is the normal headline case (clean repo, new mapped
   // sessions) and must still reach the dry-run preview below.
   if (!dryRun && !status) {
-    recordSynced();
+    recordSynced(map);
     return emptyStatusResult(st, compose, repo);
   }
   // A dry-run with no map cannot enforce nor scan: render the no-scan tree and
@@ -433,7 +429,7 @@ export async function runPushCore(
   );
   // If nomad is stopped before this write, or it fails, the old record stays, and a change undone
   // here before the next sync can be taken for another machine's.
-  recordSynced();
+  recordSynced(map);
   return toPushCoreResult(outcome, sections, compose, repo, st);
 }
 

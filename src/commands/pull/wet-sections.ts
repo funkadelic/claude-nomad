@@ -60,8 +60,8 @@ export function buildWetPullSections(
   syncSkillsPull(ts, prePostHeads);
   const remapResult = withSpinner('Syncing sessions', () => remapPull(ts));
   const extrasResult = remapExtrasPull(ts, { prePostHeads });
-  // Last, so it records what this machine has after every other step.
-  recordSynced();
+  // Last, so it sees what this machine has after every other step.
+  recordSynced(map, ts);
   // Retain-merge never changes the local-only set, so counting after the
   // copy matches counting before it.
   const localOnly = scanLocalOnly();

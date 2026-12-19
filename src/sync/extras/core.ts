@@ -158,17 +158,25 @@ export function copyExtrasOverlay(src: string, dst: string): void {
  * @param src - Source directory to copy from.
  * @param dst - Destination path; dst-only files survive unchanged.
  * @param blockSet - Basenames to exclude from the copy (see `extrasDenySet`).
+ * @param skip - Files to leave alone in `dst`, by path relative to `src`.
  */
-export function copyExtrasOverlayFiltered(src: string, dst: string, blockSet: Set<string>): void {
+export function copyExtrasOverlayFiltered(
+  src: string,
+  dst: string,
+  blockSet: Set<string>,
+  skip: (rel: string) => boolean = () => false,
+): void {
   const dstStat = lstatSync(dst, { throwIfNoEntry: false });
   if (dstStat !== undefined && !dstStat.isDirectory()) {
     rmSync(dst, { recursive: true, force: true });
   }
-  stripCollidingDstSymlinks(src, dst, (name) => isDeniedName(blockSet, name));
+  const isLeft = (name: string, srcPath: string): boolean =>
+    isDeniedName(blockSet, name) || skip(relative(src, srcPath));
+  stripCollidingDstSymlinks(src, dst, isLeft);
   cpSyncGuarded(
     src,
     dst,
-    (srcEntry) => srcEntry === src || !isDeniedName(blockSet, basename(srcEntry)),
+    (srcEntry) => srcEntry === src || !isLeft(basename(srcEntry), srcEntry),
     'copyExtrasOverlayFiltered',
   );
 }
