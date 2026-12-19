@@ -1,5 +1,5 @@
 import { existsSync, lstatSync, mkdirSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 
 import {
   ALWAYS_NEVER_SYNC,
@@ -11,7 +11,7 @@ import {
 import { copyExtrasFilteredPreservingBy } from './extras/core.ts';
 import { trackedRootSkillsAt } from './skills-sync.tracked.ts';
 import { keepUpstream, pushFiles } from './synced-apply.ts';
-import { hasRealFolder, syncedRoot, type SyncedRoot } from './synced-files.ts';
+import { hasRealFolder, recordKey, syncedRoot, type SyncedRoot } from './synced-files.ts';
 import { readSynced, type SyncedState } from './synced-state.ts';
 import { backupBeforeWrite } from '../core/utils.fs.ts';
 
@@ -169,7 +169,30 @@ export function syncSkillsPull(ts: string, prePostHeads?: { pre: string; post: s
     prePostHeads === undefined
       ? new Set<string>()
       : trackedRootSkillsAt(prePostHeads.pre, repoHome());
-  copySkillsPull(sharedSkills, localSkills, (name) => !tracked.has(name));
+  const isRecorded = recordedSkills();
+  copySkillsPull(sharedSkills, localSkills, (name) => !tracked.has(name) || !isRecorded(name));
+}
+
+/**
+ * Whether the record has any file of a top-level skill: without one, this machine never had that
+ * skill in sync, so another machine's deletion is not about the local one. Always `true` without a
+ * usable record, which leaves the decision to the caller.
+ */
+function recordedSkills(): (name: string) => boolean {
+  let record: SyncedState['record'];
+  try {
+    record = readSynced(repoHome()).record;
+  } catch {
+    return () => true;
+  }
+  if (record === undefined) return () => true;
+  const keys = Object.keys(record);
+  return (name) => {
+    const at = { repoPath: `shared/skills/${name}`, abs: join(claudeHome(), 'skills', name) };
+    const isInside = (key: string): boolean =>
+      key.startsWith(`${at.repoPath}/`) && key.includes(`\0${at.abs}${sep}`);
+    return keys.some((key) => key === recordKey(at) || isInside(key));
+  };
 }
 
 /** `~/.claude/skills/` as a synced folder: gsd-owned, never-sync and Claude Code's own names stay out. */
