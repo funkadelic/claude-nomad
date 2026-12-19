@@ -74,6 +74,10 @@ function readHead(repo: string): Head | undefined {
 const areTwoFiles = (a: string, b: string): boolean =>
   existsSync(a) && lstatSync(a, { bigint: true }).ino !== lstatSync(b, { bigint: true }).ino;
 
+/** Whether HEAD has files under `path`, as when a link stands where HEAD has a folder. */
+const hasFilesUnder = (head: Head, path: string): boolean =>
+  [...head.paths.keys()].some((p) => p.startsWith(`${path}/`));
+
 /** Compare repo files with git HEAD, which is read at most once and only when there are any. */
 export function headReader(repo: string): CompareWithHead {
   let read: { head: Head | undefined } | undefined;
@@ -88,6 +92,7 @@ export function headReader(repo: string): CompareWithHead {
       const path = relative(repo, file).split(sep).join('/');
       const headPath = head.paths.get(path) ?? head.paths.get(looseKey(path));
       const respelled = headPath !== path;
+      if (headPath === undefined && hasFilesUnder(head, path)) continue;
       if (headPath === undefined || (respelled && areTwoFiles(join(repo, headPath), file))) {
         verdict.leftover.push(rel);
       } else if (respelled || head.changed?.has(path) !== false) {
@@ -102,7 +107,8 @@ export function headReader(repo: string): CompareWithHead {
 export function restoreKept(restore: Restore[], repo: string, repoDst: string, tmp: string): void {
   // `--work-tree` sends HEAD's files to `tmp` and leaves the index alone. Absolute, as git runs in `repo`.
   // The temp path is longer than the final one, so let git go past the 260-character limit on Windows.
-  const git = ['-c', 'core.longpaths=true', '--literal-pathspecs', `--work-tree=${resolve(tmp)}`];
+  const config = ['-c', 'core.longpaths=true', '-c', 'core.autocrlf=false'];
+  const git = [...config, '--literal-pathspecs', `--work-tree=${resolve(tmp)}`];
   const args = [...git, 'restore', '--source=HEAD', '--worktree', '--'];
   let left = restore;
   while (left.length > 0) {

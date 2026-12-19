@@ -122,12 +122,27 @@ describe('full re-copy of one project', () => {
     expect(existsSync(join(dirname(dst), 'q', 'a.jsonl'))).toBe(true);
   });
 
-  it('leaves a repo project folder that is a link alone when nothing is local', () => {
-    rmSync(dst, { recursive: true });
-    symlinkSync(root, dst, 'junction');
+  // Git on Windows does not record a junction as a link; the next test covers that.
+  it.skipIf(process.platform === 'win32')(
+    'leaves a synced repo project folder that is a link alone when nothing is local',
+    () => {
+      rmSync(dst, { recursive: true });
+      symlinkSync(root, dst);
+      commit();
+      expect(run([])).toMatchObject({ staged: false, remove: [], kept: 1 });
+      expect(lstatSync(dst).isSymbolicLink()).toBe(true);
+    },
+  );
+
+  it('never takes a link for a leftover where git HEAD has a folder with files', () => {
+    const outside = join(root, 'outside');
+    put(outside, 'a.jsonl');
+    put(dst, 'a.jsonl');
     commit();
-    expect(run([])).toMatchObject({ staged: false, remove: [], kept: 1 });
-    expect(lstatSync(dst).isSymbolicLink()).toBe(true);
+    rmSync(dst, { recursive: true });
+    symlinkSync(outside, dst, 'junction');
+    expect(run([])).toMatchObject({ staged: false, remove: [], restore: [], kept: 1 });
+    expect(read('a.jsonl')).toBe('x\n');
   });
 
   it('does nothing when neither side has files', () => {
@@ -342,14 +357,28 @@ describe('full re-copy of one project', () => {
       expect(readdirSync(dirname(dst))).toEqual(['p']);
     });
 
-    it('a synced link that became a file is a link again', () => {
-      symlinkSync('elsewhere', join(dst, 'ln'));
+    it('keeps the synced line endings when git is set to convert them', () => {
+      put(dst, 'other.jsonl', 'synced\n');
       commit();
-      rmSync(join(dst, 'ln'));
-      put(dst, 'ln', 'mine');
+      g(['config', 'core.autocrlf', 'true'], repo);
+      put(dst, 'other.jsonl', 'mine\n');
       run();
-      expect(readlinkSync(join(dst, 'ln'))).toBe('elsewhere');
+      expect(read('other.jsonl')).toBe('synced\n');
+      expect(git('status', '--porcelain')).toBe('');
     });
+
+    // Git on Windows may write a link as a plain file.
+    it.skipIf(process.platform === 'win32')(
+      'a synced link that became a file is a link again',
+      () => {
+        symlinkSync('elsewhere', join(dst, 'ln'));
+        commit();
+        rmSync(join(dst, 'ln'));
+        put(dst, 'ln', 'mine');
+        run();
+        expect(readlinkSync(join(dst, 'ln'))).toBe('elsewhere');
+      },
+    );
 
     it('works for more files than one git command takes', () => {
       const names = Array.from({ length: 120 }, (_, i) => join('s', `${i}.txt`));
