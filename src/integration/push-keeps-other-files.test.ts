@@ -167,6 +167,21 @@ describe.skipIf(!hasBinary('git', '--version') || !hasBinary('gitleaks', 'versio
       nomad(a, ['push', '--dry-run'], 5);
     });
 
+    it('never sends what a .gitignore here keeps private after another machine drops it', () => {
+      const secret = ['gh', 'p_', 'BCcU4rgWmX3aPlSt9bN6yKzD7vH2eF8oG1qZ'].join('');
+      change(a, { '.gitignore': 'private.json\n', 'private.json': `tok=${secret}\n` });
+      nomad(a, ['push']);
+      nomad(b, ['pull']);
+      change(b, { '.gitignore': null });
+      nomad(b, ['push']);
+      expect(nomad(a, ['push', '--dry-run'])).toContain('nothing to scan');
+      nomad(a, ['push']);
+      expect(inOrigin('private.json')).toEqual(both(undefined));
+      nomad(a, ['pull']);
+      nomad(a, ['push']);
+      expect(inOrigin('private.json')).toEqual(both(undefined));
+    });
+
     it('works the same for shared names on a native Windows path', () => {
       // Only the platform value is faked, so this says nothing about a real Windows file system.
       const script = "Object.defineProperty(process, 'platform', { value: 'win32' });";

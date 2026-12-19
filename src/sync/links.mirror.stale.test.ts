@@ -162,6 +162,18 @@ describe('the pre-pull mirror', () => {
     expect(gitOut(['status', '--porcelain'], w.repo)).toBe('M shared/commands/b.md');
   });
 
+  it('does not copy a file its old .gitignore keeps private', async () => {
+    const files = { 'commands/.gitignore': 'private.json\n', 'commands/private.json': '1\n' };
+    applyFiles(claude(), files);
+    w.upstream({ 'shared/commands/.gitignore': 'private.json\n' });
+    w.rebase();
+    await record();
+    w.upstream({ 'shared/commands/.gitignore': null });
+    w.rebase();
+    await mirror();
+    expect(gitOut(['status', '--porcelain'], w.repo)).toBe('');
+  });
+
   it('does not take away a link that replaced an unedited file', async () => {
     await record();
     w.upstreamEdit((clone) => {

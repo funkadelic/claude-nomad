@@ -15,7 +15,7 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 /** A state with only what the messages read. */
-const state = (replaced: string[], left: number): SyncedState => ({
+const state = (replaced: string[], left: number, more: Partial<SyncedState> = {}): SyncedState => ({
   repo: '/r',
   firstCommit: 'c',
   theirs: new Map(),
@@ -24,6 +24,8 @@ const state = (replaced: string[], left: number): SyncedState => ({
   modes: true,
   replaced,
   left,
+  unchecked: [],
+  ...more,
 });
 
 describe('reportPush', () => {
@@ -47,7 +49,19 @@ describe('reportPush', () => {
   it('says would in a dry run', () => {
     reportPush(state(['a'], 1), true);
     expect(lines[0]).toContain("this machine's copy would replace 1 file that");
-    expect(lines[1]).toContain("would keep another machine's changes to 1 file;");
+    expect(lines[1]).toContain(
+      "would keep another machine's changes to 1 file; run `nomad pull` to get them",
+    );
+  });
+
+  it.each([
+    [false, 'did not send 1 file: '],
+    [true, 'would not send 1 file: '],
+  ])('names a file git could not check, and what to do (dry run %s)', (dryRun, text) => {
+    reportPush(state([], 0, { unchecked: ['shared/skills/x/a'] }), dryRun);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain(`${text}shared/skills/x/a. Another machine changed or deleted`);
+    expect(lines[0]).toContain('Check that git works in /r, then push again');
   });
 
   it('uses the plural', () => {

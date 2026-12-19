@@ -59,7 +59,7 @@ describe('readSynced', () => {
   it('is empty in a folder that is not a git repo, even inside one', async () => {
     applyFiles(w.repo, { 'inner/x': 'x\n' });
     const { readSynced } = await load();
-    expect(readSynced(join(w.repo, 'inner'))).toMatchObject({ firstCommit: '', record: {} });
+    expect(readSynced(join(w.repo, 'inner'))).toMatchObject({ firstCommit: '', record: undefined });
   });
 
   it('stops when the remote has branches but the upstream commit is unknown', async () => {
@@ -79,15 +79,42 @@ describe('readSynced', () => {
     const write = (scannerVersion: string, configHash: string): void =>
       writeManifest(syncedRecordPath(), { schema: 1, scannerVersion, configHash, files });
 
-    expect(readSynced(w.repo).record).toEqual({});
+    expect(readSynced(w.repo).record).toBeUndefined();
     write(SYNCED_RECORD_KIND, firstCommit);
     expect(readSynced(w.repo).record).toEqual(files);
     write('shared-links-baseline/1', firstCommit);
-    expect(readSynced(w.repo).record).toEqual({});
+    expect(readSynced(w.repo).record).toBeUndefined();
     write(SYNCED_RECORD_KIND, 'another repo');
-    expect(readSynced(w.repo).record).toEqual({});
+    expect(readSynced(w.repo).record).toBeUndefined();
     writeFileSync(syncedRecordPath(), '{"schema":1,');
-    expect(readSynced(w.repo).record).toEqual({});
+    expect(readSynced(w.repo).record).toBeUndefined();
+  });
+});
+
+describe('ignoredIn', () => {
+  const ODD = ['data/d.csv', 'sub/x.log', ':(glob)x.log', 'a b.log', 'n\nl.log'];
+
+  it('reads the ignore files of a folder that is no repo, odd names included', async () => {
+    const dir = join(tmp, 'outside');
+    const files = Object.fromEntries([...ODD, 'plain.md', 'sub/keep.log'].map((f) => [f, 'x\n']));
+    applyFiles(dir, { ...files, '.gitignore': '*.log\ndata/\n', 'sub/.gitignore': '!keep.log\n' });
+    // A skill can be a clone of its own.
+    applyFiles(dir, { 'clone/.gitignore': 'secret\n', 'clone/secret': 'x\n' });
+    g(['init', '-q'], join(dir, 'clone'));
+    const { ignoredIn } = await load();
+    const ignored = ignoredIn(w.repo, dir, [
+      ...Object.keys(files),
+      'clone/secret',
+      'clone/.git/HEAD',
+    ]);
+    for (const f of [...ODD, 'clone/secret']) expect(ignored?.has(f), f).toBe(true);
+    for (const f of ['plain.md', 'sub/keep.log']) expect(ignored?.has(f), f).toBe(false);
+    expect(ignoredIn(w.repo, dir, ['plain.md'])).toEqual(new Set());
+  });
+
+  it('has no answer when git fails', async () => {
+    const { ignoredIn } = await load();
+    expect(ignoredIn(join(tmp, 'missing'), tmp, ['x'])).toBeUndefined();
   });
 });
 
