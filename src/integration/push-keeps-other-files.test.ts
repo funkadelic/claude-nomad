@@ -27,8 +27,8 @@ const hasBinary = (bin: string, arg: string): boolean => {
   }
 };
 
-// Each case chains several real nomad, git and gitleaks subprocesses.
-vi.setConfig({ testTimeout: 90_000 });
+// Each case, and the setup before it, chains several real nomad, git and gitleaks subprocesses.
+vi.setConfig({ testTimeout: 90_000, hookTimeout: 90_000 });
 
 describe.skipIf(!hasBinary('git', '--version') || !hasBinary('gitleaks', 'version'))(
   'two machines that push without pulling first',
