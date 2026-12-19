@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.70.1](https://github.com/funkadelic/claude-nomad/compare/v0.70.0...v0.70.1) (2026-12-19)
+
+
+### Fixed
+
+* clean up small gaps in init, crash reports and the Windows pull summary ([#797](https://github.com/funkadelic/claude-nomad/issues/797)) ([0fff2ff](https://github.com/funkadelic/claude-nomad/commit/0fff2ffeb090a300e77fe01d5e07c02998de5327))
+* **push:** do not let a secret-looking string in a gsd file block push ([#796](https://github.com/funkadelic/claude-nomad/issues/796)) ([ad56a1f](https://github.com/funkadelic/claude-nomad/commit/ad56a1f02253cfdc1edf6a2dd39c1195c304094b))
+* **push:** keep sessions another machine synced that this one has not pulled ([#799](https://github.com/funkadelic/claude-nomad/issues/799)) ([a288599](https://github.com/funkadelic/claude-nomad/commit/a2885990fab16d25634f5481e7190469d2562883))
+* **push:** show progress while push removes secrets and scans again ([#794](https://github.com/funkadelic/claude-nomad/issues/794)) ([d4b4280](https://github.com/funkadelic/claude-nomad/commit/d4b42802fa317c60db7c5ff1a4c4387b78c11312))
+* show hidden characters in file names instead of printing them raw ([#795](https://github.com/funkadelic/claude-nomad/issues/795)) ([a985134](https://github.com/funkadelic/claude-nomad/commit/a985134cef502d30ecac294c6730a8243ee33591))
+
+
+### Changed
+
+* scan GitHub Actions workflows with CodeQL ([#801](https://github.com/funkadelic/claude-nomad/issues/801)) ([5fe4626](https://github.com/funkadelic/claude-nomad/commit/5fe46269cb51eaddee20d8428950fa56e85db1b4))
+
+
+### Documentation
+
+* **recovery:** explain how to push after a commit with a file over 100 MiB ([#798](https://github.com/funkadelic/claude-nomad/issues/798)) ([1b962f5](https://github.com/funkadelic/claude-nomad/commit/1b962f508c5b0f278e75b1bc907f8207ea270a4a))
+
 ## [0.70.0](https://github.com/funkadelic/claude-nomad/compare/v0.69.15...v0.70.0) (2026-12-18)
 
 
