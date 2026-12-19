@@ -206,7 +206,7 @@ export function reportPull(state: SyncedState, dryRun = false): void {
         : `these ${names.length} .gitignore files as they are`;
     warn(
       `${verb} ${what}: ${nameList(names)}. ` +
-        'Another machine changed or removed the synced copy, which would stop hiding those files, so your next push would send them. ' +
+        'The sync repo has a different version or none. Taking that over would stop hiding those files, and your next push would send them. ' +
         'To take the synced version, move or delete those files, then run `nomad pull` again',
     );
   }
