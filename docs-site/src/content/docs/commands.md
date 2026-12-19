@@ -36,19 +36,30 @@ empty scaffold, and a non-interactive shell skips the prompt and prints a tip on
 `nomad pull [--dry-run] [--force-remote]`
 
 `git pull --rebase --autostash`, apply symlinks (real copies on native Windows), regenerate
-`settings.json`, remap session paths,
-and pull opted-in per-project extras. Errors out if scaffold missing. Non-destructive: unpushed
-local-only session transcripts are retained, a transcript that kept growing on this machine after
-its last push is kept instead of being replaced by the older synced copy (push to reconcile), and a
-repo-tracked extras file you have edited locally
-is kept (not overwritten) when it diverges from the incoming copy, with a warning to push and
-reconcile.
+`settings.json`, remap session paths, and pull opted-in per-project extras. Errors out if scaffold
+missing. Non-destructive: unpushed local-only session transcripts are retained, a transcript that
+kept growing on this machine after its last push is kept instead of being replaced by the older
+synced copy (push to reconcile), and a `.planning/` file or a project's root `CLAUDE.md` you have
+edited locally is kept (not overwritten) when it differs from the incoming copy, with a warning to
+push and reconcile.
 
-If you pushed before pulling, push may already have taken in files another machine deleted. The next
-pull then removes your copies of them from your skills and from a project's `.claude`, as long as
-you have not changed them since they were last synced. It backs them up first and names them. A
-skill goes only as a whole, when none of its files were changed or added here. `nomad diff` and
-`--dry-run` do not list these removals.
+Your own skills and a project's `.claude` work differently: pull takes the synced version. A file
+you changed here is replaced, and a file the sync repo does not have is removed, even if you only
+just added it. A new skill of your own, in its own folder, stays. Pull saves what was there in
+`~/.cache/claude-nomad/backup/<timestamp>/` first. To keep your changes, push before you pull.
+
+Pull does not name every one of these files. It warns about each `.claude` file that differs from
+the synced copy. It does not name a skill file it replaces, or a file it removes from a folder that
+other synced files are still in. When another machine deleted a whole skill or everything in a
+project's `.claude`, and you pushed before pulling, pull names up to ten of the files it removes and
+counts the rest. It leaves such a skill alone if you changed or added a file in it. `nomad diff` and
+`--dry-run` do not list removals.
+
+Files that exist only on this machine and that a `.gitignore` inside one of these folders hides are
+never removed or replaced. The same goes for shared folders on native Windows. If another machine
+changed or deleted that `.gitignore` so that it would no longer hide them, pull keeps your old
+`.gitignore`, tells you so, and how many files it hides. To take the new version, move or delete
+those files and pull again. Other changes to a `.gitignore` arrive as usual.
 
 On native Windows, where shared config is a real copy rather than a symlink, pull first mirrors
 those copies into the repo, before the rebase, and reports what it took in a leading `Symlinks`
@@ -205,8 +216,8 @@ this machine of which files were last the same here and in the sync repo:
 - If you and another machine both changed a file, push sends yours. It names up to ten such files
   and counts the rest. The other versions stay in the sync repo's git history.
 - A file that a `.gitignore` in one of these folders hides stays on this machine, also when another
-  machine changed or deleted that `.gitignore` and you have not pulled the change yet. Once you pull
-  it, the new rules apply here too, and files they no longer hide go out with your next push.
+  machine changed or deleted that `.gitignore`. [`pull`](#pull) keeps your old `.gitignore` for as
+  long as you have such files.
 
 Without a record (the first push after you install or upgrade nomad, switch to another sync repo, or
 map a project to another folder), push deletes nothing. If there is no record at all, it tells you
@@ -223,9 +234,9 @@ commits with `git push`. Run `nomad push` once more after that, so nomad records
 
 Make changes to these files in their own folders too, not in the sync repo: a commit you make there
 by hand and have not sent yet is undone by the next push, and then exists only in the git history.
-If `~/.claude/skills` or a project's `.claude` is missing or is a link on this machine, push sends
-nothing from it, and undoes unsent changes to its copy in the sync repo. It says how many and where
-it saved them. A link to that copy itself is left alone.
+If `~/.claude/skills`, a project's `.claude` or, on native Windows, a shared name is missing or is a
+link on this machine, push sends nothing from it, and undoes unsent changes to its copy in the sync
+repo. It says how many and where it saved them. A link to that copy itself is left alone.
 
 Before it commits anything, push asks GitHub (through `gh`) whether your sync repo is private, and
 stops if it is not. There is no flag to override this: make the repo private and push again. When
