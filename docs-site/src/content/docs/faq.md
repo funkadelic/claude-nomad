@@ -407,9 +407,9 @@ Why this manual order works:
    your sync repo on the remote, so commits from other hosts are integrated first. Then your local
    changes (sessions, extras, skills) are copied into the repo and pushed. When the same file
    changed on both sides, your local copy wins (last-write-wins is the designed model). For skills
-   and a project's `.claude` files, push names each file where that happened, and leaves alone the
-   ones you did not touch. Conflicts that git cannot rebase cleanly stop the push at the rebase step
-   so you can resolve them by hand.
+   and a project's `.claude` files, push names up to ten files where that happened, and leaves alone
+   the ones you did not touch. Conflicts that git cannot rebase cleanly stop the push at the rebase
+   step so you can resolve them by hand.
 
 2. **`nomad pull` then applies the merged result locally**: it regenerates `settings.json` from
    the base and host files, refreshes the symlinks, and copies down anything other hosts pushed

@@ -202,20 +202,30 @@ this machine of which files were last the same here and in the sync repo:
 - A file another machine changed or deleted, and you did not touch, stays the way they left it. Push
   tells you how many there are; run `nomad pull` to get those changes.
 - If you deleted a file here and another machine changed it since, their version stays.
-- If you and another machine both changed a file, push sends yours and names it. The other version
-  stays in the sync repo's git history.
+- If you and another machine both changed a file, push sends yours. It names up to ten such files
+  and counts the rest. The other versions stay in the sync repo's git history.
+- A file that a `.gitignore` in one of these folders hides stays on this machine, also when another
+  machine changed or deleted that `.gitignore` and you have not pulled the change yet. Once you pull
+  it, the new rules apply here too, and files they no longer hide go out with your next push.
 
 Without a record (the first push after you install or upgrade nomad, switch to another sync repo, or
-map a project to another folder), push deletes nothing. It does send every file that differs, even
-if yours is the older copy, and names each one it replaced. Running `nomad pull` once creates the
-record, but it replaces edits to these files that you have not pushed (it backs them up first). A
-machine that still runs an older nomad replaces these folders in the sync repo with its own copy on
-every push, so upgrade all of your machines.
+map a project to another folder), push deletes nothing. If there is no record at all, it tells you
+how many files it kept that this machine does not have. Any you deleted yourself come back on the
+next pull; delete them again then, and the next push removes them. Push also sends every file that
+differs, even if yours is the older copy, and names up to ten of those. Running `nomad pull` once
+creates the record, but it replaces edits to these files that you have not pushed (it backs them up
+first). A machine that still runs an older nomad replaces these folders in the sync repo with its
+own copy on every push, so upgrade all of your machines.
 
 If GitHub refuses a push, change or undo the files on this machine and run `nomad push` again; it
-sends what you have now. Make changes to these files in their own folders too, not in the sync repo:
-a commit you make there by hand and have not sent yet is undone by the next push, and then exists
-only in the git history.
+sends what you have now. If push finds nothing new to commit, it tells you to send the waiting
+commits with `git push`. Run `nomad push` once more after that, so nomad records what was sent.
+
+Make changes to these files in their own folders too, not in the sync repo: a commit you make there
+by hand and have not sent yet is undone by the next push, and then exists only in the git history.
+If `~/.claude/skills` or a project's `.claude` is missing or is a link on this machine, push sends
+nothing from it, and undoes unsent changes to its copy in the sync repo. It says how many and where
+it saved them. A link to that copy itself is left alone.
 
 Before it commits anything, push asks GitHub (through `gh`) whether your sync repo is private, and
 stops if it is not. There is no flag to override this: make the repo private and push again. When
