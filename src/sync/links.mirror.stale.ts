@@ -17,7 +17,8 @@ function warnNotCompared(what: string, err: unknown, dryRun: boolean): void {
 
 /**
  * Local files this machine did not change since its last sync while the sync repo's copy changed
- * or is gone, by `looseKey`. Copying them would put old content back. `undefined`, with a warning,
+ * or is gone, by `looseKey`, plus the files such a `.gitignore` keeps private. Copying them would
+ * put old content back, or publish the private ones. `undefined`, with a warning,
  * when that cannot be told: the pull backs up a local edit before it replaces it, while a blind
  * copy could publish old content.
  */
@@ -28,7 +29,8 @@ export function staleFiles(
   dryRun: boolean,
 ): Set<string> | undefined {
   try {
-    return new Set(planFiles(root, synced).left.map(looseKey));
+    const { left, held } = planFiles(root, synced);
+    return new Set([...left, ...held].map(looseKey));
   } catch (err) {
     warnNotCompared(name, err, dryRun);
     return undefined;

@@ -1,8 +1,9 @@
 /** Reads what `synced-files.ts` compares: the upstream commit, this machine's record, file ids. */
 
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, readFileSync, readlinkSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 
 import { syncedRecordPath } from '../core/config.ts';
 import { die, gitCaptureRaw } from '../core/utils.ts';
@@ -22,8 +23,8 @@ export type SyncedState = {
   firstCommit: string;
   /** Git ids of the upstream commit's files, by repo path. */
   theirs: Map<string, string>;
-  /** The record's entries, by `recordKey`. */
-  record: Record<string, ManifestEntry | undefined>;
+  /** The record's entries, by `recordKey`; `undefined` without a usable record. */
+  record: Record<string, ManifestEntry | undefined> | undefined;
   /** `core.autocrlf`. */
   autocrlf: string;
   /** Whether git tracks the exec bit here. */
@@ -32,6 +33,8 @@ export type SyncedState = {
   replaced: string[];
   /** How many files another machine changed and push left alone. */
   left: number;
+  /** Repo paths not sent because git could not say whether a local `.gitignore` covers them. */
+  unchecked: string[];
 };
 
 /** A file to identify, with the ids the caller would compare it with. */
@@ -87,12 +90,12 @@ function readTheirs(repo: string, modes: boolean): Map<string, string> {
   return theirs;
 }
 
-/** Entries of this machine's record, or none when it is missing, damaged or about another sync repo. */
+/** This machine's record, unless it is missing, damaged or about another sync repo. */
 function readRecord(firstCommit: string): SyncedState['record'] {
   const record = readManifest(syncedRecordPath());
   return record?.scannerVersion === SYNCED_RECORD_KIND && record.configHash === firstCommit
     ? record.files
-    : {};
+    : undefined;
 }
 
 /**
@@ -106,11 +109,12 @@ export function readSynced(repo: string): SyncedState {
     repo,
     firstCommit: '',
     theirs: new Map(),
-    record: {},
+    record: undefined,
     autocrlf: 'false',
     modes: process.platform !== 'win32',
     replaced: [],
     left: 0,
+    unchecked: [],
   };
   // Without its own .git, git would answer for a repo further up.
   if (!existsSync(join(repo, '.git'))) return state;
@@ -179,4 +183,27 @@ export function idsOnDisk(state: SyncedState, files: Candidate[]): string[][] {
     const { repoPath } = files[i];
     return converted.has(repoPath) ? [...own, withLf.get(repoPath)!] : own;
   });
+}
+
+/**
+ * Which of `rels` the ignore files in `dir` cover, as git would see them there. `undefined` when
+ * git cannot say. `dir` needs no repo of its own: git reads it as the sync repo's work tree.
+ */
+export function ignoredIn(repo: string, dir: string, rels: string[]): Set<string> | undefined {
+  try {
+    const gitDir = gitCaptureRaw(['rev-parse', '--absolute-git-dir'], repo).replace(/\n$/, '');
+    const at = [`--git-dir=${gitDir}`, `--work-tree=${dir}`];
+    const out = execFileSync('git', [...at, 'check-ignore', '--no-index', '-z', '--stdin'], {
+      cwd: dir,
+      // `./` keeps git from reading a name that starts with `:` as a pattern. It comes back too.
+      input: rels.map((rel) => `./${rel.split(sep).join('/')}`).join('\0'),
+      stdio: ['pipe', 'pipe', 'pipe'],
+      maxBuffer: 64 * 1024 * 1024,
+    });
+    const paths = out.toString().split('\0');
+    return new Set(paths.map((path) => path.slice(2).split('/').join(sep)));
+  } catch (err) {
+    // Exit status 1 is git's answer that none of them is ignored.
+    return (err as { status?: number }).status === 1 ? new Set() : undefined;
+  }
 }

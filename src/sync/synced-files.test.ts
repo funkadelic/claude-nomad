@@ -18,6 +18,7 @@ import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type * as remapSize from './remap.size.ts';
+import type * as syncedStateModule from './synced-state.ts';
 import type { SyncedState } from './synced-state.ts';
 import { g, gitOut } from '../test-support/git.ts';
 import { applyFiles, isThere, makeSyncedWorld, type SyncedWorld } from '../test-support/synced.ts';
@@ -36,6 +37,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.doUnmock('./remap.size.ts');
+  vi.doUnmock('./synced-state.ts');
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
   rmSync(tmp, { recursive: true, force: true });
@@ -50,15 +52,15 @@ const FOLDERS = [
     name: 'skills',
     repo: 'shared/skills',
     local: (): string => join(w.home, '.claude', 'skills'),
-    push: async (synced: SyncedState): Promise<void> =>
-      (await import('./skills-sync.ts')).syncSkillsPush({ synced }),
+    push: async (synced: SyncedState, dryRun = false): Promise<void> =>
+      (await import('./skills-sync.ts')).syncSkillsPush({ synced, dryRun }),
   },
   {
     name: '.claude',
     repo: 'shared/extras/p/.claude',
     local: (): string => join(w.proj, '.claude'),
-    push: async (synced: SyncedState): Promise<void> => {
-      (await import('./extras/extras.ts')).remapExtrasPush(`ts-${pushes++}`, { synced });
+    push: async (synced: SyncedState, dryRun = false): Promise<void> => {
+      (await import('./extras/extras.ts')).remapExtrasPush(`ts-${pushes++}`, { synced, dryRun });
     },
   },
 ];
@@ -151,6 +153,72 @@ describe.each(FOLDERS)('push of $name', ({ repo, local, push }) => {
     expect(readdirSync(join(fresh, repo))).toEqual(['x']);
     await record();
     expect(isThere(recordPath())).toBe(false);
+  });
+
+  describe('files a local .gitignore keeps private', () => {
+    const PRIVATE = { 'x/private.json': '1\n', 'x/data/d.csv': '1\n' };
+
+    beforeEach(async () => {
+      mine({ 'x/S.md': 's\n', 'x/.gitignore': 'private.json\ndata/\n', ...PRIVATE });
+      await send();
+      expect(Object.keys(w.inOrigin(repo)).sort()).toEqual(['x/.gitignore', 'x/S.md']);
+    });
+
+    it.each([
+      ['deleted', { 'x/.gitignore': null }],
+      ['changed', { 'x/.gitignore': 'other\n' }],
+      ['deleted with its folder', { 'x/.gitignore': null, 'x/S.md': null }],
+    ])('stay private when another machine has it %s', async (_name, change) => {
+      theirs(change);
+      mine({ 'x/new.md': 'new\n' });
+      const synced = await send();
+      const sent = w.inOrigin(repo);
+      expect(Object.keys(sent)).not.toContain('x/private.json');
+      expect(Object.keys(sent)).not.toContain('x/data/d.csv');
+      expect(sent['x/new.md']).toBe('new');
+      expect(synced.unchecked).toEqual([]);
+      expect(isThere(inRepo('x/private.json'))).toBe(false);
+      expect(isThere(join(local(), 'x', 'private.json'))).toBe(true);
+      // And again, with the record the first push wrote.
+      await send();
+      expect(w.inOrigin(repo)).toEqual(sent);
+    });
+
+    it('stay private in a skill that is a clone of its own', async () => {
+      theirs({ 'x/.gitignore': null });
+      g(['init', '-q'], join(local(), 'x'));
+      w.rebase();
+      const { readSynced } = await import('./synced-state.ts');
+      const { planFiles, syncedRoot } = await import('./synced-files.ts');
+      const plan = planFiles(syncedRoot(local(), repo, new Set()), readSynced(w.repo));
+      expect(plan.held.sort()).toEqual(['x/data/d.csv', 'x/private.json']);
+      expect(plan.copy).not.toContain('x/private.json');
+    });
+
+    it('are held back, and named, when git cannot say', async () => {
+      theirs({ 'x/.gitignore': null });
+      mine({ 'x/new.md': 'new\n' });
+      vi.resetModules();
+      vi.doMock('./synced-state.ts', async (importOriginal) => ({
+        ...(await importOriginal<typeof syncedStateModule>()),
+        ignoredIn: () => undefined,
+      }));
+      const synced = await send();
+      const names = ['x/data/d.csv', 'x/new.md', 'x/private.json'].map((f) => `${repo}/${f}`);
+      expect(synced.unchecked.sort()).toEqual(names);
+      expect(w.inOrigin(repo)).toEqual({ 'x/S.md': 's' });
+    });
+
+    it('are left out of the dry-run scan too', async () => {
+      theirs({ 'x/.gitignore': null });
+      w.rebase();
+      const { readSynced } = await import('./synced-state.ts');
+      const { stageFiles } = await import('./synced-apply.ts');
+      const { syncedRoot } = await import('./synced-files.ts');
+      const tree = join(tmp, 'tree');
+      expect(stageFiles(syncedRoot(local(), repo, new Set()), readSynced(w.repo), tree)).toBe(0);
+      expect(isThere(tree)).toBe(false);
+    });
   });
 
   describe('what a stopped push left in the sync repo', () => {

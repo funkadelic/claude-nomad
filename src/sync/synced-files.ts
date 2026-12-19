@@ -5,7 +5,7 @@
  */
 
 import { existsSync, lstatSync } from 'node:fs';
-import { join, sep } from 'node:path';
+import { basename, dirname, join, sep } from 'node:path';
 
 import { isDeniedName } from '../core/config.ts';
 import { die } from '../core/utils.ts';
@@ -14,7 +14,7 @@ import { parentsOf } from './remap.mirror.ts';
 import { obstruction } from './remap.selective.ts';
 import { listFiles } from './remap.size.ts';
 import { escapeUnsafe } from './settings-classify.ts';
-import { idsOnDisk, type SyncedState } from './synced-state.ts';
+import { idsOnDisk, ignoredIn, type SyncedState } from './synced-state.ts';
 
 /** One synced folder, or one synced file, whose only relative path is then `''`. */
 export type SyncedRoot = {
@@ -26,8 +26,8 @@ export type SyncedRoot = {
   isExcluded: (rel: string) => boolean;
 };
 
-/** What to do with one file. `keep` is a file only the sync repo has. */
-export type Verdict = 'same' | 'leave' | 'copy' | 'replace' | 'delete' | 'keep';
+/** What to do with one file. `keep` is a file only the sync repo has, `hold` one that stays private. */
+export type Verdict = 'same' | 'leave' | 'copy' | 'replace' | 'delete' | 'keep' | 'hold';
 
 /** One file of a synced folder. `rel` has the platform's separator. */
 export type SyncedRow = {
@@ -48,6 +48,9 @@ export type SyncedPlan = {
   remove: string[];
   replaced: string[];
   left: string[];
+  held: string[];
+  /** The part of `held` git could not check. */
+  unchecked: string[];
 };
 
 /**
@@ -123,23 +126,48 @@ function localFiles(root: SyncedRoot, state: SyncedState, theirs: string[]): Set
   return local;
 }
 
+/** Whether `rel` is in the folder of the file `other`, or below it. */
+export const isBeside = (rel: string, other: string): boolean =>
+  parentsOf(rel).includes(dirname(other) === '.' ? '' : dirname(other));
+
+/**
+ * Hold back new files that a local `.gitignore` keeps private while the sync repo no longer has
+ * that version of it: there, nothing would hide them. Returns what git could not check, also held.
+ */
+function holdIgnored(root: SyncedRoot, state: SyncedState, rows: SyncedRow[]): string[] {
+  const stale = rows.filter((r) => r.verdict === 'leave' && basename(r.rel) === '.gitignore');
+  const atRisk = rows.filter(
+    (r) =>
+      r.verdict === 'copy' && r.theirs === undefined && stale.some((s) => isBeside(r.rel, s.rel)),
+  );
+  if (atRisk.length === 0) return [];
+  const ignored = ignoredIn(
+    state.repo,
+    root.local,
+    atRisk.map((r) => r.rel),
+  );
+  const held = atRisk.filter((r) => ignored?.has(r.rel) !== false);
+  for (const row of held) row.verdict = 'hold';
+  return ignored === undefined ? held.map((r) => r.rel) : [];
+}
+
+/** Paths in the upstream commit's copy of `root`, relative to it. */
+export function upstreamFiles(root: SyncedRoot, state: SyncedState): string[] {
+  assertPlainParents(root, state.repo);
+  return [...state.theirs.keys()]
+    .filter((path) => path === root.repo || path.startsWith(`${root.repo}/`))
+    .map((path) => path.slice(root.repo.length + 1).replaceAll('/', sep));
+}
+
 /** Plan one synced folder, writing nothing. */
 export function planFiles(root: SyncedRoot, state: SyncedState): SyncedPlan {
-  assertPlainParents(root, state.repo);
-  const inGit = [...state.theirs.keys()]
-    .filter((path) => path === root.repo || path.startsWith(`${root.repo}/`))
-    .map((path) =>
-      path
-        .slice(root.repo.length + 1)
-        .split('/')
-        .join(sep),
-    );
+  const inGit = upstreamFiles(root, state);
   const theirs = inGit.filter((rel) => !root.isExcluded(rel));
   const local = localFiles(root, state, theirs);
 
   const files = [...new Set([...local, ...theirs])].map((rel) => {
     const at = { rel, repoPath: repoPathOf(root, rel), abs: join(root.local, rel) };
-    const base: unknown = state.record[recordKey(at)]?.hash;
+    const base: unknown = state.record?.[recordKey(at)]?.hash;
     return {
       ...at,
       isLocal: local.has(rel),
@@ -153,24 +181,27 @@ export function planFiles(root: SyncedRoot, state: SyncedState): SyncedPlan {
     here.map((f) => ({ ...f, wanted: [f.theirs, f.base] })),
   );
   const idsOf = new Map(here.map((f, i) => [f.rel, ids[i]]));
-  const rows = files.map((f) => ({
+  const rows: SyncedRow[] = files.map((f) => ({
     ...f,
     verdict: decide(idsOf.get(f.rel) ?? [], f.theirs, f.base),
   }));
+  const unchecked = holdIgnored(root, state, rows);
 
   const pick = (...verdicts: Verdict[]): string[] =>
     rows.filter((r) => verdicts.includes(r.verdict)).map((r) => r.rel);
   const copy = new Set(pick('copy', 'replace'));
   const copyDirs = new Set([...copy].flatMap(parentsOf));
   // A repo file where this machine now has a folder, or the other way round, cannot stay.
-  const inTheWay = pick('keep').filter(
-    (rel) => copyDirs.has(rel) || parentsOf(rel).some((dir) => copy.has(dir)),
-  );
+  const isInTheWay = (rel: string): boolean =>
+    copyDirs.has(rel) || parentsOf(rel).some((dir) => copy.has(dir));
+  const inTheWay = pick('keep').filter(isInTheWay);
   return {
     rows,
     copy: [...copy],
     remove: [...inGit.filter(root.isExcluded), ...pick('delete'), ...inTheWay],
     replaced: [...pick('replace'), ...inTheWay],
     left: pick('leave'),
+    held: pick('hold'),
+    unchecked,
   };
 }

@@ -1,7 +1,7 @@
 /** Keeps this machine's record of which synced files were last the same here and in the sync repo. */
 
 import { lstatSync, rmSync } from 'node:fs';
-import { join, sep } from 'node:path';
+import { basename, join, sep } from 'node:path';
 
 import {
   allSharedLinks,
@@ -20,7 +20,7 @@ import { pruneEmptyDirs } from './remap.mirror.ts';
 import { escapeUnsafe } from './settings-classify.ts';
 import { skillsRoot } from './skills-sync.ts';
 import { fileCount, nameList } from './synced-apply.ts';
-import { planFiles, recordKey, type SyncedRoot, type SyncedRow } from './synced-files.ts';
+import { isBeside, planFiles, recordKey, type SyncedRoot, type SyncedRow } from './synced-files.ts';
 import { readSynced, SYNCED_RECORD_KIND } from './synced-state.ts';
 
 /** One synced folder, and how a pull removes files from it that another machine deleted. */
@@ -69,7 +69,11 @@ function removeGone(
   const kept = new Set(
     isWhole === true ? rows.filter((r) => r.isLocal && !isGone(r)).map(topOf) : [],
   );
-  const gone = rows.filter((r) => isGone(r) && !kept.has(topOf(r)));
+  const staying = rows.filter((r) => r.isLocal && (!isGone(r) || kept.has(topOf(r))));
+  // Without its `.gitignore`, a private file that stays here would go out on the next push.
+  const isStillNeeded = ({ rel }: SyncedRow): boolean =>
+    basename(rel) === '.gitignore' && staying.some((r) => isBeside(r.rel, rel));
+  const gone = rows.filter((r) => isGone(r) && !kept.has(topOf(r)) && !isStillNeeded(r));
   if (gone.length === 0) return;
   for (const { abs } of gone) backup(abs, ts);
   for (const { abs } of gone) rmSync(abs, { force: true });
@@ -118,7 +122,7 @@ export function recordSynced(map: PathMap | null, ts?: string): void {
         const st = lstatSync(row.abs);
         files[key] = { size: st.size, mtime: st.mtimeMs, hash: row.theirs! };
       } else if (row.base !== undefined) {
-        files[key] = state.record[key]!;
+        files[key] = state.record![key]!;
       }
     }
     writeManifest(syncedRecordPath(), buildManifest(files, SYNCED_RECORD_KIND, state.firstCommit));

@@ -9,7 +9,7 @@ import { obstruction } from './remap.selective.ts';
 import { listFiles } from './remap.size.ts';
 import { shQuotePrintable } from './resume.ts';
 import { escapeUnsafe } from './settings-classify.ts';
-import { planFiles, repoPathOf, type SyncedPlan, type SyncedRoot } from './synced-files.ts';
+import { planFiles, repoPathOf, type SyncedRoot } from './synced-files.ts';
 import { idsOnDisk, type SyncedState } from './synced-state.ts';
 
 /** Most file names one message lists. */
@@ -23,22 +23,41 @@ function copyEntry(src: string, base: string, dst: string): void {
   else copyFileSync(src, dst);
 }
 
-/** Put the files that stay back to the upstream commit's content, when a stopped push changed them. */
-function restoreStaying(root: SyncedRoot, state: SyncedState, plan: SyncedPlan): void {
+/** Of `rels`, the upstream files whose copy in the sync repo is missing or differs. */
+function changedInRepo(root: SyncedRoot, state: SyncedState, rels: string[]): string[] {
   const target = join(state.repo, root.repo);
   const onDisk = new Set(listFiles(target));
-  const changes = new Set([...plan.copy, ...plan.remove]);
-  const staying = plan.rows.filter((r) => r.theirs !== undefined && !changes.has(r.rel));
-  const present = staying.filter((r) => onDisk.has(r.rel));
-  const ids = idsOnDisk(
-    state,
-    present.map((r) => ({ ...r, abs: join(target, r.rel), wanted: [r.theirs] })),
-  );
-  const isIntact = present.every((r, i) => ids[i].includes(r.theirs!));
-  if (isIntact && present.length === staying.length) return;
+  const files = rels
+    .filter((rel) => onDisk.has(rel))
+    .map((rel) => {
+      const repoPath = repoPathOf(root, rel);
+      return { rel, abs: join(target, rel), repoPath, wanted: [state.theirs.get(repoPath)] };
+    });
+  const ids = idsOnDisk(state, files);
+  const intact = files.filter((f, i) => ids[i].includes(f.wanted[0]!)).map((f) => f.rel);
+  const isIntact = new Set(intact);
+  return rels.filter((rel) => !isIntact.has(rel));
+}
+
+/** Files in the repo folder that the upstream commit does not have. */
+const leftoversOf = (root: SyncedRoot, state: SyncedState): string[] =>
+  listFiles(join(state.repo, root.repo)).filter((rel) => !state.theirs.has(repoPathOf(root, rel)));
+
+/** Remove what a stopped push left in the repo folder, and put back the files that stay. */
+function resetFolder(root: SyncedRoot, state: SyncedState, staying: string[]): void {
+  for (const rel of leftoversOf(root, state)) {
+    rmSync(join(state.repo, root.repo, rel), { force: true });
+  }
+  if (changedInRepo(root, state, staying).length === 0) return;
   const config = ['-c', 'core.longpaths=true', '-c', 'core.autocrlf=false'];
   const restore = ['restore', '--source=@{u}', '--worktree', '--', root.repo];
   gitOrFatal([...config, '--literal-pathspecs', ...restore], 'git restore', state.repo);
+}
+
+/** Drop empty folders: an empty `.git` left behind would make the gitlink guard refuse every push. */
+function pruneRepoFolder(root: SyncedRoot, state: SyncedState): void {
+  const target = join(state.repo, root.repo);
+  if (lstatSync(target, { throwIfNoEntry: false })?.isDirectory()) pruneEmptyDirs(target);
 }
 
 /**
@@ -51,19 +70,22 @@ function restoreStaying(root: SyncedRoot, state: SyncedState, plan: SyncedPlan):
 export function pushFiles(root: SyncedRoot, state: SyncedState, dryRun = false): void {
   const plan = planFiles(root, state);
   state.replaced.push(...plan.replaced.map((rel) => repoPathOf(root, rel)));
+  state.unchecked.push(...plan.unchecked.map((rel) => repoPathOf(root, rel)));
   state.left += plan.left.length;
   if (dryRun) return;
   const target = join(state.repo, root.repo);
-  for (const rel of listFiles(target)) {
-    if (!state.theirs.has(repoPathOf(root, rel))) rmSync(join(target, rel), { force: true });
-  }
+  const changes = new Set([...plan.copy, ...plan.remove]);
+  const staying = plan.rows.filter((r) => r.theirs !== undefined && !changes.has(r.rel));
   // In this order: the restore deletes tracked files the upstream commit lacks, and removing
   // before copying keeps a file whose name only changed case.
-  restoreStaying(root, state, plan);
+  resetFolder(
+    root,
+    state,
+    staying.map((r) => r.rel),
+  );
   for (const rel of plan.remove) rmSync(join(target, rel), { recursive: true, force: true });
   for (const rel of plan.copy) copyEntry(join(root.local, rel), target, join(target, rel));
-  // An empty `.git` left behind would make the gitlink guard refuse every later push.
-  if (lstatSync(target, { throwIfNoEntry: false })?.isDirectory()) pruneEmptyDirs(target);
+  pruneRepoFolder(root, state);
 }
 
 /**
@@ -87,13 +109,18 @@ export function nameList(paths: readonly string[]): string {
 /** `1 file`, `2 files`. */
 export const fileCount = (n: number): string => `${n} ${n === 1 ? 'file' : 'files'}`;
 
-/** Tell the user which repo files their copy replaced, and how many were left for the next pull. */
+/** Tell the user what push replaced, left alone or held back, and what to do next. */
 export function reportPush(state: SyncedState, dryRun = false): void {
   if (state.replaced.length > 0) {
     const git = `git -C ${shQuotePrintable(state.repo)} log -p -- ${shQuotePrintable(state.replaced[0])}`;
     warn(
       `this machine's copy ${dryRun ? 'would replace' : 'replaced'} ${fileCount(state.replaced.length)} that another machine may have changed: ${nameList(state.replaced)}. ` +
         `To see earlier versions, run for example \`${git}\``,
+    );
+  }
+  if (state.unchecked.length > 0) {
+    warn(
+      `${dryRun ? 'would not send' : 'did not send'} ${fileCount(state.unchecked.length)}: ${nameList(state.unchecked)}. Another machine changed or deleted a .gitignore above, and git could not say whether yours keeps them private. Check that git works in ${escapeUnsafe(state.repo)}, then push again`,
     );
   }
   if (state.left > 0) {

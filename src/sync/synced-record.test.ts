@@ -299,4 +299,35 @@ describe('what a pull removes', () => {
     await record('pull');
     expect(readdirSync(skills())).toEqual(['x', 'y']);
   });
+
+  describe('with files a .gitignore keeps private', () => {
+    beforeEach(async () => {
+      const ignored = { '.gitignore': 'private.json\n', 'private.json': '1\n' };
+      for (const [f, c] of Object.entries(ignored)) {
+        applyFiles(skills(), { [`x/${f}`]: c });
+        applyFiles(claude(), { [`commands/${f}`]: c });
+      }
+      await send();
+    });
+
+    it('keeps the .gitignore, so the next push does not publish them', async () => {
+      await deletedThere(`${SKILLS}/x`, CLAUDE);
+      await record('pull');
+      expect(readdirSync(join(claude(), 'commands')).sort()).toEqual([
+        '.gitignore',
+        'private.json',
+      ]);
+      expect(readdirSync(join(skills(), 'x')).sort()).toContain('.gitignore');
+      await send();
+      expect(w.inOrigin(CLAUDE)).toEqual({});
+      expect(w.inOrigin(SKILLS)).toEqual({ 'y/S.md': 'y' });
+    });
+
+    it('removes the .gitignore with the last file it covers', async () => {
+      applyFiles(claude(), { 'commands/private.json': null });
+      await deletedThere(CLAUDE);
+      await record('pull');
+      expect(readdirSync(claude())).toEqual([]);
+    });
+  });
 });
