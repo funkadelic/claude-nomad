@@ -101,7 +101,7 @@ describe('syncSharedLinksPush (win32 push mirror)', () => {
 
     stubPlatform('win32');
     const { syncSharedLinksPush } = await import('./links.mirror.ts');
-    syncSharedLinksPush({ projects: {} });
+    syncSharedLinksPush({ projects: {} }, 'ts');
 
     expect(readFileSync(join(sharedDir, 'CLAUDE.md'), 'utf8')).toBe('# local edit\n');
     expect(readFileSync(join(sharedDir, 'commands', 'foo.md'), 'utf8')).toBe('# local command\n');
@@ -120,7 +120,7 @@ describe('syncSharedLinksPush (win32 push mirror)', () => {
       /* captured */
     });
     const { syncSharedLinksPush } = await import('./links.mirror.ts');
-    syncSharedLinksPush({ projects: {} });
+    syncSharedLinksPush({ projects: {} }, 'ts');
 
     expect(existsSync(join(sharedDir, 'rules'))).toBe(false);
     expect(readFileSync(join(claudeDir, 'rules', 'private.md'), 'utf8')).toBe('# host-only\n');
@@ -133,7 +133,7 @@ describe('syncSharedLinksPush (win32 push mirror)', () => {
 
     stubPlatform('win32');
     const { syncSharedLinksPush } = await import('./links.mirror.ts');
-    syncSharedLinksPush({ projects: {} });
+    syncSharedLinksPush({ projects: {} }, 'ts');
 
     expect(existsSync(join(sharedDir, 'CLAUDE.md'))).toBe(false);
     expect(readFileSync(join(claudeDir, 'CLAUDE.md'), 'utf8')).toBe('# local only\n');
@@ -153,7 +153,7 @@ describe('syncSharedLinksPush (win32 push mirror)', () => {
       /* captured */
     });
     const { syncSharedLinksPush } = await import('./links.mirror.ts');
-    syncSharedLinksPush({ projects: {} });
+    syncSharedLinksPush({ projects: {} }, 'ts');
 
     expect(readFileSync(join(sharedDir, 'rules', 'existing.md'), 'utf8')).toBe('# host edit\n');
     const said = errSpy.mock.calls.map((c) => String(c[0]));
@@ -166,7 +166,7 @@ describe('syncSharedLinksPush (win32 push mirror)', () => {
 
     stubPlatform('win32');
     const { syncSharedLinksPush } = await import('./links.mirror.ts');
-    syncSharedLinksPush({ projects: {} });
+    syncSharedLinksPush({ projects: {} }, 'ts');
 
     // The mirror must not rm the shared target out from under the symlink
     // source: shared/CLAUDE.md still exists with its original content, and
@@ -184,7 +184,7 @@ describe('syncSharedLinksPush (win32 push mirror)', () => {
 
     stubPlatform('win32');
     const { syncSharedLinksPush } = await import('./links.mirror.ts');
-    syncSharedLinksPush({ projects: {} });
+    syncSharedLinksPush({ projects: {} }, 'ts');
 
     expect(existsSync(join(sharedDir, 'commands', 'foo.md'))).toBe(true);
     expect(existsSync(join(sharedDir, 'commands', 'settings.local.json'))).toBe(false);
@@ -200,7 +200,7 @@ describe('syncSharedLinksPush (win32 push mirror)', () => {
       /* captured */
     });
     const { syncSharedLinksPush } = await import('./links.mirror.ts');
-    expect(() => syncSharedLinksPush({ projects: {} })).not.toThrow();
+    expect(() => syncSharedLinksPush({ projects: {} }, 'ts')).not.toThrow();
     expect(existsSync(join(sharedDir, 'CLAUDE.md'))).toBe(false);
     expect(errSpy).not.toHaveBeenCalled();
   });
@@ -209,7 +209,7 @@ describe('syncSharedLinksPush (win32 push mirror)', () => {
     writeFileSync(join(claudeDir, 'CLAUDE.md'), '# local edit\n');
     stubPlatform('win32');
     const { syncSharedLinksPush } = await import('./links.mirror.ts');
-    expect(() => syncSharedLinksPush(null)).not.toThrow();
+    expect(() => syncSharedLinksPush(null, 'ts')).not.toThrow();
     expect(existsSync(join(sharedDir, 'CLAUDE.md'))).toBe(false);
   });
 
@@ -244,7 +244,7 @@ describe('syncSharedLinksPush (win32 push mirror)', () => {
     });
 
     const { syncSharedLinksPush } = await import('./links.mirror.ts');
-    expect(() => syncSharedLinksPush({ projects: {} })).not.toThrow();
+    expect(() => syncSharedLinksPush({ projects: {} }, 'ts')).not.toThrow();
 
     // Exactly one line for one unreadable name: a per-name warning that
     // multiplies across the shared list is what makes the output unreadable
@@ -282,7 +282,7 @@ describe('syncSharedLinksPush (win32 push mirror)', () => {
       /* captured */
     });
     const { syncSharedLinksPush } = await import('./links.mirror.ts');
-    syncSharedLinksPush({ projects: {} });
+    syncSharedLinksPush({ projects: {} }, 'ts');
 
     const said = errSpy.mock.calls.map((c) => String(c[0]));
     // ONE line for one broken directory, whatever the shared list contains.
@@ -321,7 +321,7 @@ describe('syncSharedLinksPush (win32 push mirror)', () => {
       /* captured */
     });
     const { syncSharedLinksPush } = await import('./links.mirror.ts');
-    syncSharedLinksPush({ projects: {} });
+    syncSharedLinksPush({ projects: {} }, 'ts');
 
     const said = errSpy.mock.calls.map((c) => String(c[0]));
     expect(said).toHaveLength(1);
@@ -345,7 +345,7 @@ describe('syncSharedLinksPush (win32 push mirror)', () => {
       /* captured */
     });
     const { syncSharedLinksPush } = await import('./links.mirror.ts');
-    syncSharedLinksPush({ projects: {} });
+    syncSharedLinksPush({ projects: {} }, 'ts');
 
     expect(errSpy.mock.calls).toHaveLength(0);
     expect(process.exitCode).toBe(0);
@@ -370,7 +370,7 @@ describe('syncSharedLinksPush (win32 push mirror)', () => {
       /* captured */
     });
     const { syncSharedLinksPush } = await import('./links.mirror.ts');
-    syncSharedLinksPush({ projects: {} });
+    syncSharedLinksPush({ projects: {} }, 'ts');
 
     const said = errSpy.mock.calls.map((c) => String(c[0]));
     expect(said).toHaveLength(1);
@@ -438,7 +438,7 @@ describe('syncSharedLinksPush (win32 push mirror)', () => {
       /* captured */
     });
     const { syncSharedLinksPush } = await import('./links.mirror.ts');
-    expect(() => syncSharedLinksPush({ projects: {} })).not.toThrow();
+    expect(() => syncSharedLinksPush({ projects: {} }, 'ts')).not.toThrow();
 
     const said = errSpy.mock.calls.map((c) => String(c[0]));
     expect(said).toHaveLength(1);
@@ -460,7 +460,7 @@ describe('syncSharedLinksPush (win32 push mirror)', () => {
       /* captured */
     });
     const { syncSharedLinksPush } = await import('./links.mirror.ts');
-    syncSharedLinksPush({ projects: {} });
+    syncSharedLinksPush({ projects: {} }, 'ts');
 
     const said = errSpy.mock.calls.map((c) => String(c[0]));
     expect(said).toHaveLength(1);
@@ -502,7 +502,7 @@ describe('syncSharedLinksPush (win32 push mirror)', () => {
       /* captured */
     });
     const { syncSharedLinksPush } = await import('./links.mirror.ts');
-    syncSharedLinksPush({ projects: {} });
+    syncSharedLinksPush({ projects: {} }, 'ts');
 
     const said = errSpy.mock.calls.map((c) => String(c[0]));
     expect(said).toHaveLength(1);
@@ -525,7 +525,7 @@ describe('syncSharedLinksPush (win32 push mirror)', () => {
   it.skipIf(isWin)('is a no-op on a non-win32 stub', async () => {
     writeFileSync(join(claudeDir, 'CLAUDE.md'), '# local edit\n');
     const { syncSharedLinksPush } = await import('./links.mirror.ts');
-    syncSharedLinksPush({ projects: {} });
+    syncSharedLinksPush({ projects: {} }, 'ts');
     expect(existsSync(join(sharedDir, 'CLAUDE.md'))).toBe(false);
   });
 
@@ -556,7 +556,7 @@ describe('syncSharedLinksPush (win32 push mirror)', () => {
     });
 
     const { syncSharedLinksPush } = await import('./links.mirror.ts');
-    expect(() => syncSharedLinksPush({ projects: {} })).not.toThrow();
+    expect(() => syncSharedLinksPush({ projects: {} }, 'ts')).not.toThrow();
 
     const said = errSpy.mock.calls.map((c) => String(c[0]));
     expect(said).toHaveLength(1);
@@ -923,7 +923,7 @@ describe('stageLocalSharedEdits (win32 pre-pull mirror)', () => {
     });
 
     const { syncSharedLinksPush } = await import('./links.mirror.ts');
-    syncSharedLinksPush({ projects: {} });
+    syncSharedLinksPush({ projects: {} }, 'ts');
 
     const said = errSpy.mock.calls.map((c) => String(c[0]));
     expect(said).toHaveLength(1);
@@ -1227,7 +1227,7 @@ describe('copy-time denylist (ALWAYS_NEVER_SYNC, the credential and host-config 
 
     stubPlatform('win32');
     const { syncSharedLinksPush } = await import('./links.mirror.ts');
-    syncSharedLinksPush({ projects: {} });
+    syncSharedLinksPush({ projects: {} }, 'ts');
 
     expect(readFileSync(join(sharedDir, 'commands', 'sessions', 'notes.md'), 'utf8')).toBe(
       '# token: abc\n',
@@ -1257,7 +1257,7 @@ describe('copy-time denylist (ALWAYS_NEVER_SYNC, the credential and host-config 
 
     stubPlatform('win32');
     const { syncSharedLinksPush } = await import('./links.mirror.ts');
-    syncSharedLinksPush({ projects: {} });
+    syncSharedLinksPush({ projects: {} }, 'ts');
 
     const { copySharedLinkPull } = await import('./links.ts');
     const pulledDest = join(testHome, 'pulled-commands');

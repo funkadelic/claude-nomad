@@ -989,6 +989,7 @@ describe('cmdPush: shared-links push mirror integration', () => {
 
     expect(syncSharedLinksPushMock).toHaveBeenCalledWith(
       expect.anything(),
+      expect.any(String),
       expect.objectContaining({ dryRun: true }),
     );
   });
