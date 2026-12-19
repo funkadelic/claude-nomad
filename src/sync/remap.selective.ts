@@ -27,7 +27,7 @@ export function assertPlainProjectsRoot(repo: string): void {
  * `undefined` when it is not under `localDir` or resolves outside it (a `..`
  * key from a corrupt manifest), so nothing is written or removed outside `repoDst`.
  */
-function repoPath(localDir: string, repoDst: string, src: string): string | undefined {
+export function repoPath(localDir: string, repoDst: string, src: string): string | undefined {
   const rel = relative(localDir, src);
   return src.startsWith(`${localDir}${sep}`) && rel.split(sep)[0] !== '..'
     ? join(repoDst, rel)
@@ -35,27 +35,27 @@ function repoPath(localDir: string, repoDst: string, src: string): string | unde
 }
 
 /**
- * `true` when a per-file copy to `dst` would have to go through something other
- * than real directories: a symlink or file at or below `repoDst` on the way to
- * `dst`, or a directory at `dst` itself. Missing components are fine.
+ * The path a per-file copy to `dst` cannot go through: a symlink or file at or
+ * below `repoDst` on the way to `dst`, or a directory at `dst` itself.
+ * `undefined` when the way is clear; missing components are fine.
  */
-function isObstructed(repoDst: string, dst: string): boolean {
+export function obstruction(repoDst: string, dst: string): string | undefined {
   let dir = repoDst;
   for (const part of relative(repoDst, dst).split(sep)) {
     const st = lstatSync(dir, { throwIfNoEntry: false });
-    if (st === undefined) return false;
-    if (!st.isDirectory()) return true;
+    if (st === undefined) return undefined;
+    if (!st.isDirectory()) return dir;
     dir = join(dir, part);
   }
-  return lstatSync(dst, { throwIfNoEntry: false })?.isDirectory() === true;
+  return lstatSync(dst, { throwIfNoEntry: false })?.isDirectory() === true ? dst : undefined;
 }
 
 /**
- * `true` when any delta entry for `localDir` is obstructed (see `isObstructed`),
- * so the project must go through the full mirror instead. The mirror replaces
- * symlinks and file/directory flips wholesale, keeping the repo identical to a
- * cold-start push. A symlinked local subtree therefore re-mirrors on every push
- * that touches it, trading the incremental copy for a correct tree.
+ * `true` when any delta entry for `localDir` is obstructed (see `obstruction`),
+ * so the project must go through the full re-copy instead, which replaces
+ * symlinks and file/directory flips in its way. A symlinked local subtree
+ * therefore re-copies on every push that touches it, trading the incremental
+ * copy for a correct tree.
  *
  * @param sel - Manifest diff from `diffManifest`.
  * @param localDir - Absolute path of `~/.claude/projects/<encoded>/`.
@@ -68,7 +68,7 @@ export function selectionNeedsMirror(
 ): boolean {
   return [...sel.changed, ...sel.deleted].some((src) => {
     const dst = repoPath(localDir, repoDst, src);
-    return dst !== undefined && isObstructed(repoDst, dst);
+    return dst !== undefined && obstruction(repoDst, dst) !== undefined;
   });
 }
 
@@ -121,9 +121,9 @@ export function skipForSelection(sel: ManifestDiff | undefined, localDir: string
 /**
  * Apply a manifest delta to a single project dir pair. Copies each changed
  * file into `repoDst` via `copyFileAtomic`; removes repo-side copies of
- * deleted source files and of over-cap files (as a full mirror would). Skips
+ * deleted source files and of over-cap files (as a full re-copy would). Skips
  * files outside `localDir` and keys that resolve outside it. Callers route an
- * obstructed project (`selectionNeedsMirror`) to the full mirror first.
+ * obstructed project (`selectionNeedsMirror`) to the full re-copy first.
  * Unchanged files are never opened, so their destination inode and mtime are
  * preserved.
  *

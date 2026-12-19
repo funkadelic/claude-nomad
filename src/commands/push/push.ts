@@ -319,7 +319,7 @@ export async function runPushCore(
   const configHash = computeConfigHash();
   const old = readManifest(manifestPath());
   const mapPath = join(repo, 'path-map.json');
-  const { map, selection, newManifest } = loadSelectionForPush(
+  const { map, selection, deleted, newManifest } = loadSelectionForPush(
     mapPath,
     old,
     scannerVersion,
@@ -339,7 +339,7 @@ export async function runPushCore(
   // drives which files are copied; unchanged files are left at their existing
   // inode so git's stat-cache stays valid.
   const remap = withSpinner('Syncing sessions', () =>
-    copyStep('sessions', dryRun, () => remapPush(ts, { dryRun, selection })),
+    copyStep('sessions', dryRun, () => remapPush(ts, { dryRun, selection, deleted })),
   );
   // remapExtrasPush lands between remapPush and findGitlinks so the
   // produced `shared/extras/<logical>/<dirname>/` paths are visible to

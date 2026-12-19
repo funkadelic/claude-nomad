@@ -18,6 +18,7 @@ import { join, sep } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 
 import { MAX_SESSION_FILE_BYTES } from '../core/config.ts';
+import type * as utilsFsModule from '../core/utils.fs.ts';
 import type { ManifestDiff } from './manifest.ts';
 import type { RemapPullPreviewEvent } from './remap.ts';
 
@@ -298,10 +299,10 @@ describe('remapPull (integration)', () => {
     const { remapPush } = await import('./remap.ts');
     remapPush('20260516-000000');
 
-    // Repo side now has the newer file (clobber happened as before).
+    // The repo side gains the newer file and keeps the one only it has.
     expect(existsSync(join(sharedProjects, 'foo', 'newer.jsonl'))).toBe(true);
-    expect(existsSync(join(sharedProjects, 'foo', 'older.jsonl'))).toBe(false);
-    // And the older file lives in the repo-scoped backup root.
+    expect(existsSync(join(sharedProjects, 'foo', 'older.jsonl'))).toBe(true);
+    // The older file is also in the repo-scoped backup root.
     const backupOlder = join(
       testHome,
       '.cache',
@@ -1627,28 +1628,61 @@ describe('remapPush selective', () => {
       },
     );
 
-    it.skipIf(process.platform === 'win32')(
-      'cold start: a project dir that is itself a symlink is listed, not walked',
-      async () => {
-        const target = join(testHome, 'real-project');
-        mkdirSync(join(target, 'locked'), { recursive: true });
-        chmodSync(join(target, 'locked'), 0o000);
+    it.each(['link', 'file'])(
+      'cold start: refuses a project dir that is itself a %s before writing anything',
+      async (kind) => {
         rmSync(localDir, { recursive: true });
-        symlinkSync(target, localDir);
-        try {
-          expect(await both()).toEqual(['foo']);
-        } finally {
-          chmodSync(join(target, 'locked'), 0o755);
+        if (kind === 'file') writeFileSync(localDir, 'x\n');
+        else {
+          const target = join(testHome, 'real-project');
+          mkdirSync(target);
+          symlinkSync(target, localDir, 'junction');
         }
+        // A normal project that is read first, so a late refusal would have written it.
+        mkdirSync(join(claudeProjects, '-tmp-a'));
+        writeFileSync(join(claudeProjects, '-tmp-a', 'n.jsonl'), '{}\n');
+        const projects = { a: { 'test-host': '/tmp/a' }, foo: { 'test-host': '/tmp/foo' } };
+        writeFileSync(join(repoUnderHome, 'path-map.json'), JSON.stringify({ projects }));
+        rmSync(sharedProjects, { recursive: true });
+        const { remapPush } = await import('./remap.ts');
+        for (const dryRun of [true, false]) {
+          expect(() => remapPush('20261218-000000', { dryRun })).toThrow(
+            /-tmp-foo is a link or a file, not a real folder/,
+          );
+        }
+        expect(existsSync(sharedProjects)).toBe(false);
       },
     );
 
-    it('cold start: a project dir that is itself a file is listed', async () => {
-      const { mirrorWouldStage } = await import('./remap.size.ts');
-      rmSync(localDir, { recursive: true });
-      writeFileSync(localDir, 'x\n');
-      expect(mirrorWouldStage(localDir)).toBe(true);
-      expect(mirrorWouldStage(join(testHome, 'absent'))).toBe(false);
+    it.each([
+      [1, '1 session file '],
+      [2, '2 session files '],
+    ])('no record: %i file(s) only the repo has are counted, not listed', async (n, text) => {
+      mkdirSync(repoFoo(), { recursive: true });
+      for (let i = 0; i < n; i++) writeFileSync(join(repoFoo(), `${i}.jsonl`), 'theirs\n');
+      const logSpy = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+      expect(await both()).toEqual([]);
+      const kept = logSpy.mock.calls.map(([line]) => String(line));
+      expect(kept).toEqual([
+        expect.stringContaining(`would keep ${text}`),
+        expect.stringContaining(`kept ${text}`),
+      ]);
+      expect(kept[1]).not.toContain('would');
+      expect(readdirSync(repoFoo())).toHaveLength(n);
+    });
+
+    it('obstructed: the deletion in the selection applies and nothing is said about kept files', async () => {
+      writeFileSync(join(localDir, 'a.jsonl'), '{}\n');
+      mkdirSync(join(repoFoo(), 'a.jsonl'), { recursive: true });
+      for (const f of ['gone.jsonl', 'other.jsonl']) writeFileSync(join(repoFoo(), f), 'old\n');
+      const logSpy = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+      const selection: ManifestDiff = {
+        changed: new Set([join(localDir, 'a.jsonl')]),
+        deleted: [join(localDir, 'gone.jsonl')],
+      };
+      expect(await both(selection)).toEqual(['foo']);
+      expect(readdirSync(repoFoo()).sort()).toEqual(['a.jsonl', 'other.jsonl']);
+      expect(logSpy).not.toHaveBeenCalled();
     });
 
     it('selective: an over-cap-only change is not listed', async () => {
@@ -1707,9 +1741,7 @@ describe('remapPush selective', () => {
     );
   });
 
-  it('cold-start (no selection) copies the full set and removes stale files', async () => {
-    // Regression guard: without a selection, remapPush falls back to
-    // copyDirJsonlOnly (atomicMirror), which produces the same result as before.
+  it('cold-start (no selection) copies the full set and keeps files only the repo has', async () => {
     const localDir = join(claudeProjects, '-tmp-foo');
     mkdirSync(localDir, { recursive: true });
     writeFileSync(join(localDir, 'newer.jsonl'), '{"new":true}\n');
@@ -1717,7 +1749,7 @@ describe('remapPush selective', () => {
       join(repoUnderHome, 'path-map.json'),
       JSON.stringify({ projects: { foo: { 'test-host': '/tmp/foo' } } }) + '\n',
     );
-    // Repo side has a stale file.
+    // Repo side has a session this machine never had.
     mkdirSync(join(sharedProjects, 'foo'), { recursive: true });
     writeFileSync(join(sharedProjects, 'foo', 'older.jsonl'), '{"old":true}\n');
 
@@ -1726,8 +1758,7 @@ describe('remapPush selective', () => {
 
     expect(result.pushed).toEqual(['foo']);
     expect(existsSync(join(sharedProjects, 'foo', 'newer.jsonl'))).toBe(true);
-    // atomicMirror wipes the dest dir, so the stale file is gone.
-    expect(existsSync(join(sharedProjects, 'foo', 'older.jsonl'))).toBe(false);
+    expect(existsSync(join(sharedProjects, 'foo', 'older.jsonl'))).toBe(true);
   });
 
   it('skips logicals with no delta files (nothing to push, no backup created)', async () => {
@@ -1903,6 +1934,72 @@ describe('remapPush selective', () => {
     expect(readFileSync(join(repoDst, 'sub', 'b.jsonl'), 'utf8')).toBe('{"b":1}\n');
     // The full mirror also carries the unchanged file.
     expect(readFileSync(join(repoDst, 'a.jsonl'), 'utf8')).toBe('{"a":1}\n');
+  });
+});
+
+describe('remapPush when a full copy fails partway', () => {
+  let home: string;
+  let localDir: string;
+  let repoFoo: string;
+
+  beforeEach(() => {
+    home = mkdtempSync(join(tmpdir(), 'nomad-remap-partway-'));
+    vi.stubEnv('HOME', home);
+    vi.stubEnv('NOMAD_HOST', 'test-host');
+    vi.resetModules();
+    localDir = join(home, '.claude', 'projects', '-tmp-foo');
+    repoFoo = join(home, 'claude-nomad', 'shared', 'projects', 'foo');
+    mkdirSync(localDir, { recursive: true });
+    mkdirSync(repoFoo, { recursive: true });
+    writeFileSync(
+      join(home, 'claude-nomad', 'path-map.json'),
+      JSON.stringify({ projects: { foo: { 'test-host': '/tmp/foo' } } }),
+    );
+    for (const f of ['a.jsonl', 'b.jsonl']) {
+      writeFileSync(join(localDir, f), 'new');
+      writeFileSync(join(repoFoo, f), 'old');
+    }
+    writeFileSync(join(repoFoo, 'other.jsonl'), 'other');
+    vi.spyOn(console, 'log').mockImplementation(() => undefined);
+  });
+
+  afterEach(() => {
+    vi.doUnmock('../core/utils.fs.ts');
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+    rmSync(home, { recursive: true, force: true });
+  });
+
+  /** Contents of the three session files in the repo folder. */
+  const inRepo = (): string[] =>
+    ['a.jsonl', 'b.jsonl', 'other.jsonl'].map((f) => readFileSync(join(repoFoo, f), 'utf8'));
+
+  it.skipIf(process.platform === 'win32')(
+    'a local file that cannot be read leaves the repo folder as it was',
+    async () => {
+      chmodSync(join(localDir, 'b.jsonl'), 0o000);
+      const { remapPush } = await import('./remap.ts');
+      expect(() => remapPush('20261218-000000')).toThrow(/EACCES/);
+      expect(inRepo()).toEqual(['old', 'old', 'other']);
+    },
+  );
+
+  it('a failed move leaves every file whole and the repo-only one in place', async () => {
+    vi.doMock('../core/utils.fs.ts', async (importOriginal) => {
+      const actual = await importOriginal<typeof utilsFsModule>();
+      return {
+        ...actual,
+        renameAtomicRetry: (from: string, to: string): void => {
+          if (to.endsWith(join('foo', 'b.jsonl'))) {
+            throw Object.assign(new Error('EACCES: no'), { code: 'EACCES' });
+          }
+          actual.renameAtomicRetry(from, to);
+        },
+      };
+    });
+    const { remapPush } = await import('./remap.ts');
+    expect(() => remapPush('20261218-000000')).toThrow('EACCES: no');
+    expect(inRepo()).toEqual(['new', 'old', 'other']);
   });
 });
 

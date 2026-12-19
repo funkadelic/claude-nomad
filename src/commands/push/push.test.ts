@@ -2153,11 +2153,11 @@ describe('cmdPush: cold start and full-rescan triggers', () => {
 
   /**
    * Wire the pipeline with a controlled manifest (readManifest mock), capture
-   * the selection passed to remapPush, and return both.
+   * the selection and deleted paths passed to remapPush, and return them.
    *
    * @param readManifestImpl - Function to use as the readManifest mock.
    * @param configHashImpl - Optional function to use as computeConfigHash mock.
-   * @returns Tuple of [capturedSelection, writeManifestMock].
+   * @returns The captured `remapPush` arguments and the writeManifest mock.
    */
   async function runAndCaptureSelection(
     readManifestImpl: () => unknown,
@@ -2165,6 +2165,7 @@ describe('cmdPush: cold start and full-rescan triggers', () => {
   ): Promise<{
     capturedChangedPaths: Set<string>;
     capturedSelection: { changed: Set<string>; deleted: string[] } | undefined;
+    capturedDeleted: string[] | undefined;
     writeManifestMock: ReturnType<typeof vi.fn>;
   }> {
     const writeManifestMock = vi.fn();
@@ -2189,14 +2190,20 @@ describe('cmdPush: cold start and full-rescan triggers', () => {
     });
     let capturedChangedPaths = new Set<string>();
     let capturedSelection: { changed: Set<string>; deleted: string[] } | undefined;
+    let capturedDeleted: string[] | undefined;
     vi.doMock('../../sync/remap.ts', () => ({
       remapPull: vi.fn(),
       remapPush: vi.fn(
         (
           _ts: string,
-          opts: { dryRun?: boolean; selection?: { changed: Set<string>; deleted: string[] } },
+          opts: {
+            dryRun?: boolean;
+            selection?: { changed: Set<string>; deleted: string[] };
+            deleted?: string[];
+          },
         ) => {
           capturedSelection = opts.selection;
+          capturedDeleted = opts.deleted;
           capturedChangedPaths = opts.selection?.changed ?? new Set<string>();
           return { unmapped: 0, collisions: 0, pushed: [], wouldPush: [] };
         },
@@ -2239,16 +2246,17 @@ describe('cmdPush: cold start and full-rescan triggers', () => {
 
     const { cmdPush } = await import('./push.ts');
     await cmdPush();
-    return { capturedChangedPaths, capturedSelection, writeManifestMock };
+    return { capturedChangedPaths, capturedSelection, capturedDeleted, writeManifestMock };
   }
 
-  it('cold start: null manifest passes no selection so remapPush full-mirrors', async () => {
-    // A cold start is a full rescan, which must pass NO selection so remapPush
-    // falls back to copyDirJsonlOnly (full mirror, including stale-file cleanup)
-    // rather than the selective copy.
+  it('cold start: null manifest passes no selection and no deletions', async () => {
+    // No selection means a full copy; undefined deletions mean there is no record to delete from.
     setupProject();
-    const { capturedSelection, writeManifestMock } = await runAndCaptureSelection(() => null);
+    const { capturedSelection, capturedDeleted, writeManifestMock } = await runAndCaptureSelection(
+      () => null,
+    );
     expect(capturedSelection).toBeUndefined();
+    expect(capturedDeleted).toBeUndefined();
     // Manifest written on success after cold start.
     expect(writeManifestMock).toHaveBeenCalledOnce();
   });
@@ -2262,13 +2270,17 @@ describe('cmdPush: cold start and full-rescan triggers', () => {
       // Prior push used v8.0.0; current probe returns v8.30.1 => version mismatch
       scannerVersion: 'v8.0.0',
       configHash: 'same-hash',
-      files: { [sessionFile]: { size: st.size, mtime: st.mtimeMs, hash: 'oldhash' } },
+      files: {
+        [sessionFile]: { size: st.size, mtime: st.mtimeMs, hash: 'oldhash' },
+        [`${sessionFile}.gone`]: { size: 1, mtime: 1, hash: 'gone' },
+      },
     };
-    const { capturedSelection } = await runAndCaptureSelection(
+    const { capturedSelection, capturedDeleted } = await runAndCaptureSelection(
       () => oldManifest,
       () => 'same-hash', // no config change, only scanner version differs
     );
     expect(capturedSelection).toBeUndefined();
+    expect(capturedDeleted).toEqual([`${sessionFile}.gone`]);
   });
 
   it('configHash change forces full rescan (no selection passed)', async () => {
@@ -2279,13 +2291,17 @@ describe('cmdPush: cold start and full-rescan triggers', () => {
       schema: 1 as const,
       scannerVersion: 'v8.30.1', // same scanner version as current probe
       configHash: 'old-config-hash',
-      files: { [sessionFile]: { size: st.size, mtime: st.mtimeMs, hash: 'oldhash' } },
+      files: {
+        [sessionFile]: { size: st.size, mtime: st.mtimeMs, hash: 'oldhash' },
+        [`${sessionFile}.gone`]: { size: 1, mtime: 1, hash: 'gone' },
+      },
     };
-    const { capturedSelection } = await runAndCaptureSelection(
+    const { capturedSelection, capturedDeleted } = await runAndCaptureSelection(
       () => oldManifest,
       () => 'new-config-hash', // config changed
     );
     expect(capturedSelection).toBeUndefined();
+    expect(capturedDeleted).toEqual([`${sessionFile}.gone`]);
   });
 
   it('project with no host entry in path-map is skipped (continue branch)', async () => {
