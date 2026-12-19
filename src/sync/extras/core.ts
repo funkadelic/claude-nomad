@@ -21,6 +21,7 @@ import {
 import { assertSafeLocalRoot, assertSafeLogical } from './guards.ts';
 import { log } from '../../core/utils.ts';
 import { readPathMap } from '../../core/utils.json.ts';
+import { syncedRoot, type SyncedRoot } from '../synced-files.ts';
 
 export {
   cpSyncGuarded,
@@ -289,8 +290,15 @@ export function extrasRootExcluder(dirname: string): (name: string) => boolean {
   return (name) => claude && isDeniedName(CLAUDE_EXTRA_ROOT_NEVER_SYNC, name);
 }
 
+/** A project's `.claude` as a synced folder. */
+export function claudeExtraRoot(logical: string, localRoot: string): SyncedRoot {
+  const repo = `shared/extras/${logical}/.claude`;
+  const isRootDenied = extrasRootExcluder('.claude');
+  return syncedRoot(join(localRoot, '.claude'), repo, extrasDenySet('.claude'), isRootDenied);
+}
+
 /**
- * Filtered mirror copy for the push side: behaves like `copyExtras` but skips
+ * Filtered mirror copy into the sync repo (root files and `nomad adopt`): behaves like `copyExtras` but skips
  * any non-root entry whose basename is in `blockSet`. The root `src` entry is
  * always kept (the denylist applies to contents, not the source dir itself), so
  * a source whose own basename collides with a denied name is still mirrored

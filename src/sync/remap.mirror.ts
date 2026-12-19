@@ -32,7 +32,7 @@ export type MirrorPlan = {
 };
 
 /** Every folder above `rel`, starting with the project folder itself (`''`). */
-function parentsOf(rel: string): string[] {
+export function parentsOf(rel: string): string[] {
   if (rel === '') return [];
   const parts = rel.split(sep);
   return parts.map((_, i) => parts.slice(0, i).join(sep));
@@ -110,7 +110,7 @@ export function planMirror(
 }
 
 /** Remove `dir` and the folders in it that hold no files, without following links. */
-function pruneEmptyDirs(dir: string): void {
+export function pruneEmptyDirs(dir: string): void {
   for (const e of readdirSync(dir, { withFileTypes: true })) {
     if (e.isDirectory()) pruneEmptyDirs(join(dir, e.name));
   }

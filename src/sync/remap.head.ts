@@ -30,7 +30,7 @@ type Head = {
 const BATCH = 50;
 
 /** Key that ignores case and accent form, so a name git spells differently is never a leftover. */
-const looseKey = (path: string): string => path.normalize('NFC').toLowerCase();
+export const looseKey = (path: string): string => path.normalize('NFC').toLowerCase();
 
 /** Run a git listing of `shared/projects`; `undefined` when git fails. */
 function listSessions(repo: string, args: string[]): string[] | undefined {

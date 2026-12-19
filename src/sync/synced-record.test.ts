@@ -1,0 +1,200 @@
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import type { SyncedState } from './synced-state.ts';
+import { g, gitOut } from '../test-support/git.ts';
+import { applyFiles, makeSyncedWorld, type SyncedWorld } from '../test-support/synced.ts';
+
+const SKILLS = 'shared/skills';
+let tmp: string;
+let w: SyncedWorld;
+let out: string[];
+let pushes = 0;
+
+beforeEach(() => {
+  tmp = mkdtempSync(join(tmpdir(), 'nomad-synced-record-'));
+  w = makeSyncedWorld(tmp);
+  out = [];
+  for (const stream of ['log', 'error'] as const) {
+    vi.spyOn(console, stream).mockImplementation((m: string) => void out.push(m));
+  }
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+  rmSync(tmp, { recursive: true, force: true });
+});
+
+const skills = (): string => join(w.home, '.claude', 'skills');
+const recordPath = (): string =>
+  join(w.home, '.cache', 'claude-nomad', 'synced-files-test-host.json');
+/** Repo paths in the record, with the blob recorded for each. */
+const recorded = (): Record<string, string> => {
+  const { files } = JSON.parse(readFileSync(recordPath(), 'utf8')) as {
+    files: Record<string, { hash: string }>;
+  };
+  return Object.fromEntries(
+    Object.entries(files).map(([key, e]) => [key.split('\0')[0], e.hash.split(' ')[1]]),
+  );
+};
+const blobOf = (content: string): string =>
+  execFileSync('git', ['hash-object', '--stdin'], { cwd: w.repo, input: content })
+    .toString()
+    .trim();
+
+const record = async (): Promise<void> => (await import('./synced-record.ts')).recordSynced();
+/** Copy skills and extras into the sync repo, as push does. */
+const copy = async (): Promise<SyncedState> => {
+  w.rebase();
+  const { readSynced } = await import('./synced-state.ts');
+  const synced = readSynced(w.repo);
+  (await import('./extras/extras.ts')).remapExtrasPush(`ts-${pushes++}`, { synced });
+  (await import('./skills-sync.ts')).syncSkillsPush({ synced });
+  return synced;
+};
+const send = async (): Promise<SyncedState> => {
+  const synced = await copy();
+  w.commit();
+  g(['push', '-q'], w.repo);
+  await record();
+  return synced;
+};
+
+describe('recordSynced', () => {
+  it('keeps the old entry where the two sides differ, and drops a file gone from both', async () => {
+    const all = { 'x/a.md': '1\n', 'x/b.md': '1\n', 'x/c.md': '1\n', 'x/d.md': '1\n' };
+    applyFiles(skills(), all);
+    await send();
+    const first = blobOf('1\n');
+    applyFiles(skills(), { 'x/a.md': '2\n', 'x/b.md': null, 'x/c.md': null, 'x/new.md': 'n\n' });
+    w.upstream({ [`${SKILLS}/x/c.md`]: null, [`${SKILLS}/x/d.md`]: null });
+    w.upstream({ [`${SKILLS}/x/theirs.md`]: 't\n' });
+    w.rebase();
+    await record();
+    expect(recorded()).toEqual({
+      [`${SKILLS}/x/a.md`]: first,
+      [`${SKILLS}/x/b.md`]: first,
+      [`${SKILLS}/x/d.md`]: first,
+    });
+  });
+
+  it('does not record a commit that was never sent', async () => {
+    applyFiles(skills(), { 'x/a.md': '1\n' });
+    await send();
+    applyFiles(skills(), { 'x/a.md': '2\n', 'x/b.md': '2\n' });
+    await copy();
+    w.commit();
+    await record();
+    expect(recorded()).toEqual({ [`${SKILLS}/x/a.md`]: blobOf('1\n') });
+  });
+
+  it('writes nothing before the first push', async () => {
+    const fresh = join(tmp, 'fresh');
+    mkdirSync(fresh);
+    g(['init', '-q', '-b', 'main'], fresh);
+    vi.stubEnv('NOMAD_REPO', fresh);
+    await record();
+    expect(() => readFileSync(recordPath())).toThrow('ENOENT');
+  });
+
+  it('warns and goes on when it cannot write', async () => {
+    mkdirSync(recordPath(), { recursive: true });
+    await record();
+    expect(out.join('\n')).toContain('could not update the record of synced files');
+    expect(out.join('\n')).toContain('the next push may name or keep more files');
+  });
+
+  it('works without extras in path-map.json', async () => {
+    w.upstream({ 'path-map.json': '{"projects":{}}' });
+    applyFiles(skills(), { 'x/a.md': '1\n' });
+    await send();
+    expect(Object.keys(recorded())).toEqual([`${SKILLS}/x/a.md`]);
+  });
+
+  it('leaves out extras that go by other rules', async () => {
+    const map = {
+      projects: { p: { 'test-host': w.proj } },
+      extras: { p: ['.claude', 'CLAUDE.md'] },
+    };
+    w.upstream({ 'path-map.json': JSON.stringify(map) });
+    applyFiles(w.proj, { '.claude/a.md': '1\n', 'CLAUDE.md': '1\n' });
+    await send();
+    expect(Object.keys(recorded())).toEqual(['shared/extras/p/.claude/a.md']);
+  });
+});
+
+describe('a record that is not about these files', () => {
+  const CLAUDE = 'shared/extras/p/.claude';
+
+  beforeEach(async () => {
+    applyFiles(join(w.proj, '.claude'), { 'a.md': 'a\n', 'b.md': 'b\n' });
+    applyFiles(skills(), { 'x/a.md': 'a\n' });
+    await send();
+  });
+
+  /** Nothing is taken for another machine's change. */
+  const expectPlainSend = (synced: SyncedState): void =>
+    expect([synced.left, synced.replaced]).toEqual([0, []]);
+
+  it('deletes nothing when the project is mapped to another folder', async () => {
+    const moved = join(tmp, 'moved');
+    applyFiles(moved, { '.claude/a.md': 'a\n' });
+    const map = { projects: { p: { 'test-host': moved } }, extras: { p: ['.claude'] } };
+    w.upstream({ 'path-map.json': JSON.stringify(map) });
+    expectPlainSend(await send());
+    expect(w.inOrigin(CLAUDE)).toEqual({ 'a.md': 'a', 'b.md': 'b' });
+  });
+
+  it('sends everything under the new name when the project is renamed', async () => {
+    const map = { projects: { q: { 'test-host': w.proj } }, extras: { q: ['.claude'] } };
+    w.upstream({ 'path-map.json': JSON.stringify(map) });
+    w.upstreamEdit((clone) => rmSync(join(clone, 'shared/extras/p'), { recursive: true }));
+    expectPlainSend(await send());
+    expect(w.inOrigin('shared/extras/q/.claude')).toEqual({ 'a.md': 'a', 'b.md': 'b' });
+  });
+
+  it('keeps the skills folder and a project over the home folder apart', async () => {
+    const map = { projects: { h: { 'test-host': w.home } }, extras: { h: ['.claude'] } };
+    w.upstream({ 'path-map.json': JSON.stringify(map) });
+    await send();
+    expect(w.inOrigin('shared/extras/h/.claude')).toEqual({ 'skills/x/a.md': 'a' });
+    w.upstream({ 'shared/extras/h/.claude/skills/x/a.md': 'theirs\n' });
+    expect((await send()).left).toBe(1);
+    expect(w.inOrigin(SKILLS)).toEqual({ 'x/a.md': 'a' });
+  });
+
+  it('never follows a key out of the synced folders, and skips entries of the wrong type', async () => {
+    const victim = join(w.home, 'victim.md');
+    writeFileSync(victim, 'v\n');
+    const saved = JSON.parse(readFileSync(recordPath(), 'utf8')) as {
+      files: Record<string, unknown>;
+    };
+    const ours = `${SKILLS}/x/a.md\0${join(skills(), 'x', 'a.md')}`;
+    const hash = `100644 ${blobOf('v\n')}`;
+    saved.files = {
+      [`${SKILLS}/../../../victim.md\0${victim}`]: { size: 2, mtime: 1, hash },
+      [ours]: { size: 2, mtime: 1, hash: 7 },
+      [`${CLAUDE}/a.md\0${join(w.proj, '.claude', 'a.md')}`]: null,
+    };
+    writeFileSync(recordPath(), JSON.stringify(saved));
+    applyFiles(join(w.proj, '.claude'), { 'a.md': null });
+    applyFiles(skills(), { 'x/a.md': null, 'x/b.md': 'b\n' });
+    expectPlainSend(await send());
+    expect(readFileSync(victim, 'utf8')).toBe('v\n');
+    expect(w.inOrigin(SKILLS)).toEqual({ 'x/a.md': 'a', 'x/b.md': 'b' });
+    expect(w.inOrigin(CLAUDE)).toEqual({ 'a.md': 'a', 'b.md': 'b' });
+  });
+
+  it('a damaged record deletes nothing', async () => {
+    writeFileSync(recordPath(), '{');
+    applyFiles(skills(), { 'x/a.md': null, 'x/b.md': 'b\n' });
+    expectPlainSend(await send());
+    expect(w.inOrigin(SKILLS)).toEqual({ 'x/a.md': 'a', 'x/b.md': 'b' });
+    expect(gitOut(['status', '--porcelain'], w.repo)).toBe('');
+  });
+});
