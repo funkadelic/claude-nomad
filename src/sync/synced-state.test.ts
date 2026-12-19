@@ -94,11 +94,13 @@ describe('readSynced', () => {
 describe('ignoredIn', () => {
   // Windows has no file names with `:` or a line break.
   const POSIX_ONLY = process.platform === 'win32' ? [] : [':(glob)x.log', 'n\nl.log'];
-  const ODD = ['data/d.csv', 'sub/x.log', 'a b.log', ...POSIX_ONLY];
+  const ODD = [join('data', 'd.csv'), join('sub', 'x.log'), 'a b.log', ...POSIX_ONLY];
 
   it('reads the ignore files of a folder that is no repo, odd names included', async () => {
     const dir = join(tmp, 'outside');
-    const files = Object.fromEntries([...ODD, 'plain.md', 'sub/keep.log'].map((f) => [f, 'x\n']));
+    const files = Object.fromEntries(
+      [...ODD, 'plain.md', join('sub', 'keep.log')].map((f) => [f, 'x\n']),
+    );
     applyFiles(dir, { ...files, '.gitignore': '*.log\ndata/\n', 'sub/.gitignore': '!keep.log\n' });
     // A skill can be a clone of its own.
     applyFiles(dir, { 'clone/.gitignore': 'secret\n', 'clone/secret': 'x\n' });
@@ -106,11 +108,11 @@ describe('ignoredIn', () => {
     const { ignoredIn } = await load();
     const ignored = ignoredIn(w.repo, dir, [
       ...Object.keys(files),
-      'clone/secret',
-      'clone/.git/HEAD',
+      join('clone', 'secret'),
+      join('clone', '.git', 'HEAD'),
     ]);
-    for (const f of [...ODD, 'clone/secret']) expect(ignored?.has(f), f).toBe(true);
-    for (const f of ['plain.md', 'sub/keep.log']) expect(ignored?.has(f), f).toBe(false);
+    for (const f of [...ODD, join('clone', 'secret')]) expect(ignored?.has(f), f).toBe(true);
+    for (const f of ['plain.md', join('sub', 'keep.log')]) expect(ignored?.has(f), f).toBe(false);
     expect(ignoredIn(w.repo, dir, ['plain.md'])).toEqual(new Set());
   });
 
