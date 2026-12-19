@@ -132,11 +132,14 @@ const isBeside = (rel: string, other: string): boolean =>
   parentsOf(rel).includes(dirname(other) === '.' ? '' : dirname(other));
 
 /**
- * Hold back new files that a local `.gitignore` keeps private while the sync repo no longer has
- * that version of it: there, nothing would hide them. Returns what git could not check, also held.
+ * Hold back new files that a local `.gitignore` keeps private where the sync repo will have another
+ * `.gitignore` than this machine, or one only it has: there, they may not be hidden. Returns what
+ * git could not check, also held.
  */
 function holdIgnored(root: SyncedRoot, state: SyncedState, rows: SyncedRow[]): string[] {
-  const stale = rows.filter((r) => r.verdict === 'leave' && basename(r.rel) === '.gitignore');
+  const stale = rows.filter(
+    (r) => (r.verdict === 'leave' || r.verdict === 'keep') && basename(r.rel) === '.gitignore',
+  );
   const atRisk = rows.filter(
     (r) =>
       r.verdict === 'copy' && r.theirs === undefined && stale.some((s) => isBeside(r.rel, s.rel)),
