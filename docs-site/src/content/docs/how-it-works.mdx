@@ -93,8 +93,11 @@ as everything else) and the repo copy is snapshotted to the backup dir first. no
 file it has a record of having given this machine, so a repo file this machine has never synced is
 never touched. That record is also why the first pull after a host upgrades to this version is an
 exception: there is nothing to compare against yet, so a deletion made before that pull is restored
-once and has to be repeated. Everything else in the table behaves identically. See
-[Windows](/claude-nomad/quickstart/#windows) in the Quickstart.
+once and has to be repeated. Push keeps a record of its own. If you upgrade from a version without
+it, a shared file you deleted before your first push is not removed from the sync repo, even when
+the pull named it as removed: it comes back once, and you have to delete it again. Everything else
+in the table behaves identically. See [Windows](/claude-nomad/quickstart/#windows) in the
+Quickstart.
 
 If you run GSD (`@opengsd/gsd-core`), the `.planning` overlay, the `gsd-*` skill exclusion, and the
 unsynced `hooks/` and `agents/` are all part of nomad's GSD-aware handling. See
