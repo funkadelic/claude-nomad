@@ -1,5 +1,5 @@
-import { existsSync, lstatSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, lstatSync, mkdirSync, rmSync } from 'node:fs';
+import { join, sep } from 'node:path';
 
 import {
   ALWAYS_NEVER_SYNC,
@@ -8,8 +8,13 @@ import {
   isDeniedName,
   repoHome,
 } from '../core/config.ts';
-import { copyExtrasFiltered, copyExtrasFilteredPreservingBy } from './extras/core.ts';
+import { type KeptPaths } from './extras/collision.ts';
+import { copyExtrasFilteredPreservingBy } from './extras/core.ts';
 import { trackedRootSkillsAt } from './skills-sync.tracked.ts';
+import { keepUpstream, pushFiles } from './synced-apply.ts';
+import { hasRealFolder, recordKey, syncedRoot, type SyncedRoot } from './synced-files.ts';
+import { keepPrivate } from './synced-private.ts';
+import { readForPull, readSynced, type SyncedState } from './synced-state.ts';
 import { backupBeforeWrite } from '../core/utils.fs.ts';
 
 /**
@@ -69,49 +74,6 @@ export function isRootSkillExcluded(name: string): boolean {
 }
 
 /**
- * Push-side filtered mirror for `skills/`. Copies all non-gsd skills from
- * `src` into `dst`, mirroring the repo side. Pre-existing gsd-owned entries in
- * `dst` (stale repo entries deposited during the symlink era) are removed as
- * part of the push-side rm-then-copy so the repo reflects only user skills.
- * Passes `verbatimSymlinks: true` to keep relative symlink targets unrewritten
- * across hosts (see nodejs/node issue 41693).
- *
- * Uses `copyExtrasFiltered` with a src-scanned blockSet: the push side is a
- * true mirror of the non-gsd content, so a src-derived set is safe here (no
- * dst-only preservation is needed on the push side). The rmSync-before-copy
- * inside `copyExtrasFiltered` ensures stale repo gsd-* entries from the symlink
- * era are removed.
- *
- * The blockSet unions the gsd-owned top-level names with the whole
- * `ALWAYS_NEVER_SYNC` denylist. `copyExtrasFiltered`'s `cpSync` filter tests
- * every entry's basename at every depth, so seeding the set with the denylist
- * names blocks a host-config file nested inside a user skill, not just
- * a top-level one. `isRootSkillExcluded` is also passed as the root-only
- * exclusion, so Claude Code's root `synced/` folder is left out of the
- * mirror (dropping a stale `shared/skills/synced/`) while a nested `synced/`
- * still copies.
- *
- * Precondition: `src` MUST be a real directory, not a symlink. `readdirSync`
- * and the underlying `cpSync` follow a symlinked `src` root and would silently
- * mirror whatever it targets into `dst`; worse, if `src` points at `dst` the
- * rmSync-before-copy would delete the source out from under itself. The sole
- * caller (`syncSkillsPush`) enforces this with an `lstatSync(...)` symlink guard
- * before calling; any new caller must do the same.
- *
- * @param src - Source skills directory (`~/.claude/skills/` on push); must be a
- *   real directory (see precondition above).
- * @param dst - Destination skills directory (`shared/skills/` on push).
- */
-export function copySkillsPush(src: string, dst: string): void {
-  const srcNames = readdirSync(src, { encoding: 'utf8' });
-  const blockSet = new Set<string>([
-    ...srcNames.filter((n) => isGsdOwned(n)),
-    ...ALWAYS_NEVER_SYNC,
-  ]);
-  copyExtrasFiltered(src, dst, blockSet, isRootSkillExcluded);
-}
-
-/**
  * Pull-side preserving overlay for `skills/`. Overlays non-gsd skills from
  * `src` into `dst` WITHOUT rmSync-ing the dst root, so gsd's locally-installed
  * `gsd-*` skills in `~/.claude/skills/` are never removed. The preserve
@@ -149,13 +111,22 @@ export function copySkillsPush(src: string, dst: string): void {
  * @param src - Source skills directory (`shared/skills/` on pull).
  * @param dst - Destination skills directory (`~/.claude/skills/` on pull).
  * @param isRootPreserved - Optional root-depth-only preserve predicate.
+ * @param keep - Files in dst to neither remove nor write (`keepPrivate`).
  */
 export function copySkillsPull(
   src: string,
   dst: string,
   isRootPreserved?: (name: string) => boolean,
+  keep?: KeptPaths,
 ): void {
-  copyExtrasFilteredPreservingBy(src, dst, isSkillExcluded, isRootPreserved, isRootSkillExcluded);
+  copyExtrasFilteredPreservingBy(
+    src,
+    dst,
+    isSkillExcluded,
+    isRootPreserved,
+    isRootSkillExcluded,
+    keep,
+  );
 }
 
 /**
@@ -194,8 +165,13 @@ export function copySkillsPull(
  *   any caller that has not captured heads) is fail-safe: every root entry is
  *   retained and nothing is pruned, mirroring `remapExtrasPull`'s contract
  *   that without `prePostHeads` only the overlay runs and nothing is deleted.
+ * @param synced - State to share with the other pull steps; read here when absent.
  */
-export function syncSkillsPull(ts: string, prePostHeads?: { pre: string; post: string }): void {
+export function syncSkillsPull(
+  ts: string,
+  prePostHeads?: { pre: string; post: string },
+  synced: SyncedState = readForPull(repoHome()),
+): void {
   const sharedSkills = join(repoHome(), 'shared', 'skills');
   if (!existsSync(sharedSkills)) return;
   const localSkills = join(claudeHome(), 'skills');
@@ -205,38 +181,59 @@ export function syncSkillsPull(ts: string, prePostHeads?: { pre: string; post: s
     rmSync(localSkills, { recursive: true, force: true });
     mkdirSync(localSkills, { recursive: true });
   }
-  const tracked =
-    prePostHeads === undefined
-      ? new Set<string>()
-      : trackedRootSkillsAt(prePostHeads.pre, repoHome());
-  copySkillsPull(sharedSkills, localSkills, (name) => !tracked.has(name));
+  const isRemoved = removesSkill(synced, prePostHeads);
+  const keep = keepPrivate(skillsRoot(), synced, isRemoved);
+  copySkillsPull(sharedSkills, localSkills, (name) => !isRemoved(name), keep);
 }
 
 /**
- * Push-side path-resolving wrapper for `skills/` copy-sync. Resolves
- * `repoHome()`/`claudeHome()` at call time, then calls
- * `copySkillsPush(localSkills, sharedSkills)` to mirror only non-gsd user
- * skills from `~/.claude/skills/` into `shared/skills/`. No-op when
- * `~/.claude/skills` does not exist.
- *
- * The push mirror is a rm-then-filtered-copy (`copyExtrasFiltered`), so stale
- * `gsd-*` entries deposited in `shared/skills/` during the symlink era are
- * removed automatically on the first `syncSkillsPush` call. No separate prune
- * step is needed; this is the one-time stale-gsd-* cleanup mechanism.
- *
- * Symlink guard: on a host upgraded to copy-synced skills that has not yet
- * pulled, `~/.claude/skills` is still a live symlink into `shared/skills`
- * (the symlink-era state). Pushing through it would `rmSync` the copy target out
- * from under the `cpSync` source, wiping `shared/skills` and crashing with
- * `ENOENT`. When `localSkills` is a symlink we skip the mirror entirely: the
- * next `nomad pull` migrates the link to a real dir (see `syncSkillsPull`),
- * after which push mirrors normally.
+ * Which local skills a pull removes when the sync repo lacks them: those the repo had before the
+ * rebase and, with a usable record, that this machine once had in sync. Without the latter,
+ * another machine's deletion is not about the local skill of that name. Takes a path in the
+ * skills folder; only its top-level name counts.
  */
-export function syncSkillsPush(): void {
-  const localSkills = join(claudeHome(), 'skills');
-  const stat = lstatSync(localSkills, { throwIfNoEntry: false });
-  if (stat === undefined) return; // absent: nothing to push
-  if (stat.isSymbolicLink()) return; // symlink-era live link; defer to next pull
-  const sharedSkills = join(repoHome(), 'shared', 'skills');
-  copySkillsPush(localSkills, sharedSkills);
+export function removesSkill(
+  synced: SyncedState,
+  prePostHeads?: { pre: string; post: string },
+): (rel: string) => boolean {
+  if (prePostHeads === undefined) return () => false;
+  const tracked = trackedRootSkillsAt(prePostHeads.pre, synced.repo);
+  const { record } = synced;
+  const keys = Object.keys(record ?? {});
+  return (rel) => {
+    const name = rel.split(sep)[0];
+    const at = { repoPath: `shared/skills/${name}`, abs: join(claudeHome(), 'skills', name) };
+    const isOf = (key: string): boolean =>
+      key === recordKey(at) ||
+      (key.startsWith(`${at.repoPath}/`) && key.includes(`\0${at.abs}${sep}`));
+    return tracked.has(name) && (record === undefined || keys.some(isOf));
+  };
+}
+
+/** `~/.claude/skills/` as a synced folder: gsd-owned, never-sync and Claude Code's own names stay out. */
+export function skillsRoot(): SyncedRoot {
+  const local = join(claudeHome(), 'skills');
+  return syncedRoot(local, 'shared/skills', ALWAYS_NEVER_SYNC, isRootSkillExcluded);
+}
+
+/**
+ * Push the user skills in `~/.claude/skills/` to `shared/skills/`: what changed or was deleted
+ * here goes out, what another machine synced stays. Excluded names already in the repo folder,
+ * such as `gsd-*` entries from the symlink era, are removed.
+ *
+ * Sends nothing when the local folder is missing, or is a link (`keepUpstream`): a symlink-era
+ * link points into `shared/skills` itself, and the next `nomad pull` replaces it with a real folder.
+ *
+ * @param ts - Backup timestamp namespace.
+ * @param opts.synced - State to share with the other push steps; read here when absent.
+ * @param opts.dryRun - When `true`, only count what would happen, writing nothing.
+ */
+export function syncSkillsPush(
+  ts: string,
+  opts: { synced?: SyncedState; dryRun?: boolean } = {},
+): void {
+  const root = skillsRoot();
+  const synced = opts.synced ?? readSynced(repoHome());
+  if (hasRealFolder(root)) pushFiles(root, synced, opts.dryRun);
+  else keepUpstream(root, synced, ts, opts.dryRun);
 }

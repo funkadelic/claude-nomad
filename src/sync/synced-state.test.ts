@@ -1,0 +1,183 @@
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { g, gitOut } from '../test-support/git.ts';
+import { applyFiles, makeSyncedWorld, type SyncedWorld } from '../test-support/synced.ts';
+
+let tmp: string;
+let w: SyncedWorld;
+
+beforeEach(() => {
+  tmp = mkdtempSync(join(tmpdir(), 'nomad-synced-state-'));
+  w = makeSyncedWorld(tmp);
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+  rmSync(tmp, { recursive: true, force: true });
+});
+
+const load = async () => await import('./synced-state.ts');
+
+describe('readSynced', () => {
+  it('reads what the upstream commit has, sessions left out, not what HEAD or the disk has', async () => {
+    w.upstream({ 'shared/skills/a.md': 'a\n', 'shared/projects/p/s.jsonl': '{}\n' });
+    w.rebase();
+    applyFiles(w.repo, { 'shared/skills/mine.md': 'mine\n' });
+    w.commit();
+    const { readSynced } = await load();
+    const { theirs, firstCommit } = readSynced(w.repo);
+    expect([...theirs.keys()]).toEqual(['shared/settings.base.json', 'shared/skills/a.md']);
+    const blob = gitOut(['rev-parse', '@{u}:shared/skills/a.md'], w.repo);
+    expect(theirs.get('shared/skills/a.md')).toBe(`100644 ${blob}`);
+    expect(firstCommit).toBe(gitOut(['rev-list', '--max-parents=0', 'main'], w.origin));
+  });
+
+  it('names a repo with two first commits the same way whatever their order', async () => {
+    const before = gitOut(['rev-parse', 'HEAD'], w.repo);
+    w.upstreamEdit((clone) => {
+      g(['checkout', '-q', '--orphan', 'second'], clone);
+      g(['commit', '-q', '-m', 'second root'], clone);
+      const second = gitOut(['rev-parse', 'HEAD'], clone);
+      g(['checkout', '-q', 'main'], clone);
+      g(['merge', '-q', '--allow-unrelated-histories', '-m', 'merge', second], clone);
+    });
+    w.rebase();
+    const second = gitOut(['rev-list', '--max-parents=0', 'main'], w.origin)
+      .split('\n')
+      .filter((c) => c !== before);
+    const { readSynced } = await load();
+    const expected = [before, ...second].sort((a, b) => a.localeCompare(b)).join(' ');
+    expect(readSynced(w.repo).firstCommit).toBe(expected);
+  });
+
+  it('is empty in a folder that is not a git repo, even inside one', async () => {
+    applyFiles(w.repo, { 'inner/x': 'x\n' });
+    const { readSynced } = await load();
+    expect(readSynced(join(w.repo, 'inner'))).toMatchObject({ firstCommit: '', record: undefined });
+  });
+
+  it('stops when the remote has branches but the upstream commit is unknown', async () => {
+    g(['branch', '--unset-upstream'], w.repo);
+    const { readSynced } = await load();
+    expect(() => readSynced(w.repo)).toThrow(
+      `could not read what the other machines synced. Check the sync repo with \`git -C '${w.repo}' status\``,
+    );
+  });
+
+  it('treats a record as missing unless this version wrote it about this sync repo', async () => {
+    const { readSynced, SYNCED_RECORD_KIND } = await load();
+    const { writeManifest } = await import('./manifest.ts');
+    const { syncedRecordPath } = await import('../core/config.ts');
+    const files = { 'a\0b': { size: 1, mtime: 1, hash: 'h' } };
+    const { firstCommit } = readSynced(w.repo);
+    const write = (scannerVersion: string, configHash: string): void =>
+      writeManifest(syncedRecordPath(), { schema: 1, scannerVersion, configHash, files });
+
+    expect(readSynced(w.repo).record).toBeUndefined();
+    write(SYNCED_RECORD_KIND, firstCommit);
+    expect(readSynced(w.repo).record).toEqual(files);
+    write('shared-links-baseline/1', firstCommit);
+    expect(readSynced(w.repo).record).toBeUndefined();
+    write(SYNCED_RECORD_KIND, 'another repo');
+    expect(readSynced(w.repo).record).toBeUndefined();
+    writeFileSync(syncedRecordPath(), '{"schema":1,');
+    expect(readSynced(w.repo).record).toBeUndefined();
+  });
+});
+
+describe('ignoredIn', () => {
+  // Windows has no file names with `:` or a line break.
+  const POSIX_ONLY = process.platform === 'win32' ? [] : [':(glob)x.log', 'n\nl.log'];
+  const ODD = ['data/d.csv', 'sub/x.log', 'a b.log', ...POSIX_ONLY];
+
+  it('reads the ignore files of a folder that is no repo, odd names included', async () => {
+    const dir = join(tmp, 'outside');
+    const files = Object.fromEntries([...ODD, 'plain.md', 'sub/keep.log'].map((f) => [f, 'x\n']));
+    applyFiles(dir, { ...files, '.gitignore': '*.log\ndata/\n', 'sub/.gitignore': '!keep.log\n' });
+    // A skill can be a clone of its own.
+    applyFiles(dir, { 'clone/.gitignore': 'secret\n', 'clone/secret': 'x\n' });
+    g(['init', '-q'], join(dir, 'clone'));
+    const { ignoredIn } = await load();
+    const ignored = ignoredIn(w.repo, dir, [
+      ...Object.keys(files),
+      'clone/secret',
+      'clone/.git/HEAD',
+    ]);
+    for (const f of [...ODD, 'clone/secret']) expect(ignored?.has(f), f).toBe(true);
+    for (const f of ['plain.md', 'sub/keep.log']) expect(ignored?.has(f), f).toBe(false);
+    expect(ignoredIn(w.repo, dir, ['plain.md'])).toEqual(new Set());
+  });
+
+  it('has no answer when git fails', async () => {
+    const { ignoredIn } = await load();
+    expect(ignoredIn(join(tmp, 'missing'), tmp, ['x'])).toBeUndefined();
+  });
+});
+
+describe('idsOnDisk', () => {
+  const ATTRIBUTES = [
+    '',
+    '* text',
+    '* -text',
+    '* text=auto',
+    '* eol=lf',
+    '* eol=crlf',
+    '* -text eol=lf',
+    '* crlf',
+    '* -crlf',
+    '* crlf=input',
+    '* text=auto -crlf',
+  ];
+
+  it('agrees with git about which CRLF files are stored with LF', async () => {
+    const file = join(w.repo, 'shared', 'a.md');
+    applyFiles(w.repo, { 'shared/a.md': 'one\r\ntwo\r\n' });
+    const { idsOnDisk, readSynced } = await load();
+    const stored = (...args: string[]): string =>
+      execFileSync('git', ['hash-object', ...args], { cwd: w.repo, input: 'one\r\ntwo\r\n' })
+        .toString()
+        .trim();
+    const lf = gitOut(['hash-object', '--no-filters', '--stdin-paths'], w.repo);
+    expect(lf).toBe('');
+    const lfId = `100644 ${execFileSync('git', ['hash-object', '--stdin'], {
+      cwd: w.repo,
+      input: 'one\ntwo\n',
+    })
+      .toString()
+      .trim()}`;
+
+    for (const autocrlf of [undefined, 'false', 'true', 'input', 'YES']) {
+      if (autocrlf !== undefined) g(['config', 'core.autocrlf', autocrlf], w.repo);
+      const state = readSynced(w.repo);
+      for (const line of ATTRIBUTES) {
+        writeFileSync(join(w.repo, '.gitattributes'), `${line}\n`);
+        const ids = idsOnDisk(state, [{ abs: file, repoPath: 'shared/a.md', wanted: [lfId] }]);
+        const git = `100644 ${stored('--path', 'shared/a.md', '--stdin')}`;
+        expect(ids[0].includes(git), `${line} / ${autocrlf}`).toBe(true);
+        expect(ids[0].includes(lfId), `${line} / ${autocrlf}`).toBe(git === lfId);
+      }
+    }
+  });
+
+  it('on native Windows ignores modes and reads a link target with forward slashes', async () => {
+    const platform = vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
+    vi.stubEnv('USERPROFILE', w.home);
+    const { symlinkSync } = await import('node:fs');
+    const link = join(w.repo, 'shared', 'link');
+    symlinkSync(String.raw`..\b.md`, link);
+    const { idsOnDisk, readSynced } = await load();
+    const state = readSynced(w.repo);
+    expect(state.modes).toBe(false);
+    const [[id]] = idsOnDisk(state, [{ abs: link, repoPath: 'shared/link', wanted: [] }]);
+    platform.mockRestore();
+    writeFileSync(join(w.repo, 'plain'), '../b.md');
+    expect(id).toBe(`100644 ${gitOut(['hash-object', '--no-filters', 'plain'], w.repo)}`);
+    expect(readFileSync(join(w.repo, 'plain'), 'utf8')).toBe('../b.md');
+  });
+});

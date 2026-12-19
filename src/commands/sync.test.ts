@@ -996,6 +996,7 @@ describe('cmdSync --dry-run: real pull half', () => {
       expect.any(String),
       { pre: 'deadbeef', post: 'deadbeef' },
       true,
+      expect.anything(),
     );
   });
 
@@ -1055,6 +1056,7 @@ describe('cmdSync --dry-run: real pull half', () => {
         derivedSharedDirs: undefined,
       },
       { pre: 'deadbeef', post: 'deadbeef' },
+      expect.anything(),
     );
   });
 
@@ -1081,6 +1083,7 @@ describe('cmdSync --dry-run: real pull half', () => {
         derivedSharedDirs: undefined,
       },
       { pre: 'deadbeef', post: 'deadbeef' },
+      expect.anything(),
     );
   });
 });

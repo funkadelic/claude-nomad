@@ -1,0 +1,577 @@
+import { execFileSync } from 'node:child_process';
+import {
+  chmodSync,
+  linkSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import type * as remapSize from './remap.size.ts';
+import type * as syncedStateModule from './synced-state.ts';
+import type { SyncedState } from './synced-state.ts';
+import { g, gitOut } from '../test-support/git.ts';
+import { applyFiles, isThere, makeSyncedWorld, type SyncedWorld } from '../test-support/synced.ts';
+
+let tmp: string;
+let w: SyncedWorld;
+let pushes = 0;
+let log: string[];
+const said = (): string => log.join('\n');
+
+beforeEach(() => {
+  tmp = mkdtempSync(join(tmpdir(), 'nomad-synced-'));
+  w = makeSyncedWorld(tmp);
+  log = [];
+  for (const stream of ['log', 'error'] as const) {
+    vi.spyOn(console, stream).mockImplementation((m: string) => void log.push(m));
+  }
+});
+
+afterEach(() => {
+  vi.doUnmock('./remap.size.ts');
+  vi.doUnmock('./synced-state.ts');
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+  rmSync(tmp, { recursive: true, force: true });
+});
+
+const recordPath = (): string =>
+  join(w.home, '.cache', 'claude-nomad', 'synced-files-test-host.json');
+
+/** The two folders push sends by the same rules on every platform. */
+const FOLDERS = [
+  {
+    name: 'skills',
+    repo: 'shared/skills',
+    local: (): string => join(w.home, '.claude', 'skills'),
+    push: async (synced: SyncedState, dryRun = false): Promise<void> =>
+      (await import('./skills-sync.ts')).syncSkillsPush(`ts-${pushes++}`, { synced, dryRun }),
+  },
+  {
+    name: '.claude',
+    repo: 'shared/extras/p/.claude',
+    local: (): string => join(w.proj, '.claude'),
+    push: async (synced: SyncedState, dryRun = false): Promise<void> => {
+      (await import('./extras/extras.ts')).remapExtrasPush(`ts-${pushes++}`, { synced, dryRun });
+    },
+  },
+];
+
+// Both go through the same code, and starting git is slow on Windows, so one is enough there.
+const TESTED = process.platform === 'win32' ? FOLDERS.slice(0, 1) : FOLDERS;
+
+describe.each(TESTED)('push of $name', ({ repo, local, push }) => {
+  /** The folder in this machine's sync repo. */
+  const inRepo = (rel: string): string => join(w.repo, repo, rel);
+  /** Other machine's change to the folder. */
+  const theirs = (files: Record<string, string | null>): void =>
+    w.upstream(Object.fromEntries(Object.entries(files).map(([f, c]) => [`${repo}/${f}`, c])));
+  const mine = (files: Record<string, string | null>): void => applyFiles(local(), files);
+
+  /** Rebase and copy, as push does before it commits. */
+  const copy = async (): Promise<SyncedState> => {
+    w.rebase();
+    const { readSynced } = await import('./synced-state.ts');
+    const synced = readSynced(w.repo);
+    await push(synced);
+    return synced;
+  };
+  const record = async (): Promise<void> => (await import('./synced-record.ts')).recordSynced(null);
+  /** A whole push that reaches origin. */
+  const send = async (): Promise<SyncedState> => {
+    const synced = await copy();
+    w.commit();
+    g(['push', '-q'], w.repo);
+    await record();
+    return synced;
+  };
+  const dropRecord = (): void => rmSync(recordPath());
+
+  describe('the rules, file by file', () => {
+    const EDIT = { 'x/a.md': 'theirs\n' };
+    const GONE = { 'x/a.md': null };
+    const MINE = { 'x/a.md': 'mine\n' };
+
+    it.each([
+      // [case, has a record, changed here, changed there, in origin after, left, named]
+      ['same on both sides', true, {}, {}, 'base', 0, false],
+      ['edited there only', true, {}, EDIT, 'theirs', 1, false],
+      ['deleted there only', true, {}, GONE, undefined, 1, false],
+      ['deleted here only', true, GONE, {}, undefined, 0, false],
+      ['deleted here, edited there', true, GONE, EDIT, 'theirs', 0, false],
+      ['edited here only', true, MINE, {}, 'mine', 0, false],
+      ['edited here, deleted there', true, MINE, GONE, 'mine', 0, false],
+      ['edited on both sides', true, MINE, EDIT, 'mine', 0, true],
+      ['no record, same on both sides', false, {}, {}, 'base', 0, false],
+      ['no record, only here', false, {}, GONE, 'base', 0, false],
+      ['no record, differs', false, {}, EDIT, 'base', 0, true],
+      ['no record, only there', false, GONE, {}, 'base', 0, false],
+    ] as const)('%s', async (_name, hasRecord, here, there, after, left, isNamed) => {
+      mine({ 'x/a.md': 'base\n', 'x/keep.md': 'keep\n' });
+      await send();
+      if (!hasRecord) dropRecord();
+      mine(here);
+      theirs(there);
+
+      const synced = await send();
+
+      expect(w.inOrigin(repo)['x/a.md']).toBe(after);
+      expect(w.inOrigin(repo)['x/keep.md']).toBe('keep');
+      expect(synced.left).toBe(left);
+      expect(synced.replaced).toEqual(isNamed ? [`${repo}/x/a.md`] : []);
+      expect(gitOut(['status', '--porcelain'], w.repo)).toBe('');
+    });
+
+    it('keeps a file another machine added', async () => {
+      mine({ 'x/a.md': 'base\n' });
+      await send();
+      theirs({ 'other/b.md': 'b\n' });
+      await send();
+      expect(w.inOrigin(repo)).toEqual({ 'x/a.md': 'base', 'other/b.md': 'b' });
+    });
+  });
+
+  it('mirrors the folder when origin has no commits yet, whatever another remote has', async () => {
+    const fresh = join(tmp, 'fresh');
+    g(['init', '-q', '-b', 'main', '--bare', join(tmp, 'empty.git')], tmp);
+    g(['clone', '-q', join(tmp, 'empty.git'), fresh], tmp);
+    g(['remote', 'add', 'backup', w.origin], fresh);
+    g(['fetch', '-q', 'backup'], fresh);
+    applyFiles(fresh, { [`${repo}/stale.md`]: 'stale\n' });
+    writeFileSync(join(fresh, 'path-map.json'), readFileSync(join(w.repo, 'path-map.json')));
+    vi.stubEnv('NOMAD_REPO', fresh);
+    mine({ 'x/a.md': 'a\n' });
+
+    const { readSynced } = await import('./synced-state.ts');
+    await push(readSynced(fresh));
+
+    expect(readdirSync(join(fresh, repo))).toEqual(['x']);
+    await record();
+    expect(isThere(recordPath())).toBe(false);
+  });
+
+  describe('files a local .gitignore keeps private', () => {
+    const PRIVATE = { 'x/private.json': '1\n', 'x/data/d.csv': '1\n' };
+
+    beforeEach(async () => {
+      mine({ 'x/S.md': 's\n', 'x/.gitignore': 'private.json\ndata/\n', ...PRIVATE });
+      await send();
+      expect(Object.keys(w.inOrigin(repo)).sort()).toEqual(['x/.gitignore', 'x/S.md']);
+    });
+
+    it.each([
+      ['deleted', { 'x/.gitignore': null }],
+      ['changed', { 'x/.gitignore': 'other\n' }],
+      ['deleted with its folder', { 'x/.gitignore': null, 'x/S.md': null }],
+    ])('stay private when another machine has it %s', async (_name, change) => {
+      theirs(change);
+      mine({ 'x/new.md': 'new\n' });
+      const synced = await send();
+      const sent = w.inOrigin(repo);
+      expect(Object.keys(sent)).not.toContain('x/private.json');
+      expect(Object.keys(sent)).not.toContain('x/data/d.csv');
+      expect(sent['x/new.md']).toBe('new');
+      expect(synced.unchecked).toEqual([]);
+      expect(isThere(inRepo('x/private.json'))).toBe(false);
+      expect(isThere(join(local(), 'x', 'private.json'))).toBe(true);
+      // And again, with the record the first push wrote.
+      await send();
+      expect(w.inOrigin(repo)).toEqual(sent);
+    });
+
+    it.each([
+      ['added one', {}],
+      ['changed one this machine deleted', { 'x/sub/.gitignore': 'none\n' }],
+    ])('stay private when another machine %s that shows them', async (_name, own) => {
+      mine({ 'x/sub/private.json': '1\n', 'x/sub/k.md': 'k\n', ...own });
+      await send();
+      for (const rel of Object.keys(own)) rmSync(join(local(), rel));
+      theirs({ 'x/sub/.gitignore': '!private.json\n' });
+      mine({ 'x/sub/new.md': 'new\n' });
+      await send();
+      const sent = w.inOrigin(repo);
+      expect(sent['x/sub/.gitignore']).toBe('!private.json');
+      expect(sent['x/sub/new.md']).toBe('new');
+      expect(Object.keys(sent)).not.toContain('x/sub/private.json');
+      expect(isThere(join(local(), 'x', 'sub', 'private.json'))).toBe(true);
+    });
+
+    it('stay private in a skill that is a clone of its own', async () => {
+      theirs({ 'x/.gitignore': null });
+      g(['init', '-q'], join(local(), 'x'));
+      w.rebase();
+      const { readSynced } = await import('./synced-state.ts');
+      const { planFiles, syncedRoot } = await import('./synced-files.ts');
+      const plan = planFiles(syncedRoot(local(), repo, new Set()), readSynced(w.repo));
+      expect(plan.held.sort()).toEqual([join('x', 'data', 'd.csv'), join('x', 'private.json')]);
+      expect(plan.copy).not.toContain(join('x', 'private.json'));
+    });
+
+    it('are held back, and named, when git cannot say', async () => {
+      theirs({ 'x/.gitignore': null });
+      mine({ 'x/new.md': 'new\n' });
+      vi.resetModules();
+      vi.doMock('./synced-state.ts', async (importOriginal) => ({
+        ...(await importOriginal<typeof syncedStateModule>()),
+        ignoredIn: () => undefined,
+      }));
+      const synced = await send();
+      const names = ['x/data/d.csv', 'x/new.md', 'x/private.json'].map((f) => `${repo}/${f}`);
+      expect(synced.unchecked.sort()).toEqual(names);
+      expect(w.inOrigin(repo)).toEqual({ 'x/S.md': 's' });
+    });
+
+    it('are left out of the dry-run scan too', async () => {
+      theirs({ 'x/.gitignore': null });
+      w.rebase();
+      const { readSynced } = await import('./synced-state.ts');
+      const { stageFiles } = await import('./synced-apply.ts');
+      const { syncedRoot } = await import('./synced-files.ts');
+      const tree = join(tmp, 'tree');
+      expect(stageFiles(syncedRoot(local(), repo, new Set()), readSynced(w.repo), tree)).toBe(0);
+      expect(isThere(tree)).toBe(false);
+    });
+  });
+
+  it('counts the files only the sync repo has, leaving out what was replaced', async () => {
+    theirs({ 'x/a.md': 'a\n', 'y/b.md': 'b\n', z: 'z\n' });
+    mine({ 'z/c.md': 'c\n' });
+    execFileSync('mkfifo', [join(local(), 'pipe')]);
+    const synced = await send();
+    expect([synced.kept, synced.record]).toEqual([2, undefined]);
+    expect((await send()).record).toBeDefined();
+  });
+
+  describe('with no real folder on this machine', () => {
+    const backup = (): string => join(w.home, '.cache', 'claude-nomad', 'backup');
+    const take = { missing: () => undefined, 'a link': () => symlinkSync(tmp, local()) };
+
+    beforeEach(async () => {
+      mine({ 'x/a.md': 'a\n' });
+      theirs({ 'other/b.md': 'b\n' });
+      await send();
+      applyFiles(w.repo, { [`${repo}/x/draft.md`]: 'draft\n', [`${repo}/x/a.md`]: 'draft\n' });
+      rmSync(inRepo('other'), { recursive: true });
+    });
+
+    it.each(Object.entries(take))(
+      '%s: leftovers do not go out, and nothing synced is removed',
+      async (_n, put) => {
+        rmSync(local(), { recursive: true });
+        put();
+        w.rebase();
+        const before = gitOut(['status', '--porcelain'], w.repo);
+        expect(before).not.toBe('');
+        const { readSynced } = await import('./synced-state.ts');
+        await push(readSynced(w.repo), true);
+        expect(gitOut(['status', '--porcelain'], w.repo)).toBe(before);
+        expect(said()).toContain(`would undo changes to 3 files in ${repo} of the sync repo`);
+
+        await push(readSynced(w.repo));
+
+        expect(gitOut(['status', '--porcelain'], w.repo)).toBe('');
+        expect(readFileSync(inRepo('x/a.md'), 'utf8')).toBe('a\n');
+        expect(said()).toContain(`undid changes to 3 files in ${repo} of the sync repo`);
+        const saved = readdirSync(backup()).map((ts) =>
+          join(backup(), ts, 'repo', repo, 'x/draft.md'),
+        );
+        expect(saved.filter(isThere)).toHaveLength(1);
+        log.length = 0;
+        await push(readSynced(w.repo));
+        expect(said()).not.toContain('undid');
+      },
+    );
+
+    it('a link to the repo folder itself keeps the edits made through it', async () => {
+      rmSync(local(), { recursive: true });
+      symlinkSync(join(w.repo, repo), local());
+      await copy();
+      expect(readFileSync(inRepo('x/a.md'), 'utf8')).toBe('draft\n');
+    });
+
+    it('changes nothing before the first push, when there is nothing to go back to', async () => {
+      rmSync(local(), { recursive: true });
+      const { readSynced } = await import('./synced-state.ts');
+      await push({ ...readSynced(w.repo), firstCommit: '', theirs: new Map() });
+      expect(readFileSync(inRepo('x/draft.md'), 'utf8')).toBe('draft\n');
+    });
+  });
+
+  describe('what a stopped push left in the sync repo', () => {
+    beforeEach(async () => {
+      mine({ 'x/a.md': 'base\n' });
+      theirs({ 'other/b.md': 'b\n' });
+      await send();
+    });
+
+    it('is not published once this machine no longer has it', async () => {
+      applyFiles(join(w.repo, repo), { 'x/new.md': 'secret\n', 'x/a.md': 'secret\n' });
+      rmSync(inRepo('other'), { recursive: true });
+      await copy();
+      expect(gitOut(['status', '--porcelain'], w.repo)).toBe('');
+      expect(readFileSync(inRepo('x/a.md'), 'utf8')).toBe('base\n');
+      expect(readFileSync(inRepo('other/b.md'), 'utf8')).toBe('b\n');
+    });
+
+    it('is undone for an exec bit too', async () => {
+      chmodSync(inRepo('x/a.md'), 0o755);
+      await copy();
+      expect(gitOut(['status', '--porcelain'], w.repo)).toBe('');
+    });
+
+    it('leaves the version of a file another machine changed inside an unsent commit', async () => {
+      const lines = Array.from({ length: 9 }, (_, i) => `${i}\n`);
+      const edit = (n: number, text: string): string => lines.with(n, text).join('');
+      mine({ 'x/a.md': lines.join('') });
+      await send();
+      mine({ 'x/a.md': edit(0, 'mine\n') });
+      await copy();
+      w.commit();
+      theirs({ 'x/a.md': edit(8, 'theirs\n') });
+      mine({ 'x/a.md': lines.join('') });
+
+      const synced = await send();
+
+      expect(synced.left).toBe(1);
+      expect(`${w.inOrigin(repo)['x/a.md']}\n`).toBe(edit(8, 'theirs\n'));
+    });
+  });
+
+  describe('files, folders and links that change type', () => {
+    const link = (target: string, rel: string): void => {
+      rmSync(join(local(), rel), { recursive: true, force: true });
+      mkdirSync(dirname(join(local(), rel)), { recursive: true });
+      symlinkSync(target, join(local(), rel));
+    };
+
+    it('sends a file that became a folder, and back', async () => {
+      mine({ 'x/a': 'file\n' });
+      await send();
+      mine({ 'x/a': null, 'x/a/b.md': 'b\n' });
+      await send();
+      expect(w.inOrigin(repo)).toEqual({ 'x/a/b.md': 'b' });
+      mine({ 'x/a': 'file\n' });
+      await send();
+      expect(w.inOrigin(repo)).toEqual({ 'x/a': 'file' });
+    });
+
+    it('names a file of another machine that stood where this one now has a folder', async () => {
+      mine({ 'x/keep.md': 'k\n' });
+      await send();
+      theirs({ 'x/a': 'theirs\n', 'x/b/c.md': 'theirs\n' });
+      mine({ 'x/a/b.md': 'b\n', 'x/b': 'file\n' });
+      const synced = await send();
+      expect(w.inOrigin(repo)).toEqual({ 'x/a/b.md': 'b', 'x/b': 'file', 'x/keep.md': 'k' });
+      expect(synced.replaced.sort()).toEqual([`${repo}/x/a`, `${repo}/x/b/c.md`]);
+    });
+
+    it('sends links as links, a dangling one included, and never their targets', async () => {
+      mine({ 'x/a.md': 'a\n', 'x/b.md': 'b\n' });
+      await send();
+      link('b.md', 'x/a.md');
+      link('nowhere', 'x/gone');
+      await send();
+      expect(readlinkSync(inRepo('x/a.md'))).toBe('b.md');
+      expect(w.inOrigin(repo)['x/gone']).toBe('nowhere');
+      expect((await send()).replaced).toEqual([]);
+      mine({ 'x/a.md': 'a\n' });
+      await send();
+      expect(w.inOrigin(repo)['x/a.md']).toBe('a');
+    });
+
+    it.skipIf(process.platform === 'win32')(
+      'ignores something that is neither a file nor a link',
+      async () => {
+        mine({ 'x/a.md': 'a\n' });
+        execFileSync('mkfifo', [join(local(), 'x', 'pipe')]);
+        await send();
+        expect(w.inOrigin(repo)).toEqual({ 'x/a.md': 'a' });
+      },
+    );
+
+    it('removes a link at the folder itself without touching what it points to', async () => {
+      const outside = join(tmp, 'outside');
+      applyFiles(outside, { 'x/a.md': 'outside\n', 'y.md': 'y\n' });
+      mine({ 'x/a.md': 'a\n' });
+      await send();
+      rmSync(join(w.repo, repo), { recursive: true });
+      symlinkSync(outside, join(w.repo, repo));
+      await copy();
+      expect(lstatSync(join(w.repo, repo)).isDirectory()).toBe(true);
+      expect(readFileSync(inRepo('x/a.md'), 'utf8')).toBe('a\n');
+      expect(readFileSync(join(outside, 'x', 'a.md'), 'utf8')).toBe('outside\n');
+      expect(readFileSync(join(outside, 'y.md'), 'utf8')).toBe('y\n');
+    });
+
+    it('replaces a plain file at the folder itself', async () => {
+      mine({ 'x/a.md': 'a\n' });
+      applyFiles(w.repo, { [repo]: 'a file\n' });
+      await copy();
+      expect(readFileSync(inRepo('x/a.md'), 'utf8')).toBe('a\n');
+    });
+
+    it.each(['link', 'file'])('refuses a %s in place of a parent folder', async (kind) => {
+      const { NomadFatal } = await import('../core/utils.ts');
+      mine({ 'x/a.md': 'a\n' });
+      w.rebase();
+      const { readSynced } = await import('./synced-state.ts');
+      const synced = readSynced(w.repo);
+      const parent = dirname(join(w.repo, repo));
+      const outside = join(tmp, 'outside');
+      mkdirSync(outside);
+      rmSync(parent, { recursive: true, force: true });
+      mkdirSync(dirname(parent), { recursive: true });
+      if (kind === 'link') symlinkSync(outside, parent);
+      else writeFileSync(parent, 'file\n');
+      // Extras creates `shared/extras` itself, which must not hide the refusal either.
+      await expect(push(synced)).rejects.toThrow(NomadFatal);
+      expect(readdirSync(outside)).toEqual([]);
+    });
+  });
+
+  it.skipIf(process.platform === 'win32')(
+    'sends an exec bit change, unless git ignores exec bits here',
+    async () => {
+      const mode = (): string =>
+        gitOut(['ls-tree', 'main', `${repo}/x/a.sh`], w.origin).split(' ')[0];
+      mine({ 'x/a.sh': 'a\n' });
+      await send();
+      chmodSync(join(local(), 'x', 'a.sh'), 0o755);
+      expect((await send()).replaced).toEqual([]);
+      expect(mode()).toBe('100755');
+      g(['config', 'core.filemode', 'false'], w.repo);
+      chmodSync(join(local(), 'x', 'a.sh'), 0o644);
+      const synced = await send();
+      expect(mode()).toBe('100755');
+      expect([synced.left, synced.replaced]).toEqual([0, []]);
+    },
+  );
+
+  describe('line endings', () => {
+    it.each([
+      ['* text=auto\n', 'false'],
+      ['', 'true'],
+    ])('a CRLF copy is not a change (attributes %j, autocrlf %s)', async (attrs, autocrlf) => {
+      w.upstream({ '.gitattributes': attrs });
+      g(['config', 'core.autocrlf', autocrlf], w.repo);
+      mine({ 'x/a.md': 'one\ntwo\n' });
+      await send();
+      mine({ 'x/a.md': 'one\r\ntwo\r\n' });
+      theirs({ 'x/a.md': 'theirs\n' });
+      const synced = await send();
+      expect([synced.left, synced.replaced]).toEqual([1, []]);
+      expect(w.inOrigin(repo)['x/a.md']).toBe('theirs');
+    });
+
+    it('a CRLF-only edit is sent where git stores line endings as they are', async () => {
+      w.upstream({ '.gitattributes': '* -text\n' });
+      mine({ 'x/a.md': 'one\ntwo\n' });
+      await send();
+      mine({ 'x/a.md': 'one\r\ntwo\r\n' });
+      await send();
+      expect(w.inOrigin(repo)['x/a.md']).toBe('one\r\ntwo');
+    });
+  });
+
+  it.skipIf(process.platform === 'win32')(
+    'takes a name that only changed case for the same file where the disk does',
+    async () => {
+      mine({ 'x/Note.md': 'base\n' });
+      await send();
+      // A hard link with one spelling hidden from the listing is how such a disk looks to nomad.
+      const dir = join(local(), 'x');
+      linkSync(join(dir, 'Note.md'), join(dir, 'note.md'));
+      vi.resetModules();
+      vi.doMock('./remap.size.ts', async (importOriginal) => {
+        const actual = await importOriginal<typeof remapSize>();
+        return {
+          ...actual,
+          listFiles: (...args: Parameters<typeof actual.listFiles>) =>
+            actual
+              .listFiles(...args)
+              .filter((f) => args[0] !== local() || f !== join('x', 'Note.md')),
+        };
+      });
+      const synced = await send();
+      expect(w.inOrigin(repo)).toEqual({ 'x/Note.md': 'base' });
+      expect([synced.left, synced.replaced]).toEqual([0, []]);
+    },
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'sends a case-only rename as a rename where the disk has two files',
+    async () => {
+      mine({ 'x/Note.md': 'base\n' });
+      await send();
+      mine({ 'x/Note.md': null, 'x/note.md': 'base\n' });
+      await send();
+      expect(w.inOrigin(repo)).toEqual({ 'x/note.md': 'base' });
+      theirs({ 'x/NOTE.md': 'theirs\n' });
+      await send();
+      expect(w.inOrigin(repo)).toEqual({ 'x/note.md': 'base', 'x/NOTE.md': 'theirs' });
+    },
+  );
+
+  it('never sends, records or counts a never-sync name, and removes it from the repo', async () => {
+    mine({ 'x/a.md': 'a\n', 'x/settings.local.json': 'mine\n' });
+    theirs({ 'x/.env': 'theirs\n', 'x/settings.local.json': 'theirs\n' });
+    const synced = await send();
+    expect(w.inOrigin(repo)).toEqual({ 'x/a.md': 'a' });
+    expect([synced.left, synced.replaced]).toEqual([0, []]);
+    const saved = JSON.parse(readFileSync(recordPath(), 'utf8')) as { files: object };
+    expect(Object.keys(saved.files)).toEqual([`${repo}/x/a.md\0${join(local(), 'x', 'a.md')}`]);
+  });
+
+  it('checks for line endings in more files than one git command takes', async () => {
+    g(['config', 'core.autocrlf', 'true'], w.repo);
+    const many = (eol: string): Record<string, string> =>
+      Object.fromEntries(Array.from({ length: 60 }, (_, i) => [`x/${i}.md`, `${i}${eol}`]));
+    mine(many('\n'));
+    await send();
+    mine(many('\r\n'));
+    w.upstreamEdit((clone) => rmSync(join(clone, repo), { recursive: true }));
+    expect((await send()).left).toBe(60);
+  });
+});
+
+describe('names only one folder leaves out', () => {
+  it('skills: removes gsd skills and Claude Code folders from the repo, and never sends them', async () => {
+    const [skills] = FOLDERS;
+    const hidden = ['gsd-a', 'synced', '.trash', '.staging'];
+    const own = ['mine/synced', 'mine/.trash'];
+    applyFiles(
+      skills.local(),
+      Object.fromEntries([...hidden, ...own].map((dir) => [`${dir}/S.md`, 'x\n'])),
+    );
+    w.upstreamEdit((clone) => applyFiles(join(clone, skills.repo), { 'gsd-b/S.md': 'x\n' }));
+    w.rebase();
+    const { readSynced } = await import('./synced-state.ts');
+    await skills.push(readSynced(w.repo));
+    w.commit();
+    expect(gitOut(['ls-files', skills.repo], w.repo).split('\n')).toEqual([
+      'shared/skills/mine/.trash/S.md',
+      'shared/skills/mine/synced/S.md',
+    ]);
+  });
+
+  it('.claude: never opens worktrees/ or projects/', async () => {
+    const [, claude] = FOLDERS;
+    applyFiles(claude.local(), { 'a.md': 'a\n', 'worktrees/w/x': 'x\n', 'projects/p/x': 'x\n' });
+    for (const dir of ['worktrees', 'projects']) chmodSync(join(claude.local(), dir), 0o000);
+    const { readSynced } = await import('./synced-state.ts');
+    await claude.push(readSynced(w.repo));
+    for (const dir of ['worktrees', 'projects']) chmodSync(join(claude.local(), dir), 0o755);
+    expect(readdirSync(join(w.repo, claude.repo))).toEqual(['a.md']);
+  });
+});

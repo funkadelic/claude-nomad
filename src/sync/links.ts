@@ -36,6 +36,7 @@ import { deepMerge, readJson } from '../core/utils.json.ts';
 
 // Re-exported so `../commands/adopt.recover.ts` and its test doubles keep
 // importing (and mocking) this single name from `links.ts`.
+import { type SyncedState } from './synced-state.ts';
 export { copySharedLinkPull } from './links.win32.ts';
 
 /**
@@ -65,6 +66,8 @@ type LinkOpts = {
    * empty there now was emptied by another host, so `keepsOwnFiles` is skipped.
    */
   captured?: readonly string[];
+  /** State to share with the other pull steps; native Windows reads it when absent. */
+  synced?: SyncedState;
 };
 
 /** Emit a dry-run auto-move event via onPreview or fall back to log(). */
@@ -179,7 +182,7 @@ export function applySharedLinks(ts: string, map: PathMap, opts: LinkOpts = {}):
       !keepsOwnFiles(name, join(claude, name), join(repo, 'shared', name)),
   ) as unknown as ValidatedSharedNames;
   if (process.platform === 'win32') {
-    applySharedLinksWin32(linkNames, claude, repo, ts, dryRun, opts.onPreview);
+    applySharedLinksWin32(linkNames, claude, repo, ts, dryRun, opts.onPreview, opts.synced);
     return;
   }
   runAutoMovePasses(linkNames, claude, repo, ts, dryRun, opts.onPreview);

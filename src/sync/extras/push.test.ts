@@ -1,4 +1,13 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -349,6 +358,78 @@ describe('remapExtrasPush (integration)', () => {
     expect(existsSync(join(sharedExtras, 'foo', '.claude', 'commands', 'worktrees', 'a.md'))).toBe(
       true,
     );
+  });
+
+  it.each([
+    ['link', false],
+    ['file', false],
+    ['link', true],
+  ])('.claude that is a %s is left alone with a warning (dry run %s)', async (kind, dryRun) => {
+    const outside = join(testHome, 'outside');
+    mkdirSync(outside);
+    writeFileSync(join(outside, 'a.md'), 'outside\n');
+    const claude = join(projectRoot, '.claude');
+    if (kind === 'link') symlinkSync(outside, claude);
+    else writeFileSync(claude, 'file\n');
+    mkdirSync(join(sharedExtras, 'foo', '.claude'), { recursive: true });
+    writeFileSync(join(sharedExtras, 'foo', '.claude', 'kept.md'), 'kept\n');
+    const projects = { foo: { 'test-host': projectRoot } };
+    writeFileSync(mapPath, JSON.stringify({ projects, extras: { foo: ['.claude'] } }));
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    const { remapExtrasPush } = await import('./extras.ts');
+    const result = remapExtrasPush('20261218-link', { dryRun });
+
+    expect([...result.pushed, ...result.wouldPush]).toEqual([]);
+    expect(errorSpy.mock.calls.flat().join('\n')).toContain(
+      `${claude} is a link or a file, not a real folder, so push ${dryRun ? 'would send' : 'sent'} nothing from it.`,
+    );
+    expect(readFileSync(join(sharedExtras, 'foo', '.claude', 'kept.md'), 'utf8')).toBe('kept\n');
+    expect(existsSync(join(sharedExtras, 'foo', '.claude', 'a.md'))).toBe(false);
+  });
+
+  it.each([
+    [false, 'push sends what changed there as it is'],
+    [true, 'push would send what changed there as it is'],
+  ])(
+    '.claude that links to its own synced copy says what push does (dry run %s)',
+    async (dryRun, text) => {
+      const copy = join(sharedExtras, 'foo', '.claude');
+      mkdirSync(copy, { recursive: true });
+      writeFileSync(join(copy, 'a.md'), 'a\n');
+      symlinkSync(copy, join(projectRoot, '.claude'));
+      const projects = { foo: { 'test-host': projectRoot } };
+      writeFileSync(mapPath, JSON.stringify({ projects, extras: { foo: ['.claude'] } }));
+      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+      const { remapExtrasPush, remapExtrasPull } = await import('./extras.ts');
+      remapExtrasPush('20261218-live', { dryRun });
+
+      const said = errorSpy.mock.calls.flat().join('\n');
+      expect(said).toContain(text);
+      expect(said).not.toContain('nothing from it');
+      // The message promises that a pull puts a real folder there.
+      remapExtrasPull('20261218-live-pull');
+      expect(lstatSync(join(projectRoot, '.claude')).isDirectory()).toBe(true);
+      expect(readFileSync(join(projectRoot, '.claude', 'a.md'), 'utf8')).toBe('a\n');
+      expect(readFileSync(join(copy, 'a.md'), 'utf8')).toBe('a\n');
+    },
+  );
+
+  it('.claude in a dry run is listed, with nothing written or backed up', async () => {
+    mkdirSync(join(projectRoot, '.claude'));
+    writeFileSync(join(projectRoot, '.claude', 'a.md'), 'new\n');
+    mkdirSync(join(sharedExtras, 'foo', '.claude'), { recursive: true });
+    writeFileSync(join(sharedExtras, 'foo', '.claude', 'a.md'), 'old\n');
+    const projects = { foo: { 'test-host': projectRoot } };
+    writeFileSync(mapPath, JSON.stringify({ projects, extras: { foo: ['.claude'] } }));
+
+    const { remapExtrasPush } = await import('./extras.ts');
+    const result = remapExtrasPush('20261218-dry', { dryRun: true });
+
+    expect([result.pushed, result.wouldPush]).toEqual([[], ['foo/.claude']]);
+    expect(readFileSync(join(sharedExtras, 'foo', '.claude', 'a.md'), 'utf8')).toBe('old\n');
+    expect(existsSync(join(cacheBase, '20261218-dry'))).toBe(false);
   });
 
   it('.planning push excludes ALWAYS_NEVER_SYNC files from the repo working tree', async () => {
