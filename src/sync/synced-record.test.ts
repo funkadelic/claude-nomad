@@ -47,8 +47,11 @@ const blobOf = (content: string): string =>
     .toString()
     .trim();
 
-const record = async (ts?: string): Promise<void> =>
-  (await import('./synced-record.ts')).recordSynced(null, ts);
+const record = async (ts?: string): Promise<void> => {
+  const { readSynced } = await import('./synced-state.ts');
+  const pull = ts === undefined ? undefined : { ts, synced: readSynced(w.repo) };
+  (await import('./synced-record.ts')).recordSynced(null, pull);
+};
 /** Copy skills and extras into the sync repo, as push does. */
 const copy = async (): Promise<SyncedState> => {
   w.rebase();
@@ -317,7 +320,7 @@ describe('what a pull removes', () => {
         '.gitignore',
         'private.json',
       ]);
-      expect(readdirSync(join(skills(), 'x')).sort()).toContain('.gitignore');
+      expect(readdirSync(join(skills(), 'x')).sort()).toEqual(['.gitignore', 'private.json']);
       await send();
       expect(w.inOrigin(CLAUDE)).toEqual({});
       expect(w.inOrigin(SKILLS)).toEqual({ 'y/S.md': 'y' });

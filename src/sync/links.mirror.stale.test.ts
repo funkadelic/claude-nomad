@@ -180,6 +180,44 @@ describe('a shared name with no real copy on this machine', () => {
   });
 });
 
+describe('a pull on native Windows', () => {
+  const pull = async (dryRun = false): Promise<SyncedState> => {
+    w.rebase();
+    const synced = await state();
+    const { applySharedLinks } = await import('./links.ts');
+    applySharedLinks('pull', MAP, { synced, dryRun, onPreview: () => undefined });
+    return synced;
+  };
+
+  beforeEach(async () => {
+    const own = { 'commands/.gitignore': 'private.json\n', 'commands/private.json': '1\n' };
+    applyFiles(claude(), own);
+    w.upstream({ 'shared/commands/.gitignore': 'private.json\n' });
+    w.rebase();
+    await record();
+  });
+
+  it.each([false, true])(
+    'keeps what an old .gitignore hides, and says so (dry run %s)',
+    async (dry) => {
+      w.upstream({ 'shared/commands/.gitignore': null, 'shared/commands/a.md': '2\n' });
+      const synced = await pull(dry);
+      expect(readFileSync(join(claude(), 'commands', 'private.json'), 'utf8')).toBe('1\n');
+      expect(existsSync(join(claude(), 'commands', '.gitignore'))).toBe(true);
+      expect(readFileSync(join(claude(), 'commands', 'a.md'), 'utf8')).toBe(dry ? '1\n' : '2\n');
+      expect([...synced.keptIgnores]).toEqual([[join(claude(), 'commands', '.gitignore'), 1]]);
+    },
+  );
+
+  it('reads the sync repo itself when no state is passed', async () => {
+    w.upstream({ 'shared/commands/.gitignore': null });
+    w.rebase();
+    const { applySharedLinks } = await import('./links.ts');
+    applySharedLinks('pull', MAP);
+    expect(existsSync(join(claude(), 'commands', 'private.json'))).toBe(true);
+  });
+});
+
 it('records shared names on native Windows only', async () => {
   const path = join(w.home, '.cache', 'claude-nomad', 'synced-files-test-host.json');
   await record();
@@ -193,7 +231,7 @@ it('a pull never removes a shared name, whatever another machine deleted', async
   await record();
   w.upstream({ 'shared/commands/a.md': null });
   w.rebase();
-  (await import('./synced-record.ts')).recordSynced(MAP, 'pull');
+  (await import('./synced-record.ts')).recordSynced(MAP, { ts: 'pull', synced: await state() });
   expect(existsSync(join(claude(), 'commands', 'a.md'))).toBe(true);
 });
 

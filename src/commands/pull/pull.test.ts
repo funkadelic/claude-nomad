@@ -13,6 +13,7 @@ import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 
+import type * as skillsSyncModule from '../../sync/skills-sync.ts';
 import type * as wedgeModule from './wedge.ts';
 import type * as recoveryModule from './recovery.ts';
 import type * as recoveryUnmergedModule from './recovery.unmerged.ts';
@@ -2821,7 +2822,8 @@ describe('runPullCore: shared-name derivation across the rebase boundary', () =>
       remapExtrasPull: vi.fn(() => ({ unmapped: 0, skipped: 0, pulled: [], wouldPull: [] })),
       divergenceCheckExtras: vi.fn(() => ({ keptLocal: 0, replaced: 0 })),
     }));
-    vi.doMock('../../sync/skills-sync.ts', () => ({
+    vi.doMock('../../sync/skills-sync.ts', async (importOriginal) => ({
+      ...(await importOriginal<typeof skillsSyncModule>()),
       syncSkillsPull: vi.fn(),
       syncSkillsPush: vi.fn(),
     }));

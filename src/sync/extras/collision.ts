@@ -1,5 +1,5 @@
 import { cpSync, existsSync, lstatSync, readdirSync, rmSync } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, join, relative } from 'node:path';
 
 import { NomadFatal } from '../../core/utils.ts';
 
@@ -122,6 +122,25 @@ export function cpSyncGuarded(
   }
 }
 
+/** Paths a copy never removes or writes, relative to the copied folder. */
+export type KeptPaths = {
+  files: ReadonlySet<string>;
+  /** Every folder above a kept file. */
+  dirs: ReadonlySet<string>;
+};
+
+const NOTHING_KEPT: KeptPaths = { files: new Set(), dirs: new Set() };
+
+/** Remove `path`, which is `rel` in the copied folder, but not the kept files in it. */
+function removeExceptKept(path: string, rel: string, keep: KeptPaths): void {
+  if (keep.files.has(rel)) return;
+  if (!keep.dirs.has(rel)) {
+    rmSync(path, { recursive: true, force: true });
+    return;
+  }
+  for (const name of readdirSync(path)) removeExceptKept(join(path, name), join(rel, name), keep);
+}
+
 /**
  * Predicate-driven recursive prune: the preserve/exclude decision is an
  * `isPreserved(name)` predicate rather than a fixed `Set`. This is required for the skills pull path: a local `gsd-*`
@@ -139,26 +158,31 @@ export function cpSyncGuarded(
  *   caller can retain a top-level entry (e.g. a never-pushed skill directory)
  *   without also preserving same-named entries nested inside a synced tree.
  *   `undefined` leaves every existing caller's behavior byte-identical.
+ * @param keep - Paths never removed, relative to the folder at `rel` `''`.
+ * @param rel - Path of `dst` in that folder.
  */
 function prunePreservingBy(
   src: string,
   dst: string,
   isPreserved: (name: string) => boolean,
-  isRootPreserved?: (name: string) => boolean,
+  isRootPreserved: (name: string) => boolean = () => false,
+  keep: KeptPaths = NOTHING_KEPT,
+  rel = '',
 ): void {
   for (const name of readdirSync(dst)) {
-    if (isPreserved(name) || isRootPreserved?.(name) === true) continue;
+    if (isPreserved(name) || isRootPreserved(name)) continue;
     const dstPath = join(dst, name);
+    const at = join(rel, name);
     const srcStat = lstatSync(join(src, name), { throwIfNoEntry: false });
     if (srcStat === undefined) {
-      rmSync(dstPath, { recursive: true, force: true });
+      removeExceptKept(dstPath, at, keep);
       continue;
     }
     const dstStat = lstatSync(dstPath);
     if (srcStat.isDirectory() && dstStat.isDirectory()) {
-      prunePreservingBy(join(src, name), dstPath, isPreserved);
+      prunePreservingBy(join(src, name), dstPath, isPreserved, undefined, keep, at);
     } else if (srcStat.isDirectory() !== dstStat.isDirectory()) {
-      rmSync(dstPath, { recursive: true, force: true });
+      removeExceptKept(dstPath, at, keep);
     }
   }
 }
@@ -201,6 +225,7 @@ function prunePreservingBy(
  * @param isRootExcluded - Optional root-depth-only predicate; a matching
  *   top-level entry is left fully untouched in dst (never pruned, symlink
  *   stripped, or copied from src).
+ * @param keep - Files in dst to neither remove nor write, at any depth.
  */
 export function copyExtrasFilteredPreservingBy(
   src: string,
@@ -208,6 +233,7 @@ export function copyExtrasFilteredPreservingBy(
   isPreserved: (name: string) => boolean,
   isRootPreserved?: (name: string) => boolean,
   isRootExcluded?: (name: string) => boolean,
+  keep: KeptPaths = NOTHING_KEPT,
 ): void {
   const dstStat = lstatSync(dst, { throwIfNoEntry: false });
   if (dstStat !== undefined) {
@@ -225,18 +251,26 @@ export function copyExtrasFilteredPreservingBy(
         dst,
         isPreserved,
         (name) => isRootExcluded?.(name) === true || isRootPreserved?.(name) === true,
+        keep,
       );
     } else {
       rmSync(dst, { recursive: true, force: true });
     }
   }
-  stripCollidingDstSymlinks(src, dst, isPreserved, isRootExcluded);
+  /** Whether a src entry stays uncopied: preserved, kept, or a file where a kept one has its folder. */
+  const isLeft = (name: string, srcPath: string): boolean => {
+    const rel = relative(src, srcPath);
+    if (isPreserved(name) || keep.files.has(rel)) return true;
+    return keep.dirs.has(rel) && !lstatSync(srcPath).isDirectory();
+  };
+  stripCollidingDstSymlinks(src, dst, isLeft, isRootExcluded);
   cpSync(src, dst, {
     recursive: true,
     force: true,
     verbatimSymlinks: true,
     filter: (srcEntry) =>
       srcEntry === src ||
-      (!isPreserved(basename(srcEntry)) && !isRootExcludedEntry(src, srcEntry, isRootExcluded)),
+      (!isLeft(basename(srcEntry), srcEntry) &&
+        !isRootExcludedEntry(src, srcEntry, isRootExcluded)),
   });
 }

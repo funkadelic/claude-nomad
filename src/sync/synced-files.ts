@@ -114,7 +114,7 @@ const isOneFile = (a: string, b: string): boolean =>
   existsSync(a) && lstatSync(a, { bigint: true }).ino === lstatSync(b, { bigint: true }).ino;
 
 /** Local files of `root`, each under the sync repo's spelling when the disk treats both as one file. */
-function localFiles(root: SyncedRoot, state: SyncedState, theirs: string[]): Set<string> {
+export function localFiles(root: SyncedRoot, state: SyncedState, theirs: string[]): Set<string> {
   const local = new Set(listFiles(root.local, root.isExcluded));
   const spelled = new Map([...local].map((rel) => [looseKey(rel), rel]));
   for (const rel of theirs) {
@@ -128,7 +128,7 @@ function localFiles(root: SyncedRoot, state: SyncedState, theirs: string[]): Set
 }
 
 /** Whether `rel` is in the folder of the file `other`, or below it. */
-export const isBeside = (rel: string, other: string): boolean =>
+const isBeside = (rel: string, other: string): boolean =>
   parentsOf(rel).includes(dirname(other) === '.' ? '' : dirname(other));
 
 /**
@@ -153,11 +153,16 @@ function holdIgnored(root: SyncedRoot, state: SyncedState, rows: SyncedRow[]): s
 }
 
 /** Paths in the upstream commit's copy of `root`, relative to it. */
-export function upstreamFiles(root: SyncedRoot, state: SyncedState): string[] {
-  assertPlainParents(root, state.repo);
+export function treeFiles(root: SyncedRoot, state: SyncedState): string[] {
   return [...state.theirs.keys()]
     .filter((path) => path === root.repo || path.startsWith(`${root.repo}/`))
     .map((path) => path.slice(root.repo.length + 1).replaceAll('/', sep));
+}
+
+/** `treeFiles`, after refusing a link or a file above the repo folder. */
+export function upstreamFiles(root: SyncedRoot, state: SyncedState): string[] {
+  assertPlainParents(root, state.repo);
+  return treeFiles(root, state);
 }
 
 /** Plan one synced folder, writing nothing. */

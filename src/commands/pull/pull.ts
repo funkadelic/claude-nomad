@@ -3,6 +3,7 @@ import { join } from 'node:path';
 
 import { assertNoAutostashConflict } from '../autostash-guard.ts';
 import { backupBase, HOST, repoHome, type PathMap } from '../../core/config.ts';
+import { readForPull } from '../../sync/synced-state.ts';
 import { divergenceCheckExtras } from '../../sync/extras/extras.ts';
 import {
   buildMirrorSection,
@@ -396,7 +397,9 @@ function runPullWithBackupTs(
   // wet pull emits that WARN from remapExtrasPull, so passing heads here too
   // would double it. The return value splits the both-sides-modified files
   // into kept-local and replaced (`.claude`), carried into the wet result.
-  const diverged = divergenceCheckExtras(ts, dryRun ? prePostHeads : undefined, dryRun);
+  // What the sync repo has now, for every step that must keep private files.
+  const synced = readForPull(repo);
+  const diverged = divergenceCheckExtras(ts, dryRun ? prePostHeads : undefined, dryRun, synced);
   if (dryRun) {
     // computePreview renders the full tree including the Summary row with
     // verb='pull'; no separate emitSummary call (it would duplicate the row).
@@ -408,7 +411,7 @@ function runPullWithBackupTs(
     // sections for cmdPull to render: a composing caller (cmdSync) continues
     // with its own output afterwards, and a 'complete' line mid-stream reads
     // as if the command had ended.
-    computePreview(ts, map, 'pull', plansAgainst(sharedPlans, map), prePostHeads);
+    computePreview(ts, map, 'pull', plansAgainst(sharedPlans, map), prePostHeads, synced);
     return { tag: 'dry' };
   }
   // The discard the warning below names does not happen here; it happens a
@@ -448,6 +451,7 @@ function runPullWithBackupTs(
       prePostHeads,
       namesAlreadyReported(namesDerived, derivedSharedDirs, map),
       mirrorEvents.filter((e) => e.kind === 'mirror').map((e) => e.name),
+      synced,
     );
   // An unborn/uncapturable pre-rebase HEAD (fresh clone) is treated as
   // "changes present" so a first-ever pull is never collapsed to a no-op;

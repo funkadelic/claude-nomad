@@ -183,6 +183,45 @@ describe.skipIf(!hasBinary('git', '--version') || !hasBinary('gitleaks', 'versio
       expect(inOrigin('private.json')).toEqual(both(undefined));
     });
 
+    it.each<[string, Record<string, string | null>, string[], string | undefined]>([
+      ['drops', { '.gitignore': null }, ['pull', 'push'], undefined],
+      ['deletes all with', { '.gitignore': null, 'same.md': null }, ['sync'], undefined],
+      ['changes', { '.gitignore': 'other\n' }, ['push', 'pull', 'push'], 'other\n'],
+    ])(
+      'after another machine %s it, private files stay here and private',
+      (_n, theirs, steps, rule) => {
+        change(a, { '.gitignore': 'private.json\n', 'private.json': 'mine\n' });
+        nomad(a, ['push']);
+        nomad(b, ['pull']);
+        change(b, theirs);
+        nomad(b, ['push']);
+
+        const said = steps.map((step) => nomad(a, [step]));
+
+        expect(read(a, 'private.json')).toEqual(both('mine\n'));
+        expect(read(a, '.gitignore')).toEqual(both('private.json\n'));
+        expect(inOrigin('private.json')).toEqual(both(undefined));
+        expect(inOrigin('.gitignore')).toEqual(both(rule));
+        const pulled = said[steps.indexOf('pull')] ?? said[0];
+        expect(pulled).toContain('kept these 2 .gitignore files as they are');
+        // Push has nothing left to send the user to a pull for.
+        expect(nomad(a, ['push'])).not.toContain("another machine's");
+      },
+    );
+
+    it('a harmless change to a .gitignore still arrives', () => {
+      change(a, { '.gitignore': 'private.json\n', 'private.json': 'mine\n' });
+      nomad(a, ['push']);
+      nomad(b, ['pull']);
+      change(b, { '.gitignore': 'private.json\nmore\n' });
+      nomad(b, ['push']);
+      expect(nomad(a, ['push'])).toContain("kept another machine's changes to 2 files");
+      expect(nomad(a, ['pull', '--dry-run'])).not.toContain('would keep');
+      expect(nomad(a, ['pull'])).not.toContain('kept this');
+      expect(read(a, '.gitignore')).toEqual(both('private.json\nmore\n'));
+      expect(read(a, 'private.json')).toEqual(both('mine\n'));
+    });
+
     it('works the same for shared names on a native Windows path', () => {
       // Only the platform value is faked, so this says nothing about a real Windows file system.
       const script = "Object.defineProperty(process, 'platform', { value: 'win32' });";
