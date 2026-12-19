@@ -55,7 +55,7 @@ const copy = async (): Promise<SyncedState> => {
   const { readSynced } = await import('./synced-state.ts');
   const synced = readSynced(w.repo);
   (await import('./extras/extras.ts')).remapExtrasPush(`ts-${pushes++}`, { synced });
-  (await import('./skills-sync.ts')).syncSkillsPush({ synced });
+  (await import('./skills-sync.ts')).syncSkillsPush(`ts-${pushes++}`, { synced });
   return synced;
 };
 const send = async (): Promise<SyncedState> => {

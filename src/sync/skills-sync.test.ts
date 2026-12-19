@@ -546,7 +546,7 @@ describe('syncSkillsPull', () => {
 
     const { syncSkillsPull, syncSkillsPush } = await import('./skills-sync.ts');
     syncSkillsPull('20260720-sync-pull', { pre, post });
-    syncSkillsPush();
+    syncSkillsPush('ts');
 
     // Present in BOTH the local tree and the repo after the pull-then-push
     // sequence: nomad sync no longer loses the never-pushed skill.
@@ -591,7 +591,7 @@ describe('syncSkillsPush', () => {
     mkdirSync(join(localSkills, 'pr-feedback-sweep'), { recursive: true });
     writeFileSync(join(localSkills, 'pr-feedback-sweep', 'SKILL.md'), '# pr-feedback-sweep\n');
     const { syncSkillsPush } = await import('./skills-sync.ts');
-    syncSkillsPush();
+    syncSkillsPush('ts');
     expect(existsSync(join(sharedSkills, 'pr-feedback-sweep'))).toBe(true);
   });
 
@@ -601,7 +601,7 @@ describe('syncSkillsPush', () => {
     mkdirSync(join(localSkills, 'gsd-foo'), { recursive: true });
     writeFileSync(join(localSkills, 'gsd-foo', 'SKILL.md'), '# gsd-foo\n');
     const { syncSkillsPush } = await import('./skills-sync.ts');
-    syncSkillsPush();
+    syncSkillsPush('ts');
     expect(existsSync(join(sharedSkills, 'graphify'))).toBe(true);
     expect(existsSync(join(sharedSkills, 'gsd-foo'))).toBe(false);
   });
@@ -614,7 +614,7 @@ describe('syncSkillsPush', () => {
     mkdirSync(join(localSkills, 'graphify'), { recursive: true });
     writeFileSync(join(localSkills, 'graphify', 'SKILL.md'), '# graphify\n');
     const { syncSkillsPush } = await import('./skills-sync.ts');
-    syncSkillsPush();
+    syncSkillsPush('ts');
     expect(existsSync(join(sharedSkills, 'gsd-stale'))).toBe(false);
     expect(existsSync(join(sharedSkills, 'graphify'))).toBe(true);
   });
@@ -623,7 +623,7 @@ describe('syncSkillsPush', () => {
     rmSync(localSkills, { recursive: true, force: true });
     const { syncSkillsPush } = await import('./skills-sync.ts');
     // Must not throw and must not create sharedSkills.
-    syncSkillsPush();
+    syncSkillsPush('ts');
     expect(existsSync(sharedSkills)).toBe(false);
   });
 
@@ -639,7 +639,7 @@ describe('syncSkillsPush', () => {
     expect(lstatSync(localSkills).isSymbolicLink()).toBe(true);
 
     const { syncSkillsPush } = await import('./skills-sync.ts');
-    expect(() => syncSkillsPush()).not.toThrow();
+    expect(() => syncSkillsPush('ts')).not.toThrow();
 
     // shared/skills and its content must survive untouched (not wiped).
     expect(existsSync(join(sharedSkills, 'graphify', 'SKILL.md'))).toBe(true);
@@ -653,7 +653,7 @@ describe('syncSkillsPush', () => {
     mkdirSync(join(localSkills, 'graphify'), { recursive: true });
     writeFileSync(join(localSkills, 'graphify', 'SKILL.md'), '# graphify\n');
     const { syncSkillsPush } = await import('./skills-sync.ts');
-    syncSkillsPush();
+    syncSkillsPush('ts');
     expect(existsSync(join(sharedSkills, 'synced'))).toBe(false);
     expect(existsSync(join(sharedSkills, 'graphify'))).toBe(true);
   });

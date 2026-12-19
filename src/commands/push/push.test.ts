@@ -679,7 +679,10 @@ describe('cmdPush: skills pipeline integration', () => {
     const { cmdPush } = await import('./push.ts');
     await expect(cmdPush({ dryRun: true })).resolves.toBeUndefined();
 
-    expect(syncSkillsPushMock).toHaveBeenCalledWith(expect.objectContaining({ dryRun: true }));
+    expect(syncSkillsPushMock).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ dryRun: true }),
+    );
   });
 
   it('WET push: syncSkillsPush is called after remapExtrasPush (call order)', async () => {

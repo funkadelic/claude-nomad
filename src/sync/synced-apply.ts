@@ -1,15 +1,25 @@
 /** Carries out the plans of `synced-files.ts` in the sync repo, and tells the user about them. */
 
-import { copyFileSync, lstatSync, mkdirSync, readlinkSync, rmSync, symlinkSync } from 'node:fs';
+import {
+  copyFileSync,
+  lstatSync,
+  mkdirSync,
+  readlinkSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+} from 'node:fs';
 import { dirname, join } from 'node:path';
 
+import { backupBase } from '../core/config.ts';
+import { backupRepoWrite } from '../core/utils.fs.ts';
 import { gitOrFatal, log, warn } from '../core/utils.ts';
 import { pruneEmptyDirs } from './remap.mirror.ts';
 import { obstruction } from './remap.selective.ts';
 import { listFiles } from './remap.size.ts';
 import { shQuotePrintable } from './resume.ts';
 import { escapeUnsafe } from './settings-classify.ts';
-import { planFiles, repoPathOf, type SyncedRoot } from './synced-files.ts';
+import { planFiles, repoPathOf, upstreamFiles, type SyncedRoot } from './synced-files.ts';
 import { idsOnDisk, type SyncedState } from './synced-state.ts';
 
 /** Most file names one message lists. */
@@ -86,6 +96,43 @@ export function pushFiles(root: SyncedRoot, state: SyncedState, dryRun = false):
   for (const rel of plan.remove) rmSync(join(target, rel), { recursive: true, force: true });
   for (const rel of plan.copy) copyEntry(join(root.local, rel), target, join(target, rel));
   pruneRepoFolder(root, state);
+}
+
+/** Whether the local side is a link to the repo folder itself, so edits there are this machine's own. */
+function isLiveLink(root: SyncedRoot, state: SyncedState): boolean {
+  try {
+    return realpathSync(root.local) === realpathSync(join(state.repo, root.repo));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * For a synced folder with no real folder on this machine: take what a stopped push left in the
+ * repo folder out of the next commit, and say so. Removes nothing the upstream commit has. Before
+ * the first push there is no such commit to go back to, so nothing changes.
+ *
+ * @param ts - Backup timestamp; the repo folder is saved under it first.
+ */
+export function keepUpstream(
+  root: SyncedRoot,
+  state: SyncedState,
+  ts: string,
+  dryRun = false,
+): void {
+  if (state.firstCommit === '' || isLiveLink(root, state)) return;
+  const staying = upstreamFiles(root, state);
+  const count = leftoversOf(root, state).length + changedInRepo(root, state, staying).length;
+  if (count === 0) return;
+  if (!dryRun) {
+    backupRepoWrite(join(state.repo, root.repo), ts, state.repo);
+    resetFolder(root, state, staying);
+    pruneRepoFolder(root, state);
+  }
+  const saved = dryRun ? '' : `. Copies are in ${escapeUnsafe(join(backupBase(), ts, 'repo'))}`;
+  log(
+    `${dryRun ? 'would undo' : 'undid'} changes to ${fileCount(count)} in ${escapeUnsafe(root.repo)} of the sync repo that were never sent and are not on this machine${saved}`,
+  );
 }
 
 /**
