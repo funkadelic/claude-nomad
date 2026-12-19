@@ -100,7 +100,7 @@ export function pushFiles(root: SyncedRoot, state: SyncedState, dryRun = false):
 }
 
 /** Whether the local side is a link to the repo folder itself, so edits there are this machine's own. */
-function isLiveLink(root: SyncedRoot, state: SyncedState): boolean {
+export function isLiveLink(root: SyncedRoot, state: SyncedState): boolean {
   try {
     return realpathSync(root.local) === realpathSync(join(state.repo, root.repo));
   } catch {
