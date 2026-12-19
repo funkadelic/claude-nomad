@@ -234,9 +234,9 @@ commits with `git push`. Run `nomad push` once more after that, so nomad records
 
 Make changes to these files in their own folders too, not in the sync repo: a commit you make there
 by hand and have not sent yet is undone by the next push, and then exists only in the git history.
-If `~/.claude/skills`, a project's `.claude` or, on native Windows, a shared name is missing or is a
-link on this machine, push sends nothing from it, and undoes unsent changes to its copy in the sync
-repo. It says how many and where it saved them. A link to that copy itself is left alone.
+If `~/.claude/skills` or a project's `.claude` is missing or is a link on this machine, push sends
+nothing from it, and undoes unsent changes to its copy in the sync repo. It says how many and where
+it saved them. A link to that copy itself is left alone.
 
 Before it commits anything, push asks GitHub (through `gh`) whether your sync repo is private, and
 stops if it is not. There is no flag to override this: make the repo private and push again. When

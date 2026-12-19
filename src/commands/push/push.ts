@@ -372,7 +372,7 @@ export async function runPushCore(
   const linkNames = map !== null ? allSharedLinks(map) : undefined;
   copyStep('shared config', dryRun, () => {
     // The sink keeps a dry run from printing a line per shared name, as the real push prints none.
-    syncSharedLinksPush(map, ts, { linkNames, synced, dryRun, onPreview: () => undefined });
+    syncSharedLinksPush(map, { linkNames, synced, dryRun, onPreview: () => undefined });
     if (!dryRun) stripGsdHooksFromBase(repo, backup);
   });
   reportPush(synced, dryRun);
