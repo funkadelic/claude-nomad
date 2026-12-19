@@ -24,6 +24,7 @@ const state = (replaced: string[], left: number, more: Partial<SyncedState> = {}
   modes: true,
   replaced,
   left,
+  kept: 0,
   unchecked: [],
   ...more,
 });
@@ -50,8 +51,26 @@ describe('reportPush', () => {
     reportPush(state(['a'], 1), true);
     expect(lines[0]).toContain("this machine's copy would replace 1 file that");
     expect(lines[1]).toContain(
-      "would keep another machine's changes to 1 file; run `nomad pull` to get them",
+      "would keep another machine's changes to 1 file; push first, then run `nomad pull` to get them",
     );
+  });
+
+  it.each([
+    [false, 'kept 2 files found in the sync repo but not on this machine. '],
+    [true, 'would keep 2 files found'],
+  ])('says what it kept without a record (dry run %s)', (dryRun, text) => {
+    reportPush(state([], 0, { kept: 2, record: undefined }), dryRun);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain(text);
+    expect(lines[0]).toContain('nomad has no record yet of what this machine had');
+    expect(lines[0]).toContain('comes back on the next pull; delete it again then.');
+  });
+
+  it('says nothing about kept files with a record, before the first push, or when there are none', () => {
+    reportPush(state([], 0, { kept: 2 }));
+    reportPush(state([], 0, { kept: 2, record: undefined, firstCommit: '' }));
+    reportPush(state([], 0, { record: undefined }));
+    expect(lines).toEqual([]);
   });
 
   it.each([

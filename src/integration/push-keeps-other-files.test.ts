@@ -154,7 +154,8 @@ describe.skipIf(!hasBinary('git', '--version') || !hasBinary('gitleaks', 'versio
       const would = about(real).map((l) =>
         l
           .replace('copy replaced', 'copy would replace')
-          .replace('kept another', 'would keep another'),
+          .replace('kept another', 'would keep another')
+          .replace('; run', '; push first, then run'),
       );
       expect(about(dry)).toEqual(would);
     });
