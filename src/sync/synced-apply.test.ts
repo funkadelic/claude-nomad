@@ -103,6 +103,9 @@ describe('reportPull', () => {
     reportPull(state([], 0, { keptIgnores: new Map([['/h/x/.gitignore', 2]]) }));
     expect(lines).toHaveLength(1);
     expect(lines[0]).toContain('kept this .gitignore as it is: /h/x/.gitignore (hides 2 files). ');
+    // It may be a new .gitignore of this machine, so no other machine is blamed.
+    expect(lines[0]).toContain('The sync repo has a different version or none.');
+    expect(lines[0]).not.toContain('nother machine');
     expect(lines[0]).toContain('move or delete those files, then run `nomad pull` again');
   });
 
