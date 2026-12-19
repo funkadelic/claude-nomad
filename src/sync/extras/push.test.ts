@@ -387,6 +387,22 @@ describe('remapExtrasPush (integration)', () => {
     expect(existsSync(join(sharedExtras, 'foo', '.claude', 'a.md'))).toBe(false);
   });
 
+  it('.claude in a dry run is listed, with nothing written or backed up', async () => {
+    mkdirSync(join(projectRoot, '.claude'));
+    writeFileSync(join(projectRoot, '.claude', 'a.md'), 'new\n');
+    mkdirSync(join(sharedExtras, 'foo', '.claude'), { recursive: true });
+    writeFileSync(join(sharedExtras, 'foo', '.claude', 'a.md'), 'old\n');
+    const projects = { foo: { 'test-host': projectRoot } };
+    writeFileSync(mapPath, JSON.stringify({ projects, extras: { foo: ['.claude'] } }));
+
+    const { remapExtrasPush } = await import('./extras.ts');
+    const result = remapExtrasPush('20261218-dry', { dryRun: true });
+
+    expect([result.pushed, result.wouldPush]).toEqual([[], ['foo/.claude']]);
+    expect(readFileSync(join(sharedExtras, 'foo', '.claude', 'a.md'), 'utf8')).toBe('old\n');
+    expect(existsSync(join(cacheBase, '20261218-dry'))).toBe(false);
+  });
+
   it('.planning push excludes ALWAYS_NEVER_SYNC files from the repo working tree', async () => {
     // A secret file with an ALWAYS_NEVER_SYNC basename in .planning must never
     // reach the repo working tree on push, even before the allow-list gate.
