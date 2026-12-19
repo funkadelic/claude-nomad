@@ -13,7 +13,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, sep } from 'node:path';
+import { dirname, join, sep } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 
@@ -288,6 +288,7 @@ describe('remapPull (integration)', () => {
     // ~/.cache/claude-nomad/backup/<ts>/repo/ before the clobber.
     mkdirSync(join(sharedProjects, 'foo'), { recursive: true });
     writeFileSync(join(sharedProjects, 'foo', 'older.jsonl'), '{"old":true}\n');
+    writeFileSync(join(sharedProjects, 'foo', 'newer.jsonl'), '{"before":true}\n');
     const encodedLocal = join(claudeProjects, '-tmp-foo');
     mkdirSync(encodedLocal, { recursive: true });
     writeFileSync(join(encodedLocal, 'newer.jsonl'), '{"new":true}\n');
@@ -300,7 +301,7 @@ describe('remapPull (integration)', () => {
     remapPush('20260516-000000');
 
     // The repo side gains the newer file and keeps the one only it has.
-    expect(existsSync(join(sharedProjects, 'foo', 'newer.jsonl'))).toBe(true);
+    expect(readFileSync(join(sharedProjects, 'foo', 'newer.jsonl'), 'utf8')).toBe('{"new":true}\n');
     expect(existsSync(join(sharedProjects, 'foo', 'older.jsonl'))).toBe(true);
     // The older file is also in the repo-scoped backup root.
     const backupOlder = join(
@@ -317,6 +318,9 @@ describe('remapPull (integration)', () => {
     );
     expect(existsSync(backupOlder)).toBe(true);
     expect(readFileSync(backupOlder, 'utf8')).toBe('{"old":true}\n');
+    // Taken before the first write, so it holds the content the push replaced.
+    const backupNewer = join(dirname(backupOlder), 'newer.jsonl');
+    expect(readFileSync(backupNewer, 'utf8')).toBe('{"before":true}\n');
   });
 
   it('skips entries whose host path is the TBD placeholder (no mutation, no backup)', async () => {
@@ -1627,6 +1631,34 @@ describe('remapPush selective', () => {
         }
       },
     );
+
+    it('refuses a project link whose target is missing instead of deleting its sessions', async () => {
+      rmSync(localDir, { recursive: true });
+      symlinkSync(join(testHome, 'unplugged'), localDir, 'junction');
+      mkdirSync(repoFoo(), { recursive: true });
+      writeFileSync(join(repoFoo(), 'a.jsonl'), '{}\n');
+      const selection = { changed: new Set<string>(), deleted: [join(localDir, 'a.jsonl')] };
+      const { remapPush } = await import('./remap.ts');
+      for (const opts of [{ selection }, { deleted: selection.deleted }]) {
+        for (const dryRun of [true, false]) {
+          expect(() => remapPush('20261218-000000', { ...opts, dryRun })).toThrow(
+            /-tmp-foo is a link to a folder nomad cannot reach/,
+          );
+        }
+      }
+      expect(readFileSync(join(repoFoo(), 'a.jsonl'), 'utf8')).toBe('{}\n');
+    });
+
+    it('clears a stray temp folder on a real push when there are no local sessions at all', async () => {
+      rmSync(claudeProjects, { recursive: true });
+      const stray = join(sharedProjects, 'foo.nomad-tmp');
+      mkdirSync(stray, { recursive: true });
+      const { remapPush } = await import('./remap.ts');
+      remapPush('20261218-000000', { dryRun: true });
+      expect(existsSync(stray)).toBe(true);
+      remapPush('20261218-000000');
+      expect(existsSync(stray)).toBe(false);
+    });
 
     it.each(['link', 'file'])(
       'cold start: refuses a project dir that is itself a %s before writing anything',

@@ -363,8 +363,11 @@ export function remapPush(
   const repoProjects = join(repo, 'shared', 'projects');
 
   const reverse = buildReverseMap(map);
-  if (!existsSync(localProjects)) return { unmapped, collisions: 0, pushed, wouldPush };
   assertPlainProjectsRoot(repo);
+  if (!existsSync(localProjects)) {
+    if (!dryRun) clearStrayCopies(repoProjects, map);
+    return { unmapped, collisions: 0, pushed, wouldPush };
+  }
 
   const deleted = opts.selection?.deleted ?? opts.deleted;
   const ctx: PushContext = {

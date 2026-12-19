@@ -1,4 +1,4 @@
-import { lstatSync, mkdirSync, readdirSync, rmdirSync, rmSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, rmdirSync, rmSync } from 'node:fs';
 import { dirname, join, relative, sep } from 'node:path';
 
 import { HOST, type PathMap } from '../core/config.ts';
@@ -44,6 +44,15 @@ function assertPlainLocalDir(localDir: string): void {
   die(
     `${escapeUnsafe(localDir)} is a link or a file, not a real folder, so push cannot copy its sessions. ` +
       'Put the real session folder at that path, then push again.',
+  );
+}
+
+/** Refuse a project link whose target is missing: every session behind it would read as deleted. */
+function assertReachable(localDir: string): void {
+  if (existsSync(localDir)) return;
+  die(
+    `${escapeUnsafe(localDir)} is a link to a folder nomad cannot reach, so push cannot tell which sessions you deleted. ` +
+      'Reconnect that folder or remove the link, then push again.',
   );
 }
 
@@ -198,6 +207,7 @@ export function planProject(
   repoDst: string,
   ctx: PushContext,
 ): ProjectPush {
+  assertReachable(localDir);
   const sel = ctx.selection;
   if (sel !== undefined && !selectionNeedsMirror(sel, localDir, repoDst)) {
     return {
@@ -221,7 +231,7 @@ export function planProject(
 export function reportKept(count: number, dryRun: boolean): void {
   if (count === 0) return;
   log(
-    `${dryRun ? 'would keep' : 'kept'} ${count} session ${count === 1 ? 'file' : 'files'} found in the sync repo but not on this machine. ` +
+    `${dryRun ? 'would keep' : 'kept'} ${count} session ${count === 1 ? 'file' : 'files'} found in the sync repo but not among the sessions on this machine. ` +
       'nomad has no record of what this machine had at an earlier push, so it cannot tell a session you deleted from one another machine added. ' +
       'Anything you did delete comes back on the next pull.',
   );

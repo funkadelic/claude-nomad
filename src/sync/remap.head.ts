@@ -94,7 +94,8 @@ export function headReader(repo: string): CompareWithHead {
 /** Put files back to HEAD's content through the temp folder `tmp`, one rename each. */
 export function restoreKept(restore: Restore[], repo: string, repoDst: string, tmp: string): void {
   // `--work-tree` sends HEAD's files to `tmp` and leaves the index alone. Absolute, as git runs in `repo`.
-  const git = ['--literal-pathspecs', `--work-tree=${resolve(tmp)}`];
+  // The temp path is longer than the final one, so let git go past the 260-character limit on Windows.
+  const git = ['-c', 'core.longpaths=true', '--literal-pathspecs', `--work-tree=${resolve(tmp)}`];
   const args = [...git, 'restore', '--source=HEAD', '--worktree', '--'];
   let left = restore;
   while (left.length > 0) {

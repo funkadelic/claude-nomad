@@ -251,12 +251,12 @@ describe('full re-copy of one project', () => {
       expect(git('status', '--porcelain')).toBe('');
     });
 
-    it.each(['synced\n', 'changed\n'])(
+    it.for(['synced\n', 'changed\n'])(
       'an extra name beside a synced one holding %j gets the synced content',
-      (upper) => {
+      (upper, ctx) => {
         put(dst, 'M.md', 'synced\n');
         commit();
-        if (!bothCases(upper, 'mine\n')) return;
+        if (!bothCases(upper, 'mine\n')) ctx.skip();
         expect(run()).toMatchObject({ remove: [], kept: 2 });
         expect([read('M.md'), read('m.md')]).toEqual(['synced\n', 'synced\n']);
       },
