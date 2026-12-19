@@ -398,7 +398,7 @@ export async function runPushCore(
   // return without dying. A real push with a non-empty status still dies.
   if (map === null) {
     if (dryRun) {
-      runDryRunPreview(st, null, repo, selection);
+      runDryRunPreview(st, null, repo, { selection, synced });
       return { tag: 'dry' };
     }
     return die('path-map.json missing, cannot enforce push allow-list');
@@ -410,7 +410,7 @@ export async function runPushCore(
   // which prints any recovery below the rendered tree. The manifest is never
   // written on a dry-run.
   if (dryRun) {
-    runDryRunPreview(st, map, repo, selection);
+    runDryRunPreview(st, map, repo, { selection, synced });
     return { tag: 'dry' };
   }
   // commitAndPush reports whether it actually committed and pushed: the
