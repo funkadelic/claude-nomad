@@ -216,8 +216,8 @@ this machine of which files were last the same here and in the sync repo:
 - If you and another machine both changed a file, push sends yours. It names up to ten such files
   and counts the rest. The other versions stay in the sync repo's git history.
 - A file that a `.gitignore` in one of these folders hides stays on this machine, also when another
-  machine changed or deleted that `.gitignore`. [`pull`](#pull) keeps your old `.gitignore` for as
-  long as you have such files.
+  machine changed or deleted that `.gitignore`, or added one that would show the file.
+  [`pull`](#pull) keeps your `.gitignore` files as they are for as long as you have such files.
 
 Without a record (the first push after you install or upgrade nomad, switch to another sync repo, or
 map a project to another folder), push deletes nothing. If there is no record at all, it tells you

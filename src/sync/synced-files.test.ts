@@ -187,6 +187,23 @@ describe.each(FOLDERS)('push of $name', ({ repo, local, push }) => {
       expect(w.inOrigin(repo)).toEqual(sent);
     });
 
+    it.each([
+      ['added one', {}],
+      ['changed one this machine deleted', { 'x/sub/.gitignore': 'none\n' }],
+    ])('stay private when another machine %s that shows them', async (_name, own) => {
+      mine({ 'x/sub/private.json': '1\n', 'x/sub/k.md': 'k\n', ...own });
+      await send();
+      for (const rel of Object.keys(own)) rmSync(join(local(), rel));
+      theirs({ 'x/sub/.gitignore': '!private.json\n' });
+      mine({ 'x/sub/new.md': 'new\n' });
+      await send();
+      const sent = w.inOrigin(repo);
+      expect(sent['x/sub/.gitignore']).toBe('!private.json');
+      expect(sent['x/sub/new.md']).toBe('new');
+      expect(Object.keys(sent)).not.toContain('x/sub/private.json');
+      expect(isThere(join(local(), 'x', 'sub', 'private.json'))).toBe(true);
+    });
+
     it('stay private in a skill that is a clone of its own', async () => {
       theirs({ 'x/.gitignore': null });
       g(['init', '-q'], join(local(), 'x'));
