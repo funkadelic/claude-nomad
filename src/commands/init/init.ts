@@ -11,6 +11,7 @@ import { join } from 'node:path';
 
 import { claudeHome, type PathMap, repoHome } from '../../core/config.ts';
 import {
+  disableActionsCommand,
   disableActions,
   ghAuthStatus,
   isActionsEnabled,
@@ -25,6 +26,7 @@ import { classifyPresence } from '../../core/fs-presence.ts';
 import { die, item, log, warn } from '../../core/utils.ts';
 import type { SpawnSyncFn } from '../../core/spawn-sync.ts';
 import { writeJsonAtomic } from '../../core/utils.fs.ts';
+import { escapeUnsafe } from '../../sync/settings-classify.ts';
 
 /**
  * The HTML comment line that anchors `shared/CLAUDE.md` on a fresh scaffold.
@@ -119,13 +121,13 @@ function installScaffold(repo: string, snapshot: boolean): void {
   }
 }
 
-/** Rename `from` to `to`; `false` when that fails. */
-function tryRename(from: string, to: string): boolean {
+/** Rename `from` to `to`; the error text when that fails, else `null`. */
+function tryRename(from: string, to: string): string | null {
   try {
     renameSync(from, to);
-    return true;
-  } catch {
-    return false;
+    return null;
+  } catch (err) {
+    return (err as Error).message;
   }
 }
 
@@ -141,10 +143,13 @@ function moveScaffold(staging: string, repo: string): void {
       moved.push(name);
     }
   } catch (err) {
-    const stuck = moved.filter((name) => !tryRename(join(repo, name), join(staging, name)));
+    const stuck = moved.flatMap((name) => {
+      const why = tryRename(join(repo, name), join(staging, name));
+      return why === null ? [] : [`${name} (could not move it back: ${escapeUnsafe(why)})`];
+    });
     const remove = stuck.length === 0 ? '' : `remove ${stuck.join(', ')} from that folder, `;
     die(
-      `could not move the new files into ${repo} (${(err as Error).message}). Fix what the error names, ${remove}then run 'nomad init' again.`,
+      `could not move the new files into ${escapeUnsafe(repo)} (${escapeUnsafe((err as Error).message)}). Fix what the error names, ${remove}then run 'nomad init' again.`,
     );
   }
 }
@@ -295,13 +300,13 @@ function maybeDisableRepoActions(repoHome: string, run?: SpawnSyncFn): void {
   const ghStatus = ghAuthStatus(run);
   if (ghStatus === 'gh-not-installed') {
     log(
-      `tip: install gh CLI and run 'gh api -X PUT repos/${ref.owner}/${ref.repo}/actions/permissions -F enabled=false' to disable Actions on your private repo.`,
+      `tip: install gh CLI and run '${disableActionsCommand(ref)}' to disable Actions on your private repo.`,
     );
     return;
   }
   if (ghStatus === 'gh-not-authed') {
     log(
-      `tip: run 'gh auth login --hostname github.com' then 'gh api -X PUT repos/${ref.owner}/${ref.repo}/actions/permissions -F enabled=false' to disable Actions on your private repo.`,
+      `tip: run 'gh auth login --hostname github.com' then '${disableActionsCommand(ref)}' to disable Actions on your private repo.`,
     );
     return;
   }
@@ -316,7 +321,7 @@ function maybeDisableRepoActions(repoHome: string, run?: SpawnSyncFn): void {
     isPrivate = isRepoPrivate(ref, run);
   } catch {
     log(
-      `could not determine privacy for ${ref.owner}/${ref.repo}; run 'gh api -X PUT repos/${ref.owner}/${ref.repo}/actions/permissions -F enabled=false' manually if it is private.`,
+      `could not determine privacy for ${ref.owner}/${ref.repo}; run '${disableActionsCommand(ref)}' manually if it is private.`,
     );
     return;
   }
@@ -345,7 +350,7 @@ function maybeDisableRepoActions(repoHome: string, run?: SpawnSyncFn): void {
     log(`disabled GitHub Actions on private repo ${ref.owner}/${ref.repo}`);
   } catch {
     log(
-      `could not auto-disable Actions on ${ref.owner}/${ref.repo}; run 'gh api -X PUT repos/${ref.owner}/${ref.repo}/actions/permissions -F enabled=false' manually.`,
+      `could not auto-disable Actions on ${ref.owner}/${ref.repo}; run '${disableActionsCommand(ref)}' manually.`,
     );
   }
 }

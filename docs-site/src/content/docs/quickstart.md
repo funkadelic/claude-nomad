@@ -258,7 +258,7 @@ refused. When they cannot check, they carry on without a message. `nomad doctor`
 both cases: it fails when the repo is public and tells you when its privacy was not checked.
 
 `nomad init` also disables Actions on the new repo as soon as it is created, via the
-GitHub API call `gh api -X PUT repos/<owner>/<repo>/actions/permissions -F enabled=false`. What
+GitHub API call `gh api --hostname github.com -X PUT repos/<owner>/<repo>/actions/permissions -F enabled=false`. What
 this means for you: the repo `nomad init` creates ships no workflows of its own, so this is a
 precaution, not a fix for a known problem. It guarantees that no CI (which could echo transcript
 content into build logs) can ever run against your private data repo, even if a workflow file is

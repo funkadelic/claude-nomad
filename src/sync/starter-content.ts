@@ -47,6 +47,14 @@ function isRealEntry(path: string): boolean {
 }
 
 /**
+ * Whether `local` is the user's own content while `shared` is still untouched
+ * starter content, so a pull leaves `local` alone.
+ */
+export function holdsOwnFiles(local: string, shared: string): boolean {
+  return isStarterContent(shared) && isRealEntry(local) && !isStarterContent(local);
+}
+
+/**
  * Whether a pull would swap the user's own files at `local` for the untouched
  * starter content at `shared`. Warns and says how to share them when it would.
  *
@@ -55,7 +63,7 @@ function isRealEntry(path: string): boolean {
  * @param shared - The sync repo's `shared/<name>`.
  */
 export function keepsOwnFiles(name: string, local: string, shared: string): boolean {
-  if (!isStarterContent(shared) || !isRealEntry(local) || isStarterContent(local)) return false;
+  if (!holdsOwnFiles(local, shared)) return false;
   // On Windows `nomad push` copies local files into the repo by itself.
   const how =
     process.platform === 'win32'

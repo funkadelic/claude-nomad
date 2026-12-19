@@ -651,7 +651,7 @@ Two further warning-only drift checks run in `nomad doctor`. The gitleaks versio
 when the local gitleaks major.minor differs from the CI-pinned `GITLEAKS_PINNED_VERSION` (gitleaks
 rule and allowlist behavior tracks the minor line, so a patch-only difference stays as a pass),
 and is silent when gitleaks is not on PATH. The Actions-drift line (carrying a
-`gh api -X PUT repos/<owner>/<repo>/actions/permissions -F enabled=false` remediation hint) fires
+`gh api --hostname github.com -X PUT repos/<owner>/<repo>/actions/permissions -F enabled=false` remediation hint) fires
 when origin is a private GitHub repo that is gh-authed with Actions re-enabled, complementing
 the auto-disable that runs on `nomad init` (see [Quickstart](/claude-nomad/quickstart/)); it is silent on every
 prerequisite miss (non-GitHub origin, `gh` unauthed, public repo, or Actions already off).

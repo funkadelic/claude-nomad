@@ -582,6 +582,21 @@ describe('describeSkippedMirrorDiscard', () => {
     expect(describeSkippedMirrorDiscard(repoUnderHome, TS)?.count).toBe(2);
   });
 
+  it('does not count a name whose own files the pull keeps', async () => {
+    mkdirSync(join(sharedDir, 'commands'), { recursive: true });
+    writeFileSync(join(sharedDir, 'commands', '.gitkeep'), '');
+    mkdirSync(join(claudeDir, 'commands'), { recursive: true });
+    writeFileSync(join(claudeDir, 'commands', 'deploy.md'), '# host deploy\n');
+
+    stubPlatform('win32');
+    const { describeSkippedMirrorDiscard } = await import('./win32.ts');
+    expect(describeSkippedMirrorDiscard(repoUnderHome, TS)).toBeNull();
+
+    writeFileSync(join(sharedDir, 'CLAUDE.md'), '# repo copy\n');
+    writeFileSync(join(claudeDir, 'CLAUDE.md'), '# host edit\n');
+    expect(describeSkippedMirrorDiscard(repoUnderHome, TS)?.count).toBe(1);
+  });
+
   it('returns null when nothing would have been captured', async () => {
     // No local CLAUDE.md at all, so the mirror has nothing to stage.
     stubPlatform('win32');

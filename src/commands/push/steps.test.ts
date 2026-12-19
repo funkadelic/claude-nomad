@@ -68,6 +68,8 @@ const NO_RESOLUTION = { redactAll: false, allowAll: false, allowRule: undefined 
 function mockCommitDeps(opts: {
   /** Staged status; a list is read one entry per call, the last one repeating. */
   statusLine: string | string[];
+  /** Live staged status, read on every call; replaces `statusLine`. */
+  statusFn?: () => string;
   verdict?: TestVerdict;
   resolveSpy?: ReturnType<typeof vi.fn>;
   gitOrFatalSpy?: ReturnType<typeof vi.fn>;
@@ -80,7 +82,9 @@ function mockCommitDeps(opts: {
     return {
       ...actual,
       gitOrFatal: opts.gitOrFatalSpy ?? vi.fn(),
-      gitStatusPorcelainZ: vi.fn(() => (statuses.length > 1 ? statuses.shift() : statuses[0])),
+      gitStatusPorcelainZ: vi.fn(
+        opts.statusFn ?? (() => (statuses.length > 1 ? statuses.shift() : statuses[0])),
+      ),
     };
   });
   vi.doMock('./manifest.ts', async (importOriginal) => {
@@ -668,6 +672,55 @@ describe('commitAndPush gsd unstage label', () => {
     const calls = gitOrFatalSpy.mock.calls as [string[], string][];
     const call = calls.find((c) => c[0][0] === verb);
     expect(call?.[1]).toBe(context);
+  });
+});
+
+describe('commitAndPush gsd unstage after leak recovery', () => {
+  let env: PushEnv;
+
+  beforeEach(() => {
+    env = makePushEnv();
+  });
+
+  afterEach(() => {
+    vi.doUnmock('./first-push.ts');
+    teardownPushEnv(env);
+  });
+
+  it('unstages gsd files that recovery staged again, before the commit', async () => {
+    vi.doMock('./first-push.ts', async (importOriginal) => {
+      const actual = await importOriginal<typeof firstPushModule>();
+      return { ...actual, headResolves: vi.fn(() => true) };
+    });
+    const mine = 'M  shared/CLAUDE.md\0';
+    let status = mine;
+    const gitOrFatalSpy = vi.fn();
+    const resolveSpy = vi.fn(() => {
+      status = `${mine}A  shared/hooks/gsd-x.js\0`;
+      return CLEAN_VERDICT;
+    });
+    mockCommitDeps({
+      statusLine: '',
+      statusFn: () => status,
+      verdict: { leak: true, verdictRow: '✗ 1 leak found', recovery: 'body', findings: [] },
+      resolveSpy,
+      gitOrFatalSpy,
+    });
+    const { commitAndPush } = await import('./steps.ts');
+    await commitAndPush(
+      makeState(),
+      'ts',
+      { projects: {} },
+      NO_RESOLUTION,
+      env.repoUnderHome,
+      EMPTY_MANIFEST,
+      false,
+    );
+    const calls = gitOrFatalSpy.mock.calls.map((c) => c[0] as string[]);
+    const unstage = calls.findIndex((c) => c[0] === 'restore');
+    const commit = calls.findIndex((c) => c[0] === 'commit');
+    expect(calls[unstage]).toEqual(['restore', '--staged', '--', 'shared/hooks/gsd-x.js']);
+    expect(unstage).toBeLessThan(commit);
   });
 });
 

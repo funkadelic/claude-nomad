@@ -50,10 +50,25 @@ describe('scrubStructural', () => {
 });
 
 describe('scrubCredentials', () => {
+  it('finds a URL credential after a file:// path in the same word', () => {
+    expect(scrubCredentials('file:///a,https://me:pa/s@host/x.git')).toBe(
+      'file:///a,https://<redacted>@host/x.git',
+    );
+    expect(scrubCredentials('https://@host and a@b')).toBe('https://@host and a@b');
+  });
+
+  it('stays fast on a very long run of URL separators', () => {
+    const text = 'x://'.repeat(50_000);
+    const start = performance.now();
+    expect(scrubCredentials(text)).toBe(text);
+    expect(performance.now() - start).toBeLessThan(2000);
+  });
+
   it('redacts a password that holds a raw / or @, and keeps file:// stack frames', () => {
     expect(scrubCredentials('init --remote https://me:pa/s@s@host/x.git')).toBe(
       'init --remote https://<redacted>@host/x.git',
     );
+    expect(scrubCredentials('profile://me:pa/s@host')).toBe('profile://<redacted>@host');
     const frame = 'at file:///opt/node_modules/.pnpm/a@1.0.0/a.js:1:2';
     expect(scrubCredentials(frame)).toBe(frame);
   });
