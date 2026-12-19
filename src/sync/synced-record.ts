@@ -1,7 +1,7 @@
 /** Keeps this machine's record of which synced files were last the same here and in the sync repo. */
 
 import { lstatSync, rmSync } from 'node:fs';
-import { basename, join, sep } from 'node:path';
+import { join, sep } from 'node:path';
 
 import {
   allSharedLinks,
@@ -20,8 +20,9 @@ import { pruneEmptyDirs } from './remap.mirror.ts';
 import { escapeUnsafe } from './settings-classify.ts';
 import { skillsRoot } from './skills-sync.ts';
 import { fileCount, nameList } from './synced-apply.ts';
-import { isBeside, planFiles, recordKey, type SyncedRoot, type SyncedRow } from './synced-files.ts';
-import { readSynced, SYNCED_RECORD_KIND } from './synced-state.ts';
+import { planFiles, recordKey, type SyncedRoot, type SyncedRow } from './synced-files.ts';
+import { findPrivate, keptPaths, noteKept, planKept } from './synced-private.ts';
+import { readSynced, SYNCED_RECORD_KIND, type SyncedState } from './synced-state.ts';
 
 /** One synced folder, and how a pull removes files from it that another machine deleted. */
 type Recorded = {
@@ -64,16 +65,19 @@ function removeGone(
   rows: SyncedRow[],
   isGone: (row: SyncedRow) => boolean,
   ts: string,
+  state: SyncedState,
 ): void {
-  if (backup === undefined) return;
-  const kept = new Set(
-    isWhole === true ? rows.filter((r) => r.isLocal && !isGone(r)).map(topOf) : [],
+  if (backup === undefined || !rows.some(isGone)) return;
+  const priv = findPrivate(root, state);
+  const stays = (r: SyncedRow): boolean => r.isLocal && !isGone(r) && !priv.files.has(r.rel);
+  const whole = new Set(isWhole === true ? rows.filter(stays).map(topOf) : []);
+  const leaving = new Set(
+    rows.filter((r) => isGone(r) && !whole.has(topOf(r))).map(({ rel }) => rel),
   );
-  const staying = rows.filter((r) => r.isLocal && (!isGone(r) || kept.has(topOf(r))));
-  // Without its `.gitignore`, a private file that stays here would go out on the next push.
-  const isStillNeeded = ({ rel }: SyncedRow): boolean =>
-    basename(rel) === '.gitignore' && staying.some((r) => isBeside(r.rel, rel));
-  const gone = rows.filter((r) => isGone(r) && !kept.has(topOf(r)) && !isStillNeeded(r));
+  const kept = planKept(root, state, (rel) => leaving.has(rel), priv);
+  noteKept(root, state, kept);
+  const { files } = keptPaths(kept);
+  const gone = rows.filter((r) => leaving.has(r.rel) && !files.has(r.rel));
   if (gone.length === 0) return;
   for (const { abs } of gone) backup(abs, ts);
   for (const { abs } of gone) rmSync(abs, { force: true });
@@ -93,16 +97,20 @@ function removeGone(
  * after a push with nothing to send, or after a pull was applied. A failure warns and never throws.
  *
  * @param map - Parsed `path-map.json`, for the shared names native Windows copies.
- * @param ts - Backup timestamp of a pull; only then are files another machine deleted removed here.
+ * @param pull - A pull's backup timestamp and state; only then are files another machine deleted
+ *   removed here.
  */
-export function recordSynced(map: PathMap | null, ts?: string): void {
+export function recordSynced(
+  map: PathMap | null,
+  pull?: { ts: string; synced: SyncedState },
+): void {
   try {
-    const state = readSynced(repoHome());
+    const state = pull?.synced ?? readSynced(repoHome());
     if (state.firstCommit === '') return;
     const folders = recordedRoots(map);
     const rowsOf = (): SyncedRow[][] => folders.map(({ root }) => planFiles(root, state).rows);
     let rows = rowsOf();
-    if (ts !== undefined) {
+    if (pull !== undefined) {
       // A project over the home folder also covers `~/.claude/skills`, and may still have the file.
       const held = new Set(
         rows
@@ -112,7 +120,7 @@ export function recordSynced(map: PathMap | null, ts?: string): void {
       );
       const isGone = (r: SyncedRow): boolean =>
         r.verdict === 'leave' && r.theirs === undefined && !held.has(r.abs);
-      folders.forEach((folder, i) => removeGone(folder, rows[i], isGone, ts));
+      folders.forEach((folder, i) => removeGone(folder, rows[i], isGone, pull.ts, state));
       rows = rowsOf();
     }
     const files: Record<string, ManifestEntry> = {};

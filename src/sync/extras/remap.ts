@@ -24,7 +24,8 @@ import { warn } from '../../core/utils.ts';
 import { escapeUnsafe } from '../settings-classify.ts';
 import { isLiveLink, keepUpstream, pushFiles } from '../synced-apply.ts';
 import { hasRealFolder, type SyncedRoot } from '../synced-files.ts';
-import { readSynced, type SyncedState } from '../synced-state.ts';
+import { keepPrivate } from '../synced-private.ts';
+import { readForPull, readSynced, type SyncedState } from '../synced-state.ts';
 
 export { keptDeletePreview } from './planning-deletes.ts';
 
@@ -171,13 +172,18 @@ export function remapExtrasPush(
  * @param ts - backup timestamp namespace.
  * @param opts.dryRun - when `true`, collect `wouldPull` without mutating; no
  *   overlay, no git diff, no deletes.
+ * @param opts.synced - State to share with the other pull steps; read here when absent.
  * @param opts.prePostHeads - pre/post-rebase REPO_HOME HEADs captured by
  *   `cmdPull`; drives the upstream-deletion propagation for `.planning` extras.
  *   When absent, the delete pass is skipped entirely.
  */
 export function remapExtrasPull(
   ts: string,
-  opts: { dryRun?: boolean; prePostHeads?: { pre: string; post: string } } = {},
+  opts: {
+    dryRun?: boolean;
+    prePostHeads?: { pre: string; post: string };
+    synced?: SyncedState;
+  } = {},
 ): ExtrasCounts & { pulled: string[]; wouldPull: string[] } {
   const dryRun = opts.dryRun === true;
   const { prePostHeads } = opts;
@@ -188,6 +194,7 @@ export function remapExtrasPull(
   if (v === null) return { unmapped: 0, skipped: 0, pulled: [], wouldPull: [] };
 
   const repo = repoHome();
+  const synced = opts.synced ?? readForPull(repo);
   const { unmapped, skipped, done, would } = runExtrasOp(
     v,
     dryRun,
@@ -197,7 +204,8 @@ export function remapExtrasPull(
     }),
     // Pull routing per extra type:
     //   `.claude`: copyExtrasFilteredPreserving preserves host-local deny-set
-    //     files (e.g. settings.local.json) while mirror-pruning synced entries.
+    //     files (e.g. settings.local.json) while mirror-pruning synced entries,
+    //     and keeps what a local .gitignore hides (keepPrivate).
     //   `.planning`: copyExtrasOverlaySkipDiverged (no rmSync; deny-set filtered)
     //     keeps local-only files AND skips any file whose local copy diverges
     //     from the repo copy (content hash differs), so a local hand-edit wins
@@ -208,14 +216,16 @@ export function remapExtrasPull(
     //     copyExtrasFileSkipDiverged keeps a locally-edited file rather than
     //     clobbering it, so the divergence WARN's keep-local promise holds for
     //     every extra, not just `.planning`.
-    (src, dst, { dirname, localRoot }) => {
+    (src, dst, { dirname, logical, localRoot }) => {
       if (!existsSync(src)) return false;
       if (dryRun) return true;
       // Snapshot the host-side dst BEFORE the copy step touches it. Anchor on
       // localRoot so the backup tree mirrors the project layout.
       backupExtrasWrite(dst, ts, localRoot, extrasRootExcluder(dirname));
       if (dirname === '.claude') {
-        copyExtrasFilteredPreserving(src, dst, extrasDenySet(dirname), extrasRootExcluder(dirname));
+        const keep = keepPrivate(claudeExtraRoot(logical, localRoot), synced);
+        const isRootExcluded = extrasRootExcluder(dirname);
+        copyExtrasFilteredPreserving(src, dst, extrasDenySet(dirname), isRootExcluded, keep);
         return true;
       }
       if (dirname === '.planning') {

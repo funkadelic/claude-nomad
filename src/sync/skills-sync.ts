@@ -8,11 +8,13 @@ import {
   isDeniedName,
   repoHome,
 } from '../core/config.ts';
+import { type KeptPaths } from './extras/collision.ts';
 import { copyExtrasFilteredPreservingBy } from './extras/core.ts';
 import { trackedRootSkillsAt } from './skills-sync.tracked.ts';
 import { keepUpstream, pushFiles } from './synced-apply.ts';
 import { hasRealFolder, recordKey, syncedRoot, type SyncedRoot } from './synced-files.ts';
-import { readSynced, type SyncedState } from './synced-state.ts';
+import { keepPrivate } from './synced-private.ts';
+import { readForPull, readSynced, type SyncedState } from './synced-state.ts';
 import { backupBeforeWrite } from '../core/utils.fs.ts';
 
 /**
@@ -109,13 +111,22 @@ export function isRootSkillExcluded(name: string): boolean {
  * @param src - Source skills directory (`shared/skills/` on pull).
  * @param dst - Destination skills directory (`~/.claude/skills/` on pull).
  * @param isRootPreserved - Optional root-depth-only preserve predicate.
+ * @param keep - Files in dst to neither remove nor write (`keepPrivate`).
  */
 export function copySkillsPull(
   src: string,
   dst: string,
   isRootPreserved?: (name: string) => boolean,
+  keep?: KeptPaths,
 ): void {
-  copyExtrasFilteredPreservingBy(src, dst, isSkillExcluded, isRootPreserved, isRootSkillExcluded);
+  copyExtrasFilteredPreservingBy(
+    src,
+    dst,
+    isSkillExcluded,
+    isRootPreserved,
+    isRootSkillExcluded,
+    keep,
+  );
 }
 
 /**
@@ -154,8 +165,13 @@ export function copySkillsPull(
  *   any caller that has not captured heads) is fail-safe: every root entry is
  *   retained and nothing is pruned, mirroring `remapExtrasPull`'s contract
  *   that without `prePostHeads` only the overlay runs and nothing is deleted.
+ * @param synced - State to share with the other pull steps; read here when absent.
  */
-export function syncSkillsPull(ts: string, prePostHeads?: { pre: string; post: string }): void {
+export function syncSkillsPull(
+  ts: string,
+  prePostHeads?: { pre: string; post: string },
+  synced: SyncedState = readForPull(repoHome()),
+): void {
   const sharedSkills = join(repoHome(), 'shared', 'skills');
   if (!existsSync(sharedSkills)) return;
   const localSkills = join(claudeHome(), 'skills');
@@ -165,33 +181,32 @@ export function syncSkillsPull(ts: string, prePostHeads?: { pre: string; post: s
     rmSync(localSkills, { recursive: true, force: true });
     mkdirSync(localSkills, { recursive: true });
   }
-  const tracked =
-    prePostHeads === undefined
-      ? new Set<string>()
-      : trackedRootSkillsAt(prePostHeads.pre, repoHome());
-  const isRecorded = recordedSkills();
-  copySkillsPull(sharedSkills, localSkills, (name) => !tracked.has(name) || !isRecorded(name));
+  const isRemoved = removesSkill(synced, prePostHeads);
+  const keep = keepPrivate(skillsRoot(), synced, isRemoved);
+  copySkillsPull(sharedSkills, localSkills, (name) => !isRemoved(name), keep);
 }
 
 /**
- * Whether the record has any file of a top-level skill: without one, this machine never had that
- * skill in sync, so another machine's deletion is not about the local one. Always `true` without a
- * usable record, which leaves the decision to the caller.
+ * Which local skills a pull removes when the sync repo lacks them: those the repo had before the
+ * rebase and, with a usable record, that this machine once had in sync. Without the latter,
+ * another machine's deletion is not about the local skill of that name. Takes a path in the
+ * skills folder; only its top-level name counts.
  */
-function recordedSkills(): (name: string) => boolean {
-  let record: SyncedState['record'];
-  try {
-    record = readSynced(repoHome()).record;
-  } catch {
-    return () => true;
-  }
-  if (record === undefined) return () => true;
-  const keys = Object.keys(record);
-  return (name) => {
+export function removesSkill(
+  synced: SyncedState,
+  prePostHeads?: { pre: string; post: string },
+): (rel: string) => boolean {
+  if (prePostHeads === undefined) return () => false;
+  const tracked = trackedRootSkillsAt(prePostHeads.pre, synced.repo);
+  const { record } = synced;
+  const keys = Object.keys(record ?? {});
+  return (rel) => {
+    const name = rel.split(sep)[0];
     const at = { repoPath: `shared/skills/${name}`, abs: join(claudeHome(), 'skills', name) };
-    const isInside = (key: string): boolean =>
-      key.startsWith(`${at.repoPath}/`) && key.includes(`\0${at.abs}${sep}`);
-    return keys.some((key) => key === recordKey(at) || isInside(key));
+    const isOf = (key: string): boolean =>
+      key === recordKey(at) ||
+      (key.startsWith(`${at.repoPath}/`) && key.includes(`\0${at.abs}${sep}`));
+    return tracked.has(name) && (record === undefined || keys.some(isOf));
   };
 }
 

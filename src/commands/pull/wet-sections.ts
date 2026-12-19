@@ -8,12 +8,14 @@ import {
   buildSessionsSection,
   buildSettingsSection,
 } from '../push/sections.ts';
-import { type PathMap } from '../../core/config.ts';
+import { repoHome, type PathMap } from '../../core/config.ts';
 import { remapExtrasPull } from '../../sync/extras/extras.ts';
 import { applySharedLinks, regenerateSettings } from '../../sync/links.ts';
 import { writeSharedBaseline } from '../../sync/links.baseline.ts';
 import { syncSkillsPull } from '../../sync/skills-sync.ts';
+import { reportPull } from '../../sync/synced-apply.ts';
 import { recordSynced } from '../../sync/synced-record.ts';
+import { readForPull, type SyncedState } from '../../sync/synced-state.ts';
 import { section, addItem, type DoctorSection } from '../../render/output-tree.ts';
 import { remapPull, scanLocalOnly } from '../../sync/remap.ts';
 import { withSpinner } from '../../render/spinner.ts';
@@ -31,7 +33,8 @@ export const PULL_SUMMARY_HEADER = 'Pull summary';
  * the `Settings`/`Sessions`/`Extras`/`Pull summary` sections. `prePostHeads`
  * lets extras/skills/settings delete an upstream-removed item instead of
  * refusing it; `namesDerived` only silences a duplicate `sharedDirs` WARN;
- * `captured` is passed on to `applySharedLinks`.
+ * `captured` is passed on to `applySharedLinks`; `synced` is what the sync repo
+ * has after the rebase, read here when absent.
  */
 export function buildWetPullSections(
   ts: string,
@@ -39,6 +42,7 @@ export function buildWetPullSections(
   prePostHeads?: { pre: string; post: string },
   namesDerived = false,
   captured: readonly string[] = [],
+  synced: SyncedState = readForPull(repoHome()),
 ): {
   sections: DoctorSection[];
   localOnly: number;
@@ -47,7 +51,7 @@ export function buildWetPullSections(
   unmapped: number;
   extrasSkipped: number;
 } {
-  applySharedLinks(ts, map, { quietNames: namesDerived, captured });
+  applySharedLinks(ts, map, { quietNames: namesDerived, captured, synced });
   // Baseline write must follow a successful apply: it records what this host
   // now has, so a later run can tell a user delete apart from a never-synced
   // file. Always quiet: the apply call just above already reported this map.
@@ -57,11 +61,12 @@ export function buildWetPullSections(
   if (blocked.length > 0) {
     process.exitCode = EXIT.SETTINGS_BLOCKED;
   }
-  syncSkillsPull(ts, prePostHeads);
+  syncSkillsPull(ts, prePostHeads, synced);
   const remapResult = withSpinner('Syncing sessions', () => remapPull(ts));
-  const extrasResult = remapExtrasPull(ts, { prePostHeads });
+  const extrasResult = remapExtrasPull(ts, { prePostHeads, synced });
   // Last, so it sees what this machine has after every other step.
-  recordSynced(map, ts);
+  recordSynced(map, { ts, synced });
+  reportPull(synced);
   // Retain-merge never changes the local-only set, so counting after the
   // copy matches counting before it.
   const localOnly = scanLocalOnly();

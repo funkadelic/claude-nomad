@@ -17,6 +17,7 @@ import {
   cpSyncGuarded,
   isRootExcludedEntry,
   stripCollidingDstSymlinks,
+  type KeptPaths,
 } from './collision.ts';
 import { assertSafeLocalRoot, assertSafeLogical } from './guards.ts';
 import { log } from '../../core/utils.ts';
@@ -363,12 +364,14 @@ export function copyExtrasFiltered(
  *   copy (see `extrasDenySet`).
  * @param isRootExcluded - Optional root-only predicate; a matching top-level
  *   entry is left untouched in dst and never copied from src.
+ * @param keep - Files in dst to neither remove nor write, at any depth.
  */
 export function copyExtrasFilteredPreserving(
   src: string,
   dst: string,
   blockSet: Set<string>,
   isRootExcluded?: (name: string) => boolean,
+  keep?: KeptPaths,
 ): void {
   copyExtrasFilteredPreservingBy(
     src,
@@ -376,5 +379,6 @@ export function copyExtrasFilteredPreserving(
     (name) => isDeniedName(blockSet, name),
     undefined,
     isRootExcluded,
+    keep,
   );
 }

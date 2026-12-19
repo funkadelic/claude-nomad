@@ -6,9 +6,11 @@ import { existsSync, lstatSync, readFileSync, readlinkSync } from 'node:fs';
 import { join, sep } from 'node:path';
 
 import { syncedRecordPath } from '../core/config.ts';
-import { die, gitCaptureRaw } from '../core/utils.ts';
+import { errorText } from '../core/error-text.ts';
+import { die, gitCaptureRaw, warn } from '../core/utils.ts';
 import { readManifest, type ManifestEntry } from './manifest.ts';
 import { shQuotePrintable } from './resume.ts';
+import { escapeUnsafe } from './settings-classify.ts';
 
 /** Producer tag of the record; a file written by anything else counts as no record. */
 export const SYNCED_RECORD_KIND = 'synced-files/1';
@@ -37,6 +39,12 @@ export type SyncedState = {
   kept: number;
   /** Repo paths not sent because git could not say whether a local `.gitignore` covers them. */
   unchecked: string[];
+  /** Local `.gitignore` files a pull kept, with how many private files each hides. */
+  keptIgnores: Map<string, number>;
+  /** Local folders whose private files a pull could not tell, so it left all that may be. */
+  unsure: Set<string>;
+  /** Whether a pull could not read the sync repo; everything above is then empty. */
+  isFailed: boolean;
 };
 
 /** A file to identify, with the ids the caller would compare it with. */
@@ -100,6 +108,23 @@ function readRecord(firstCommit: string): SyncedState['record'] {
     : undefined;
 }
 
+/** A state for a sync repo nothing was fetched from. */
+const emptyState = (repo: string): SyncedState => ({
+  repo,
+  firstCommit: '',
+  theirs: new Map(),
+  record: undefined,
+  autocrlf: 'false',
+  modes: process.platform !== 'win32',
+  replaced: [],
+  left: 0,
+  kept: 0,
+  unchecked: [],
+  keptIgnores: new Map(),
+  unsure: new Set(),
+  isFailed: false,
+});
+
 /**
  * Read what the other machines have, as of the last fetch. Before the first push there is no
  * upstream commit, so nothing is another machine's. Any other git failure is a `NomadFatal`.
@@ -107,18 +132,7 @@ function readRecord(firstCommit: string): SyncedState['record'] {
  * @param repo - Sync repo root.
  */
 export function readSynced(repo: string): SyncedState {
-  const state: SyncedState = {
-    repo,
-    firstCommit: '',
-    theirs: new Map(),
-    record: undefined,
-    autocrlf: 'false',
-    modes: process.platform !== 'win32',
-    replaced: [],
-    left: 0,
-    kept: 0,
-    unchecked: [],
-  };
+  const state = emptyState(repo);
   // Without its own .git, git would answer for a repo further up.
   if (!existsSync(join(repo, '.git'))) return state;
   if (!hasUpstream(repo) && isRemoteEmpty(repo)) return state;
@@ -136,6 +150,18 @@ export function readSynced(repo: string): SyncedState {
     record: readRecord(firstCommit),
     autocrlf: config('bool-or-str', 'false', 'core.autocrlf'),
   };
+}
+
+/** `readSynced` for a pull, which warns and goes on when git fails, keeping what may be private. */
+export function readForPull(repo: string): SyncedState {
+  try {
+    return readSynced(repo);
+  } catch (err) {
+    warn(
+      `${escapeUnsafe(errorText(err))} Until then a pull leaves files next to a .gitignore in your skills, project .claude folders and shared folders as they are`,
+    );
+    return { ...emptyState(repo), isFailed: true };
+  }
 }
 
 /** Repo paths whose CRLF line endings git turns into LF when it stores the file. */
@@ -191,11 +217,19 @@ export function idsOnDisk(state: SyncedState, files: Candidate[]): string[][] {
 /**
  * Which of `rels` the ignore files in `dir` cover, as git would see them there. `undefined` when
  * git cannot say. `dir` needs no repo of its own: git reads it as the sync repo's work tree.
+ *
+ * @param isOwnOnly - Leave out the user's global ignore file.
  */
-export function ignoredIn(repo: string, dir: string, rels: string[]): Set<string> | undefined {
+export function ignoredIn(
+  repo: string,
+  dir: string,
+  rels: string[],
+  isOwnOnly = false,
+): Set<string> | undefined {
   try {
     const gitDir = gitCaptureRaw(['rev-parse', '--absolute-git-dir'], repo).replace(/\n$/, '');
-    const at = [`--git-dir=${gitDir}`, `--work-tree=${dir}`];
+    const own = isOwnOnly ? ['-c', 'core.excludesFile='] : [];
+    const at = [...own, `--git-dir=${gitDir}`, `--work-tree=${dir}`];
     const out = execFileSync('git', [...at, 'check-ignore', '--no-index', '-z', '--stdin'], {
       cwd: dir,
       // `./` keeps git from reading a name that starts with `:` as a pattern. It comes back too.
@@ -203,7 +237,7 @@ export function ignoredIn(repo: string, dir: string, rels: string[]): Set<string
       stdio: ['pipe', 'pipe', 'pipe'],
       maxBuffer: 64 * 1024 * 1024,
     });
-    const paths = out.toString().split('\0');
+    const paths = out.toString().split('\0').filter(Boolean);
     return new Set(paths.map((path) => path.slice(2).split('/').join(sep)));
   } catch (err) {
     // Exit status 1 is git's answer that none of them is ignored.

@@ -20,6 +20,7 @@ import { listFiles } from './remap.size.ts';
 import { shQuotePrintable } from './resume.ts';
 import { escapeUnsafe } from './settings-classify.ts';
 import { planFiles, repoPathOf, upstreamFiles, type SyncedRoot } from './synced-files.ts';
+import { planKept } from './synced-private.ts';
 import { idsOnDisk, type SyncedState } from './synced-state.ts';
 
 /** Most file names one message lists. */
@@ -70,6 +71,13 @@ function pruneRepoFolder(root: SyncedRoot, state: SyncedState): void {
   if (lstatSync(target, { throwIfNoEntry: false })?.isDirectory()) pruneEmptyDirs(target);
 }
 
+/** How many of the `left` files a pull would change here: not those it keeps for private files. */
+function countLeft(root: SyncedRoot, state: SyncedState, left: string[]): number {
+  if (left.length === 0) return 0;
+  const { files, ignores } = planKept(root, state, (rel) => left.includes(rel));
+  return left.filter((rel) => !files.has(rel) && !ignores.has(rel)).length;
+}
+
 /**
  * Bring one synced folder of the sync repo to what its plan says: send what changed here, remove
  * what was deleted here, and leave the rest as the other machines have it. Files a stopped push
@@ -81,7 +89,7 @@ export function pushFiles(root: SyncedRoot, state: SyncedState, dryRun = false):
   const plan = planFiles(root, state);
   state.replaced.push(...plan.replaced.map((rel) => repoPathOf(root, rel)));
   state.unchecked.push(...plan.unchecked.map((rel) => repoPathOf(root, rel)));
-  state.left += plan.left.length;
+  state.left += countLeft(root, state, plan.left);
   state.kept += plan.kept.length;
   if (dryRun) return;
   const target = join(state.repo, root.repo);
@@ -183,6 +191,28 @@ export function reportPush(state: SyncedState, dryRun = false): void {
       `${dryRun ? 'would keep' : 'kept'} ${fileCount(state.kept)} found in the sync repo but not on this machine. ` +
         'nomad has no record yet of what this machine had, so it cannot tell a file you deleted from one another machine added. ' +
         'Anything you did delete comes back on the next pull; delete it again then.',
+    );
+  }
+}
+
+/** Tell the user which old `.gitignore` files a pull kept for private files, and how to move on. */
+export function reportPull(state: SyncedState, dryRun = false): void {
+  const verb = dryRun ? 'would keep' : 'kept';
+  if (state.keptIgnores.size > 0) {
+    const names = [...state.keptIgnores].map(([path, n]) => `${path} (hides ${fileCount(n)})`);
+    const what =
+      names.length === 1
+        ? 'this .gitignore as it is'
+        : `these ${names.length} .gitignore files as they are`;
+    warn(
+      `${verb} ${what}: ${nameList(names)}. ` +
+        'Another machine changed or removed the synced copy, which would stop hiding those files, so your next push would send them. ' +
+        'To take the synced version, move or delete those files, then run `nomad pull` again',
+    );
+  }
+  if (state.unsure.size > 0) {
+    warn(
+      `${verb} every file next to a .gitignore that is only on this machine, in ${nameList([...state.unsure])}: git could not say which of them are private. Check that git works in ${escapeUnsafe(state.repo)}, then run \`nomad pull\` again`,
     );
   }
 }
