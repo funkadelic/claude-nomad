@@ -92,7 +92,9 @@ describe('readSynced', () => {
 });
 
 describe('ignoredIn', () => {
-  const ODD = ['data/d.csv', 'sub/x.log', ':(glob)x.log', 'a b.log', 'n\nl.log'];
+  // Windows has no file names with `:` or a line break.
+  const POSIX_ONLY = process.platform === 'win32' ? [] : [':(glob)x.log', 'n\nl.log'];
+  const ODD = ['data/d.csv', 'sub/x.log', 'a b.log', ...POSIX_ONLY];
 
   it('reads the ignore files of a folder that is no repo, odd names included', async () => {
     const dir = join(tmp, 'outside');

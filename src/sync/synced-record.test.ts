@@ -291,7 +291,7 @@ describe('what a pull removes', () => {
     rmSync(recordPath());
     await record('pull');
     expect(readdirSync(join(claude(), 'commands'))).toEqual(['a.md', 'b.md']);
-    expect(readdirSync(join(skills(), 'x'))).toEqual(['S.md', 'ref']);
+    expect(readdirSync(join(skills(), 'x')).sort()).toEqual(['S.md', 'ref']);
   });
 
   it('keeps a file that a project over the home folder still has in the sync repo', async () => {

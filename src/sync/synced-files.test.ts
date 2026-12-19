@@ -211,8 +211,8 @@ describe.each(FOLDERS)('push of $name', ({ repo, local, push }) => {
       const { readSynced } = await import('./synced-state.ts');
       const { planFiles, syncedRoot } = await import('./synced-files.ts');
       const plan = planFiles(syncedRoot(local(), repo, new Set()), readSynced(w.repo));
-      expect(plan.held.sort()).toEqual(['x/data/d.csv', 'x/private.json']);
-      expect(plan.copy).not.toContain('x/private.json');
+      expect(plan.held.sort()).toEqual([join('x', 'data', 'd.csv'), join('x', 'private.json')]);
+      expect(plan.copy).not.toContain(join('x', 'private.json'));
     });
 
     it('are held back, and named, when git cannot say', async () => {
@@ -377,22 +377,25 @@ describe.each(FOLDERS)('push of $name', ({ repo, local, push }) => {
       mine({ 'x/a.md': 'a\n', 'x/b.md': 'b\n' });
       await send();
       link('b.md', 'x/a.md');
-      link('/nowhere/at/all', 'x/gone');
+      link('nowhere', 'x/gone');
       await send();
       expect(readlinkSync(inRepo('x/a.md'))).toBe('b.md');
-      expect(w.inOrigin(repo)['x/gone']).toBe('/nowhere/at/all');
+      expect(w.inOrigin(repo)['x/gone']).toBe('nowhere');
       expect((await send()).replaced).toEqual([]);
       mine({ 'x/a.md': 'a\n' });
       await send();
       expect(w.inOrigin(repo)['x/a.md']).toBe('a');
     });
 
-    it('ignores something that is neither a file nor a link', async () => {
-      mine({ 'x/a.md': 'a\n' });
-      execFileSync('mkfifo', [join(local(), 'x', 'pipe')]);
-      await send();
-      expect(w.inOrigin(repo)).toEqual({ 'x/a.md': 'a' });
-    });
+    it.skipIf(process.platform === 'win32')(
+      'ignores something that is neither a file nor a link',
+      async () => {
+        mine({ 'x/a.md': 'a\n' });
+        execFileSync('mkfifo', [join(local(), 'x', 'pipe')]);
+        await send();
+        expect(w.inOrigin(repo)).toEqual({ 'x/a.md': 'a' });
+      },
+    );
 
     it('removes a link at the folder itself without touching what it points to', async () => {
       const outside = join(tmp, 'outside');
@@ -434,20 +437,23 @@ describe.each(FOLDERS)('push of $name', ({ repo, local, push }) => {
     });
   });
 
-  it('sends an exec bit change, unless git ignores exec bits here', async () => {
-    const mode = (): string =>
-      gitOut(['ls-tree', 'main', `${repo}/x/a.sh`], w.origin).split(' ')[0];
-    mine({ 'x/a.sh': 'a\n' });
-    await send();
-    chmodSync(join(local(), 'x', 'a.sh'), 0o755);
-    expect((await send()).replaced).toEqual([]);
-    expect(mode()).toBe('100755');
-    g(['config', 'core.filemode', 'false'], w.repo);
-    chmodSync(join(local(), 'x', 'a.sh'), 0o644);
-    const synced = await send();
-    expect(mode()).toBe('100755');
-    expect([synced.left, synced.replaced]).toEqual([0, []]);
-  });
+  it.skipIf(process.platform === 'win32')(
+    'sends an exec bit change, unless git ignores exec bits here',
+    async () => {
+      const mode = (): string =>
+        gitOut(['ls-tree', 'main', `${repo}/x/a.sh`], w.origin).split(' ')[0];
+      mine({ 'x/a.sh': 'a\n' });
+      await send();
+      chmodSync(join(local(), 'x', 'a.sh'), 0o755);
+      expect((await send()).replaced).toEqual([]);
+      expect(mode()).toBe('100755');
+      g(['config', 'core.filemode', 'false'], w.repo);
+      chmodSync(join(local(), 'x', 'a.sh'), 0o644);
+      const synced = await send();
+      expect(mode()).toBe('100755');
+      expect([synced.left, synced.replaced]).toEqual([0, []]);
+    },
+  );
 
   describe('line endings', () => {
     it.each([
@@ -475,38 +481,44 @@ describe.each(FOLDERS)('push of $name', ({ repo, local, push }) => {
     });
   });
 
-  it('takes a name that only changed case for the same file where the disk does', async () => {
-    mine({ 'x/Note.md': 'base\n' });
-    await send();
-    // A hard link with one spelling hidden from the listing is how such a disk looks to nomad.
-    const dir = join(local(), 'x');
-    linkSync(join(dir, 'Note.md'), join(dir, 'note.md'));
-    vi.resetModules();
-    vi.doMock('./remap.size.ts', async (importOriginal) => {
-      const actual = await importOriginal<typeof remapSize>();
-      return {
-        ...actual,
-        listFiles: (...args: Parameters<typeof actual.listFiles>) =>
-          actual
-            .listFiles(...args)
-            .filter((f) => args[0] !== local() || f !== join('x', 'Note.md')),
-      };
-    });
-    const synced = await send();
-    expect(w.inOrigin(repo)).toEqual({ 'x/Note.md': 'base' });
-    expect([synced.left, synced.replaced]).toEqual([0, []]);
-  });
+  it.skipIf(process.platform === 'win32')(
+    'takes a name that only changed case for the same file where the disk does',
+    async () => {
+      mine({ 'x/Note.md': 'base\n' });
+      await send();
+      // A hard link with one spelling hidden from the listing is how such a disk looks to nomad.
+      const dir = join(local(), 'x');
+      linkSync(join(dir, 'Note.md'), join(dir, 'note.md'));
+      vi.resetModules();
+      vi.doMock('./remap.size.ts', async (importOriginal) => {
+        const actual = await importOriginal<typeof remapSize>();
+        return {
+          ...actual,
+          listFiles: (...args: Parameters<typeof actual.listFiles>) =>
+            actual
+              .listFiles(...args)
+              .filter((f) => args[0] !== local() || f !== join('x', 'Note.md')),
+        };
+      });
+      const synced = await send();
+      expect(w.inOrigin(repo)).toEqual({ 'x/Note.md': 'base' });
+      expect([synced.left, synced.replaced]).toEqual([0, []]);
+    },
+  );
 
-  it('sends a case-only rename as a rename where the disk has two files', async () => {
-    mine({ 'x/Note.md': 'base\n' });
-    await send();
-    mine({ 'x/Note.md': null, 'x/note.md': 'base\n' });
-    await send();
-    expect(w.inOrigin(repo)).toEqual({ 'x/note.md': 'base' });
-    theirs({ 'x/NOTE.md': 'theirs\n' });
-    await send();
-    expect(w.inOrigin(repo)).toEqual({ 'x/note.md': 'base', 'x/NOTE.md': 'theirs' });
-  });
+  it.skipIf(process.platform === 'win32')(
+    'sends a case-only rename as a rename where the disk has two files',
+    async () => {
+      mine({ 'x/Note.md': 'base\n' });
+      await send();
+      mine({ 'x/Note.md': null, 'x/note.md': 'base\n' });
+      await send();
+      expect(w.inOrigin(repo)).toEqual({ 'x/note.md': 'base' });
+      theirs({ 'x/NOTE.md': 'theirs\n' });
+      await send();
+      expect(w.inOrigin(repo)).toEqual({ 'x/note.md': 'base', 'x/NOTE.md': 'theirs' });
+    },
+  );
 
   it('never sends, records or counts a never-sync name, and removes it from the repo', async () => {
     mine({ 'x/a.md': 'a\n', 'x/settings.local.json': 'mine\n' });

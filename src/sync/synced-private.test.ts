@@ -96,7 +96,10 @@ describe.each(FOLDERS)('a pull of $name', ({ name, repo, local, step }) => {
   /** Kept `.gitignore` files with their counts, by path in this folder. */
   const kept = (synced: SyncedState): Record<string, number> =>
     Object.fromEntries(
-      [...synced.keptIgnores].map(([path, n]) => [path.slice(local().length + 1), n]),
+      [...synced.keptIgnores].map(([path, n]) => [
+        path.slice(local().length + 1).replaceAll('\\', '/'),
+        n,
+      ]),
     );
 
   it('takes an old .gitignore back only for the files it has to hide', async () => {
@@ -230,7 +233,10 @@ describe.each(FOLDERS)('a pull of $name', ({ name, repo, local, step }) => {
   it('tells the global ignore file from the folder rules', async () => {
     const global = join(tmp, 'global-ignore');
     writeFileSync(global, 'both.json\nonly.json\n');
-    writeFileSync(join(tmp, 'gitconfig'), `[core]\n\texcludesFile = ${global}\n`);
+    writeFileSync(
+      join(tmp, 'gitconfig'),
+      `[core]\n\texcludesFile = ${global.replaceAll('\\', '/')}\n`,
+    );
     vi.stubEnv('GIT_CONFIG_GLOBAL', join(tmp, 'gitconfig'));
     mine({
       'x/S.md': 's\n',
@@ -299,16 +305,19 @@ describe.each(FOLDERS)('a pull of $name', ({ name, repo, local, step }) => {
     expect(here('own/.gitignore')).toBe('a.json\n');
   });
 
-  it('a preview does not fail on a folder it cannot read', async () => {
-    mine({ 'x/.gitignore': 'a.json\n', 'x/a.json': '1\n', 'x/sub/k.md': 'k\n' });
-    chmodSync(join(local(), 'x', 'sub'), 0o000);
-    const { previewPrivate } = await import('./synced-private.ts');
-    const { readForPull } = await import('./synced-state.ts');
-    const { syncedRoot } = await import('./synced-files.ts');
-    const root = syncedRoot(local(), repo, new Set());
-    expect(previewPrivate(root, readForPull(w.repo)).files.size).toBe(0);
-    chmodSync(join(local(), 'x', 'sub'), 0o755);
-  });
+  it.skipIf(process.platform === 'win32')(
+    'a preview does not fail on a folder it cannot read',
+    async () => {
+      mine({ 'x/.gitignore': 'a.json\n', 'x/a.json': '1\n', 'x/sub/k.md': 'k\n' });
+      chmodSync(join(local(), 'x', 'sub'), 0o000);
+      const { previewPrivate } = await import('./synced-private.ts');
+      const { readForPull } = await import('./synced-state.ts');
+      const { syncedRoot } = await import('./synced-files.ts');
+      const root = syncedRoot(local(), repo, new Set());
+      expect(previewPrivate(root, readForPull(w.repo)).files.size).toBe(0);
+      chmodSync(join(local(), 'x', 'sub'), 0o755);
+    },
+  );
 });
 
 describe('the comparison before a pull', () => {
@@ -322,7 +331,7 @@ describe('the comparison before a pull', () => {
     w.rebase();
     const { divergenceCheckExtras } = await import('./extras/extras.ts');
     expect(divergenceCheckExtras('ts', undefined, true).replaced).toBe(1);
-    expect(out.join('\n')).toContain('x/k.md');
+    expect(out.join('\n')).toContain(join('x', 'k.md'));
     expect(out.join('\n')).not.toContain('.gitignore');
   });
 });
