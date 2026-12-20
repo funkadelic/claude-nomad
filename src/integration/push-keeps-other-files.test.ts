@@ -209,7 +209,7 @@ describe.skipIf(!hasBinary('git', '--version') || !hasBinary('gitleaks', 'versio
       },
     );
 
-    it.each(['pull', 'push --dry-run'])(
+    it.each(['pull', 'pull --dry-run', 'push --dry-run'])(
       'a copy of a private file an older nomad left does not come back or go out (%s first)',
       (first) => {
         change(a, { '.gitignore': 'private.json\n' });

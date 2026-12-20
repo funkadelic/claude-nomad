@@ -1,0 +1,145 @@
+/**
+ * Removes the copies of private files that older versions left in the sync repo folder on every
+ * push, and that the native Windows mirror makes before a pull.
+ */
+
+import {
+  existsSync,
+  lstatSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  rmSync,
+  statSync,
+} from 'node:fs';
+import { join, sep } from 'node:path';
+
+import { backupBase } from '../core/config.ts';
+import { errorText } from '../core/error-text.ts';
+import { classifyPresence } from '../core/fs-presence.ts';
+import { backupRepoWrite } from '../core/utils.fs.ts';
+import { readPathMap } from '../core/utils.json.ts';
+import { die, gitCaptureRaw, log, NomadFatal } from '../core/utils.ts';
+import { looseKey } from './remap.head.ts';
+import { pruneEmptyDirs } from './remap.mirror.ts';
+import { obstruction } from './remap.selective.ts';
+import { escapeUnsafe } from './settings-classify.ts';
+import { fileCount, nameList } from './synced-apply.ts';
+import { recordedRoots } from './synced-record.ts';
+import { ignoredIn } from './synced-state.ts';
+
+const isFolder = (path: string): boolean =>
+  lstatSync(path, { throwIfNoEntry: false })?.isDirectory() === true;
+
+/** Repo folders that hold copies of this machine's files, of projects it no longer maps too. */
+function copyFolders(repo: string): string[] {
+  const namesIn = (dir: string): string[] =>
+    isFolder(join(repo, dir)) ? readdirSync(join(repo, dir)) : [];
+  // Elsewhere a shared name is a link into the sync repo, so what is there is no copy.
+  const shared =
+    process.platform === 'win32'
+      ? namesIn('shared').filter((name) => !['extras', 'projects', 'skills'].includes(name))
+      : [];
+  return [
+    'shared/skills',
+    ...namesIn('shared/extras').map((name) => `shared/extras/${name}/.claude`),
+    ...shared.map((name) => `shared/${name}`),
+  ].filter((folder) => isFolder(join(repo, folder)));
+}
+
+/** The local folder of each repo folder. The rebase may be what repairs path-map.json, so go on. */
+function localFolders(repo: string): Map<string, string> {
+  try {
+    const path = join(repo, 'path-map.json');
+    const roots = recordedRoots(existsSync(path) ? readPathMap(path) : null);
+    return new Map(roots.map(({ root }) => [looseKey(root.repo), root.local]));
+  } catch {
+    return new Map();
+  }
+}
+
+/** Whether `local` leads to `copy` itself: through a link, a mount or another spelling. */
+function isSameFile(copy: string, local: string): boolean {
+  const x = lstatSync(copy, { bigint: true });
+  // `local` as it is, then where it leads if it is a link. A link whose target is gone has none.
+  const places = [lstatSync(local, { bigint: true })];
+  if (classifyPresence(local) === 'resolves') places.push(statSync(local, { bigint: true }));
+  return places.some((y) => x.ino === y.ino && x.dev === y.dev);
+}
+
+/** Whether both are files, or links, with the same content. */
+function isSameContent(a: string, b: string): boolean {
+  const [x, y] = [a, b].map((path) => lstatSync(path));
+  if (x.isSymbolicLink() && y.isSymbolicLink()) return readlinkSync(a) === readlinkSync(b);
+  return x.isFile() && y.isFile() && x.size === y.size && readFileSync(a).equals(readFileSync(b));
+}
+
+/** `ignoredIn` for the folder's own `.gitignore` files, stopping when git cannot say. */
+const hiddenIn = (repo: string, dir: string, rels: string[]): Set<string> =>
+  rels.length === 0
+    ? new Set()
+    : (ignoredIn(repo, dir, rels, true) ?? die(`git could not check ${escapeUnsafe(dir)}`));
+
+/** Remove the copies in one folder. Returns the saved ones: no such file here, or another version. */
+function cleanFolder(repo: string, folder: string, found: string[], local = '', ts = ''): string[] {
+  const base = join(repo, folder);
+  const own = hiddenIn(repo, base, found);
+  const isHere = (rel: string): boolean =>
+    local !== '' && classifyPresence(join(local, rel)) !== 'absent';
+  // A file whose rule was removed here is no longer private, and a pull needs its copy to keep it.
+  const askable = found.filter(
+    (rel) => isHere(rel) && obstruction(local, join(local, rel)) === undefined,
+  );
+  const privateHere = hiddenIn(repo, local, askable);
+  const isOpen = (rel: string): boolean => askable.includes(rel) && !privateHere.has(rel);
+  const copies = found.filter(
+    (rel) =>
+      own.has(rel) &&
+      !isOpen(rel) &&
+      !(isHere(rel) && isSameFile(join(base, rel), join(local, rel))),
+  );
+  const saved = copies.filter(
+    (rel) => !isHere(rel) || !isSameContent(join(base, rel), join(local, rel)),
+  );
+  for (const rel of saved) backupRepoWrite(join(base, rel), ts, repo);
+  for (const rel of copies) rmSync(join(base, rel), { recursive: true, force: true });
+  if (copies.length > 0) pruneEmptyDirs(base);
+  return saved.map((rel) => `${folder}/${rel.split(sep).join('/')}`);
+}
+
+/**
+ * Remove the copies of private files from the sync repo folder: those a `.gitignore` there hides.
+ * Call it right before a rebase, also on a dry run: once the rebase brings another `.gitignore`,
+ * such a copy looks like any new file, and would be pulled or sent.
+ *
+ * @param ts - Backup timestamp, for copies without an identical file on this machine.
+ */
+export function dropHiddenCopies(repo: string, ts: string): void {
+  if (!existsSync(join(repo, '.git'))) return;
+  const saved: string[] = [];
+  try {
+    const folders = copyFolders(repo);
+    if (folders.length === 0) return;
+    const list = ['ls-files', '-z', '--others', '--ignored', '--exclude-per-directory=.gitignore'];
+    const hidden = gitCaptureRaw(['--literal-pathspecs', ...list, '--', ...folders], repo);
+    // A folder that is a git repo of its own is one entry, with a slash at the end.
+    const paths = hidden.split('\0').map((path) => path.replace(/\/$/, ''));
+    const locals = localFolders(repo);
+    for (const folder of folders) {
+      const found = paths
+        .filter((path) => path.startsWith(`${folder}/`))
+        .map((path) => path.slice(folder.length + 1).replaceAll('/', sep));
+      saved.push(...cleanFolder(repo, folder, found, locals.get(looseKey(folder)), ts));
+    }
+  } catch (err) {
+    const why = err instanceof NomadFatal ? err.message : errorText(err);
+    die(
+      `could not remove old copies of private files from the sync repo (${escapeUnsafe(why)}). Nothing was pulled or sent. Check that git works in ${escapeUnsafe(repo)}, and that no other program has those files open, then try again.`,
+    );
+  }
+  if (saved.length === 0) return;
+  log(
+    `removed ${fileCount(saved.length)} that a .gitignore hides from the sync repo folder: ${nameList(saved)}. ` +
+      `This machine has no such file, or a different one. Copies are in ${escapeUnsafe(join(backupBase(), ts, 'repo'))}`,
+  );
+}

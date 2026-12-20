@@ -217,7 +217,9 @@ this machine of which files were last the same here and in the sync repo:
   and counts the rest. The other versions stay in the sync repo's git history.
 - A file that a `.gitignore` in one of these folders hides stays on this machine, also when another
   machine changed or deleted that `.gitignore`, or added one that would show the file.
-  [`pull`](#pull) does not take such a change for as long as you have the file.
+  [`pull`](#pull) does not take such a change for as long as you have the file. Older versions of
+  nomad left copies of such files in the sync repo folder on this machine. Push and pull remove
+  them, also with `--dry-run`, and first save and name those without an identical file here.
 
 Without a record (the first push after you install or upgrade nomad, switch to another sync repo, or
 map a project to another folder), push deletes nothing. If there is no record at all, it tells you

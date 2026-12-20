@@ -1,0 +1,221 @@
+// Runs real git through the fixtures (execFileSync), so it belongs in the bounded project.
+import {
+  chmodSync,
+  linkSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+
+import { g } from '../test-support/git.ts';
+import { applyFiles, isThere, makeSyncedWorld, type SyncedWorld } from '../test-support/synced.ts';
+
+const SKILLS = 'shared/skills';
+const CLAUDE = 'shared/extras/p/.claude';
+const HIDES = { 'x/.gitignore': 'a.json\n', 'x/k.md': 'k\n' };
+
+let tmp: string;
+let w: SyncedWorld;
+let out: string[];
+
+beforeEach(() => {
+  tmp = mkdtempSync(join(tmpdir(), 'nomad-clean-'));
+  w = makeSyncedWorld(tmp);
+  out = [];
+  for (const stream of ['log', 'error'] as const) {
+    vi.spyOn(console, stream).mockImplementation((m: string) => void out.push(m));
+  }
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+  rmSync(tmp, { recursive: true, force: true });
+});
+
+const drop = async (): Promise<void> =>
+  (await import('./synced-clean.ts')).dropHiddenCopies(w.repo, 'ts');
+const skills = (rel = '.'): string => join(w.home, '.claude', 'skills', rel);
+const inRepo = (rel = '.', folder = SKILLS): string => join(w.repo, folder, rel);
+/** What was saved of a file in the sync repo. */
+const saved = (rel: string, folder = SKILLS): string | undefined => {
+  const path = join(w.home, '.cache', 'claude-nomad', 'backup', 'ts', 'repo', folder, rel);
+  return isThere(path) ? readFileSync(path, 'utf8') : undefined;
+};
+
+it('removes a copy without a word when this machine has the same file', async () => {
+  applyFiles(skills(), { ...HIDES, 'x/a.json': '1\n' });
+  applyFiles(inRepo(), { ...HIDES, 'x/a.json': '1\n' });
+  await drop();
+  expect(isThere(inRepo('x/a.json'))).toBe(false);
+  expect(readFileSync(inRepo('x/k.md'), 'utf8')).toBe('k\n');
+  expect(readFileSync(skills('x/a.json'), 'utf8')).toBe('1\n');
+  expect([saved('x/a.json'), out]).toEqual([undefined, []]);
+});
+
+it.each<[string, Record<string, string>]>([
+  ['no such file', {}],
+  ['another version', { 'x/sub/a.json': 'new\n' }],
+  ['another version of the same size', { 'x/sub/a.json': 'OLD\n' }],
+  ['a file where the folder was', { 'x/sub': 'a file\n' }],
+  ['a folder where the file was', { 'x/sub/a.json/b': 'b\n' }],
+])('saves and names a copy when this machine has %s', async (_name, here) => {
+  applyFiles(skills(), { ...HIDES, ...here });
+  applyFiles(inRepo(), { ...HIDES, 'x/sub/a.json': 'old\n' });
+  await drop();
+  expect(isThere(inRepo('x/sub'))).toBe(false);
+  expect(saved('x/sub/a.json')).toBe('old\n');
+  expect(out).toHaveLength(1);
+  expect(out[0]).toContain(
+    `removed 1 file that a .gitignore hides from the sync repo folder: ${SKILLS}/x/sub/a.json`,
+  );
+  for (const [rel, text] of Object.entries(here)) {
+    expect(readFileSync(skills(rel), 'utf8')).toBe(text);
+  }
+});
+
+// Windows makes links to files only with extra rights.
+const LINKS = process.platform === 'win32' ? [] : ['one linked file'];
+
+it.each(['the skills folder', 'one skill', 'the file', ...LINKS])(
+  'never removes the file itself, where %s here leads to it',
+  async (what) => {
+    applyFiles(inRepo(), { ...HIDES, 'x/a.json': 'only one\n' });
+    const [target, link] = {
+      'the skills folder': [inRepo(), join(w.home, '.claude', 'skills')],
+      'one skill': [inRepo('x'), skills('x')],
+      'the file': [inRepo('x/a.json'), skills('x/a.json')],
+      'one linked file': [inRepo('x/a.json'), skills('x/a.json')],
+    }[what]!;
+    mkdirSync(dirname(link), { recursive: true });
+    if (what.endsWith('file')) writeFileSync(skills('x/.gitignore'), 'a.json\n');
+    // One file under two real paths, as with a mount or a disk that ignores case.
+    if (what === 'the file') linkSync(target, link);
+    else symlinkSync(target, link, 'junction');
+    await drop();
+    expect(readFileSync(inRepo('x/a.json'), 'utf8')).toBe('only one\n');
+    expect(out).toEqual([]);
+  },
+);
+
+it.skipIf(process.platform === 'win32')('removes the copy of a private link', async () => {
+  for (const dir of [skills('x'), inRepo('x')]) {
+    applyFiles(dir, { '.gitignore': 'a.json\nb.json\n' });
+    symlinkSync(join(tmp, 'origin.git', 'HEAD'), join(dir, 'a.json'));
+  }
+  symlinkSync('/nowhere', inRepo('x/b.json'));
+  await drop();
+  expect([isThere(inRepo('x/a.json')), isThere(inRepo('x/b.json'))]).toEqual([false, false]);
+  expect(isThere(skills('x/a.json'))).toBe(true);
+  // Only the link this machine does not have is named.
+  expect(out).toHaveLength(1);
+  expect(out[0]).toContain(`sync repo folder: ${SKILLS}/x/b.json. This machine`);
+});
+
+it.skipIf(process.platform === 'win32')(
+  'saves a copy when the file here is a link whose target is gone',
+  async () => {
+    applyFiles(skills(), HIDES);
+    applyFiles(inRepo(), { ...HIDES, 'x/a.json': 'old\n' });
+    symlinkSync('/nowhere', skills('x/a.json'));
+    await drop();
+    expect([isThere(inRepo('x/a.json')), saved('x/a.json')]).toEqual([false, 'old\n']);
+    expect(isThere(skills('x/a.json'))).toBe(true);
+  },
+);
+
+it('removes and saves a copy that is a git repo of its own', async () => {
+  applyFiles(inRepo(), { 'x/.gitignore': 'vendor/\n', 'x/vendor/v.md': 'v\n' });
+  g(['init', '-q'], inRepo('x/vendor'));
+  await drop();
+  expect([isThere(inRepo('x/vendor')), isThere(inRepo('x/.gitignore'))]).toEqual([false, true]);
+  expect(saved('x/vendor/v.md')).toBe('v\n');
+  expect(out[0]).toContain(`sync repo folder: ${SKILLS}/x/vendor. This machine`);
+});
+
+it('leaves what only a .gitignore above the folder hides, or one this machine removed', async () => {
+  applyFiles(w.repo, { '.gitignore': '*.log\n' });
+  applyFiles(inRepo(), { ...HIDES, 'x/n.log': 'n\n', 'x/gone.log': 'g\n', 'x/a.json': '1\n' });
+  applyFiles(skills(), { 'x/k.md': 'k\n', 'x/n.log': 'n\n', 'x/a.json': '1\n' });
+  await drop();
+  for (const rel of ['x/n.log', 'x/gone.log', 'x/a.json']) expect(isThere(inRepo(rel))).toBe(true);
+});
+
+it.each<[string, string | null]>([
+  [
+    'a project listed twice',
+    JSON.stringify({
+      projects: { p: { 'test-host': 'PROJ' } },
+      extras: { p: ['.claude', '.claude'] },
+    }),
+  ],
+  [
+    'a project not mapped here',
+    JSON.stringify({ projects: { p: { other: '/p' } }, extras: { p: ['.claude'] } }),
+  ],
+  ['a damaged path-map.json', '{'],
+  ['no path-map.json', null],
+])('cleans every folder with %s', async (name, map) => {
+  applyFiles(w.repo, {
+    'path-map.json': map?.replace('PROJ', w.proj.replaceAll('\\', '\\\\')) ?? null,
+  });
+  for (const folder of [SKILLS, CLAUDE]) {
+    applyFiles(inRepo('.', folder), { '.gitignore': '*\n', 'a.json': `${folder}\n` });
+  }
+  if (name === 'a project listed twice')
+    applyFiles(join(w.proj, '.claude'), { '.gitignore': '*\n' });
+  await drop();
+  for (const folder of [SKILLS, CLAUDE]) {
+    expect(isThere(inRepo('a.json', folder))).toBe(false);
+    expect(saved('a.json', folder)).toBe(`${folder}\n`);
+  }
+});
+
+it('looks in shared names on native Windows only', async () => {
+  const platform = vi.spyOn(process, 'platform', 'get');
+  vi.stubEnv('USERPROFILE', w.home);
+  const files = { '.gitignore': 'a.json\n', 'a.json': '1\n' };
+  applyFiles(inRepo('.', 'shared/commands'), files);
+  applyFiles(inRepo('.', 'shared/projects/p'), files);
+  platform.mockReturnValue('linux');
+  await drop();
+  expect(isThere(inRepo('a.json', 'shared/commands'))).toBe(true);
+  platform.mockReturnValue('win32');
+  await drop();
+  expect(isThere(inRepo('a.json', 'shared/commands'))).toBe(false);
+  expect(isThere(inRepo('a.json', 'shared/projects/p'))).toBe(true);
+});
+
+it('stops with a clear message when git cannot say what is hidden', async () => {
+  applyFiles(inRepo(), HIDES);
+  writeFileSync(join(w.repo, '.git', 'index'), 'damaged');
+  await expect(drop()).rejects.toThrow('could not remove old copies of private files');
+  rmSync(join(w.repo, '.git'), { recursive: true });
+  await expect(drop()).resolves.toBeUndefined();
+});
+
+it('stops when git can list the files but not check them', async () => {
+  applyFiles(inRepo(), { ...HIDES, 'x/a.json': '1\n' });
+  vi.resetModules();
+  vi.doMock('./synced-state.ts', () => ({ ignoredIn: () => undefined }));
+  await expect(drop()).rejects.toThrow('git could not check');
+  vi.doUnmock('./synced-state.ts');
+  expect(isThere(inRepo('x/a.json'))).toBe(true);
+});
+
+it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+  'stops with a clear message when a copy cannot be removed',
+  async () => {
+    applyFiles(inRepo(), { ...HIDES, 'x/a.json': '1\n' });
+    chmodSync(inRepo('x'), 0o500);
+    await expect(drop()).rejects.toThrow(/could not remove old copies .*EACCES/);
+    chmodSync(inRepo('x'), 0o700);
+  },
+);

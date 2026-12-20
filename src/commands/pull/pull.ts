@@ -3,7 +3,7 @@ import { join } from 'node:path';
 
 import { assertNoAutostashConflict } from '../autostash-guard.ts';
 import { backupBase, HOST, repoHome, type PathMap } from '../../core/config.ts';
-import { dropHiddenCopies } from '../../sync/synced-record.ts';
+import { dropHiddenCopies } from '../../sync/synced-clean.ts';
 import { readForPull } from '../../sync/synced-state.ts';
 import { divergenceCheckExtras } from '../../sync/extras/extras.ts';
 import {
