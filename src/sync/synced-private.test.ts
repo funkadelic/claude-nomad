@@ -46,6 +46,10 @@ afterEach(() => {
 
 type Files = Record<string, string | null>;
 
+/** What push and pull do right before their rebase. */
+const drop = async (): Promise<void> =>
+  (await import('./synced-record.ts')).dropHiddenCopies(w.repo, `drop-${runs++}`);
+
 /** The two folders, with the step that pulls each one. */
 const FOLDERS = [
   {
@@ -77,6 +81,7 @@ describe.each(TESTED)('a pull of $name', ({ name, repo, local, step }) => {
 
   /** A push that reaches origin, then the record. */
   const send = async (): Promise<SyncedState> => {
+    await drop();
     w.rebase();
     const { readSynced } = await import('./synced-state.ts');
     const synced = readSynced(w.repo);
@@ -91,6 +96,7 @@ describe.each(TESTED)('a pull of $name', ({ name, repo, local, step }) => {
   /** The steps of a real pull that touch this folder, in their order. */
   const pull = async (): Promise<SyncedState> => {
     const pre = gitOut(['rev-parse', 'HEAD'], w.repo);
+    await drop();
     w.rebase();
     const post = gitOut(['rev-parse', 'HEAD'], w.repo);
     const { readForPull } = await import('./synced-state.ts');
@@ -174,7 +180,7 @@ describe.each(TESTED)('a pull of $name', ({ name, repo, local, step }) => {
     mine({ 'x/a.json': 'new\n' });
     expect(kept(await pull())).toEqual({});
     expect(here('x/a.json')).toBe('new\n');
-    rmSync(join(w.repo, repo, 'x', 'a.json'));
+    expect(isThere(join(w.repo, repo, 'x', 'a.json'))).toBe(false);
     await pull();
     expect([here('x/a.json'), here('x/.env')]).toEqual(['new\n', 'K=1\n']);
   });
@@ -396,5 +402,71 @@ describe('a link in place of the whole folder', () => {
     const { skillsRoot } = await import('./skills-sync.ts');
     expect(findPrivate(skillsRoot(), readSynced(w.repo)).files.size).toBe(0);
     expect(lstatSync(join(w.home, '.claude', 'skills')).isSymbolicLink()).toBe(true);
+  });
+});
+
+describe('copies of private files in the sync repo folder', () => {
+  const skills = (): string => join(w.home, '.claude', 'skills');
+  const inRepo = (rel: string): string => join(w.repo, 'shared', 'skills', rel);
+  const HIDES = { 'x/.gitignore': 'a.json\n', 'x/k.md': 'k\n' };
+
+  it('are removed, and saved only when this machine no longer has the file', async () => {
+    // `x/sub` is a plain file here, so nothing can be looked up below it.
+    applyFiles(skills(), { ...HIDES, 'x/a.json': 'mine\n', 'x/sub': 'a file\n' });
+    applyFiles(inRepo('.'), { ...HIDES, 'x/a.json': 'old\n', 'x/sub/a.json': 'gone\n' });
+    await drop();
+    expect([isThere(inRepo('x/a.json')), isThere(inRepo('x/sub'))]).toEqual([false, false]);
+    expect(readFileSync(inRepo('x/k.md'), 'utf8')).toBe('k\n');
+    expect(readFileSync(join(skills(), 'x', 'a.json'), 'utf8')).toBe('mine\n');
+    expect(out).toHaveLength(1);
+    expect(out[0]).toContain('removed 1 file from the sync repo folder');
+    const ts = `drop-${runs - 1}`;
+    const saved = join(w.home, '.cache', 'claude-nomad', 'backup', ts, 'repo', 'shared', 'skills');
+    expect(readFileSync(join(saved, 'x', 'sub', 'a.json'), 'utf8')).toBe('gone\n');
+    expect(isThere(join(saved, 'x', 'a.json'))).toBe(false);
+  });
+
+  it.each(['the skills folder', 'one skill'])('stay where %s is a link to them', async (what) => {
+    applyFiles(inRepo('.'), { ...HIDES, 'x/a.json': 'only copy\n' });
+    mkdirSync(join(w.home, '.claude'), { recursive: true });
+    if (what === 'one skill') mkdirSync(skills());
+    const [target, link] =
+      what === 'one skill' ? [inRepo('x'), join(skills(), 'x')] : [inRepo('.'), skills()];
+    symlinkSync(target, link, 'junction');
+    await drop();
+    expect(readFileSync(inRepo('x/a.json'), 'utf8')).toBe('only copy\n');
+    expect(out).toEqual([]);
+  });
+
+  it('are found in shared names on native Windows only', async () => {
+    const platform = vi.spyOn(process, 'platform', 'get');
+    vi.stubEnv('USERPROFILE', w.home);
+    applyFiles(w.repo, {
+      'shared/commands/.gitignore': 'a.json\n',
+      'shared/commands/a.json': '1\n',
+    });
+    platform.mockReturnValue('linux');
+    await drop();
+    expect(isThere(join(w.repo, 'shared', 'commands', 'a.json'))).toBe(true);
+    platform.mockReturnValue('win32');
+    await drop();
+    expect(isThere(join(w.repo, 'shared', 'commands', 'a.json'))).toBe(false);
+  });
+
+  it('are still removed from skills when path-map.json is damaged or missing', async () => {
+    for (const text of ['{', null]) {
+      applyFiles(w.repo, { 'path-map.json': text });
+      applyFiles(inRepo('.'), { ...HIDES, 'x/a.json': '1\n' });
+      await drop();
+      expect(isThere(inRepo('x/a.json'))).toBe(false);
+    }
+  });
+
+  it('stop the command before its rebase when git cannot list them', async () => {
+    applyFiles(inRepo('.'), HIDES);
+    writeFileSync(join(w.repo, '.git', 'index'), 'damaged');
+    await expect(drop()).rejects.toThrow('could not look for copies of private files');
+    rmSync(join(w.repo, '.git'), { recursive: true });
+    await expect(drop()).resolves.toBeUndefined();
   });
 });

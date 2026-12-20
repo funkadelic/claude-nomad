@@ -17,7 +17,7 @@ import { syncSharedLinksPush } from '../../sync/links.mirror.ts';
 import { syncSkillsPush } from '../../sync/skills-sync.ts';
 import { reportPush } from '../../sync/synced-apply.ts';
 import { readSynced } from '../../sync/synced-state.ts';
-import { recordSynced } from '../../sync/synced-record.ts';
+import { dropHiddenCopies, recordSynced } from '../../sync/synced-record.ts';
 import { probeGitleaks, rebaseBeforePush } from './checks.ts';
 import { remapPush } from '../../sync/remap.ts';
 import { shQuotePrintable } from '../../sync/resume.ts';
@@ -327,6 +327,9 @@ export async function runPushCore(
     configHash,
     fullScan,
   );
+  // Collision-resistant ts for the snapshots of repo-side state below.
+  const ts = freshBackupTs(backup);
+  dropHiddenCopies(repo, ts);
   // Rebase BEFORE any local mutation: surfaces remote conflicts against the
   // user's committed state, not against in-flight remapPush copies. Runs
   // under dryRun too so the network round-trip mirrors a real push.
@@ -334,8 +337,6 @@ export async function runPushCore(
   // What the other machines have, and what was last in sync here. After the rebase, so it is
   // current, and before any copy, so a git failure stops the push with nothing written.
   const synced = readSynced(repo);
-  // Collision-resistant ts for remapPush's pre-copy snapshot of repo-side state.
-  const ts = freshBackupTs(backup);
   // remapPush runs BEFORE the empty-status check: it produces the diffs status
   // observes, so swapping the order would short-circuit before anything is staged.
   // Wrapped in a spinner: the recursive cpSync session copy is the longest

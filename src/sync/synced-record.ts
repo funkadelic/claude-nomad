@@ -1,6 +1,6 @@
 /** Keeps this machine's record of which synced files were last the same here and in the sync repo. */
 
-import { lstatSync, rmSync } from 'node:fs';
+import { existsSync, lstatSync, realpathSync, rmSync } from 'node:fs';
 import { join, sep } from 'node:path';
 
 import {
@@ -11,12 +11,15 @@ import {
   type PathMap,
 } from '../core/config.ts';
 import { errorText } from '../core/error-text.ts';
-import { backupBeforeWrite, backupExtrasWrite } from '../core/utils.fs.ts';
-import { log, warn } from '../core/utils.ts';
+import { classifyPresence } from '../core/fs-presence.ts';
+import { backupBeforeWrite, backupExtrasWrite, backupRepoWrite } from '../core/utils.fs.ts';
+import { readPathMap } from '../core/utils.json.ts';
+import { die, gitCaptureRaw, log, warn } from '../core/utils.ts';
 import { claudeExtraRoot, eachExtrasTarget, loadValidatedExtras } from './extras/core.ts';
 import { sharedNameRoot } from './links.mirror.ts';
 import { buildManifest, writeManifest, type ManifestEntry } from './manifest.ts';
 import { pruneEmptyDirs } from './remap.mirror.ts';
+import { shQuotePrintable } from './resume.ts';
 import { escapeUnsafe } from './settings-classify.ts';
 import { skillsRoot } from './skills-sync.ts';
 import { fileCount, nameList } from './synced-apply.ts';
@@ -49,6 +52,70 @@ function recordedRoots(map: PathMap | null): Recorded[] {
       })),
     ...names.map((name) => ({ root: sharedNameRoot(name) })),
   ];
+}
+
+/** The synced folders before a rebase. It may be what repairs a damaged path-map.json, so go on. */
+function rootsBeforeRebase(repo: string): SyncedRoot[] {
+  try {
+    const path = join(repo, 'path-map.json');
+    return recordedRoots(existsSync(path) ? readPathMap(path) : null).map(({ root }) => root);
+  } catch {
+    return [skillsRoot()];
+  }
+}
+
+/** Whether both paths lead to one file, as where a local folder is a link into the sync repo. */
+function isSameFile(a: string, b: string): boolean {
+  try {
+    return realpathSync(a) === realpathSync(b);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Remove the copies of private files from the sync repo folder: those a `.gitignore` there hides.
+ * Older versions left them on every push, and the native Windows mirror makes them before a pull.
+ * Call it right before a rebase, also on a dry run: once the rebase brings another `.gitignore`,
+ * such a copy looks like any new file, and would be pulled or sent.
+ *
+ * @param ts - Backup timestamp, for copies of files that are no longer on this machine.
+ */
+export function dropHiddenCopies(repo: string, ts: string): void {
+  if (!existsSync(join(repo, '.git'))) return;
+  const roots = rootsBeforeRebase(repo).filter((root) => existsSync(join(repo, root.repo)));
+  if (roots.length === 0) return;
+  const list = ['ls-files', '-z', '--others', '--ignored', '--exclude-per-directory=.gitignore'];
+  let hidden: string[];
+  try {
+    const folders = roots.map((root) => root.repo);
+    hidden = gitCaptureRaw(['--literal-pathspecs', ...list, '--', ...folders], repo).split('\0');
+  } catch {
+    return die(
+      `could not look for copies of private files in the sync repo. Check it with \`git -C ${shQuotePrintable(repo)} status\`, then try again.`,
+    );
+  }
+  const saved: string[] = [];
+  for (const root of roots) {
+    const localOf = (path: string): string => join(root.local, path.slice(root.repo.length + 1));
+    const copies = hidden
+      .filter((path) => path.startsWith(`${root.repo}/`))
+      .filter((path) => !isSameFile(join(repo, path), localOf(path)));
+    for (const path of copies) {
+      const copy = join(repo, path);
+      if (['absent', 'unknown'].includes(classifyPresence(localOf(path)))) {
+        backupRepoWrite(copy, ts, repo);
+        saved.push(path);
+      }
+      rmSync(copy, { force: true });
+    }
+    if (copies.length > 0) pruneEmptyDirs(join(repo, root.repo));
+  }
+  if (saved.length === 0) return;
+  log(
+    `removed ${fileCount(saved.length)} from the sync repo folder that a .gitignore hides and that this machine no longer has: ${nameList(saved)}. ` +
+      `Copies are in ${escapeUnsafe(join(backupBase(), ts, 'repo'))}`,
+  );
 }
 
 /** Top-level entry a relative path is in. */

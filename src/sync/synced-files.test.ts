@@ -250,18 +250,14 @@ describe.each(TESTED)('push of $name', ({ repo, local, push }) => {
     });
   });
 
-  it('saves and reports a file put in the sync repo by hand before removing it', async () => {
-    mine({ 'x/a.md': 'a\n' });
-    await send();
-    applyFiles(join(w.repo, repo), { 'x/hand.md': 'hand\n', 'x/.gitkeep': '' });
-    await push((await import('./synced-state.ts')).readSynced(w.repo), true);
-    expect(said()).toContain(`would undo changes to 1 file in ${repo}`);
-    expect(isThere(inRepo('x/hand.md'))).toBe(true);
-    await push((await import('./synced-state.ts')).readSynced(w.repo));
-    expect(isThere(inRepo('x/hand.md'))).toBe(false);
-    const ts = `ts-${pushes - 1}`;
-    const saved = join(w.home, '.cache', 'claude-nomad', 'backup', ts, 'repo', repo, 'x');
-    expect(readFileSync(join(saved, 'hand.md'), 'utf8')).toBe('hand\n');
+  it('still copies a file that only the global ignore file hides, for a pull to find', async () => {
+    writeFileSync(join(tmp, 'global-ignore'), '*.log\n');
+    const line = `[core]\n\texcludesFile = ${join(tmp, 'global-ignore').replaceAll('\\', '/')}\n`;
+    writeFileSync(join(tmp, 'gitconfig'), line);
+    vi.stubEnv('GIT_CONFIG_GLOBAL', join(tmp, 'gitconfig'));
+    mine({ 'x/.gitignore': 'venv/\n', 'x/a.md': 'a\n', 'x/notes.log': 'n\n' });
+    await copy();
+    expect(isThere(inRepo('x/notes.log'))).toBe(true);
   });
 
   it('counts the files only the sync repo has, leaving out what was replaced', async () => {

@@ -147,6 +147,7 @@ function holdIgnored(root: SyncedRoot, state: SyncedState, rows: SyncedRow[]): s
     state.repo,
     root.local,
     atRisk.map((r) => r.rel),
+    true,
   );
   const held = atRisk.filter((r) => ignored?.has(r.rel) !== false);
   for (const row of held) row.verdict = 'hold';

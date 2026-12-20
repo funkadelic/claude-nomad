@@ -234,8 +234,6 @@ commits with `git push`. Run `nomad push` once more after that, so nomad records
 
 Make changes to these files in their own folders too, not in the sync repo: a commit you make there
 by hand and have not sent yet is undone by the next push, and then exists only in the git history.
-A new file you put there does not reach this machine with a pull, and the next push removes it. Push
-says how many it removed and where it saved them.
 If `~/.claude/skills`, a project's `.claude` or, on native Windows, a shared name is missing or is a
 link on this machine, push sends nothing from it, and undoes unsent changes to its copy in the sync
 repo. It says how many and where it saved them. A link to that copy itself is left alone.

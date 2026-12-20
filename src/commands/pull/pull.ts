@@ -3,6 +3,7 @@ import { join } from 'node:path';
 
 import { assertNoAutostashConflict } from '../autostash-guard.ts';
 import { backupBase, HOST, repoHome, type PathMap } from '../../core/config.ts';
+import { dropHiddenCopies } from '../../sync/synced-record.ts';
 import { readForPull } from '../../sync/synced-state.ts';
 import { divergenceCheckExtras } from '../../sync/extras/extras.ts';
 import {
@@ -365,6 +366,7 @@ function runPullWithBackupTs(
   // Both plans are read-only and empty on darwin and linux, so a posix host
   // pays nothing for computing them here.
   const sharedPlans = dryRun ? planSharedReconcileBeforePull(repo, ts) : undefined;
+  dropHiddenCopies(repo, ts);
   // Capture the pre/post-rebase REPO_HOME HEADs and run git pull --rebase
   // --autostash between them. capturePrePostHeads handles the unborn-HEAD
   // case (fresh clone, no commits) by returning undefined; when undefined

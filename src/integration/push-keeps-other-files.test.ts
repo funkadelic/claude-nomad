@@ -209,6 +209,26 @@ describe.skipIf(!hasBinary('git', '--version') || !hasBinary('gitleaks', 'versio
       },
     );
 
+    it.each(['pull', 'push --dry-run'])(
+      'a copy of a private file an older nomad left does not come back or go out (%s first)',
+      (first) => {
+        change(a, { '.gitignore': 'private.json\n' });
+        nomad(a, ['push']);
+        const old = { 'private.json': '1\n' };
+        applyFiles(join(a.repo, SKILLS, 'tool'), old);
+        applyFiles(join(a.repo, CLAUDE, 'commands'), old);
+        nomad(b, ['pull']);
+        change(b, { '.gitignore': null });
+        nomad(b, ['push']);
+
+        nomad(a, first.split(' '));
+        nomad(a, ['sync']);
+
+        expect(read(a, 'private.json')).toEqual(both(undefined));
+        expect(inOrigin('private.json')).toEqual(both(undefined));
+      },
+    );
+
     it('a harmless change to a .gitignore still arrives', () => {
       change(a, { '.gitignore': 'private.json\n', 'private.json': 'mine\n' });
       nomad(a, ['push']);

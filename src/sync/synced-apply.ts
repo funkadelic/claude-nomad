@@ -9,7 +9,7 @@ import {
   rmSync,
   symlinkSync,
 } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 import { backupBase } from '../core/config.ts';
 import { backupRepoWrite } from '../core/utils.fs.ts';
@@ -65,22 +65,6 @@ function resetFolder(root: SyncedRoot, state: SyncedState, staying: string[]): v
   gitOrFatal([...config, '--literal-pathspecs', ...restore], 'git restore', state.repo);
 }
 
-/** Say that unsent files in the repo folder are undone, after saving the folder under `ts`. */
-function saveUnsent(
-  root: SyncedRoot,
-  state: SyncedState,
-  count: number,
-  ts: string,
-  dryRun: boolean,
-): void {
-  if (count === 0) return;
-  if (!dryRun) backupRepoWrite(join(state.repo, root.repo), ts, state.repo);
-  const saved = dryRun ? '' : `. Copies are in ${escapeUnsafe(join(backupBase(), ts, 'repo'))}`;
-  log(
-    `${dryRun ? 'would undo' : 'undid'} changes to ${fileCount(count)} in ${escapeUnsafe(root.repo)} of the sync repo that were never sent and are not on this machine${saved}`,
-  );
-}
-
 /** Drop empty folders: an empty `.git` left behind would make the gitlink guard refuse every push. */
 function pruneRepoFolder(root: SyncedRoot, state: SyncedState): void {
   const target = join(state.repo, root.repo);
@@ -97,17 +81,12 @@ function countLeft(root: SyncedRoot, state: SyncedState, left: string[]): number
 /**
  * Bring one synced folder of the sync repo to what its plan says: send what changed here, remove
  * what was deleted here, and leave the rest as the other machines have it. Files a stopped push
- * left behind are removed first; those not on this machine are saved and reported.
+ * left behind are removed first.
  *
- * @param ts - Backup timestamp.
  * @param dryRun - When `true`, only count what would be replaced or left, writing nothing.
  */
-export function pushFiles(root: SyncedRoot, state: SyncedState, ts: string, dryRun = false): void {
+export function pushFiles(root: SyncedRoot, state: SyncedState, dryRun = false): void {
   const plan = planFiles(root, state);
-  const here = new Set(plan.rows.filter((r) => r.isLocal).map((r) => r.rel));
-  const isStray = (rel: string): boolean =>
-    rel !== '' && !here.has(rel) && !root.isExcluded(rel) && basename(rel) !== '.gitkeep';
-  saveUnsent(root, state, leftoversOf(root, state).filter(isStray).length, ts, dryRun);
   state.replaced.push(...plan.replaced.map((rel) => repoPathOf(root, rel)));
   state.unchecked.push(...plan.unchecked.map((rel) => repoPathOf(root, rel)));
   state.left += countLeft(root, state, plan.left);
@@ -153,10 +132,16 @@ export function keepUpstream(
   if (state.firstCommit === '' || isLiveLink(root, state)) return;
   const staying = upstreamFiles(root, state);
   const count = leftoversOf(root, state).length + changedInRepo(root, state, staying).length;
-  saveUnsent(root, state, count, ts, dryRun);
-  if (count === 0 || dryRun) return;
-  resetFolder(root, state, staying);
-  pruneRepoFolder(root, state);
+  if (count === 0) return;
+  if (!dryRun) {
+    backupRepoWrite(join(state.repo, root.repo), ts, state.repo);
+    resetFolder(root, state, staying);
+    pruneRepoFolder(root, state);
+  }
+  const saved = dryRun ? '' : `. Copies are in ${escapeUnsafe(join(backupBase(), ts, 'repo'))}`;
+  log(
+    `${dryRun ? 'would undo' : 'undid'} changes to ${fileCount(count)} in ${escapeUnsafe(root.repo)} of the sync repo that were never sent and are not on this machine${saved}`,
+  );
 }
 
 /**

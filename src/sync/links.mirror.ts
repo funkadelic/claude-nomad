@@ -343,7 +343,7 @@ function mirrorOneSharedName(
   // Nothing to capture: the name is one unedited old file, or it could not be compared.
   if (left === undefined || left.has('')) return;
   if (!dryRun && policy.overlay) backupRepoWrite(target, policy.ts, repo);
-  if (!policy.overlay) pushFiles(root, opts.synced, policy.ts, dryRun);
+  if (!policy.overlay) pushFiles(root, opts.synced, dryRun);
   if (dryRun) {
     emitMirror(opts.onPreview, name, localPath, target);
     return;

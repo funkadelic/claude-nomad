@@ -11,8 +11,7 @@ import { type KeptPaths } from './extras/collision.ts';
 import { parentsOf } from './remap.mirror.ts';
 import { obstruction } from './remap.selective.ts';
 import { looseKey } from './remap.head.ts';
-import { listFiles } from './remap.size.ts';
-import { localFiles, repoPathOf, treeFiles, type SyncedRoot } from './synced-files.ts';
+import { localFiles, treeFiles, type SyncedRoot } from './synced-files.ts';
 import { ignoredIn, type SyncedState } from './synced-state.ts';
 
 /** The private files of one synced folder, as relative paths. */
@@ -167,19 +166,7 @@ export function noteKept(root: SyncedRoot, state: SyncedState, kept: Kept): void
   for (const [rel, count] of kept.ignores) state.keptIgnores.set(join(root.local, rel), count);
 }
 
-/**
- * Files in the repo folder that were never sent and are not on this machine, such as the copy of a
- * private file an older nomad left there. Pulling one would bring back a file the user removed.
- */
-function strayFiles(root: SyncedRoot, state: SyncedState): string[] {
-  if (state.firstCommit === '') return [];
-  const here = new Set(listFiles(root.local));
-  return listFiles(join(state.repo, root.repo)).filter(
-    (rel) => !state.theirs.has(repoPathOf(root, rel)) && !here.has(rel),
-  );
-}
-
-/** Plan what a pull leaves alone in one synced folder, and remember it for `reportPull`. */
+/** Plan what a pull keeps in one synced folder, and remember it for `reportPull`. */
 export function keepPrivate(
   root: SyncedRoot,
   state: SyncedState,
@@ -187,8 +174,7 @@ export function keepPrivate(
 ): KeptPaths {
   const kept = planKept(root, state, isRemoved);
   noteKept(root, state, kept);
-  const { files, dirs } = keptPaths(kept);
-  return { files: new Set([...files, ...strayFiles(root, state)]), dirs };
+  return keptPaths(kept);
 }
 
 /**
