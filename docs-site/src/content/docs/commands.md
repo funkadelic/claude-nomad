@@ -57,8 +57,8 @@ counts the rest. It leaves such a skill alone if you changed or added a file in 
 
 Files that exist only on this machine and that a `.gitignore` inside one of these folders hides are
 never removed or replaced. The same goes for shared folders on native Windows. If another machine
-changed or deleted that `.gitignore` so that it would no longer hide them, pull keeps your old
-`.gitignore`, tells you so, and how many files it hides. To take the new version, move or delete
+changed or deleted that `.gitignore`, or added one, so that they would no longer be hidden, pull does
+not take that change, tells you so, and how many files it concerns. To take the new version, move or delete
 those files and pull again. Other changes to a `.gitignore` arrive as usual.
 
 On native Windows, where shared config is a real copy rather than a symlink, pull first mirrors
@@ -217,7 +217,7 @@ this machine of which files were last the same here and in the sync repo:
   and counts the rest. The other versions stay in the sync repo's git history.
 - A file that a `.gitignore` in one of these folders hides stays on this machine, also when another
   machine changed or deleted that `.gitignore`, or added one that would show the file.
-  [`pull`](#pull) keeps your `.gitignore` files as they are for as long as you have such files.
+  [`pull`](#pull) does not take such a change for as long as you have the file.
 
 Without a record (the first push after you install or upgrade nomad, switch to another sync repo, or
 map a project to another folder), push deletes nothing. If there is no record at all, it tells you
@@ -234,9 +234,11 @@ commits with `git push`. Run `nomad push` once more after that, so nomad records
 
 Make changes to these files in their own folders too, not in the sync repo: a commit you make there
 by hand and have not sent yet is undone by the next push, and then exists only in the git history.
-If `~/.claude/skills` or a project's `.claude` is missing or is a link on this machine, push sends
-nothing from it, and undoes unsent changes to its copy in the sync repo. It says how many and where
-it saved them. A link to that copy itself is left alone.
+A new file you put there does not reach this machine with a pull, and the next push removes it. Push
+says how many it removed and where it saved them.
+If `~/.claude/skills`, a project's `.claude` or, on native Windows, a shared name is missing or is a
+link on this machine, push sends nothing from it, and undoes unsent changes to its copy in the sync
+repo. It says how many and where it saved them. A link to that copy itself is left alone.
 
 Before it commits anything, push asks GitHub (through `gh`) whether your sync repo is private, and
 stops if it is not. There is no flag to override this: make the repo private and push again. When

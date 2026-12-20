@@ -1,6 +1,8 @@
 // Runs real git through the fixtures (execFileSync), so it belongs in the bounded project.
 import {
   chmodSync,
+  existsSync,
+  linkSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -14,6 +16,7 @@ import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import type * as remapSize from './remap.size.ts';
 import type * as syncedStateModule from './synced-state.ts';
 import type { SyncedState } from './synced-state.ts';
 import { g, gitOut } from '../test-support/git.ts';
@@ -34,6 +37,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.doUnmock('./remap.size.ts');
   vi.doUnmock('./synced-state.ts');
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
@@ -165,14 +169,32 @@ describe.each(TESTED)('a pull of $name', ({ name, repo, local, step }) => {
   it('keeps hidden files on an ordinary pull, and the newer of two copies', async () => {
     mine({ 'x/.gitignore': 'a.json\n.env\n', 'x/a.json': 'old\n', 'x/.env': 'K=1\n' });
     await send();
-    // The sync repo's folder still has the ignored copy of the last push.
-    expect(readFileSync(join(w.repo, repo, 'x', 'a.json'), 'utf8')).toBe('old\n');
+    // A push by an older nomad left an ignored copy in the sync repo's folder.
+    applyFiles(join(w.repo, repo), { 'x/a.json': 'old\n' });
     mine({ 'x/a.json': 'new\n' });
     expect(kept(await pull())).toEqual({});
     expect(here('x/a.json')).toBe('new\n');
     rmSync(join(w.repo, repo, 'x', 'a.json'));
     await pull();
     expect([here('x/a.json'), here('x/.env')]).toEqual(['new\n', 'K=1\n']);
+  });
+
+  it.each([
+    ['the copy an older nomad left', true],
+    ['no copy', false],
+  ])('a private file removed here stays gone, and is never sent (%s)', async (_n, isOld) => {
+    mine({ 'x/.gitignore': 'a.json\n', 'x/a.json': 'secret\n', 'x/k.md': 'k\n' });
+    await send();
+    expect(existsSync(join(w.repo, repo, 'x', 'a.json'))).toBe(false);
+    if (isOld) applyFiles(join(w.repo, repo), { 'x/a.json': 'secret\n' });
+    theirs({ 'x/.gitignore': null });
+    expect(kept(await pull())).toEqual({ 'x/.gitignore': 1 });
+    // What the message says to do.
+    mine({ 'x/a.json': null });
+    await pull();
+    expect([here('x/a.json'), here('x/.gitignore')]).toEqual([undefined, undefined]);
+    await send();
+    expect(Object.keys(w.inOrigin(repo))).toEqual(['x/k.md']);
   });
 
   it('keeps never-sync names a .gitignore hides in a folder another machine deleted', async () => {
@@ -194,7 +216,6 @@ describe.each(TESTED)('a pull of $name', ({ name, repo, local, step }) => {
     mine({ 'x/S.md': 's\n', 'x/venv/.gitignore': '*\n', 'x/venv/bin/python': 'p\n' });
     await send();
     theirs({ 'x/S.md': '2\n' });
-    rmSync(join(w.repo, repo, 'x', 'venv'), { recursive: true });
     expect(kept(await pull())).toEqual({});
     expect(here('x/venv/bin/python')).toBe('p\n');
     expect(here('x/venv/.gitignore')).toBe('*\n');
@@ -247,7 +268,6 @@ describe.each(TESTED)('a pull of $name', ({ name, repo, local, step }) => {
       'x/both.json': '1\n',
     });
     await send();
-    rmSync(join(w.repo, repo, 'x', 'both.json'));
     // Never sent; another tool's ignore rule is no reason for a pull to keep it.
     mine({ 'x/only.json': '1\n' });
     theirs({ 'x/.gitignore': null });
@@ -307,6 +327,34 @@ describe.each(TESTED)('a pull of $name', ({ name, repo, local, step }) => {
     expect(here('own/a.json')).toBe('1\n');
     expect(here('own/.gitignore')).toBe('a.json\n');
   });
+
+  it.skipIf(process.platform === 'win32')(
+    'finds a hidden file when the sync repo spells its folder in another case',
+    async () => {
+      theirs({ 'Foo/.gitignore': 'a.json\n' });
+      mine({ 'FOO/.gitignore': 'a.json\n', 'FOO/a.json': '1\n' });
+      // A second name for one file, hidden from the listing, is how a disk that ignores case looks.
+      mkdirSync(join(local(), 'Foo'));
+      linkSync(join(local(), 'FOO', '.gitignore'), join(local(), 'Foo', '.gitignore'));
+      vi.resetModules();
+      vi.doMock('./remap.size.ts', async (importOriginal) => {
+        const actual = await importOriginal<typeof remapSize>();
+        return {
+          ...actual,
+          listFiles: (...args: Parameters<typeof actual.listFiles>) =>
+            actual
+              .listFiles(...args)
+              .filter((f) => args[0] !== local() || f !== join('Foo', '.gitignore')),
+        };
+      });
+      w.rebase();
+      const { findPrivate } = await import('./synced-private.ts');
+      const { readForPull } = await import('./synced-state.ts');
+      const { syncedRoot } = await import('./synced-files.ts');
+      const priv = findPrivate(syncedRoot(local(), repo, new Set()), readForPull(w.repo));
+      expect([...priv.files]).toEqual([join('FOO', 'a.json')]);
+    },
+  );
 
   it.skipIf(process.platform === 'win32')(
     'a preview does not fail on a folder it cannot read',

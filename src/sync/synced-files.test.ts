@@ -232,6 +232,12 @@ describe.each(TESTED)('push of $name', ({ repo, local, push }) => {
       expect(w.inOrigin(repo)).toEqual({ 'x/S.md': 's' });
     });
 
+    it('never leave a copy in the sync repo, whose own .gitignore could stop hiding it', () => {
+      expect(isThere(inRepo('x/.gitignore'))).toBe(true);
+      expect(isThere(inRepo('x/private.json'))).toBe(false);
+      expect(isThere(inRepo('x/data'))).toBe(false);
+    });
+
     it('are left out of the dry-run scan too', async () => {
       theirs({ 'x/.gitignore': null });
       w.rebase();
@@ -242,6 +248,20 @@ describe.each(TESTED)('push of $name', ({ repo, local, push }) => {
       expect(stageFiles(syncedRoot(local(), repo, new Set()), readSynced(w.repo), tree)).toBe(0);
       expect(isThere(tree)).toBe(false);
     });
+  });
+
+  it('saves and reports a file put in the sync repo by hand before removing it', async () => {
+    mine({ 'x/a.md': 'a\n' });
+    await send();
+    applyFiles(join(w.repo, repo), { 'x/hand.md': 'hand\n', 'x/.gitkeep': '' });
+    await push((await import('./synced-state.ts')).readSynced(w.repo), true);
+    expect(said()).toContain(`would undo changes to 1 file in ${repo}`);
+    expect(isThere(inRepo('x/hand.md'))).toBe(true);
+    await push((await import('./synced-state.ts')).readSynced(w.repo));
+    expect(isThere(inRepo('x/hand.md'))).toBe(false);
+    const ts = `ts-${pushes - 1}`;
+    const saved = join(w.home, '.cache', 'claude-nomad', 'backup', ts, 'repo', repo, 'x');
+    expect(readFileSync(join(saved, 'hand.md'), 'utf8')).toBe('hand\n');
   });
 
   it('counts the files only the sync repo has, leaving out what was replaced', async () => {
@@ -506,6 +526,33 @@ describe.each(TESTED)('push of $name', ({ repo, local, push }) => {
       const synced = await send();
       expect(w.inOrigin(repo)).toEqual({ 'x/Note.md': 'base' });
       expect([synced.left, synced.replaced]).toEqual([0, []]);
+    },
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'holds back a hidden file when the sync repo spells its folder in another case',
+    async () => {
+      theirs({ 'Foo/S.md': 's\n', 'Foo/.gitignore': 'private.json\n' });
+      mine({ 'foo/private.json': '1\n', 'foo/.gitignore': 'private.json\n' });
+      // How a disk that ignores case looks to nomad, as above.
+      mkdirSync(join(local(), 'Foo'));
+      linkSync(join(local(), 'foo', '.gitignore'), join(local(), 'Foo', '.gitignore'));
+      vi.resetModules();
+      vi.doMock('./remap.size.ts', async (importOriginal) => {
+        const actual = await importOriginal<typeof remapSize>();
+        return {
+          ...actual,
+          listFiles: (...args: Parameters<typeof actual.listFiles>) =>
+            actual
+              .listFiles(...args)
+              .filter((f) => args[0] !== local() || f !== join('Foo', '.gitignore')),
+        };
+      });
+      w.rebase();
+      const { readSynced } = await import('./synced-state.ts');
+      const { planFiles, syncedRoot } = await import('./synced-files.ts');
+      const plan = planFiles(syncedRoot(local(), repo, new Set()), readSynced(w.repo));
+      expect(plan.held).toEqual([join('foo', 'private.json')]);
     },
   );
 

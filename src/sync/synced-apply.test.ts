@@ -82,7 +82,9 @@ describe('reportPush', () => {
   ])('names a file git could not check, and what to do (dry run %s)', (dryRun, text) => {
     reportPush(state([], 0, { unchecked: ['shared/skills/x/a'] }), dryRun);
     expect(lines).toHaveLength(1);
-    expect(lines[0]).toContain(`${text}shared/skills/x/a. Another machine changed or deleted`);
+    expect(lines[0]).toContain(
+      `${text}shared/skills/x/a. There is a .gitignore above, and git could not`,
+    );
     expect(lines[0]).toContain('Check that git works in /r, then push again');
   });
 

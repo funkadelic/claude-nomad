@@ -127,22 +127,20 @@ export function localFiles(root: SyncedRoot, state: SyncedState, theirs: string[
   return local;
 }
 
-/** Whether `rel` is in the folder of the file `other`, or below it. */
+/** Whether `rel` is in the folder of the file `other`, or below it, on a disk that ignores case too. */
 const isBeside = (rel: string, other: string): boolean =>
-  parentsOf(rel).includes(dirname(other) === '.' ? '' : dirname(other));
+  parentsOf(looseKey(rel)).includes(dirname(other) === '.' ? '' : looseKey(dirname(other)));
 
 /**
- * Hold back new files that a local `.gitignore` keeps private where the sync repo will have another
- * `.gitignore` than this machine, or one only it has: there, they may not be hidden. Returns what
- * git could not check, also held.
+ * Hold back new files that a local `.gitignore` keeps private. Not even a copy git ignores may reach
+ * the sync repo: it would become an ordinary file once another machine changes the `.gitignore`.
+ * Returns what git could not check, also held.
  */
 function holdIgnored(root: SyncedRoot, state: SyncedState, rows: SyncedRow[]): string[] {
-  const stale = rows.filter(
-    (r) => (r.verdict === 'leave' || r.verdict === 'keep') && basename(r.rel) === '.gitignore',
-  );
+  const ignores = rows.filter((r) => basename(r.rel) === '.gitignore');
   const atRisk = rows.filter(
     (r) =>
-      r.verdict === 'copy' && r.theirs === undefined && stale.some((s) => isBeside(r.rel, s.rel)),
+      r.verdict === 'copy' && r.theirs === undefined && ignores.some((s) => isBeside(r.rel, s.rel)),
   );
   if (atRisk.length === 0) return [];
   const ignored = ignoredIn(

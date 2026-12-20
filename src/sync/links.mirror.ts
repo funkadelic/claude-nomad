@@ -5,7 +5,7 @@
  */
 
 import { existsSync, lstatSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 
 import {
   allSharedLinks,
@@ -22,8 +22,8 @@ import { classifyPresence, isUnusableTarget, type PresenceState } from '../core/
 import { log, warn } from '../core/utils.ts';
 import { backupRepoWrite } from '../core/utils.fs.ts';
 import { looseKey } from './remap.head.ts';
-import { pushFiles } from './synced-apply.ts';
-import { syncedRoot, type SyncedRoot } from './synced-files.ts';
+import { keepUpstream, pushFiles } from './synced-apply.ts';
+import { syncedRoot, treeFiles, type SyncedRoot } from './synced-files.ts';
 import { type SyncedState } from './synced-state.ts';
 
 export { gateDeniedMirrorPaths } from './links.mirror.gate.ts';
@@ -108,8 +108,8 @@ function emitMirrorWet(
 type SharedMirrorPolicy = {
   /** Copy local files over the repo's, removing nothing, instead of sending this machine's changes. */
   overlay: boolean;
-  /** When set, snapshot the repo copy under `backup/<ts>/repo/` before writing. */
-  backupTs?: string;
+  /** Backup timestamp; repo copies are saved under `backup/<ts>/repo/`. */
+  ts: string;
 };
 
 /**
@@ -320,9 +320,17 @@ function mirrorOneSharedName(
     warnUnreadableLocalName(name, target, err, opts.dryRun === true);
     return;
   }
-  if (stat === undefined) return; // absent: nothing to mirror
-  if (stat.isSymbolicLink()) return; // symlink-era live link; defer to next pull
   const targetState = classifyPresence(target);
+  if (stat === undefined || stat.isSymbolicLink()) {
+    // Nothing here to mirror; a link is replaced by the next pull. A push must still not send what
+    // a stopped one left in the repo copy. A folder the other machines have nothing in can only
+    // have been filled by hand, so it goes out as it is.
+    const root = sharedNameRoot(name);
+    const isShared = treeFiles(root, opts.synced).some((rel) => basename(rel) !== '.gitkeep');
+    if (policy.overlay || isUnusableTarget(targetState) || !isShared) return;
+    keepUpstream(root, opts.synced, policy.ts, opts.dryRun);
+    return;
+  }
   if (isUnusableTarget(targetState)) {
     warnUnusableSharedTarget(name, opts.dryRun === true, targetState);
     return;
@@ -334,8 +342,8 @@ function mirrorOneSharedName(
   const left = policy.overlay ? staleFiles(name, root, opts.synced, dryRun) : new Set<string>();
   // Nothing to capture: the name is one unedited old file, or it could not be compared.
   if (left === undefined || left.has('')) return;
-  if (!dryRun && policy.backupTs !== undefined) backupRepoWrite(target, policy.backupTs, repo);
-  if (!policy.overlay) pushFiles(root, opts.synced, dryRun);
+  if (!dryRun && policy.overlay) backupRepoWrite(target, policy.ts, repo);
+  if (!policy.overlay) pushFiles(root, opts.synced, policy.ts, dryRun);
   if (dryRun) {
     emitMirror(opts.onPreview, name, localPath, target);
     return;
@@ -511,9 +519,8 @@ function mirrorSharedNames(
  * Sends by the same rules as `syncSkillsPush` (`pushFiles`): what changed or was
  * deleted here goes out, what another machine synced stays, and
  * `ALWAYS_NEVER_SYNC` names are left out, the set `copySharedLinkPull` applies on
- * the way back. Skips a name absent from `~/.claude/`, and one that is still a
- * live symlink (a symlink-era leftover, or a host sharing `~/.claude` with a
- * symlink-capable OS).
+ * the way back. Sends nothing for a name absent from `~/.claude/`, or one that is
+ * still a symlink (`keepUpstream`).
  *
  * On darwin/linux this is a no-op: the symlink means an edit at
  * `~/.claude/<name>` already lands in `shared/<name>` directly, so push has
@@ -532,10 +539,11 @@ function mirrorSharedNames(
  * re-emit any `sharedDirs` rejection WARN once per call).
  *
  * @param map - Parsed `path-map.json`, or `null` when the file is absent.
+ * @param ts - Backup timestamp namespace.
  * @param opts - `linkNames`/`synced`/`dryRun`/`onPreview`; see {@link MirrorOpts}.
  */
-export function syncSharedLinksPush(map: PathMap | null, opts: MirrorOpts = {}): void {
-  mirrorSharedNames(map, { overlay: false }, opts);
+export function syncSharedLinksPush(map: PathMap | null, ts: string, opts: MirrorOpts = {}): void {
+  mirrorSharedNames(map, { overlay: false, ts }, opts);
 }
 
 /**
@@ -566,7 +574,7 @@ export function syncSharedLinksPush(map: PathMap | null, opts: MirrorOpts = {}):
  *   sync repo's copy changed or is gone (`staleFiles`): the copy would put old
  *   content back. When that cannot be told, the name is skipped with a warning.
  *
- * `backupTs` additionally snapshots each repo-side copy under
+ * `ts` additionally snapshots each repo-side copy under
  * `backup/<ts>/repo/` first, so an uncommitted working-tree edit under
  * `shared/` stays recoverable (git cannot recover it: it was never committed).
  *
@@ -592,5 +600,5 @@ export function stageLocalSharedEdits(
   ts: string,
   opts: MirrorOpts = {},
 ): void {
-  mirrorSharedNames(map, { overlay: true, backupTs: ts }, opts);
+  mirrorSharedNames(map, { overlay: true, ts }, opts);
 }

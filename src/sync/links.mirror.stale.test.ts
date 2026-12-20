@@ -58,7 +58,7 @@ const state = async (): Promise<SyncedState> =>
 const push = async (dryRun = false): Promise<SyncedState> => {
   const synced = await state();
   const { syncSharedLinksPush } = await import('./links.mirror.ts');
-  syncSharedLinksPush(MAP, { synced, dryRun, onPreview: () => undefined });
+  syncSharedLinksPush(MAP, 'ts', { synced, dryRun, onPreview: () => undefined });
   return synced;
 };
 /** Run the pre-pull mirror; returns the names it captured. */
@@ -128,7 +128,9 @@ describe('push of a native Windows shared name', () => {
   it('stops when git cannot say what the other machines have', async () => {
     g(['branch', '--unset-upstream'], w.repo);
     const { syncSharedLinksPush } = await import('./links.mirror.ts');
-    expect(() => syncSharedLinksPush(MAP)).toThrow('could not read what the other machines synced');
+    expect(() => syncSharedLinksPush(MAP, 'ts')).toThrow(
+      'could not read what the other machines synced',
+    );
   });
 });
 
@@ -185,6 +187,60 @@ it('a pull never removes a shared name, whatever another machine deleted', async
   w.rebase();
   (await import('./synced-record.ts')).recordSynced(MAP, { ts: 'pull', synced: await state() });
   expect(existsSync(join(claude(), 'commands', 'a.md'))).toBe(true);
+});
+
+describe('a shared name with no real copy on this machine', () => {
+  const put = {
+    missing: (): void => undefined,
+    'a link elsewhere': (): void => symlinkSync(tmp, join(claude(), 'commands')),
+  };
+
+  beforeEach(async () => {
+    await record();
+    applyFiles(w.repo, { 'shared/commands/draft.md': 'draft\n', 'shared/commands/a.md': 'x\n' });
+    rmSync(join(claude(), 'commands'), { recursive: true });
+  });
+
+  it.each(Object.entries(put))(
+    '%s: push does not send what a stopped one left',
+    async (_n, place) => {
+      place();
+      await push(true);
+      expect(gitOut(['status', '--porcelain'], w.repo)).toContain('draft.md');
+      expect(out.join('\n')).toContain('would undo changes to 2 files in shared/commands');
+      await push();
+      expect(gitOut(['status', '--porcelain'], w.repo)).toBe('');
+      expect(readFileSync(inRepo('commands/a.md'), 'utf8')).toBe('1\n');
+      expect(readFileSync(inRepo('commands/b.md'), 'utf8')).toBe('1\n');
+    },
+  );
+
+  it('a link to the synced copy keeps the edits made through it', async () => {
+    symlinkSync(inRepo('commands'), join(claude(), 'commands'));
+    await push();
+    expect(readFileSync(inRepo('commands/a.md'), 'utf8')).toBe('x\n');
+  });
+
+  it('the pre-pull mirror leaves the synced copy to the deletion pass', async () => {
+    await mirror();
+    expect(readFileSync(inRepo('commands/draft.md'), 'utf8')).toBe('draft\n');
+    expect(out).toEqual([]);
+  });
+
+  it('leaves a synced copy that leads nowhere alone, as with a real local copy', async () => {
+    rmSync(inRepo('commands'), { recursive: true });
+    symlinkSync('/nowhere', inRepo('commands'));
+    await push();
+    expect(lstatSync(inRepo('commands')).isSymbolicLink()).toBe(true);
+  });
+
+  it('sends a folder filled by hand that the other machines have nothing in', async () => {
+    w.upstream({ 'shared/rules/.gitkeep': '' });
+    w.rebase();
+    applyFiles(w.repo, { 'shared/rules/mine.md': 'mine\n' });
+    await push();
+    expect(readFileSync(inRepo('rules/mine.md'), 'utf8')).toBe('mine\n');
+  });
 });
 
 describe('the pre-pull mirror', () => {

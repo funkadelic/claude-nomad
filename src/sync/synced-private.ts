@@ -10,7 +10,9 @@ import { basename, dirname, join, sep } from 'node:path';
 import { type KeptPaths } from './extras/collision.ts';
 import { parentsOf } from './remap.mirror.ts';
 import { obstruction } from './remap.selective.ts';
-import { localFiles, treeFiles, type SyncedRoot } from './synced-files.ts';
+import { looseKey } from './remap.head.ts';
+import { listFiles } from './remap.size.ts';
+import { localFiles, repoPathOf, treeFiles, type SyncedRoot } from './synced-files.ts';
 import { ignoredIn, type SyncedState } from './synced-state.ts';
 
 /** The private files of one synced folder, as relative paths. */
@@ -41,10 +43,11 @@ export function findPrivate(root: SyncedRoot, state: SyncedState): Private {
   const theirs = treeFiles(root, state).filter((rel) => !root.isExcluded(rel));
   const isRootExcluded = (rel: string): boolean => !rel.includes(sep) && root.isExcluded(rel);
   const local = localFiles({ ...root, isExcluded: isRootExcluded }, state, theirs);
-  const ignores = new Set([...local].filter(isIgnoreFile));
+  const ignores = new Set([...local].filter(isIgnoreFile).map(looseKey));
   const tracked = new Set(theirs);
   const mayBe = [...local].filter(
-    (rel) => !tracked.has(rel) && parentsOf(rel).some((dir) => ignores.has(ignoreIn(dir))),
+    (rel) =>
+      !tracked.has(rel) && parentsOf(looseKey(rel)).some((dir) => ignores.has(ignoreIn(dir))),
   );
   if (mayBe.length === 0) return { files: new Set(), isSure: true };
   const files = state.isFailed ? undefined : ignoredIn(state.repo, root.local, mayBe, true);
@@ -164,7 +167,19 @@ export function noteKept(root: SyncedRoot, state: SyncedState, kept: Kept): void
   for (const [rel, count] of kept.ignores) state.keptIgnores.set(join(root.local, rel), count);
 }
 
-/** Plan what a pull keeps in one synced folder, and remember it for `reportPull`. */
+/**
+ * Files in the repo folder that were never sent and are not on this machine, such as the copy of a
+ * private file an older nomad left there. Pulling one would bring back a file the user removed.
+ */
+function strayFiles(root: SyncedRoot, state: SyncedState): string[] {
+  if (state.firstCommit === '') return [];
+  const here = new Set(listFiles(root.local));
+  return listFiles(join(state.repo, root.repo)).filter(
+    (rel) => !state.theirs.has(repoPathOf(root, rel)) && !here.has(rel),
+  );
+}
+
+/** Plan what a pull leaves alone in one synced folder, and remember it for `reportPull`. */
 export function keepPrivate(
   root: SyncedRoot,
   state: SyncedState,
@@ -172,7 +187,8 @@ export function keepPrivate(
 ): KeptPaths {
   const kept = planKept(root, state, isRemoved);
   noteKept(root, state, kept);
-  return keptPaths(kept);
+  const { files, dirs } = keptPaths(kept);
+  return { files: new Set([...files, ...strayFiles(root, state)]), dirs };
 }
 
 /**
