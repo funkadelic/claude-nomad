@@ -30,6 +30,7 @@ import { fileCount, nameList } from './synced-report.ts';
 import type { SyncedRoot } from './synced-roots.ts';
 import { recordedRoots } from './synced-record.ts';
 import { ignoredIn } from './synced-ignore.ts';
+import { BATCH } from './synced-state.ts';
 
 const isFolder = (path: string): boolean =>
   lstatSync(path, { throwIfNoEntry: false })?.isDirectory() === true;
@@ -113,14 +114,20 @@ const hiddenIn = (repo: string, dir: string, rels: string[]): Set<string> =>
     ? new Set()
     : (ignoredIn(repo, dir, rels, true) ?? die(`git could not check ${escapeUnsafe(dir)}`));
 
-/** Remove the copies in one folder. Returns the saved ones: no such file here, or another version. */
+/** A path in a repo folder as a repo path. */
+const toRepoPath = (folder: string, rel: string): string => `${folder}/${rel.split(sep).join('/')}`;
+
+/**
+ * Remove the copies in one folder. Returns the `saved` ones, with no such file here or another
+ * version, and those `left`, as this machine has the file and it is not private here.
+ */
 function cleanFolder(
   repo: string,
   folder: string,
   found: string[],
   local: string,
   ts: string,
-): string[] {
+): { saved: string[]; left: string[] } {
   const base = join(repo, folder);
   const isHere = (rel: string): boolean =>
     local !== '' && classifyPresence(join(local, rel)) !== 'absent';
@@ -139,7 +146,10 @@ function cleanFolder(
   for (const rel of saved) backUp(join(base, rel), ts, repo);
   for (const rel of copies) rmSync(join(base, rel), { recursive: true, force: true });
   if (copies.length > 0) pruneEmptyDirs(base);
-  return saved.map((rel) => `${folder}/${rel.split(sep).join('/')}`);
+  return {
+    saved: saved.map((rel) => toRepoPath(folder, rel)),
+    left: found.filter(isOpen).map((rel) => toRepoPath(folder, rel)),
+  };
 }
 
 /** Run a step of the cleanup. Any failure stops the command, before the rebase. */
@@ -179,19 +189,60 @@ function listHidden(repo: string, folders: string[]): { folder: string; found: s
  * such a copy looks like any new file, and would be pulled or sent.
  *
  * @param ts - Backup timestamp, for copies without an identical file on this machine.
+ * @returns Repo paths of the copies left there, for `dropUnmappedCopies`.
  */
-export function dropHiddenCopies(repo: string, ts: string): void {
-  if (!existsSync(join(repo, '.git'))) return;
+export function dropHiddenCopies(repo: string, ts: string): string[] {
+  if (!existsSync(join(repo, '.git'))) return [];
   const hidden = orStop(repo, () => listHidden(repo, copyFolders(repo)));
   // With nothing to decide, a damaged path-map.json is no stop: the rebase may repair it.
-  if (hidden.length === 0) return;
+  if (hidden.length === 0) return [];
   const localOf = localFolders(repo);
-  const saved = orStop(repo, () =>
-    hidden.flatMap(({ folder, found }) => cleanFolder(repo, folder, found, localOf(folder), ts)),
+  const cleaned = orStop(repo, () =>
+    hidden.map(({ folder, found }) => cleanFolder(repo, folder, found, localOf(folder), ts)),
   );
-  if (saved.length === 0) return;
+  const saved = cleaned.flatMap((c) => c.saved);
+  if (saved.length > 0) {
+    log(
+      `removed ${fileCount(saved.length)} that a .gitignore hides from the sync repo folder: ${nameList(saved)}. ` +
+        `This machine has no such file, or a different one. Copies are in ${escapeUnsafe(join(backupBase(), ts, 'repo'))}`,
+    );
+  }
+  return cleaned.flatMap((c) => c.left);
+}
+
+/** Those of `paths` that are in the sync repo folder and that git does not track, ignored or not. */
+function untracked(repo: string, paths: string[]): string[] {
+  const found: string[] = [];
+  for (let i = 0; i < paths.length; i += BATCH) {
+    const batch = paths.slice(i, i + BATCH);
+    const args = ['--literal-pathspecs', 'ls-files', '-z', '--others', '--', ...batch];
+    found.push(...gitCaptureRaw(args, repo).split('\0').filter(Boolean));
+  }
+  return found;
+}
+
+/**
+ * Remove copies of files whose folder this machine no longer syncs, each saved first. Call it right
+ * after a rebase: it can bring both a map without the project and a `.gitignore` that shows the
+ * copy, which the next commit would then publish.
+ *
+ * @param left - What `dropHiddenCopies` returned before the rebase.
+ */
+export function dropUnmappedCopies(repo: string, left: string[], ts: string): void {
+  if (left.length === 0) return;
+  const localOf = localFolders(repo);
+  const folders = copyFolders(repo).filter((folder) => localOf(folder) === '');
+  const copies = orStop(repo, () => {
+    const gone = left.filter((path) => folders.some((folder) => path.startsWith(`${folder}/`)));
+    const old = untracked(repo, gone);
+    for (const path of old) backUp(join(repo, path), ts, repo);
+    for (const path of old) rmSync(join(repo, path), { force: true });
+    return old;
+  });
+  if (copies.length === 0) return;
+  for (const folder of folders) pruneEmptyDirs(join(repo, folder));
   log(
-    `removed ${fileCount(saved.length)} that a .gitignore hides from the sync repo folder: ${nameList(saved)}. ` +
-      `This machine has no such file, or a different one. Copies are in ${escapeUnsafe(join(backupBase(), ts, 'repo'))}`,
+    `removed ${fileCount(copies.length)} from the sync repo folder that this machine no longer syncs: ${nameList(copies)}. ` +
+      `Copies are in ${escapeUnsafe(join(backupBase(), ts, 'repo'))}`,
   );
 }

@@ -13,7 +13,7 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { g } from '../test-support/git.ts';
 import { applyFiles, isThere, makeSyncedWorld, type SyncedWorld } from '../test-support/synced.ts';
@@ -42,8 +42,9 @@ afterEach(() => {
   rmSync(tmp, { recursive: true, force: true });
 });
 
-const drop = async (): Promise<void> =>
+const drop = async (): Promise<void> => {
   (await import('./synced-clean.ts')).dropHiddenCopies(w.repo, 'ts');
+};
 const skills = (rel = '.'): string => join(w.home, '.claude', 'skills', rel);
 const inRepo = (rel = '.', folder = SKILLS): string => join(w.repo, folder, rel);
 /** What was saved of a file in the sync repo. */
@@ -292,3 +293,41 @@ it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
     chmodSync(inRepo('x'), 0o700);
   },
 );
+
+describe('a copy of a file that only the .gitignore of another machine hides', () => {
+  const secret = `${CLAUDE}/.secret`;
+  /** Leave such a copy, then rebase onto `there`, as push and pull do. */
+  const rebaseOnto = async (there: Record<string, string | null>): Promise<void> => {
+    w.upstream({ [`${CLAUDE}/.gitignore`]: '.secret\n' });
+    w.rebase();
+    applyFiles(join(w.proj, '.claude'), { '.secret': 'private\n' });
+    applyFiles(inRepo('.', CLAUDE), { '.secret': 'private\n' });
+    const { dropHiddenCopies, dropUnmappedCopies } = await import('./synced-clean.ts');
+    const left = dropHiddenCopies(w.repo, 'ts');
+    expect(left).toEqual([secret]);
+    w.upstream(there);
+    w.rebase();
+    dropUnmappedCopies(w.repo, left, 'ts');
+  };
+  const NO_MAP = { 'path-map.json': '{"projects":{}}\n' };
+
+  it('is removed and saved once the project is no longer synced here', async () => {
+    await rebaseOnto({ ...NO_MAP, [`${CLAUDE}/.gitignore`]: null });
+    expect(isThere(join(w.repo, secret))).toBe(false);
+    expect(saved('.secret', CLAUDE)).toBe('private\n');
+    expect(out.join('\n')).toContain(`that this machine no longer syncs: ${secret}. Copies are in`);
+    expect(readFileSync(join(w.proj, '.claude', '.secret'), 'utf8')).toBe('private\n');
+  });
+
+  it('stays while the project is synced here, as the next pull needs it', async () => {
+    await rebaseOnto({ [`${CLAUDE}/.gitignore`]: null });
+    expect(isThere(join(w.repo, secret))).toBe(true);
+    expect(out).toEqual([]);
+  });
+
+  it('is left alone once another machine synced a file of that name', async () => {
+    await rebaseOnto({ ...NO_MAP, [`${CLAUDE}/.gitignore`]: null, [secret]: 'theirs\n' });
+    expect(readFileSync(join(w.repo, secret), 'utf8')).toBe('theirs\n');
+    expect(out).toEqual([]);
+  });
+});

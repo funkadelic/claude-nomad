@@ -3,7 +3,7 @@ import { join } from 'node:path';
 
 import { assertNoAutostashConflict } from '../autostash-guard.ts';
 import { backupBase, HOST, repoHome, type PathMap } from '../../core/config.ts';
-import { dropHiddenCopies } from '../../sync/synced-clean.ts';
+import { dropHiddenCopies, dropUnmappedCopies } from '../../sync/synced-clean.ts';
 import { readForPull } from '../../sync/synced-state.ts';
 import { divergenceCheckExtras } from '../../sync/extras/extras.ts';
 import {
@@ -227,7 +227,7 @@ export type PullCoreResult =
  * (the dry-run path is not deferred to the caller; only the wet path returns
  * sections for caller-controlled rendering). The per-run backup directory
  * under `~/.cache/claude-nomad/backup/<ts>/` is not created up front; under
- * dryRun only `dropHiddenCopies` writes there, and only when it saves a copy.
+ * dryRun only `dropHiddenCopies` and `dropUnmappedCopies` write there, and only to save a copy.
  *
  * `opts.forceRemote` (default `false`): when `true` and the repo is wedged
  * mid-rebase or mid-merge, routes to `recoverForceRemote` instead of dying.
@@ -310,7 +310,7 @@ function runPullWithBackupTs(
     // Fail-fast: create backup root BEFORE any mutation. If mkdir fails
     // (out of disk, permission denied), die() throws fatally, which
     // propagates to the caller's catch/finally. Skipped under dryRun, where
-    // only `dropHiddenCopies` may write a backup, and an empty dir would
+    // only the two steps that drop copies may write a backup, and an empty dir would
     // pollute the cache.
     const backupRoot = join(backup, ts);
     try {
@@ -365,7 +365,7 @@ function runPullWithBackupTs(
   // Both plans are read-only and empty on darwin and linux, so a posix host
   // pays nothing for computing them here.
   const sharedPlans = dryRun ? planSharedReconcileBeforePull(repo, ts) : undefined;
-  dropHiddenCopies(repo, ts);
+  const left = dropHiddenCopies(repo, ts);
   // Capture the pre/post-rebase REPO_HOME HEADs and run git pull --rebase
   // --autostash between them. capturePrePostHeads handles the unborn-HEAD
   // case (fresh clone, no commits) by returning undefined; when undefined
@@ -384,6 +384,7 @@ function runPullWithBackupTs(
   // as wedged). Deliberately not folded into handleWedge: that helper's
   // --force-remote recovery dispatch must not run at this seam.
   assertNoAutostashConflict(repo, 'nomad pull');
+  dropUnmappedCopies(repo, left, ts);
   // Read path-map.json for sharedDirs/symlink threading. Falls back to a
   // no-sharedDirs map when the file is absent (fresh-clone before init).
   // A parse failure dies fatally, which propagates to the caller's

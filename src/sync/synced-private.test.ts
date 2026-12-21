@@ -53,8 +53,9 @@ afterEach(() => {
 type Files = Record<string, string | null>;
 
 /** What push and pull do right before their rebase. */
-const drop = async (): Promise<void> =>
+const drop = async (): Promise<void> => {
   (await import('./synced-clean.ts')).dropHiddenCopies(w.repo, `drop-${runs++}`);
+};
 
 /** The two folders, with the step that pulls each one. */
 const FOLDERS = [

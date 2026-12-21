@@ -17,7 +17,7 @@ import { syncSharedLinksPush } from '../../sync/links.mirror.ts';
 import { syncSkillsPush } from '../../sync/skills-sync.ts';
 import { reportPush } from '../../sync/synced-report.ts';
 import { readSynced } from '../../sync/synced-state.ts';
-import { dropHiddenCopies } from '../../sync/synced-clean.ts';
+import { dropHiddenCopies, dropUnmappedCopies } from '../../sync/synced-clean.ts';
 import { recordSynced } from '../../sync/synced-record.ts';
 import { assertNotWedged, probeGitleaks, rebaseBeforePush } from './checks.ts';
 import { remapPush } from '../../sync/remap.ts';
@@ -332,11 +332,12 @@ export async function runPushCore(
   );
   // Collision-resistant ts for the snapshots of repo-side state below.
   const ts = freshBackupTs(backup);
-  dropHiddenCopies(repo, ts);
+  const left = dropHiddenCopies(repo, ts);
   // Rebase BEFORE any local mutation: surfaces remote conflicts against the
   // user's committed state, not against in-flight remapPush copies. Runs
   // under dryRun too so the network round-trip mirrors a real push.
   withSpinner('Rebasing onto origin', () => rebaseBeforePush(repo, dryRun));
+  dropUnmappedCopies(repo, left, ts);
   // What the other machines have, and what was last in sync here. After the rebase, so it is
   // current, and before any copy, so a git failure stops the push with nothing written.
   const synced = readSynced(repo);

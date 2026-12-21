@@ -141,6 +141,26 @@ describe.skipIf(!hasBinary('git', '--version') || !hasBinary('gitleaks', 'versio
       expect(said).toContain(`${CLAUDE}/commands/edit.md`);
     });
 
+    it.each([[['push']], [['pull', 'push']]])(
+      'never sends a file it held back once the project is not synced here any more: %s',
+      (commands) => {
+        const upstream = (path: string, text: string): void => {
+          pushUpstreamChange(origin, tmp, path, text, 'change');
+        };
+        upstream(`${CLAUDE}/.gitignore`, 'secret\n');
+        applyFiles(join(projOf(a), '.claude'), { secret: 'private\n' });
+        expect(nomad(a, ['push'])).toContain('did not send 1 file');
+        const projects = { p: { 'host-b': projOf(b) } };
+        upstream('path-map.json', JSON.stringify({ projects, extras: { p: ['.claude'] } }));
+        upstream(`${CLAUDE}/.gitignore`, '');
+        applyFiles(skillsOf(a), { 'tool/edit.md': 'a\n' });
+        for (const command of commands) nomad(a, [command]);
+        expect(
+          gitOut(['ls-tree', '-r', '--name-only', 'main', '--', CLAUDE], origin),
+        ).not.toContain('secret');
+      },
+    );
+
     it('a dry run writes nothing and announces what the real push then does', () => {
       change(b, { 'edit.md': 'b\n', 'same.md': 'b\n' });
       nomad(b, ['push']);
