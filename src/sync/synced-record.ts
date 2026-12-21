@@ -21,7 +21,7 @@ import { escapeUnsafe } from './settings-classify.ts';
 import { skillsRoot } from './skills-sync.ts';
 import { fileCount, nameList } from './synced-report.ts';
 import { ABSENT, contentOf, isCache, UNKNOWN, type SyncedRow } from './synced-decide.ts';
-import { planFiles, recordKey, type SyncedRoot } from './synced-files.ts';
+import { planFiles, recordKey, relOnDisk, type SyncedRoot } from './synced-files.ts';
 import { findPrivate, keptPaths, noteKept, planKept } from './synced-private.ts';
 import { readSynced, SYNCED_RECORD_KIND, type SyncedState } from './synced-state.ts';
 
@@ -50,9 +50,6 @@ export function recordedRoots(map: PathMap | null): Recorded[] {
   ];
 }
 
-/** Top-level entry a relative path is in. */
-const topOf = (row: SyncedRow): string => row.rel.split(sep)[0];
-
 /**
  * Remove the unchanged files another machine deleted, each backed up first, and name them.
  * The other pull steps miss these when a push already took the deletion in.
@@ -68,15 +65,15 @@ function removeGone(
 ): void {
   if (backup === undefined || !rows.some(isGone)) return;
   const priv = findPrivate(root, state);
-  const leaving = new Set(rows.filter(isGone).map((r) => r.rel));
+  const leaving = new Set(rows.filter(isGone).map((r) => relOnDisk(root, r)));
   const kept = planKept(root, state, (rel) => leaving.has(rel), priv);
   noteKept(root, state, kept);
   const { files } = keptPaths(kept);
-  const gone = rows.filter((r) => leaving.has(r.rel) && !files.has(r.rel));
+  const gone = rows.filter((r) => isGone(r) && !files.has(relOnDisk(root, r)));
   if (gone.length === 0) return;
   for (const { abs } of gone) backup(abs, ts);
   for (const { abs } of gone) rmSync(abs, { force: true });
-  for (const top of new Set(gone.map(topOf))) {
+  for (const top of new Set(gone.map((r) => relOnDisk(root, r).split(sep)[0]))) {
     const dir = join(root.local, top);
     if (lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()) pruneEmptyDirs(dir);
   }
@@ -105,9 +102,10 @@ function entryOf(
     return entry(theirs);
   }
   // A difference the pull left on purpose: its disk cannot store the exec bit, or private files
-  // need the old .gitignore.
+  // need the old .gitignore. One that was never synced is still to be sent.
+  const isKeptRule = state.keptIgnores.has(row.abs) && (theirs ?? row.mine) !== undefined;
   const isMode = ids.some((id) => contentOf(id) === contentOf(theirs));
-  if (isPull && ids.length > 0 && (isMode || state.keptIgnores.has(row.abs))) {
+  if (isPull && ids.length > 0 && (isMode || isKeptRule)) {
     return entry(theirs ?? ABSENT, ids[0]);
   }
   if (row.mine !== undefined) return state.record![recordKey(row)];

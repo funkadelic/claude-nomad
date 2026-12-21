@@ -17,12 +17,17 @@ import { dirname, join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type * as nodeFs from 'node:fs';
 import type * as remapSize from './remap.size.ts';
 import type * as syncedStateModule from './synced-state.ts';
 import type { SyncedState } from './synced-state.ts';
 import { g, gitOut } from '../test-support/git.ts';
-import { applyFiles, isThere, makeSyncedWorld, type SyncedWorld } from '../test-support/synced.ts';
+import {
+  applyFiles,
+  asOneFolder,
+  isThere,
+  makeSyncedWorld,
+  type SyncedWorld,
+} from '../test-support/synced.ts';
 
 let tmp: string;
 let w: SyncedWorld;
@@ -453,22 +458,8 @@ describe.each(TESTED)('push of $name', ({ name, repo, local, push }) => {
           g(['mv', `${repo}/${x}`, `${repo}/${X}`], clone);
         });
         mine(inX({ 'n.md': 'n\n' }));
-        // A link stands in for the second spelling; the listing below leaves it out, as such a disk does.
         vi.resetModules();
-        vi.doMock('node:fs', async (importOriginal) => {
-          const actual = await importOriginal<typeof nodeFs>();
-          const real = (path: unknown): unknown =>
-            typeof path === 'string' ? path.replace(join(local(), X), join(local(), x)) : path;
-          return Object.fromEntries(
-            Object.entries(actual).map(([key, fn]) => [
-              key,
-              ['existsSync', 'lstatSync', 'readFileSync', 'copyFileSync'].includes(key)
-                ? (path: unknown, ...rest: unknown[]): unknown =>
-                    (fn as (...args: unknown[]) => unknown)(real(path), ...rest)
-                : fn,
-            ]),
-          );
-        });
+        vi.doMock('node:fs', asOneFolder(join(local(), X), join(local(), x)));
         try {
           await send();
         } finally {

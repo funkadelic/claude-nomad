@@ -22,6 +22,7 @@ import {
   hasRealFolder,
   planFiles,
   recordKey,
+  relOnDisk,
   repoPathOf,
   upstreamFiles,
   type SyncedRoot,
@@ -98,7 +99,7 @@ export function pushFiles(root: SyncedRoot, state: SyncedState, dryRun = false):
   state.left += countLeft(
     root,
     state,
-    changedThere.map((r) => r.rel),
+    changedThere.map((r) => relOnDisk(root, r)),
   );
   state.kept += plan.kept.length;
   if (dryRun) return;
@@ -113,10 +114,10 @@ export function pushFiles(root: SyncedRoot, state: SyncedState, dryRun = false):
     staying.map((r) => r.rel),
   );
   for (const rel of plan.remove) rmSync(join(target, rel), { recursive: true, force: true });
-  for (const rel of plan.copy) {
-    const abs = join(root.local, rel);
-    copyEntry(abs, target, join(target, rel));
-    state.sent.add(recordKey({ repoPath: repoPathOf(root, rel), abs }));
+  const copy = new Set(plan.copy);
+  for (const row of plan.rows.filter((r) => copy.has(r.rel))) {
+    copyEntry(row.abs, target, join(target, row.rel));
+    state.sent.add(recordKey(row));
   }
   pruneRepoFolder(root, state);
 }
@@ -163,10 +164,11 @@ export function keepUpstream(
  * same repo paths. Returns how many files that was.
  */
 export function stageFiles(root: SyncedRoot, state: SyncedState, tmpRoot: string): number {
-  const { copy } = planFiles(root, state);
+  const { copy, rows } = planFiles(root, state);
   const target = join(tmpRoot, root.repo);
-  for (const rel of copy) copyEntry(join(root.local, rel), target, join(target, rel));
-  return copy.length;
+  const sent = rows.filter((r) => copy.includes(r.rel));
+  for (const { abs, rel } of sent) copyEntry(abs, target, join(target, rel));
+  return sent.length;
 }
 
 /**

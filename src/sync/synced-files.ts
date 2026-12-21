@@ -5,7 +5,7 @@
  */
 
 import { existsSync, lstatSync } from 'node:fs';
-import { basename, dirname, join, sep } from 'node:path';
+import { basename, dirname, join, relative, sep } from 'node:path';
 
 import { isDeniedName } from '../core/config.ts';
 import { die } from '../core/utils.ts';
@@ -116,6 +116,10 @@ const isBeside = (rel: string, other: string): boolean =>
 
 const isSent = (r: SyncedRow): boolean => r.verdict === 'copy' || r.verdict === 'replace';
 
+/** Path of a file in the local folder, which may spell a skill's name differently than `rel`. */
+export const relOnDisk = (root: SyncedRoot, row: Pick<SyncedRow, 'abs'>): string =>
+  relative(root.local, row.abs);
+
 /**
  * Hold back files that a local `.gitignore` keeps private, also where the sync repo has a file of
  * that name. Not even a copy git ignores may reach the sync repo: it would become an ordinary file
@@ -130,10 +134,10 @@ function holdIgnored(root: SyncedRoot, state: SyncedState, rows: SyncedRow[]): s
   const ignored = ignoredIn(
     state.repo,
     root.local,
-    atRisk.map((r) => r.rel),
+    atRisk.map((r) => relOnDisk(root, r)),
     true,
   );
-  const held = atRisk.filter((r) => ignored?.has(r.rel) !== false);
+  const held = atRisk.filter((r) => ignored?.has(relOnDisk(root, r)) !== false);
   const unchecked = ignored === undefined ? held.filter(isSent).map((r) => r.rel) : [];
   for (const row of held) row.verdict = 'hold';
   return unchecked;
@@ -176,25 +180,25 @@ function decideSkills(
 }
 
 /**
- * Local files under the upstream spelling of their skill's name, when the disk treats both as one
- * folder. Otherwise a new file in it would look like part of another skill.
+ * Skills whose name is spelled differently upstream while the disk treats both as one folder, by
+ * their upstream name. Without this, a new file in one would look like part of another skill.
  */
-function respellSkills(root: SyncedRoot, local: Set<string>, theirs: string[]): string[] {
-  const names = [...new Set(theirs.map((rel) => skillOf(root, rel, false)))];
-  const pairs = names.filter((n) => n !== undefined).map((n): [string, string] => [n, n]);
-  // Exact names last, so they win over another spelling.
-  const known = new Map([...pairs.map(([n]): [string, string] => [looseKey(n), n]), ...pairs]);
-  const spelling = new Map<string, string>();
-  return [...local].map((rel) => {
-    const skill = skillOf(root, rel, false);
-    if (skill === undefined) return rel;
-    if (!spelling.has(skill)) {
-      const there = known.get(skill) ?? known.get(looseKey(skill)) ?? skill;
-      const isOne = there === skill || isOneFile(join(root.local, there), join(root.local, skill));
-      spelling.set(skill, isOne ? there : skill);
-    }
-    return spelling.get(skill)! + rel.slice(skill.length);
-  });
+function respelledSkills(
+  root: SyncedRoot,
+  local: Iterable<string>,
+  theirs: string[],
+): Map<string, string> {
+  const namesIn = (rels: Iterable<string>): Set<string> =>
+    new Set([...rels].map((rel) => skillOf(root, rel, false)).filter((n) => n !== undefined));
+  const upstream = namesIn(theirs);
+  const known = new Map([...upstream].map((name) => [looseKey(name), name]));
+  const respelled = new Map<string, string>();
+  for (const here of namesIn(local)) {
+    const there = known.get(looseKey(here));
+    if (there === undefined || upstream.has(here)) continue;
+    if (isOneFile(join(root.local, there), join(root.local, here))) respelled.set(there, here);
+  }
+  return respelled;
 }
 
 /** Paths in the upstream commit's copy of `root`, relative to it. */
@@ -212,9 +216,17 @@ export function upstreamFiles(root: SyncedRoot, state: SyncedState): string[] {
 
 /** Every file of `root` on either side, with what `decide` says of it. */
 function readRows(root: SyncedRoot, state: SyncedState, theirs: string[]): SyncedRow[] {
-  const local = new Set(respellSkills(root, localFiles(root, state, theirs), theirs));
+  const onDisk = localFiles(root, state, theirs);
+  const respelled = respelledSkills(root, onDisk, theirs);
+  const names = new Map([...respelled].map(([there, here]) => [here, there]));
+  const rename = (rel: string, by: Map<string, string>): string => {
+    const skill = skillOf(root, rel, false) ?? '';
+    return (by.get(skill) ?? skill) + rel.slice(skill.length);
+  };
+  const local = new Set([...onDisk].map((rel) => rename(rel, names)));
   const files = [...new Set([...local, ...theirs])].map((rel) => {
-    const at = { rel, repoPath: repoPathOf(root, rel), abs: join(root.local, rel) };
+    const abs = join(root.local, rename(rel, respelled));
+    const at = { rel, repoPath: repoPathOf(root, rel), abs };
     const { hash, mine }: { hash?: unknown; mine?: unknown } = state.record?.[recordKey(at)] ?? {};
     const base = typeof hash === 'string' ? hash : undefined;
     return {

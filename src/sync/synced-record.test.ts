@@ -18,7 +18,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { SyncedState } from './synced-state.ts';
 import { g, gitOut } from '../test-support/git.ts';
-import { applyFiles, makeSyncedWorld, type SyncedWorld } from '../test-support/synced.ts';
+import {
+  applyFiles,
+  asOneFolder,
+  makeSyncedWorld,
+  type SyncedWorld,
+} from '../test-support/synced.ts';
 
 const SKILLS = 'shared/skills';
 let tmp: string;
@@ -36,6 +41,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.doUnmock('node:fs');
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
   rmSync(tmp, { recursive: true, force: true });
@@ -455,6 +461,26 @@ describe('what a pull removes', () => {
       expect(w.inOrigin(CLAUDE)).toEqual({});
       expect(w.inOrigin(SKILLS)).toEqual({ 'y/S.md': 'y' });
     });
+
+    it.skipIf(process.platform === 'win32')(
+      'keeps the .gitignore when the sync repo spells the skill in another case',
+      async () => {
+        w.upstreamEdit((clone) => {
+          g(['mv', `${SKILLS}/x`, `${SKILLS}/X`], clone);
+        });
+        vi.resetModules();
+        vi.doMock('node:fs', asOneFolder(join(skills(), 'X'), join(skills(), 'x')));
+        await send();
+        expect(Object.keys(recorded())).toContain(`${SKILLS}/X/.gitignore`);
+        w.upstream({ [`${SKILLS}/X/.gitignore`]: null });
+        w.rebase();
+        await record('pull');
+        await send();
+        expect(readFileSync(join(skills(), 'x', '.gitignore'), 'utf8')).toBe('private.json\n');
+        expect(Object.keys(w.inOrigin(SKILLS))).not.toContain('X/private.json');
+        expect(Object.keys(w.inOrigin(SKILLS))).not.toContain('X/.gitignore');
+      },
+    );
 
     it('removes the .gitignore with the last file it covers', async () => {
       applyFiles(claude(), { 'commands/private.json': null });

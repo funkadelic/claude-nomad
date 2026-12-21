@@ -246,7 +246,18 @@ describe.each(TESTED)('a pull of $name', ({ name, repo, local, step }) => {
     await pull();
     expect([here('x/a.json'), here('x/.gitignore')]).toEqual(['mine\n', 'a.json\n']);
     await send();
-    expect(w.inOrigin(repo)['x/a.json']).toBe('theirs');
+    expect(w.inOrigin(repo)).toMatchObject({ 'x/a.json': 'theirs', 'x/.gitignore': 'a.json' });
+  });
+
+  it('does not send a kept .gitignore again after another machine deleted it', async () => {
+    mine({ 'x/.gitignore': 'a.json\n', 'x/a.json': 'mine\n', 'x/k.md': 'k\n' });
+    await send();
+    theirs({ 'x/.gitignore': null });
+    await pull();
+    mine({ 'x/k.md': 'edited\n' });
+    expect((await send()).left).toBe(0);
+    expect(w.inOrigin(repo)).toEqual({ 'x/k.md': 'edited' });
+    expect(here('x/a.json')).toBe('mine\n');
   });
 
   it('leaves private files out of the way of incoming files and folders', async () => {

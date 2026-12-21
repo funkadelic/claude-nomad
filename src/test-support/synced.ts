@@ -1,5 +1,6 @@
+import type * as nodeFs from 'node:fs';
 import { existsSync, lstatSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, sep } from 'node:path';
 
 import { vi } from 'vitest';
 
@@ -99,3 +100,25 @@ export function makeSyncedWorld(tmp: string): SyncedWorld {
 /** Whether anything, a dangling link included, is at `path`. */
 export const isThere = (path: string): boolean =>
   existsSync(path) || lstatSync(path, { throwIfNoEntry: false }) !== undefined;
+
+/**
+ * A factory for `vi.doMock('node:fs', ...)` that makes `alias` lead to the folder `real`, without
+ * listing it: how a disk that ignores case treats a second spelling.
+ */
+export const asOneFolder =
+  (alias: string, real: string) =>
+  async (importOriginal: <T>() => Promise<T>): Promise<Record<string, unknown>> => {
+    const actual = await importOriginal<typeof nodeFs>();
+    const lead = (arg: unknown): unknown =>
+      typeof arg === 'string' && (arg === alias || arg.startsWith(alias + sep))
+        ? real + arg.slice(alias.length)
+        : arg;
+    return Object.fromEntries(
+      Object.entries(actual).map(([name, fn]) => [
+        name,
+        name.endsWith('Sync')
+          ? (...args: unknown[]): unknown => (fn as (...a: unknown[]) => unknown)(...args.map(lead))
+          : fn,
+      ]),
+    );
+  };

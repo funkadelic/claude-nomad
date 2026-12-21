@@ -221,7 +221,10 @@ this machine of which files were last the same here and in the sync repo:
   changed or deleted that `.gitignore`, or added one that would show the file. [`pull`](#pull) does
   not take such a change for as long as you have the file. Older versions of nomad left copies of
   such files in the sync repo folder on this machine. Push and pull remove them, also with
-  `--dry-run`, and first save and name those without an identical file here.
+  `--dry-run`, and first save and name those without an identical file here. A version that was
+  synced before stays in the sync repo and its git history. To find such files, run `git ls-files
+  -ci --exclude-standard` there. If one holds a secret, replace that secret, as deleting the file
+  does not remove it from the history.
 - If another machine's `.gitignore` hides a file you added, git does not send it, and push names it.
 
 Push never sends part of a skill. This covers your own skills and those in a project's `.claude`.

@@ -118,6 +118,17 @@ describe('decideSkill, when both machines changed the skill', () => {
     expect(push(rest, there, kept).sent).toEqual(there);
   });
 
+  it('leaves such a file alone even when this copy replaces the other whole', () => {
+    const kept = { ...was, 'ref.md': { base: idOf('2'), mine: idOf('1') } };
+    const { sent } = push(
+      { 'SKILL.md': 'mine', 'ref.md': '1' },
+      { ...BASE, 'ref.md': '2', 'new.md': '2' },
+      kept,
+      { old },
+    );
+    expect(sent).toEqual({ 'SKILL.md': 'mine', 'ref.md': '2' });
+  });
+
   it('sends a skill put back here on purpose after it was deleted everywhere', () => {
     expect(push(BASE, {}, {}, { old }).sent).toEqual(BASE);
   });
