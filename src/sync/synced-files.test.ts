@@ -184,6 +184,15 @@ describe.each(TESTED)('push of $name', ({ name, repo, local, push }) => {
       expect(w.inOrigin(repo)).toEqual(sent({ ...SKILL, ...change }));
     });
 
+    it('goes out whole again when a new file appeared in it there after the deletion', async () => {
+      mine(inX(SKILL));
+      await send();
+      theirs(inX({ ...GONE, 'made.bin': 'm\n' }));
+      mine(inX({ 'sub/b.md': 'mine\n' }));
+      await send();
+      expect(w.inOrigin(repo)).toEqual(sent({ ...SKILL, 'sub/b.md': 'mine\n', 'made.bin': 'm\n' }));
+    });
+
     it('stays deleted when the only change here is a private file', async () => {
       mine(inX({ ...SKILL, '.gitignore': 'a.json\n' }));
       await send();
@@ -208,18 +217,28 @@ describe.each(TESTED)('push of $name', ({ name, repo, local, push }) => {
       }
     });
 
-    it('stays deleted when git cannot say whether a new file here is ignored', async () => {
+    it.skipIf(process.platform === 'win32')(
+      'goes out whole with a new file here when a link took its place there',
+      async () => {
+        mine(inX(SKILL));
+        await send();
+        w.upstreamEdit((clone) => {
+          rmSync(join(clone, repo, x), { recursive: true });
+          symlinkSync('/nowhere', join(clone, repo, x));
+        });
+        mine(inX({ 'n.md': 'n\n' }));
+        await send();
+        expect(w.inOrigin(repo)).toEqual(sent({ ...SKILL, 'n.md': 'n\n' }));
+      },
+    );
+
+    it('is not named again when the sync repo ignores the file that changed here', async () => {
       mine(inX(SKILL));
       await send();
       theirs(inX(GONE));
-      mine(inX({ 'n.md': 'n\n' }));
-      vi.resetModules();
-      vi.doMock('./synced-state.ts', async (original) => ({
-        ...(await original<typeof syncedStateModule>()),
-        ignoredIn: () => undefined,
-      }));
-      expect((await copy()).resent).toEqual([]);
-      expect(isThere(inRepo(`${x}/SKILL.md`))).toBe(false);
+      w.upstream({ '.gitignore': `${repo}/${x}/\n` });
+      mine(inX({ 'SKILL.md': 'mine\n' }));
+      expect((await send()).resent).toEqual([]);
     });
 
     it.skipIf(process.platform === 'win32')(
@@ -274,6 +293,28 @@ describe.each(TESTED)('push of $name', ({ name, repo, local, push }) => {
       expect(Object.keys(w.inOrigin(repo)).sort()).toEqual(
         Object.keys({ ...files, ...change }).sort(),
       );
+    });
+
+    it('stays whole on the next push too, when a new file appeared in it here', async () => {
+      mine(files);
+      await send();
+      theirs({ [`${x}/b.md`]: 'theirs\n' });
+      mine({ ...gone, [`${x}/made.bin`]: 'm\n' });
+      expect((await send()).spared).toHaveLength(1);
+      expect((await send()).spared).toEqual([]);
+      expect(Object.keys(w.inOrigin(repo)).sort()).toEqual(
+        [...Object.keys(files), `${x}/made.bin`].sort(),
+      );
+    });
+
+    it('goes when a file took its place here, naming only what another machine changed', async () => {
+      mine(files);
+      await send();
+      theirs({ [`${x}/b.md`]: 'theirs\n' });
+      mine({ [x]: 'a file\n' });
+      const synced = await send();
+      expect([synced.spared, synced.replaced]).toEqual([[], [`${repo}/${x}/b.md`]]);
+      expect(w.inOrigin(repo)).toEqual({ [x]: 'a file' });
     });
 
     it('loses a single file deleted here whatever changed next to it', async () => {

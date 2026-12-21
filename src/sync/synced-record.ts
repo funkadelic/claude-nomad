@@ -22,7 +22,7 @@ import { skillsRoot } from './skills-sync.ts';
 import { fileCount, nameList } from './synced-apply.ts';
 import { planFiles, recordKey, type SyncedRoot, type SyncedRow } from './synced-files.ts';
 import { findPrivate, keptPaths, noteKept, planKept } from './synced-private.ts';
-import { readSynced, SYNCED_RECORD_KIND, type SyncedState } from './synced-state.ts';
+import { readSynced, SYNCED_RECORD_KIND, uncommitted, type SyncedState } from './synced-state.ts';
 
 /** One synced folder, and how a pull removes files from it that another machine deleted. */
 type Recorded = {
@@ -69,7 +69,14 @@ function removeGone(
 ): void {
   if (backup === undefined || !rows.some(isGone)) return;
   const priv = findPrivate(root, state);
-  const stays = (r: SyncedRow): boolean => r.isLocal && !isGone(r) && !priv.files.has(r.rel);
+  const fresh = rows.filter((r) => isWhole === true && r.isLocal && r.theirs === undefined);
+  // A file git would not commit, such as `.DS_Store`, is no reason to keep a skill.
+  const dropped = uncommitted(
+    state.repo,
+    fresh.filter((r) => r.base === undefined),
+  );
+  const stays = (r: SyncedRow): boolean =>
+    r.isLocal && !isGone(r) && !priv.files.has(r.rel) && !dropped.has(r);
   const whole = new Set(isWhole === true ? rows.filter(stays).map(topOf) : []);
   const leaving = new Set(
     rows.filter((r) => isGone(r) && !whole.has(topOf(r))).map(({ rel }) => rel),
@@ -93,8 +100,10 @@ function removeGone(
 
 /**
  * Record which files are the same here and in the upstream commit. A file that differs keeps its
- * old entry, and one gone from both sides loses it. Call it only after a push reached the remote,
- * after a push with nothing to send, or after a pull was applied. A failure warns and never throws.
+ * old entry. One gone from both sides loses it, and so does one deleted here that stays in the sync
+ * repo, or the next push could take it for a new deletion. Call it only after a push reached the
+ * remote, after a push with nothing to send, or after a pull was applied. A failure warns and never
+ * throws.
  *
  * @param map - Parsed `path-map.json`, for the shared names native Windows copies.
  * @param pull - A pull's backup timestamp and state; only then are files another machine deleted
@@ -129,7 +138,7 @@ export function recordSynced(
       if (row.verdict === 'same') {
         const st = lstatSync(row.abs);
         files[key] = { size: st.size, mtime: st.mtimeMs, hash: row.theirs! };
-      } else if (row.base !== undefined) {
+      } else if (row.base !== undefined && row.verdict !== 'keep') {
         files[key] = state.record![key]!;
       }
     }

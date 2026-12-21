@@ -14,7 +14,7 @@ import { parentsOf } from './remap.mirror.ts';
 import { obstruction } from './remap.selective.ts';
 import { listFiles } from './remap.size.ts';
 import { escapeUnsafe } from './settings-classify.ts';
-import { idsOnDisk, ignoredIn, type SyncedState } from './synced-state.ts';
+import { idsOnDisk, ignoredIn, uncommitted, type SyncedState } from './synced-state.ts';
 
 /** One synced folder, or one synced file, whose only relative path is then `''`. */
 export type SyncedRoot = {
@@ -169,26 +169,29 @@ function skillOf(root: SyncedRoot, rel: string): string | undefined {
   return names.length > depth ? names.slice(0, depth).join(sep) : undefined;
 }
 
+/** One skill folder, relative to its root, with the rows in it. */
+type Skill = { folder: string; rows: SyncedRow[] };
+
 /** The rows of each skill, one skill for spellings that differ only in case. */
-function bySkill(root: SyncedRoot, rows: SyncedRow[]): SyncedRow[][] {
-  const skills = new Map<string, SyncedRow[]>();
+function bySkill(root: SyncedRoot, rows: SyncedRow[]): Skill[] {
+  const skills = new Map<string, Skill>();
   for (const row of rows) {
     const skill = skillOf(root, row.rel);
     if (skill === undefined) continue;
     const key = looseKey(skill);
-    skills.set(key, [...(skills.get(key) ?? []), row]);
+    const known = skills.get(key) ?? { folder: skill, rows: [] };
+    known.rows.push(row);
+    skills.set(key, known);
   }
   return [...skills.values()];
 }
 
-/** A file to send that was changed or added here, leaving out new ones git would not commit. */
+/** A file to send that was changed or added here, leaving out those git would not commit. */
 function changeToSend(state: SyncedState, skill: SyncedRow[]): SyncedRow | undefined {
   const sent = skill.filter((r) => r.verdict === 'copy');
-  const edited = sent.find((r) => r.base !== undefined);
-  if (edited !== undefined || sent.length === 0) return edited;
-  const paths = sent.map((r) => r.repoPath.split('/').join(sep));
-  const ignored = ignoredIn(state.repo, state.repo, paths);
-  return sent.find((_r, i) => ignored?.has(paths[i]) === false);
+  // When git cannot say, as below a link, the file goes out, so the rest has to go with it.
+  const dropped = uncommitted(state.repo, sent);
+  return sent.find((r) => !dropped.has(r));
 }
 
 const hasVerdict = (skill: SyncedRow[], verdict: Verdict): boolean =>
@@ -201,7 +204,10 @@ function turn(skill: SyncedRow[], from: Verdict, to: Verdict): void {
 
 /** Send all of a skill another machine deleted, if it changed here. Returns the changed file. */
 function resendSkill(state: SyncedState, skill: SyncedRow[]): string | undefined {
-  if (!hasVerdict(skill, 'leave') || skill.some((r) => r.theirs !== undefined)) return undefined;
+  if (!hasVerdict(skill, 'leave')) return undefined;
+  // A file added there after the deletion does not count, but one respelled there does.
+  const known = new Set(skill.filter((r) => r.base !== undefined).map((r) => looseKey(r.rel)));
+  if (skill.some((r) => r.theirs !== undefined && known.has(looseKey(r.rel)))) return undefined;
   const change = changeToSend(state, skill);
   if (change !== undefined) turn(skill, 'leave', 'copy');
   return change?.rel;
@@ -227,10 +233,14 @@ function keepSkillsWhole(
   rows: SyncedRow[],
 ): Pick<SyncedPlan, 'resent' | 'spared'> {
   const skills = bySkill(root, rows);
-  const isNamed = (rel: string | undefined): rel is string => rel !== undefined;
+  // A file or link here in place of the skill's folder takes its place in the sync repo too.
+  const isReplaced = ({ folder }: Skill): boolean =>
+    rows.some((r) => r.isLocal && [folder, ...parentsOf(folder)].includes(r.rel));
   return {
-    resent: skills.map((skill) => resendSkill(state, skill)).filter(isNamed),
-    spared: skills.map(spareSkill).filter(isNamed),
+    resent: skills.flatMap((skill) => resendSkill(state, skill.rows) ?? []),
+    spared: skills.flatMap(
+      (skill) => (isReplaced(skill) ? undefined : spareSkill(skill.rows)) ?? [],
+    ),
   };
 }
 

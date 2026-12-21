@@ -220,9 +220,11 @@ this machine of which files were last the same here and in the sync repo:
   [`pull`](#pull) does not take such a change for as long as you have the file. Older versions of
   nomad left copies of such files in the sync repo folder on this machine. Push and pull remove
   them, also with `--dry-run`, and first save and name those without an identical file here.
-- If one machine deletes a skill and another changes or adds a file in it, the whole skill stays,
-  whichever pushes first. Push names the file. This also goes for the skills in a project's
-  `.claude`. A new file that git ignores does not count, but another generated file does.
+- If one machine deletes a skill and another changes or adds a file in it, and both push, the whole
+  skill stays, whichever pushes first. Push names the file. This also goes for the skills in a
+  project's `.claude`. A new file that git ignores does not count, but another generated file does.
+  Push your change before you pull or sync: a pull takes the deletion, and your version is then only
+  in the backup folder.
 
 Push stops while `path-map.json` is damaged. Pull first fetches, in case another machine pushed a
 repair, and stops if the file is still damaged. If the sync repo folder on this machine still has

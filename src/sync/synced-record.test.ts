@@ -1,4 +1,13 @@
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -234,6 +243,40 @@ describe('what a pull removes', () => {
     expect(out.join('\n')).toContain(`Copies are in ${backup('')}`.slice(0, -1));
     expect(Object.keys(recorded())).not.toContain(`${SKILLS}/x/S.md`);
     expect((await send()).left).toBe(0);
+  });
+
+  it('removes a skill whose only new file is one git ignores, and leaves that file', async () => {
+    w.upstream({ '.gitignore': '.DS_Store\n' });
+    applyFiles(skills(), { 'x/.DS_Store': 'd\n' });
+    await deletedThere(`${SKILLS}/x`);
+    await record('pull');
+    expect(readdirSync(join(skills(), 'x'))).toEqual(['.DS_Store']);
+    expect((await send()).left).toBe(0);
+  });
+
+  it.skipIf(process.platform === 'win32')(
+    'removes a skill that is a link to a folder, also when the pull saved it before',
+    async () => {
+      symlinkSync(tmp, join(skills(), 'l'));
+      await send();
+      await deletedThere(`${SKILLS}/l`);
+      w.upstream({ [`${SKILLS}/y/S.md`]: 'y\n', [`${SKILLS}/z/S.md`]: 'z\n' });
+      const { backupBeforeWrite } = await import('../core/utils.fs.ts');
+      backupBeforeWrite(skills(), 'pull');
+      out.length = 0;
+      await record('pull');
+      expect(readdirSync(skills())).toEqual(['x', 'y']);
+      expect(readlinkSync(backup('skills/l'))).toBe(tmp);
+      expect(out.join('\n')).not.toContain('could not update the record');
+      expect(Object.keys(recorded())).not.toContain(`${SKILLS}/l`);
+    },
+  );
+
+  it('forgets a file deleted here that another machine changed', async () => {
+    w.upstream({ [`${SKILLS}/x/S.md`]: 'theirs\n' });
+    applyFiles(skills(), { 'x/S.md': null });
+    await send();
+    expect(Object.keys(recorded())).not.toContain(`${SKILLS}/x/S.md`);
   });
 
   it('removes nothing outside a pull', async () => {

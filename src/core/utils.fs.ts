@@ -279,6 +279,10 @@ function backupUnder(
   if (rel === '' || rel === '..' || rel.startsWith(`..${sep}`)) return false;
   const dst = join(destRoot, rel);
   try {
+    // `cpSync` fails on a link this run already saved: both lead to the same target.
+    if (lstatSync(absPath).isSymbolicLink() && lstatSync(dst, { throwIfNoEntry: false })) {
+      return true;
+    }
     mkdirSync(dirname(dst), { recursive: true });
     cpSync(absPath, dst, {
       recursive: true,

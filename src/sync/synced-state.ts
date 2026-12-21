@@ -251,3 +251,11 @@ export function ignoredIn(
     return (err as { status?: number }).status === 1 ? new Set() : undefined;
   }
 }
+
+/** Which of `rows` git would not commit in the sync repo. Leaves out what git cannot check. */
+export function uncommitted<Row extends { repoPath: string }>(repo: string, rows: Row[]): Set<Row> {
+  if (rows.length === 0) return new Set();
+  const paths = rows.map((r) => r.repoPath.split('/').join(sep));
+  const ignored = ignoredIn(repo, repo, paths);
+  return new Set(rows.filter((_r, i) => ignored?.has(paths[i])));
+}
