@@ -2,10 +2,12 @@
 
 import { execFileSync } from 'node:child_process';
 import {
+  closeSync,
+  constants,
   existsSync,
-  lstatSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -60,9 +62,19 @@ export function ignoredIn(
   return paths && new Set(paths.map((path) => path.slice(2).split('/').join(sep)));
 }
 
-/** Bytes of a real file at `path`. Git reads no rules from a link or a folder. */
-export const rulesOnDisk = (path: string): Buffer | undefined =>
-  lstatSync(path, { throwIfNoEntry: false })?.isFile() ? readFileSync(path) : undefined;
+/** Bytes of the `.gitignore` at `path`. Like git, reads none from a link, or where it cannot. */
+export function rulesOnDisk(path: string): Buffer | undefined {
+  let fd: number | undefined;
+  try {
+    // Windows has no `O_NOFOLLOW`, which then counts as 0.
+    fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+    return readFileSync(fd);
+  } catch {
+    return undefined;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
 
 /** The upstream commit's `.gitignore` at a repo path. */
 function upstreamRules(state: SyncedState, path: string): Buffer | undefined {

@@ -143,27 +143,37 @@ function readRows(root: SyncedRoot, state: SyncedState, theirs: string[]): Synce
   });
 }
 
+/** Local text of `.gitignore` files by repo path, `undefined` for one that is gone. */
+type RuleTexts = ReadonlyMap<string, Buffer | undefined>;
+
+/** The `.gitignore` files among `rows` with one of `verdicts`. */
+const rulesWith = (rows: SyncedRow[], ...verdicts: Verdict[]): RuleTexts =>
+  new Map(
+    rows
+      .filter((r) => basename(r.rel) === '.gitignore' && verdicts.includes(r.verdict))
+      .map((r) => [r.repoPath, rulesOnDisk(r.abs)]),
+  );
+
 /**
  * Local files the sync repo lacks and git would not commit: `dropped` because of a rule outside this
  * folder, `hidden` with the repo path of another machine's `.gitignore` in it.
+ *
+ * @param changed - The `.gitignore` files the push is expected to send or delete.
  */
 function findIgnored(
   root: SyncedRoot,
   state: SyncedState,
   rows: SyncedRow[],
+  changed: RuleTexts,
 ): { dropped: Set<SyncedRow>; hidden: Map<SyncedRow, string> } {
   const fresh = rows.filter(
     (r) => r.ids.length > 0 && r.theirs === undefined && r.verdict !== 'hold',
-  );
-  // Where only this machine changed a .gitignore, the next commit has the local one.
-  const changed = rows.filter(
-    (r) => basename(r.rel) === '.gitignore' && (r.verdict === 'copy' || r.verdict === 'delete'),
   );
   const rules = ignoreRules(
     state,
     root.repo,
     fresh.map((r) => r.repoPath),
-    new Map(changed.map((r) => [r.repoPath, rulesOnDisk(r.abs)])),
+    changed,
   );
   const dropped = new Set<SyncedRow>();
   const hidden = new Map<SyncedRow, string>();
@@ -189,13 +199,37 @@ function keepTheirRules(rows: SyncedRow[], inUse: Set<string>): string[] {
   return kept.filter((r) => r.ids.length > 0 && isChangedHere(r)).map((r) => r.rel);
 }
 
+/** Most times a folder is planned again. Two are enough in all known cases. */
+const MAX_ROUNDS = 5;
+
 /**
- * Plan one synced folder, writing nothing.
+ * Plan one synced folder, writing nothing. Which files git ignores depends on the .gitignore files
+ * that go out, and those depend on what is decided for their skills, so plan again until both fit.
  *
  * @param isPull - Count files that another machine's `.gitignore` hides as part of their skill: a
  *   pull that removes the skill removes them too.
  */
 export function planFiles(root: SyncedRoot, state: SyncedState, isPull = false): SyncedPlan {
+  let { plan, asked } = planOnce(root, state, isPull);
+  for (let round = 1; round < MAX_ROUNDS; round++) {
+    const sent = rulesWith(plan.rows, 'copy', 'replace', 'delete');
+    if (sent.size === asked.size && [...sent.keys()].every((path) => asked.has(path))) break;
+    ({ plan, asked } = planOnce(root, state, isPull, sent));
+  }
+  return plan;
+}
+
+/**
+ * One round of `planFiles`.
+ *
+ * @param rules - The `.gitignore` files the round before sends. At first, those only this machine changed.
+ */
+function planOnce(
+  root: SyncedRoot,
+  state: SyncedState,
+  isPull: boolean,
+  rules?: RuleTexts,
+): { plan: SyncedPlan; asked: RuleTexts } {
   const inGit = upstreamFiles(root, state);
   const rows = readRows(
     root,
@@ -204,7 +238,8 @@ export function planFiles(root: SyncedRoot, state: SyncedState, isPull = false):
   );
   const unchecked = holdIgnored(root, state, rows);
 
-  const { dropped, hidden } = findIgnored(root, state, rows);
+  const asked = rules ?? rulesWith(rows, 'copy', 'delete');
+  const { dropped, hidden } = findIgnored(root, state, rows, asked);
   const isIgnored = (r: SyncedRow): boolean => dropped.has(r) || hidden.has(r);
   // Git will not commit these, so they must not push another machine's file out of their way.
   const upstreamDirs = new Set(inGit.flatMap(parentsOf));
@@ -231,7 +266,7 @@ export function planFiles(root: SyncedRoot, state: SyncedState, isPull = false):
   const isInTheWay = (rel: string): boolean =>
     copyDirs.has(rel) || parentsOf(rel).some((dir) => copy.has(dir));
   const inTheWay = pick('keep').filter(isInTheWay);
-  return {
+  const plan = {
     rows,
     copy: [...copy],
     remove: [...inGit.filter(root.isExcluded), ...pick('delete'), ...inTheWay],
@@ -250,4 +285,5 @@ export function planFiles(root: SyncedRoot, state: SyncedState, isPull = false):
     hidden: notSent.map((r) => r.rel),
     ignored: new Set(rows.filter(isIgnored).map((r) => r.rel)),
   };
+  return { plan, asked };
 }

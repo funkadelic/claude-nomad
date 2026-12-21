@@ -20,7 +20,13 @@ import type * as remapSize from './remap.size.ts';
 import type * as syncedIgnore from './synced-ignore.ts';
 import type { SyncedState } from './synced-state.ts';
 import { g, gitOut } from '../test-support/git.ts';
-import { applyFiles, isThere, makeSyncedWorld, type SyncedWorld } from '../test-support/synced.ts';
+import {
+  applyFiles,
+  asOneFolder,
+  isThere,
+  makeSyncedWorld,
+  type SyncedWorld,
+} from '../test-support/synced.ts';
 
 let tmp: string;
 let w: SyncedWorld;
@@ -390,6 +396,27 @@ describe.each(TESTED)('a pull of $name', ({ name, repo, local, step }) => {
       const { syncedRoot } = await import('./synced-roots.ts');
       const priv = findPrivate(syncedRoot(local(), repo, new Set()), readForPull(w.repo));
       expect([...priv.files]).toEqual([join('FOO', 'a.json')]);
+    },
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'keeps a .gitignore under the spelling the sync repo has too when the disk ignores case',
+    async () => {
+      mine({ 'X/.gitignore': 'p\n', 'X/p': 'private\n' });
+      theirs({ 'x/.gitignore': 'q\n' });
+      w.rebase();
+      vi.resetModules();
+      vi.doMock('node:fs', asOneFolder(join(local(), 'x'), join(local(), 'X')));
+      try {
+        const { keepPrivate } = await import('./synced-private.ts');
+        const { readForPull } = await import('./synced-state.ts');
+        const { syncedRoot } = await import('./synced-roots.ts');
+        const keep = keepPrivate(syncedRoot(local(), repo, new Set()), readForPull(w.repo));
+        expect([...keep.files].sort()).toEqual(['X/.gitignore', 'X/p', 'x/.gitignore', 'x/p']);
+        expect(keep.dirs).toContain('x');
+      } finally {
+        vi.doUnmock('node:fs');
+      }
     },
   );
 

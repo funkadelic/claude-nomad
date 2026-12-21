@@ -509,6 +509,44 @@ describe.each(TESTED)('push of $name', ({ name, repo, local, push }) => {
       expect(after()['.gitignore']).toBe('a\n.secret');
     });
 
+    it('never sends what their .gitignore hides after a stopped push had staged it', async () => {
+      mine(inX({ '.secret': 'private\n', 'SKILL.md': 'mine\n' }));
+      await copy();
+      g(['add', '-A'], w.repo);
+      theirs(inX({ '.gitignore': '.secret\n' }));
+      expect((await send()).hidden).toEqual([`${repo}/${x}/.secret`]);
+      expect(after()).toEqual({ '.gitignore': '.secret', 'SKILL.md': 'mine', 'b.md': 'b' });
+    });
+
+    it('is sent again with a file that only its own .gitignore shows', async () => {
+      theirs({ '.gitignore': '*.log\n' });
+      mine({ '.gitignore': '*.log\n', ...inX({ '.gitignore': '!keep.log\n', 'keep.log': 'k\n' }) });
+      await send();
+      theirs(inX({ '.gitignore': null, 'SKILL.md': null, 'b.md': null, 'keep.log': null }));
+      mine(inX({ 'SKILL.md': 'mine\n' }));
+      await send();
+      expect(after()).toMatchObject({ 'SKILL.md': 'mine', 'b.md': 'b', 'keep.log': 'k' });
+    });
+
+    it('names a new file hidden by a .gitignore whose older content here is not sent', async () => {
+      for (const rules of ['a\n', 'a\nn.md\n']) {
+        mine(inX({ '.gitignore': rules }));
+        await send();
+      }
+      theirs(inX({ 'SKILL.md': 'theirs\n' }));
+      mine(inX({ '.gitignore': 'a\n', 'n.md': 'n\n' }));
+      expect((await send()).hidden).toEqual([`${repo}/${x}/n.md`]);
+    });
+
+    it('does not call a file hidden that the .gitignore sent from here shows', async () => {
+      mine(inX({ '.gitignore': 'a\n' }));
+      await send();
+      theirs({ '.gitignore': '*.json\n', ...inX({ '.gitignore': 'a\nb\n' }) });
+      mine(inX({ '.gitignore': 'a\n!c.json\n', 'c.json': 'c\n' }));
+      expect((await send()).hidden).toEqual([]);
+      expect(after()['c.json']).toBe('c');
+    });
+
     it('never sends what their .gitignore hides when the edited one here was kept by a pull', async () => {
       const [KEPT, THEIRS] = ['priv\n', 'keys\n'];
       mine(inX({ '.gitignore': KEPT, priv: 'p\n' }));

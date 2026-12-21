@@ -12,6 +12,7 @@ import { parentsOf } from './remap.mirror.ts';
 import { obstruction } from './remap.selective.ts';
 import { looseKey } from './remap.head.ts';
 import { localFiles, repoPathOf, treeFiles, type SyncedRoot } from './synced-roots.ts';
+import { rename, respelledFolders } from './synced-spelling.ts';
 import { idsOnDisk, type SyncedState } from './synced-state.ts';
 import { ignoredIn } from './synced-ignore.ts';
 
@@ -183,7 +184,14 @@ export function keepPrivate(
 ): KeptPaths {
   const kept = planKept(root, state, isRemoved);
   noteKept(root, state, kept);
-  return keptPaths(kept);
+  const { files, dirs } = keptPaths(kept);
+  if (files.size === 0) return { files, dirs };
+  // The copy step goes by the sync repo's spelling, which on a disk that ignores case may differ.
+  const respelled = respelledFolders(root, files, treeFiles(root, state));
+  const names = new Map([...respelled].map(([there, here]) => [here, there]));
+  const both = (paths: ReadonlySet<string>): Set<string> =>
+    new Set([...paths, ...[...paths].map((path) => rename(path, names))]);
+  return { files: both(files), dirs: both(dirs) };
 }
 
 /**

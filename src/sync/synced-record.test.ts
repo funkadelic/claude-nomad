@@ -230,7 +230,11 @@ describe('recordSynced', () => {
     const renamed = readFileSync(map, 'utf8').replaceAll('"p"', '"P"');
     w.upstream({ 'path-map.json': renamed });
     await send();
-    expect(Object.keys(w.inOrigin('shared/extras/P/.claude')).sort()).toEqual(Object.keys(files));
+    // On a disk that ignores case both are one folder, and git keeps the old name.
+    const name = process.platform === 'win32' ? 'p' : 'P';
+    expect(Object.keys(w.inOrigin(`shared/extras/${name}/.claude`)).sort()).toEqual(
+      Object.keys(files),
+    );
     await record('pull');
     expect(readFileSync(join(w.proj, '.claude', 'a.md'), 'utf8')).toBe('1\n');
   });
@@ -247,6 +251,24 @@ describe('recordSynced', () => {
     (await import('./synced-record.ts')).recordSynced(null, { ts: 'pull', synced });
     expect((await send()).replaced).toEqual([]);
     expect(w.inOrigin('shared/extras/p/.claude')).toEqual({ '.gitignore': 'a' });
+  });
+
+  it('records a .gitignore a pull kept in a project that is newer than the record', async () => {
+    applyFiles(skills(), { 'x/SKILL.md': '1\n' });
+    const map = join(w.repo, 'path-map.json');
+    const full = readFileSync(map, 'utf8');
+    writeFileSync(map, '{"projects":{}}\n');
+    await send();
+    const at = 'shared/extras/p/.claude/.gitignore';
+    w.upstream({ [at]: 'keys\n', 'path-map.json': full });
+    applyFiles(join(w.proj, '.claude'), { '.gitignore': 'priv\n', priv: 'p\n' });
+    w.rebase();
+    const { readForPull } = await import('./synced-state.ts');
+    const synced = readForPull(w.repo);
+    (await import('./extras/extras.ts')).remapExtrasPull('pull', { synced });
+    (await import('./synced-record.ts')).recordSynced(null, { ts: 'pull', synced });
+    expect((await send()).replaced).toEqual([]);
+    expect(w.inOrigin('shared/extras/p/.claude')).toEqual({ '.gitignore': 'keys' });
   });
 
   it('records each project right after a pull copied it', async () => {

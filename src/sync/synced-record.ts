@@ -88,7 +88,7 @@ function removeGone(
 function entryOf(
   row: SyncedRow,
   state: SyncedState,
-  { sent, isPull }: { sent: ReadonlySet<string>; isPull: boolean },
+  { sent, isPull, hasRecord }: { sent: ReadonlySet<string>; isPull: boolean; hasRecord: boolean },
 ): ManifestEntry | undefined {
   const { theirs, ids } = row;
   // Size and time are for the push manifest, which has the same format; nothing reads them here.
@@ -104,8 +104,8 @@ function entryOf(
   }
   // A difference the pull left on purpose: its disk cannot store the exec bit, or private files
   // need the old .gitignore. One that was edited or added here is still to be sent.
-  // Without any record that cannot be told, but for skills, where `isOld` says it.
-  const isUnknown = state.record === undefined && row.isOld === undefined && theirs !== undefined;
+  // Without a record of the folder that cannot be told, but for skills, where `isOld` says it.
+  const isUnknown = !hasRecord && row.isOld === undefined && theirs !== undefined;
   const isSynced = row.mine === undefined ? isUnknown : ids.includes(row.mine);
   const isKeptRule = isSynced && state.keptIgnores.has(row.abs);
   const isMode = ids.some((id) => contentOf(id) === contentOf(theirs));
@@ -189,13 +189,14 @@ export function recordSynced(map: PathMap | null, { ts, synced, only }: After = 
     }
     const after = { sent: synced?.sent ?? new Set<string>(), isPull };
     const files = oldEntries(state, away, only);
-    for (const { root } of folders) {
-      if (root.skills !== undefined) files[folderKey(root)] = { size: 0, mtime: 0, hash: ABSENT };
-    }
-    for (const row of rows.flat()) {
-      const entry = entryOf(row, state, after);
-      if (entry !== undefined) files[recordKey(row)] = entry;
-    }
+    folders.forEach(({ root }, i) => {
+      const hasRecord = state.record?.[folderKey(root)] !== undefined;
+      files[folderKey(root)] = { size: 0, mtime: 0, hash: ABSENT };
+      for (const row of rows[i]) {
+        const entry = entryOf(row, state, { ...after, hasRecord });
+        if (entry !== undefined) files[recordKey(row)] = entry;
+      }
+    });
     writeManifest(syncedRecordPath(), buildManifest(files, SYNCED_RECORD_KIND, state.firstCommit));
   } catch (err) {
     warn(

@@ -29,7 +29,7 @@ import {
 } from './synced-roots.ts';
 import { fileCount } from './synced-report.ts';
 import { planKept } from './synced-private.ts';
-import { idsOnDisk, type SyncedState } from './synced-state.ts';
+import { BATCH, idsOnDisk, type SyncedState } from './synced-state.ts';
 
 /** Copy one file or link to `dst` under `base`, replacing whatever is in the way. */
 function copyEntry(src: string, base: string, dst: string): void {
@@ -68,6 +68,17 @@ function resetFolder(root: SyncedRoot, state: SyncedState, staying: string[]): v
   const config = ['-c', 'core.longpaths=true', '-c', 'core.autocrlf=false'];
   const restore = ['restore', '--source=@{u}', '--worktree', '--', root.repo];
   gitOrFatal([...config, '--literal-pathspecs', ...restore], 'git restore', state.repo);
+}
+
+/**
+ * Take files git ignores out of the index. A stopped push can have staged them, and git commits what
+ * is staged, ignored or not. They stay in the folder, where the next pull finds them.
+ */
+function unstage(repo: string, repoPaths: string[]): void {
+  const remove = ['--literal-pathspecs', 'rm', '-q', '--cached', '--ignore-unmatch', '--'];
+  for (let i = 0; i < repoPaths.length; i += BATCH) {
+    gitOrFatal([...remove, ...repoPaths.slice(i, i + BATCH)], 'git rm', repo);
+  }
 }
 
 /** Drop empty folders: an empty `.git` left behind would make the gitlink guard refuse every push. */
@@ -120,6 +131,10 @@ export function pushFiles(root: SyncedRoot, state: SyncedState, dryRun = false):
     copyEntry(row.abs, target, join(target, row.rel));
     state.sent.add(recordKey(row));
   }
+  unstage(
+    state.repo,
+    plan.copy.filter((rel) => plan.ignored.has(rel)).map((rel) => repoPathOf(root, rel)),
+  );
   pruneRepoFolder(root, state);
 }
 

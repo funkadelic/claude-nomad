@@ -15,7 +15,7 @@ import { escapeUnsafe } from './settings-classify.ts';
 export const SYNCED_RECORD_KIND = 'synced-files/2';
 
 /** Most paths given to one git command, since Windows limits a command line to 32K characters. */
-const BATCH = 50;
+export const BATCH = 50;
 
 /** What push compares the local files with, plus what it has to tell the user. */
 export type SyncedState = {
