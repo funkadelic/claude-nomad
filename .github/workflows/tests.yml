@@ -420,7 +420,8 @@ jobs:
       # calls and needless awaits on anything a dependency declares.
       - name: Install
         if: steps.sonar.outputs.run == 'true'
-        run: npm ci --ignore-scripts
+        # npm expands variables named in .npmrc, so keep the OIDC request token out.
+        run: env -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL npm ci --ignore-scripts
 
       # Source sonar.projectVersion from package.json (bumped by release-please)
       # so the Sonar analysis version stays current without a hardcoded value.
