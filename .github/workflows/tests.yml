@@ -47,10 +47,10 @@ jobs:
             node-version: '22'
           - os: windows-latest
             node-version: '26'
+    # Every leg diffs the same commits, so it does not matter which one sets this.
+    outputs:
+      skip: ${{ steps.gate.outputs.skip }}
     env:
-      # Surfaced at job level so the SonarCloud step's `if:` can detect
-      # an unset secret (e.g. on fork PRs) and skip cleanly.
-      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
       # Named once so the step that writes the report and the step that uploads
       # it cannot drift apart. Gitignored, so it never lands in a commit.
       JUNIT_REPORT: ./test-report.junit.xml
@@ -58,11 +58,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          # Full history on every leg: SonarCloud needs it for blame
-          # attribution and new-code metrics (ubuntu), and the gate step's
-          # `git diff BASE HEAD` needs both SHAs resolvable on all legs. A
-          # shallow clone cannot resolve those SHAs; the gate fails loudly
-          # rather than misclassifying the changes as docs-only.
+          # Full history on every leg: the gate step's `git diff BASE HEAD` needs
+          # both SHAs resolvable. A shallow clone cannot resolve them; the gate
+          # fails loudly rather than misclassifying the changes as docs-only.
           fetch-depth: 0
 
       # Single gate step. Sets `skip=true` when (a) the post-merge push:main
@@ -160,8 +158,8 @@ jobs:
       # rollups stale. `npm ci` tolerates that drift; `--package-lock-only`
       # regenerates the lockfile against the manifest without touching
       # node_modules, then the diff assertion fails the PR before merge.
-      # Single node version since lockfile is one file; matches the SonarCloud
-      # gating pattern below.
+      # Single node version since lockfile is one file; matches the coverage
+      # upload's gating below.
       - name: Verify lockfile in sync with manifest
         if: >-
           ${{ steps.gate.outputs.skip != 'true'
@@ -298,26 +296,15 @@ jobs:
           fail_ci_if_error: false
           token: ${{ secrets.CODECOV_TOKEN }}
 
-      # Source sonar.projectVersion from package.json (bumped by release-please)
-      # so the Sonar analysis version stays current without a hardcoded value.
-      - name: Resolve project version
-        id: pkgver
+      - name: Upload coverage for Sonar
         if: >-
           ${{ steps.gate.outputs.skip != 'true'
-          && env.SONAR_TOKEN != '' && matrix.os == 'ubuntu-latest' && matrix.node-version == '24'
-          && !contains(github.event.pull_request.labels.*.name, 'autorelease: pending') }}
-        run: echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
-
-      - name: SonarCloud scan
-        if: >-
-          ${{ steps.gate.outputs.skip != 'true'
-          && env.SONAR_TOKEN != '' && matrix.os == 'ubuntu-latest' && matrix.node-version == '24'
-          && !contains(github.event.pull_request.labels.*.name, 'autorelease: pending') }}
-        uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8
+          && matrix.os == 'ubuntu-latest' && matrix.node-version == '24' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          args: -Dsonar.projectVersion=${{ steps.pkgver.outputs.version }}
-        env:
-          SONAR_TOKEN: ${{ env.SONAR_TOKEN }}
+          name: coverage
+          path: coverage/lcov.info
+          if-no-files-found: error
 
       - name: Upload coverage to Codecov
         if: >-
@@ -363,3 +350,94 @@ jobs:
           label: tests
           message: ${{ steps.test-count.outputs.count }}
           color: blue
+
+  sonar:
+    needs: test
+    # The gate skips the suite for release and docs-only changes, which leaves
+    # no coverage to scan with.
+    if: needs.test.outputs.skip != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # id-token lets the Sonar auth step trade the job's OIDC token for a
+    # short-lived analysis token, so no Sonar secret is stored.
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      # Skip the scan when a pull request touches nothing Sonar reads, or for
+      # forks and Dependabot. Pushes to main always analyze so the new-code
+      # baseline stays current.
+      - name: Check whether Sonar analysis is needed
+        id: sonar
+        if: >-
+          !contains(github.event.pull_request.labels.*.name, 'autorelease: pending')
+          && github.actor != 'dependabot[bot]'
+          && (github.event_name != 'pull_request'
+              || github.event.pull_request.head.repo.full_name == github.repository)
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ "$EVENT_NAME" != "pull_request" ]; then
+            echo "Not a pull request; analyzing to keep the main baseline current."
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
+            echo "Base commit $BASE_SHA unavailable; analyzing rather than guessing."
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          changed=$(git diff --name-only "${BASE_SHA}...HEAD")
+          if printf '%s\n' "$changed" \
+            | grep -qE '^(src/|sonar-project\.properties$|tsconfig\.json$|package(-lock)?\.json$)'; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No analyzed sources changed; skipping Sonar."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Download coverage
+        if: steps.sonar.outputs.run == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: coverage
+          path: coverage
+
+      - name: Set up Node
+        if: steps.sonar.outputs.run == 'true'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          cache: npm
+
+      # Sonar reads types from node_modules. Without them it misses deprecated
+      # calls and needless awaits on anything a dependency declares.
+      - name: Install
+        if: steps.sonar.outputs.run == 'true'
+        # npm expands variables named in .npmrc, so keep the OIDC request token out.
+        run: env -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL npm ci --ignore-scripts
+
+      # Source sonar.projectVersion from package.json (bumped by release-please)
+      # so the Sonar analysis version stays current without a hardcoded value.
+      - name: Resolve project version
+        id: pkgver
+        if: steps.sonar.outputs.run == 'true'
+        run: echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
+
+      # Exports SONAR_TOKEN for the scan; org and project key come from
+      # sonar-project.properties.
+      - name: SonarQube auth
+        if: steps.sonar.outputs.run == 'true'
+        uses: SonarSource/sonarqube-auth-action@b372e2c2930aadfcc4f4399446da1e12772709ad # v1.2
+
+      - name: SonarQube Scan
+        if: steps.sonar.outputs.run == 'true'
+        uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
+        with:
+          args: -Dsonar.projectVersion=${{ steps.pkgver.outputs.version }}
