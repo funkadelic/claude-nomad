@@ -11,8 +11,8 @@ import { type KeptPaths } from './extras/collision.ts';
 import { parentsOf } from './remap.mirror.ts';
 import { obstruction } from './remap.selective.ts';
 import { looseKey } from './remap.head.ts';
-import { localFiles, treeFiles, type SyncedRoot } from './synced-files.ts';
-import { ignoredIn, type SyncedState } from './synced-state.ts';
+import { localFiles, repoPathOf, treeFiles, type SyncedRoot } from './synced-files.ts';
+import { idsOnDisk, ignoredIn, type SyncedState } from './synced-state.ts';
 
 /** The private files of one synced folder, as relative paths. */
 export type Private = {
@@ -35,7 +35,7 @@ const isIgnoreFile = (rel: string): boolean => basename(rel) === '.gitignore';
 const ignoreIn = (dir: string): string => join(dir, '.gitignore');
 
 /**
- * The local files that the folder's own `.gitignore` files hide and the sync repo does not track.
+ * The local files that the folder's own `.gitignore` files hide, unless the sync repo has the same.
  * Never-sync names count too, except at the top level, where a pull never touches them.
  */
 export function findPrivate(root: SyncedRoot, state: SyncedState): Private {
@@ -43,14 +43,22 @@ export function findPrivate(root: SyncedRoot, state: SyncedState): Private {
   const isRootExcluded = (rel: string): boolean => !rel.includes(sep) && root.isExcluded(rel);
   const local = localFiles({ ...root, isExcluded: isRootExcluded }, state, theirs);
   const ignores = new Set([...local].filter(isIgnoreFile).map(looseKey));
-  const tracked = new Set(theirs);
-  const mayBe = [...local].filter(
-    (rel) =>
-      !tracked.has(rel) && parentsOf(looseKey(rel)).some((dir) => ignores.has(ignoreIn(dir))),
+  const beside = [...local].filter((rel) =>
+    parentsOf(looseKey(rel)).some((dir) => ignores.has(ignoreIn(dir))),
   );
+  const inGit = beside
+    .map((rel) => ({ rel, repoPath: repoPathOf(root, rel), abs: join(root.local, rel) }))
+    .map((f) => ({ ...f, wanted: [state.theirs.get(f.repoPath)] }))
+    .filter((f) => f.wanted[0] !== undefined);
+  const ids = idsOnDisk(state, inGit);
+  const shared = new Set(inGit.filter((f, i) => ids[i].includes(f.wanted[0]!)).map((f) => f.rel));
+  const mayBe = beside.filter((rel) => !shared.has(rel));
   if (mayBe.length === 0) return { files: new Set(), isSure: true };
   const files = state.isFailed ? undefined : ignoredIn(state.repo, root.local, mayBe, true);
-  return { files: files ?? new Set(mayBe), isSure: files !== undefined };
+  if (files !== undefined) return { files, isSure: true };
+  // A file the sync repo has is most likely a shared one, and the pull saves a copy.
+  const synced = new Set(inGit.map((f) => f.rel));
+  return { files: new Set(mayBe.filter((rel) => !synced.has(rel))), isSure: false };
 }
 
 /** Text of `rel` in `base`; git reads no rules from a missing `.gitignore`, a link or a folder. */

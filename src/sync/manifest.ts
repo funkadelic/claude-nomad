@@ -25,8 +25,8 @@ export type ManifestEntry = {
   size: number;
   mtime: number;
   hash: string;
-  /** Synced files only: gone here, but kept in the sync repo by a push. */
-  isKept?: boolean;
+  /** Synced files only: the id here, where a pull left it different from `hash`. */
+  mine?: string;
 };
 
 /**

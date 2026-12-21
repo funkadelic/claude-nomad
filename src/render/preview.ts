@@ -1,5 +1,5 @@
 import { removesSkill, skillsRoot } from '../sync/skills-sync.ts';
-import { reportPull } from '../sync/synced-apply.ts';
+import { reportPull } from '../sync/synced-report.ts';
 import { previewPrivate } from '../sync/synced-private.ts';
 import { readForPull, type SyncedState } from '../sync/synced-state.ts';
 import { existsSync } from 'node:fs';

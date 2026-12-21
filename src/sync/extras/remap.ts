@@ -22,7 +22,8 @@ import { propagatePlanningDeletes } from './planning-deletes.ts';
 import { backupExtrasWrite, backupRepoWrite } from '../../core/utils.fs.ts';
 import { warn } from '../../core/utils.ts';
 import { escapeUnsafe } from '../settings-classify.ts';
-import { isLiveLink, keepUpstream, pushFiles } from '../synced-apply.ts';
+import { isLiveLink, keepUpstream, pushFiles, unsentRemovals } from '../synced-apply.ts';
+import { reportRemovals } from '../synced-report.ts';
 import { hasRealFolder, type SyncedRoot } from '../synced-files.ts';
 import { keepPrivate } from '../synced-private.ts';
 import { readForPull, readSynced, type SyncedState } from '../synced-state.ts';
@@ -223,9 +224,12 @@ export function remapExtrasPull(
       // localRoot so the backup tree mirrors the project layout.
       backupExtrasWrite(dst, ts, localRoot, extrasRootExcluder(dirname));
       if (dirname === '.claude') {
-        const keep = keepPrivate(claudeExtraRoot(logical, localRoot), synced);
+        const root = claudeExtraRoot(logical, localRoot);
+        const keep = keepPrivate(root, synced);
+        const removals = unsentRemovals(root, synced);
         const isRootExcluded = extrasRootExcluder(dirname);
         copyExtrasFilteredPreserving(src, dst, extrasDenySet(dirname), isRootExcluded, keep);
+        reportRemovals(removals, ts);
         return true;
       }
       if (dirname === '.planning') {

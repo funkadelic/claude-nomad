@@ -12,8 +12,8 @@ import { repoHome, type PathMap } from '../../core/config.ts';
 import { remapExtrasPull } from '../../sync/extras/extras.ts';
 import { applySharedLinks, regenerateSettings } from '../../sync/links.ts';
 import { writeSharedBaseline } from '../../sync/links.baseline.ts';
-import { syncSkillsPull } from '../../sync/skills-sync.ts';
-import { reportPull } from '../../sync/synced-apply.ts';
+import { skillsRoot, syncSkillsPull } from '../../sync/skills-sync.ts';
+import { reportPull } from '../../sync/synced-report.ts';
 import { recordSynced } from '../../sync/synced-record.ts';
 import { readForPull, type SyncedState } from '../../sync/synced-state.ts';
 import { section, addItem, type DoctorSection } from '../../render/output-tree.ts';
@@ -62,6 +62,8 @@ export function buildWetPullSections(
     process.exitCode = EXIT.SETTINGS_BLOCKED;
   }
   syncSkillsPull(ts, prePostHeads, synced);
+  // Right away, so a later step that fails leaves no old record of them.
+  recordSynced(map, { synced, only: skillsRoot() });
   const remapResult = withSpinner('Syncing sessions', () => remapPull(ts));
   const extrasResult = remapExtrasPull(ts, { prePostHeads, synced });
   // Last, so it sees what this machine has after every other step.

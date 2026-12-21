@@ -214,28 +214,43 @@ this machine of which files were last the same here and in the sync repo:
   tells you how many there are; run `nomad pull` to get those changes.
 - If you deleted a file here and another machine changed it since, their version stays.
 - If you and another machine both changed a file, push sends yours. It names up to ten such files
-  and counts the rest. The other versions stay in the sync repo's git history.
-- A file that a `.gitignore` in one of these folders hides stays on this machine, also when another
-  machine changed or deleted that `.gitignore`, or added one that would show the file.
-  [`pull`](#pull) does not take such a change for as long as you have the file. Older versions of
-  nomad left copies of such files in the sync repo folder on this machine. Push and pull remove
-  them, also with `--dry-run`, and first save and name those without an identical file here.
-- If one machine deletes a skill and another changes or adds a file in it, and both push, the whole
-  skill stays, whichever pushes first. Push names the file. This also goes for the skills in a
-  project's `.claude`. A new file that git ignores does not count, but another generated file does.
-  Push your change before you pull or sync: a pull takes the deletion, and your version is then only
-  in the backup folder.
+  and counts the rest. The other versions stay in the sync repo's git history. Skills have more
+  rules, below.
+- A file that a `.gitignore` in one of these folders hides stays on this machine, even if it was
+  synced before or the sync repo has another file of that name. It also stays when another machine
+  changed or deleted that `.gitignore`, or added one that would show the file. [`pull`](#pull) does
+  not take such a change for as long as you have the file. Older versions of nomad left copies of
+  such files in the sync repo folder on this machine. Push and pull remove them, also with
+  `--dry-run`, and first save and name those without an identical file here.
+- If another machine's `.gitignore` hides a file you added, git does not send it, and push names it.
+
+Push never sends part of a skill. This covers your own skills and those in a project's `.claude`.
+When you and another machine both changed the same skill:
+
+- If neither of you removed a file, both changes are kept.
+- If one of you removed files, one copy replaces the other as a whole: theirs if only
+  their `SKILL.md` is new or was moved, otherwise yours. A copy without a `SKILL.md` never replaces one that has it.
+- If you only deleted files, or put back versions that were synced before, their copy stays. Push
+  names your changes that were not sent, and the next pull replaces them, after saving a copy.
+- If one of you deleted the skill and the other changed or added a file in it, the skill stays, and
+  push names the file. A skill that writes files in its own folder can come back this way. Files in
+  `__pycache__` do not count, and neither do new files that git ignores.
+
+Push your changes before you pull or sync: a pull takes the deletion of a skill, names it if you had
+changes you never sent, and keeps your version only in the backup folder.
 
 Push stops while `path-map.json` is damaged. Pull first fetches, in case another machine pushed a
 repair, and stops if the file is still damaged. If the sync repo folder on this machine still has
 copies of private files, pull stops before it fetches, and its message says how to take a repair
 another machine pushed. If there is none, fix the file by hand.
 
-Without a record (the first push after you install or upgrade nomad, switch to another sync repo, or
-map a project to another folder), push deletes nothing. If there is no record at all, it tells you
-how many files it kept that this machine does not have. Any you deleted yourself come back on the
-next pull; delete them again then, and the next push removes them. Push also sends every file that
-differs, even if yours is the older copy, and names up to ten of those. Running `nomad pull` once
+Without a record (the first push after you install or upgrade nomad, switch to another sync repo,
+or map a project to another folder), push deletes nothing. If there is no record at all, it tells
+you how many files it kept that this machine does not have. Any you deleted yourself come back on
+the next pull; delete them again then, and the next push removes them. Push also sends every file
+that differs, even if yours is the older copy, and names up to ten of those. Skills are the
+exception: push finds old copies through the sync repo's history and leaves the newer ones alone,
+and a copy that replaces another as a whole can still remove files. Running `nomad pull` once
 creates the record, but it replaces edits to these files that you have not pushed (it backs them up
 first). A machine that still runs an older nomad replaces these folders in the sync repo with its
 own copy on every push, so upgrade all of your machines.

@@ -15,7 +15,7 @@ import type { DoctorSection } from '../../render/output-tree.ts';
 import { remapExtrasPush } from '../../sync/extras/extras.ts';
 import { syncSharedLinksPush } from '../../sync/links.mirror.ts';
 import { syncSkillsPush } from '../../sync/skills-sync.ts';
-import { reportPush } from '../../sync/synced-apply.ts';
+import { reportPush } from '../../sync/synced-report.ts';
 import { readSynced } from '../../sync/synced-state.ts';
 import { dropHiddenCopies } from '../../sync/synced-clean.ts';
 import { recordSynced } from '../../sync/synced-record.ts';
@@ -379,7 +379,6 @@ export async function runPushCore(
     syncSharedLinksPush(map, ts, { linkNames, synced, dryRun, onPreview: () => undefined });
     if (!dryRun) stripGsdHooksFromBase(repo, backup);
   });
-  reportPush(synced, dryRun);
   const st: PushState = { dryRun, remap, extras, globalConfig: [] };
   guardGitlinks(repo);
   // Routed through the shell-free, untrimmed helper because `sh` would .trim()
@@ -394,8 +393,10 @@ export async function runPushCore(
   // REAL-PUSH-ONLY early return: a dry-run copies nothing into shared/, so an
   // empty status is the normal headline case (clean repo, new mapped
   // sessions) and must still reach the dry-run preview below.
-  if (!dryRun && !status) {
+  if (dryRun) reportPush(synced, true);
+  else if (!status) {
     recordSynced(map);
+    reportPush(synced);
     return emptyStatusResult(st, compose, repo);
   }
   // A dry-run with no map cannot enforce nor scan: render the no-scan tree and
@@ -433,7 +434,9 @@ export async function runPushCore(
   );
   // If nomad is stopped before this write, or it fails, the old record stays, and a change undone
   // here before the next sync can be taken for another machine's.
-  recordSynced(map);
+  recordSynced(map, outcome === 'pushed' ? { synced } : {});
+  // Only now is it true: a leak or a refused push ends the command before this.
+  reportPush(synced);
   return toPushCoreResult(outcome, sections, compose, repo, st);
 }
 

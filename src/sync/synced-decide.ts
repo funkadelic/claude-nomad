@@ -1,0 +1,200 @@
+/** Decides what push does with one synced file, or with one skill as a whole. Reads and writes nothing. */
+
+import { basename, sep } from 'node:path';
+
+import { looseKey } from './remap.head.ts';
+
+/** What to do with one file. `keep` is a file only the sync repo has, `hold` one that stays private. */
+export type Verdict = 'same' | 'leave' | 'copy' | 'replace' | 'delete' | 'keep' | 'hold';
+
+/** One file of a synced folder. `rel` has the platform's separator. */
+export type SyncedRow = {
+  rel: string;
+  repoPath: string;
+  /** Absolute local path, whether or not the file is there. */
+  abs: string;
+  /** The local file's possible git ids; empty when it is gone. */
+  ids: string[];
+  /** Its id in the upstream commit. */
+  theirs: string | undefined;
+  /** Its id in the sync repo at the last sync, or `UNKNOWN`. */
+  base: string | undefined;
+  /** Its id here at the last sync. Not `base` where a pull knowingly left a difference. */
+  mine: string | undefined;
+  verdict: Verdict;
+  /** Content the sync repo once had at this place in the skill. Set only where that decides something. */
+  isOld?: boolean;
+};
+
+/** `base` of a file that is known to be an old copy, with nothing known about the other side. */
+export const UNKNOWN = '?';
+
+/** Recorded in place of an id when the sync repo has no such file and a pull knowingly left it here. */
+export const ABSENT = '-';
+
+/** What push tells the user about one skill: relative paths. */
+export type SkillNotes = {
+  /** A changed file of a skill sent again after another machine deleted it. */
+  resent?: string;
+  /** A file another machine changed in a skill that was deleted here, and so stays. */
+  spared?: string;
+  /** Changes here that are not sent, as the other copy stays. */
+  unsent: string[];
+};
+
+/** The content part of a git id, without the mode. */
+export const contentOf = (id: string | undefined): string | undefined => id?.split(' ')[1];
+
+/** Whether a missing file was synced here, and not only kept in a version of its own. */
+const wasRemoved = (r: Pick<SyncedRow, 'ids' | 'base' | 'mine'>): boolean =>
+  r.ids.length === 0 && r.mine !== undefined && contentOf(r.mine) === contentOf(r.base);
+
+/** Decide one file on its own. */
+export function decide(r: Pick<SyncedRow, 'ids' | 'theirs' | 'base' | 'mine'>): Verdict {
+  if (r.ids.length === 0) return wasRemoved(r) && r.theirs === r.base ? 'delete' : 'keep';
+  if (r.theirs !== undefined && r.ids.includes(r.theirs)) return 'same';
+  if (r.mine !== undefined && r.ids.includes(r.mine)) return 'leave';
+  return r.theirs === undefined || r.theirs === r.base ? 'copy' : 'replace';
+}
+
+/** Files that running a skill makes. They go along with it, but are no change to it. */
+export const isCache = (rel: string): boolean =>
+  rel.split(sep).slice(0, -1).includes('__pycache__');
+
+const isHere = (r: SyncedRow): boolean => r.ids.length > 0;
+
+const isChangedHere = (r: SyncedRow): boolean =>
+  isHere(r)
+    ? r.mine === undefined || !r.ids.includes(r.mine)
+    : r.mine !== undefined && (r.base === UNKNOWN || wasRemoved(r));
+
+const isChangedThere = (r: SyncedRow): boolean => r.theirs !== r.base;
+
+/** Whether another machine removed this file. */
+const isRemovedThere = (r: SyncedRow): boolean =>
+  isHere(r) &&
+  r.theirs === undefined &&
+  (r.mine === undefined ? r.isOld === true : r.base !== undefined);
+
+/** Leave all of the other copy as it is. */
+function stay(rows: SyncedRow[]): void {
+  for (const r of rows) r.verdict = isHere(r) ? 'leave' : 'keep';
+}
+
+/** Send the changes made here, and leave the rest of the other copy. */
+function combine(rows: SyncedRow[], isNew: (r: SyncedRow) => boolean): void {
+  for (const r of rows) {
+    if (!isHere(r)) r.verdict = 'keep';
+    else if (!isNew(r)) r.verdict = 'leave';
+    else r.verdict = r.theirs === undefined || !isChangedThere(r) ? 'copy' : 'replace';
+  }
+}
+
+/** Make the other copy the same as this one, but for files neither side changed. */
+function replaceWhole(rows: SyncedRow[]): void {
+  for (const r of rows) {
+    const [isMine, isTheirs] = [isChangedHere(r), isChangedThere(r)];
+    // On neither side: something that is no file or link, such as a pipe.
+    if (!isHere(r)) r.verdict = r.theirs === undefined ? 'keep' : 'delete';
+    else if (!isMine && !isTheirs) r.verdict = 'leave';
+    // A file only the other machine deleted comes back, which counts as replacing its change.
+    else r.verdict = isTheirs && (r.theirs !== undefined || !isMine) ? 'replace' : 'copy';
+  }
+}
+
+const isSkillMd = (rel: string): boolean => looseKey(basename(rel)) === 'skill.md';
+
+/** Whether theirs is the one to keep of two copies that cannot be combined. */
+function isTheirsBetter(
+  folder: string,
+  rows: SyncedRow[],
+  isNew: (r: SyncedRow) => boolean,
+): boolean {
+  // A link or a file in place of the folder needs no SKILL.md.
+  if (rows.some((r) => r.rel === folder && isHere(r))) return false;
+  const mds = rows.filter((r) => isSkillMd(r.rel));
+  if (!mds.some((r) => r.theirs !== undefined)) return false;
+  if (!mds.some(isHere)) return true;
+  // Another machine rewrote or moved the skill, and here only other files changed.
+  const top = mds.find((r) => looseKey(r.rel) === looseKey(`${folder}${sep}SKILL.md`));
+  return top !== undefined && isHere(top) && top.verdict !== 'same' && !isNew(top);
+}
+
+/** Remove the cache files of a skill that has no other file left in the sync repo. */
+function dropCache(rows: SyncedRow[]): void {
+  const isLeft = (r: SyncedRow): boolean =>
+    r.verdict === 'copy' ||
+    r.verdict === 'replace' ||
+    (r.theirs !== undefined && r.verdict !== 'delete');
+  if (rows.some((r) => !isCache(r.rel) && isLeft(r))) return;
+  for (const r of rows) {
+    if (isCache(r.rel)) r.verdict = r.theirs === undefined ? 'leave' : 'delete';
+  }
+}
+
+/**
+ * Decide one skill, so that no push leaves part of one. `rows` come with what `decide` says of each
+ * file; that stands when only this machine changed the skill. Otherwise the verdicts are changed here.
+ *
+ * @param folder - The skill's path, as the start of each `rel`. A row for the path itself is a link
+ *   or a file in place of the folder.
+ * @param rows - Its files on either side, without private ones and those git would not commit.
+ * @param hasRecord - Whether this machine has a record at all.
+ * @param wasSynced - Whether the sync repo ever had this content at this place in the skill.
+ */
+export function decideSkill(
+  folder: string,
+  rows: SyncedRow[],
+  hasRecord: boolean,
+  wasSynced: (r: SyncedRow) => boolean,
+): SkillNotes {
+  const notes = decideFiles(folder, rows, hasRecord, wasSynced);
+  dropCache(rows);
+  return notes;
+}
+
+/** `decideSkill`, but for cache files that would be all that is left. */
+function decideFiles(
+  folder: string,
+  rows: SyncedRow[],
+  hasRecord: boolean,
+  wasSynced: (r: SyncedRow) => boolean,
+): SkillNotes {
+  const differing = rows.filter((r) => r.verdict !== 'same');
+  const counted = differing.filter((r) => !isCache(r.rel));
+  const changed = counted.filter(isChangedHere);
+  if (changed.length === 0) {
+    stay(differing);
+    return { unsent: [] };
+  }
+  if (hasRecord && !counted.some(isChangedThere)) return { unsent: [] };
+
+  for (const r of changed) r.isOld = isHere(r) && wasSynced(r);
+  const isNew = (r: SyncedRow): boolean => isHere(r) && isChangedHere(r) && r.isOld !== true;
+  const fresh = changed.filter(isNew);
+  const known = changed.filter((r) => r.mine !== undefined);
+  const real = rows.filter((r) => !isCache(r.rel));
+
+  const keepTheirs = (): SkillNotes => {
+    stay(differing);
+    // Nothing that was synced is left here, so the skill was deleted.
+    return real.some((r) => isHere(r) && r.mine !== undefined)
+      ? { unsent: known.map((r) => r.rel) }
+      : { spared: known.length > 0 ? counted.find(isChangedThere)?.rel : undefined, unsent: [] };
+  };
+  if (fresh.length === 0) return keepTheirs();
+  if (real.every((r) => r.theirs === undefined)) {
+    for (const r of differing.filter(isHere)) r.verdict = 'copy';
+    const wasHere = rows.some((r) => r.mine !== undefined || r.isOld === true);
+    return { resent: wasHere ? fresh[0].rel : undefined, unsent: [] };
+  }
+  const isWhole =
+    real.some((r) => r.rel === folder) || counted.some((r) => wasRemoved(r) || isRemovedThere(r));
+  if (!isWhole) {
+    combine(differing, isNew);
+    return { unsent: known.filter((r) => !isNew(r)).map((r) => r.rel) };
+  }
+  if (isTheirsBetter(folder, real, isNew)) return keepTheirs();
+  replaceWhole(differing);
+  return { unsent: [] };
+}

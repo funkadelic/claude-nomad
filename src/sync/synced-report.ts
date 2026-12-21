@@ -1,0 +1,115 @@
+/** What push and pull tell the user about synced files. */
+
+import { join } from 'node:path';
+
+import { backupBase } from '../core/config.ts';
+import { log, warn } from '../core/utils.ts';
+import { shQuotePrintable } from './resume.ts';
+import { escapeUnsafe } from './settings-classify.ts';
+import type { SyncedState } from './synced-state.ts';
+
+/** Most file names one message lists. */
+const MAX_NAMES = 10;
+
+/** File names for one message, made safe to print, the rest as a count. */
+export function nameList(paths: readonly string[]): string {
+  const names = paths.slice(0, MAX_NAMES).map(escapeUnsafe).join(', ');
+  const more = paths.length - MAX_NAMES;
+  return more > 0 ? `${names} and ${more} more` : names;
+}
+
+/** `1 file`, `2 files`. */
+export const fileCount = (n: number): string => `${n} ${n === 1 ? 'file' : 'files'}`;
+
+/** Tell the user about files that did not go out because of a `.gitignore`. */
+function reportNotSent(state: SyncedState, dryRun: boolean): void {
+  if (state.unchecked.length > 0) {
+    warn(
+      `${dryRun ? 'would not send' : 'did not send'} ${fileCount(state.unchecked.length)}: ${nameList(state.unchecked)}. There is a .gitignore above, and git could not say whether it keeps them private. Check that git works in ${escapeUnsafe(state.repo)}, then push again`,
+    );
+  }
+  if (state.hidden.length > 0) {
+    warn(
+      `${dryRun ? 'would not send' : 'did not send'} ${fileCount(state.hidden.length)}: ${nameList(state.hidden)}. Another machine's .gitignore hides them. To send them, run \`nomad pull\`, change that .gitignore, then push again`,
+    );
+  }
+}
+
+/** Tell the user about skills that stay although one machine deleted them, and changes not sent. */
+function reportSkills({ resent, spared, unsent }: SyncedState, dryRun: boolean): void {
+  const count = (paths: string[]): string =>
+    `${paths.length} ${paths.length === 1 ? 'skill' : 'skills'}`;
+  if (resent.length > 0) {
+    log(
+      `${dryRun ? 'would send' : 'sent'} ${count(resent)} again that another machine had deleted, because of a change on this machine: ${nameList(resent)}. To delete a skill for good, delete it here and push`,
+    );
+  }
+  if (spared.length > 0) {
+    log(
+      `${dryRun ? 'would keep' : 'kept'} ${count(spared)} you deleted in the sync repo, because of a change on another machine: ${nameList(spared)}. The next pull brings back what you deleted. To delete a skill for good, delete it again after that and push`,
+    );
+  }
+  if (unsent.length > 0) {
+    warn(
+      `${dryRun ? 'would not send' : 'did not send'} your version of ${fileCount(unsent.length)}, because another machine changed the skill too: ${nameList(unsent)}. The next pull replaces your version, after saving a copy. To send it, pull, make your change again, and push`,
+    );
+  }
+}
+
+/** Tell the user what push replaced, left alone, kept or held back, and what to do next. */
+export function reportPush(state: SyncedState, dryRun = false): void {
+  if (state.replaced.length > 0) {
+    const git = `git -C ${shQuotePrintable(state.repo)} log -p -- ${shQuotePrintable(state.replaced[0])}`;
+    warn(
+      `this machine's copy ${dryRun ? 'would replace' : 'replaced'} ${fileCount(state.replaced.length)} that another machine may have changed: ${nameList(state.replaced)}. ` +
+        `To see earlier versions, run for example \`${git}\``,
+    );
+  }
+  reportNotSent(state, dryRun);
+  reportSkills(state, dryRun);
+  if (state.left > 0) {
+    // A pull replaces edits that were not sent yet, so a dry run must not suggest it first.
+    const next = dryRun ? 'push first, then run `nomad pull`' : 'run `nomad pull`';
+    log(
+      `${dryRun ? 'would keep' : 'kept'} another machine's changes to ${fileCount(state.left)}; ${next} to get them`,
+    );
+  }
+  if (state.kept > 0 && state.firstCommit !== '' && state.record === undefined) {
+    log(
+      `${dryRun ? 'would keep' : 'kept'} ${fileCount(state.kept)} found in the sync repo but not on this machine. ` +
+        'nomad has no record yet of what this machine had, so it cannot tell a file you deleted from one another machine added. ' +
+        'Anything you did delete comes back on the next pull; delete it again then.',
+    );
+  }
+}
+
+/** Name what `unsentRemovals` found, once the pull has removed it. */
+export function reportRemovals(files: string[], ts: string): void {
+  if (files.length === 0) return;
+  warn(
+    `removed ${files.length} ${files.length === 1 ? 'skill' : 'skills'} another machine deleted, with changes here that were never sent: ${nameList(files)}. ` +
+      `Copies are in ${escapeUnsafe(join(backupBase(), ts))}. To keep such a skill, push before you pull`,
+  );
+}
+
+/** Tell the user which old `.gitignore` files a pull kept for private files, and how to move on. */
+export function reportPull(state: SyncedState, dryRun = false): void {
+  const verb = dryRun ? 'would keep' : 'kept';
+  if (state.keptIgnores.size > 0) {
+    const names = [...state.keptIgnores].map(([path, n]) => `${path} (hides ${fileCount(n)})`);
+    const what =
+      names.length === 1
+        ? 'this .gitignore as it is'
+        : `these ${names.length} .gitignore files as they are`;
+    warn(
+      `${verb} ${what}: ${nameList(names)}. ` +
+        'The sync repo has a different version or none. Taking that over would stop hiding those files, and your next push would send them. ' +
+        'To take the synced version, move or delete those files, then run `nomad pull` again',
+    );
+  }
+  if (state.unsure.size > 0) {
+    warn(
+      `${verb} every file next to a .gitignore that is only on this machine, in ${nameList([...state.unsure])}: git could not say which of them are private. Check that git works in ${escapeUnsafe(state.repo)}, then run \`nomad pull\` again`,
+    );
+  }
+}

@@ -1,4 +1,5 @@
 import {
+  chmodSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -95,6 +96,69 @@ describe('recordSynced', () => {
       [`${SKILLS}/x/b.md`]: first,
       [`${SKILLS}/x/d.md`]: first,
     });
+  });
+
+  it('records what was sent, not what is on disk by then', async () => {
+    applyFiles(skills(), { 'x/a.md': '1\n' });
+    await send();
+    applyFiles(skills(), { 'x/a.md': '2\n' });
+    const synced = await copy();
+    w.commit();
+    g(['push', '-q'], w.repo);
+    applyFiles(skills(), { 'x/a.md': '3\n' });
+    (await import('./synced-record.ts')).recordSynced(null, { synced });
+    expect(recorded()).toEqual({ [`${SKILLS}/x/a.md`]: blobOf('2\n') });
+    expect((await send()).replaced).toEqual([]);
+    expect(w.inOrigin(SKILLS)).toEqual({ 'x/a.md': '3' });
+  });
+
+  it('records one folder only, and keeps the rest', async () => {
+    applyFiles(skills(), { 'x/a.md': '1\n' });
+    applyFiles(join(w.proj, '.claude'), { 'a.md': '1\n' });
+    await send();
+    w.upstream({ [`${SKILLS}/x/a.md`]: '2\n', 'shared/extras/p/.claude/a.md': '2\n' });
+    w.rebase();
+    applyFiles(skills(), { 'x/a.md': '2\n' });
+    applyFiles(join(w.proj, '.claude'), { 'a.md': '2\n' });
+    const { readSynced } = await import('./synced-state.ts');
+    const { skillsRoot } = await import('./skills-sync.ts');
+    const { recordSynced } = await import('./synced-record.ts');
+    recordSynced(null, { synced: readSynced(w.repo), only: skillsRoot() });
+    expect(recorded()).toEqual({
+      [`${SKILLS}/x/a.md`]: blobOf('2\n'),
+      'shared/extras/p/.claude/a.md': blobOf('1\n'),
+    });
+  });
+
+  it.skipIf(process.platform === 'win32')(
+    'takes no exec bit the disk adds for a change made here',
+    async () => {
+      w.upstream({ [`${SKILLS}/x/SKILL.md`]: '1\n', [`${SKILLS}/x/b.md`]: '1\n' });
+      w.rebase();
+      applyFiles(skills(), { 'x/SKILL.md': '1\n', 'x/b.md': '1\n' });
+      for (const f of ['SKILL.md', 'b.md']) chmodSync(join(skills(), 'x', f), 0o755);
+      await record('pull');
+      w.upstream({ [`${SKILLS}/x/b.md`]: 'theirs\n' });
+      const synced = await send();
+      expect([synced.replaced, synced.left]).toEqual([[], 1]);
+      expect(w.inOrigin(SKILLS)['x/b.md']).toBe('theirs');
+      rmSync(join(skills(), 'x'), { recursive: true });
+      w.upstream({ [`${SKILLS}/x/b.md`]: '1\n' });
+      await send();
+      expect(w.inOrigin(SKILLS)).toEqual({});
+    },
+  );
+
+  it('keeps the entries of a folder that is away while another machine deletes it', async () => {
+    applyFiles(join(w.proj, '.claude'), { 'a.md': '1\n' });
+    await send();
+    const aside = join(tmp, 'aside');
+    renameSync(join(w.proj, '.claude'), aside);
+    w.upstream({ 'shared/extras/p/.claude/a.md': null });
+    await send();
+    renameSync(aside, join(w.proj, '.claude'));
+    await send();
+    expect(w.inOrigin('shared/extras/p/.claude')).toEqual({});
   });
 
   it('does not record a commit that was never sent', async () => {
@@ -293,13 +357,13 @@ describe('what a pull removes', () => {
     },
   );
 
-  it('never sends a second deletion of a file it kept, whatever another machine does', async () => {
+  it('sends a deletion after all once the other machine took its change back', async () => {
     w.upstream({ [`${SKILLS}/x/S.md`]: 'theirs\n' });
     applyFiles(skills(), { 'x/S.md': null });
     await send();
     w.upstream({ [`${SKILLS}/x/S.md`]: 's\n' });
     await send();
-    expect(w.inOrigin(SKILLS)['x/S.md']).toBe('s');
+    expect(w.inOrigin(SKILLS)['x/S.md']).toBeUndefined();
   });
 
   it('removes nothing outside a pull', async () => {
@@ -435,6 +499,16 @@ describe('what a pull removes', () => {
       const post = gitOut(['rev-parse', 'HEAD'], w.repo);
       (await import('./skills-sync.ts')).syncSkillsPull('pull', { pre, post });
       expect(readdirSync(skills())).toEqual(['y']);
+    });
+
+    it('names a removed skill with changes that were never sent, and saves them', async () => {
+      applyFiles(skills(), { 'x/S.md': 'mine\n' });
+      deleteThere('x');
+      await pull();
+      expect(readdirSync(skills())).toEqual(['y']);
+      expect(readFileSync(backup('skills/x/S.md'), 'utf8')).toBe('mine\n');
+      expect(out.join('\n')).toContain('removed 1 skill another machine deleted, with changes');
+      expect(out.join('\n')).toContain(join(skills(), 'x', 'S.md'));
     });
 
     it('removes a skill that is a single file', async () => {

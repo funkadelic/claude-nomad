@@ -26,7 +26,7 @@ import { looseKey } from './remap.head.ts';
 import { pruneEmptyDirs } from './remap.mirror.ts';
 import { obstruction } from './remap.selective.ts';
 import { escapeUnsafe } from './settings-classify.ts';
-import { fileCount, nameList } from './synced-apply.ts';
+import { fileCount, nameList } from './synced-report.ts';
 import type { SyncedRoot } from './synced-files.ts';
 import { recordedRoots } from './synced-record.ts';
 import { ignoredIn } from './synced-state.ts';

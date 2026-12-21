@@ -11,7 +11,8 @@ import {
 import { type KeptPaths } from './extras/collision.ts';
 import { copyExtrasFilteredPreservingBy } from './extras/core.ts';
 import { trackedRootSkillsAt } from './skills-sync.tracked.ts';
-import { keepUpstream, pushFiles } from './synced-apply.ts';
+import { keepUpstream, pushFiles, unsentRemovals } from './synced-apply.ts';
+import { reportRemovals } from './synced-report.ts';
 import { hasRealFolder, recordKey, syncedRoot, type SyncedRoot } from './synced-files.ts';
 import { keepPrivate } from './synced-private.ts';
 import { readForPull, readSynced, type SyncedState } from './synced-state.ts';
@@ -183,7 +184,9 @@ export function syncSkillsPull(
   }
   const isRemoved = removesSkill(synced, prePostHeads);
   const keep = keepPrivate(skillsRoot(), synced, isRemoved);
+  const removals = unsentRemovals(skillsRoot(), synced, isRemoved);
   copySkillsPull(sharedSkills, localSkills, (name) => !isRemoved(name), keep);
+  reportRemovals(removals, ts);
 }
 
 /**

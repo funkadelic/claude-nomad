@@ -19,18 +19,17 @@ import { buildManifest, writeManifest, type ManifestEntry } from './manifest.ts'
 import { pruneEmptyDirs } from './remap.mirror.ts';
 import { escapeUnsafe } from './settings-classify.ts';
 import { skillsRoot } from './skills-sync.ts';
-import { fileCount, nameList } from './synced-apply.ts';
-import { planFiles, recordKey, type SyncedRoot, type SyncedRow } from './synced-files.ts';
+import { fileCount, nameList } from './synced-report.ts';
+import { ABSENT, contentOf, isCache, UNKNOWN, type SyncedRow } from './synced-decide.ts';
+import { planFiles, recordKey, type SyncedRoot } from './synced-files.ts';
 import { findPrivate, keptPaths, noteKept, planKept } from './synced-private.ts';
-import { readSynced, SYNCED_RECORD_KIND, uncommitted, type SyncedState } from './synced-state.ts';
+import { readSynced, SYNCED_RECORD_KIND, type SyncedState } from './synced-state.ts';
 
 /** One synced folder, and how a pull removes files from it that another machine deleted. */
 type Recorded = {
   root: SyncedRoot;
   /** Save a file before it is removed. Absent: a pull never removes files here. */
   backup?: (path: string, ts: string) => void;
-  /** Remove a top-level entry only as a whole, as with a skill. */
-  isWhole?: boolean;
 };
 
 /** Every synced folder of this machine. */
@@ -40,7 +39,7 @@ export function recordedRoots(map: PathMap | null): Recorded[] {
   const names =
     process.platform === 'win32' && map !== null ? allSharedLinks(map, { quiet: true }) : [];
   return [
-    { root: skillsRoot(), backup: backupBeforeWrite, isWhole: true },
+    { root: skillsRoot(), backup: backupBeforeWrite },
     ...targets
       .filter((t) => t.dirname === '.claude')
       .map(({ logical, localRoot }) => ({
@@ -61,7 +60,7 @@ const topOf = (row: SyncedRow): string => row.rel.split(sep)[0];
  * @param isGone - Whether a row is such a file.
  */
 function removeGone(
-  { root, backup, isWhole }: Recorded,
+  { root, backup }: Recorded,
   rows: SyncedRow[],
   isGone: (row: SyncedRow) => boolean,
   ts: string,
@@ -69,18 +68,7 @@ function removeGone(
 ): void {
   if (backup === undefined || !rows.some(isGone)) return;
   const priv = findPrivate(root, state);
-  const fresh = rows.filter((r) => isWhole === true && r.isLocal && r.theirs === undefined);
-  // A file git would not commit, such as `.DS_Store`, is no reason to keep a skill.
-  const dropped = uncommitted(
-    state.repo,
-    fresh.filter((r) => r.base === undefined),
-  );
-  const stays = (r: SyncedRow): boolean =>
-    r.isLocal && !isGone(r) && !priv.files.has(r.rel) && !dropped.has(r);
-  const whole = new Set(isWhole === true ? rows.filter(stays).map(topOf) : []);
-  const leaving = new Set(
-    rows.filter((r) => isGone(r) && !whole.has(topOf(r))).map(({ rel }) => rel),
-  );
+  const leaving = new Set(rows.filter(isGone).map((r) => r.rel));
   const kept = planKept(root, state, (rel) => leaving.has(rel), priv);
   noteKept(root, state, kept);
   const { files } = keptPaths(kept);
@@ -98,28 +86,79 @@ function removeGone(
   );
 }
 
+/** The record entry for one file after a push or pull, or `undefined` to have none. */
+function entryOf(
+  row: SyncedRow,
+  state: SyncedState,
+  { sent, isPull }: { sent: ReadonlySet<string>; isPull: boolean },
+): ManifestEntry | undefined {
+  const { theirs, ids } = row;
+  // Size and time are for the push manifest, which has the same format; nothing reads them here.
+  const entry = (hash: string, mine?: string): ManifestEntry => ({
+    size: 0,
+    mtime: 0,
+    hash,
+    ...(mine !== undefined && { mine }),
+  });
+  // What push sent counts, not what is on disk by now: an edit made meanwhile is still to be sent.
+  if (theirs !== undefined && (row.verdict === 'same' || sent.has(recordKey(row)))) {
+    return entry(theirs);
+  }
+  // A difference the pull left on purpose: its disk cannot store the exec bit, or private files
+  // need the old .gitignore.
+  const isMode = ids.some((id) => contentOf(id) === contentOf(theirs));
+  if (isPull && ids.length > 0 && (isMode || state.keptIgnores.has(row.abs))) {
+    return entry(theirs ?? ABSENT, ids[0]);
+  }
+  if (row.mine !== undefined) return state.record![recordKey(row)];
+  return row.verdict === 'leave' && row.isOld === true ? entry(UNKNOWN, ids[0]) : undefined;
+}
+
+/** What `recordSynced` was called after. */
+export type After = {
+  /** A pull's backup timestamp: files another machine deleted are removed here. */
+  ts?: string;
+  /** The state that push or pull worked with. */
+  synced?: SyncedState;
+  /** Record only this folder, and keep the rest of the record as it is. */
+  only?: SyncedRoot;
+};
+
+/** Whether a record key is about a file in `root`. */
+function isIn(root: SyncedRoot, key: string): boolean {
+  const [repoPath, abs = ''] = key.split('\0');
+  const isUnder = (path: string, dir: string, by: string): boolean =>
+    path === dir || path.startsWith(dir + by);
+  return isUnder(repoPath, root.repo, '/') && isUnder(abs, root.local, sep);
+}
+
+/** Whether nothing, or a link, is where the folder should be. */
+function isAway(root: SyncedRoot): boolean {
+  const st = lstatSync(root.local, { throwIfNoEntry: false });
+  return st === undefined || st.isSymbolicLink();
+}
+
 /**
- * Record which files are the same here and in the upstream commit. A file that differs keeps its
- * old entry, and one gone from both sides loses it. One deleted here that stays in the sync repo is
- * marked: the next push must not take it for a new deletion, but if the old copy comes back, it has
- * to be known as old. Call it only after a push reached the remote, after a push with nothing to
- * send, or after a pull was applied. A failure warns and never throws.
+ * Record what each file was here and in the upstream commit at this sync. A file that differs keeps
+ * its old entry, and one gone from both sides loses it. A folder that is missing here, or a link,
+ * keeps all of its entries, as it may come back. Call it only after a push reached the remote, after
+ * a push with nothing to send, or after a pull was applied. A failure warns and never throws.
  *
  * @param map - Parsed `path-map.json`, for the shared names native Windows copies.
- * @param pull - A pull's backup timestamp and state; only then are files another machine deleted
- *   removed here.
  */
-export function recordSynced(
-  map: PathMap | null,
-  pull?: { ts: string; synced: SyncedState },
-): void {
+export function recordSynced(map: PathMap | null, { ts, synced, only }: After = {}): void {
   try {
-    const state = pull?.synced ?? readSynced(repoHome());
+    const isPull = ts !== undefined || only !== undefined;
+    const state = isPull && synced !== undefined ? synced : readSynced(repoHome());
     if (state.firstCommit === '') return;
-    const folders = recordedRoots(map);
+    const [away, folders] = [true, false].map((is) =>
+      recordedRoots(map).filter(
+        ({ root }) => isAway(root) === is && (only === undefined || only.repo === root.repo),
+      ),
+    );
     const rowsOf = (): SyncedRow[][] => folders.map(({ root }) => planFiles(root, state).rows);
     let rows = rowsOf();
-    if (pull !== undefined) {
+    if (ts !== undefined) {
       // A project over the home folder also covers `~/.claude/skills`, and may still have the file.
       const held = new Set(
         rows
@@ -128,20 +167,24 @@ export function recordSynced(
           .map((r) => r.abs),
       );
       const isGone = (r: SyncedRow): boolean =>
-        r.verdict === 'leave' && r.theirs === undefined && !held.has(r.abs);
-      folders.forEach((folder, i) => removeGone(folder, rows[i], isGone, pull.ts, state));
+        r.verdict === 'leave' &&
+        r.theirs === undefined &&
+        (r.mine !== undefined || isCache(r.rel)) &&
+        !held.has(r.abs);
+      folders.forEach((folder, i) => removeGone(folder, rows[i], isGone, ts, state));
       rows = rowsOf();
     }
+    const after = { sent: synced?.sent ?? new Set<string>(), isPull };
     const files: Record<string, ManifestEntry> = {};
+    for (const [key, entry] of Object.entries(state.record ?? {})) {
+      const isKept =
+        only === undefined ? away.some(({ root }) => isIn(root, key)) : !isIn(only, key);
+      // Entries come from a file anybody can edit; `planFiles` skips those of the wrong type.
+      if (isKept && entry) files[key] = entry;
+    }
     for (const row of rows.flat()) {
-      const key = recordKey(row);
-      if (row.verdict === 'same') {
-        const st = lstatSync(row.abs);
-        files[key] = { size: st.size, mtime: st.mtimeMs, hash: row.theirs! };
-      } else if (row.base !== undefined) {
-        const last = state.record![key]!;
-        files[key] = row.verdict === 'keep' ? { ...last, isKept: true } : last;
-      }
+      const entry = entryOf(row, state, after);
+      if (entry !== undefined) files[recordKey(row)] = entry;
     }
     writeManifest(syncedRecordPath(), buildManifest(files, SYNCED_RECORD_KIND, state.firstCommit));
   } catch (err) {

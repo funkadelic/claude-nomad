@@ -13,7 +13,7 @@ import { shQuotePrintable } from './resume.ts';
 import { escapeUnsafe } from './settings-classify.ts';
 
 /** Producer tag of the record; a file written by anything else counts as no record. */
-export const SYNCED_RECORD_KIND = 'synced-files/1';
+export const SYNCED_RECORD_KIND = 'synced-files/2';
 
 /** Most paths given to one git command, since Windows limits a command line to 32K characters. */
 const BATCH = 50;
@@ -42,6 +42,14 @@ export type SyncedState = {
   /** A changed file of each skill push sent again, or kept, although one machine deleted it. */
   resent: string[];
   spared: string[];
+  /** Files of skills that changed here and were not sent, as another machine's copy stays. */
+  unsent: string[];
+  /** New files not sent because another machine's `.gitignore` hides them. */
+  hidden: string[];
+  /** `recordKey` of every file push copied into the sync repo. */
+  sent: Set<string>;
+  /** Content the sync repo ever had in a skill; read by `synced-history.ts` when needed. */
+  history?: Map<string, Set<string>>;
   /** Local `.gitignore` files a pull kept, with how many private files each hides. */
   keptIgnores: Map<string, number>;
   /** Local folders whose private files a pull could not tell, so it left all that may be. */
@@ -53,16 +61,19 @@ export type SyncedState = {
 /** A file to identify, with the ids the caller would compare it with. */
 type Candidate = { abs: string; repoPath: string; wanted: readonly (string | undefined)[] };
 
-/** Run a git query, stopping the command on failure: "git failed" must not read as "git has nothing". */
-function ask(repo: string, args: readonly string[]): string {
+/** Read from git, stopping the command on failure: "git failed" must not read as "git has nothing". */
+export function orStop<T>(repo: string, read: () => T): T {
   try {
-    return gitCaptureRaw(args, repo);
+    return read();
   } catch {
     return die(
       `could not read what the other machines synced. Check the sync repo with \`git -C ${shQuotePrintable(repo)} status\`, then try again.`,
     );
   }
 }
+
+const ask = (repo: string, args: readonly string[]): string =>
+  orStop(repo, () => gitCaptureRaw(args, repo));
 
 /** Whether the branch's upstream commit is known here. */
 function hasUpstream(repo: string): boolean {
@@ -125,6 +136,9 @@ const emptyState = (repo: string): SyncedState => ({
   unchecked: [],
   resent: [],
   spared: [],
+  unsent: [],
+  hidden: [],
+  sent: new Set(),
   keptIgnores: new Map(),
   unsure: new Set(),
   isFailed: false,
@@ -221,6 +235,32 @@ export function idsOnDisk(state: SyncedState, files: Candidate[]): string[][] {
   });
 }
 
+/** Run `git check-ignore` on `rels` in `dir`. `undefined` when git cannot say. */
+function checkIgnore(
+  repo: string,
+  dir: string,
+  rels: string[],
+  config: string[],
+  flags: string[],
+): string[] | undefined {
+  try {
+    const gitDir = gitCaptureRaw(['rev-parse', '--absolute-git-dir'], repo).replace(/\n$/, '');
+    const at = [...config, `--git-dir=${gitDir}`, `--work-tree=${dir}`];
+    const args = [...at, 'check-ignore', '--no-index', '-z', '--stdin', ...flags];
+    const out = execFileSync('git', args, {
+      cwd: dir,
+      // `./` keeps git from reading a name that starts with `:` as a pattern. It comes back too.
+      input: rels.map((rel) => `./${rel.split(sep).join('/')}`).join('\0'),
+      stdio: ['pipe', 'pipe', 'pipe'],
+      maxBuffer: 64 * 1024 * 1024,
+    });
+    return out.toString().split('\0').slice(0, -1);
+  } catch (err) {
+    // Exit status 1 is git's answer that none of them is ignored.
+    return (err as { status?: number }).status === 1 ? [] : undefined;
+  }
+}
+
 /**
  * Which of `rels` the ignore files in `dir` cover, as git would see them there. `undefined` when
  * git cannot say. `dir` needs no repo of its own: git reads it as the sync repo's work tree.
@@ -233,29 +273,22 @@ export function ignoredIn(
   rels: string[],
   isOwnOnly = false,
 ): Set<string> | undefined {
-  try {
-    const gitDir = gitCaptureRaw(['rev-parse', '--absolute-git-dir'], repo).replace(/\n$/, '');
-    const own = isOwnOnly ? ['-c', 'core.excludesFile='] : [];
-    const at = [...own, `--git-dir=${gitDir}`, `--work-tree=${dir}`];
-    const out = execFileSync('git', [...at, 'check-ignore', '--no-index', '-z', '--stdin'], {
-      cwd: dir,
-      // `./` keeps git from reading a name that starts with `:` as a pattern. It comes back too.
-      input: rels.map((rel) => `./${rel.split(sep).join('/')}`).join('\0'),
-      stdio: ['pipe', 'pipe', 'pipe'],
-      maxBuffer: 64 * 1024 * 1024,
-    });
-    const paths = out.toString().split('\0').filter(Boolean);
-    return new Set(paths.map((path) => path.slice(2).split('/').join(sep)));
-  } catch (err) {
-    // Exit status 1 is git's answer that none of them is ignored.
-    return (err as { status?: number }).status === 1 ? new Set() : undefined;
-  }
+  const own = isOwnOnly ? ['-c', 'core.excludesFile='] : [];
+  const paths = checkIgnore(repo, dir, rels, own, []);
+  return paths && new Set(paths.map((path) => path.slice(2).split('/').join(sep)));
 }
 
-/** Which of `rows` git would not commit in the sync repo. Leaves out what git cannot check. */
-export function uncommitted<Row extends { repoPath: string }>(repo: string, rows: Row[]): Set<Row> {
-  if (rows.length === 0) return new Set();
-  const paths = rows.map((r) => r.repoPath.split('/').join(sep));
-  const ignored = ignoredIn(repo, repo, paths);
-  return new Set(rows.filter((_r, i) => ignored?.has(paths[i])));
+/**
+ * The ignore file that keeps git from committing each repo path, as git names it: a repo path, or
+ * the path of a file outside the repo. Paths git would commit, or cannot check, are left out.
+ */
+export function ignoreRules(repo: string, repoPaths: string[]): Map<string, string> {
+  const rules = new Map<string, string>();
+  if (repoPaths.length === 0) return rules;
+  // Four fields per path: source, line, pattern, path. A `!` pattern is one that shows the path.
+  const fields = checkIgnore(repo, repo, repoPaths, [], ['-v']) ?? [];
+  for (let i = 0; i < fields.length; i += 4) {
+    if (!fields[i + 2].startsWith('!')) rules.set(fields[i + 3].slice(2), fields[i]);
+  }
+  return rules;
 }

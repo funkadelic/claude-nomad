@@ -240,6 +240,15 @@ describe.each(TESTED)('a pull of $name', ({ name, repo, local, step }) => {
     ]);
   });
 
+  it('keeps a hidden file when the sync repo has another one of that name', async () => {
+    mine({ 'x/.gitignore': 'a.json\n', 'x/a.json': 'mine\n', 'x/k.md': 'k\n' });
+    theirs({ 'x/a.json': 'theirs\n', 'x/k.md': 'k\n' });
+    await pull();
+    expect([here('x/a.json'), here('x/.gitignore')]).toEqual(['mine\n', 'a.json\n']);
+    await send();
+    expect(w.inOrigin(repo)['x/a.json']).toBe('theirs');
+  });
+
   it('leaves private files out of the way of incoming files and folders', async () => {
     mine({ 'x/.gitignore': 'p\nq/\n', 'x/p': 'mine\n', 'x/q/r.json': 'mine\n', 'x/q2': 'k\n' });
     await send();
@@ -392,6 +401,38 @@ describe('the comparison before a pull', () => {
     expect(divergenceCheckExtras('ts', undefined, true).replaced).toBe(1);
     expect(out.join('\n')).toContain(join('x', 'k.md'));
     expect(out.join('\n')).not.toContain('.gitignore');
+  });
+});
+
+describe('a project skill another machine deleted, with changes never sent', () => {
+  const skill = 'shared/extras/p/.claude/skills/x/SKILL.md';
+  const claude = (): string => join(w.proj, '.claude');
+
+  beforeEach(async () => {
+    applyFiles(claude(), { 'skills/x/SKILL.md': '1\n', 'a.md': '1\n' });
+    w.upstream({ [skill]: '1\n', 'shared/extras/p/.claude/a.md': '1\n' });
+    w.rebase();
+    (await import('./synced-record.ts')).recordSynced(null);
+    applyFiles(claude(), { 'skills/x/SKILL.md': 'mine\n' });
+    w.upstream({ [skill]: null });
+    w.rebase();
+  });
+
+  it('is removed, saved and named by a pull', async () => {
+    (await import('./extras/extras.ts')).remapExtrasPull('pull-x', {});
+    expect(isThere(join(claude(), 'skills'))).toBe(false);
+    expect(out.join('\n')).toContain('removed 1 skill another machine deleted, with changes');
+    expect(out.join('\n')).toContain(join(claude(), 'skills', 'x', 'SKILL.md'));
+  });
+
+  it('is not named when the folder in the sync repo cannot be read', async () => {
+    const { unsentRemovals } = await import('./synced-apply.ts');
+    const { claudeExtraRoot } = await import('./extras/core.ts');
+    const { readForPull } = await import('./synced-state.ts');
+    const root = claudeExtraRoot('p', w.proj);
+    expect(unsentRemovals(root, readForPull(w.repo))).toHaveLength(1);
+    applyFiles(w.repo, { 'shared/extras/p': 'a file\n' });
+    expect(unsentRemovals(root, readForPull(w.repo))).toEqual([]);
   });
 });
 

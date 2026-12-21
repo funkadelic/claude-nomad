@@ -262,6 +262,27 @@ describe.skipIf(!hasBinary('git', '--version') || !hasBinary('gitleaks', 'versio
       expect(gitOut(['ls-tree', '-r', 'main', '--', SKILLS], origin)).toBe('');
     });
 
+    it('a skill that was only used here does not undo a new SKILL.md, and a leak claims nothing', () => {
+      applyFiles(skillsOf(a), { 'tool/SKILL.md': '1\n' });
+      nomad(a, ['push']);
+      nomad(b, ['pull']);
+      applyFiles(skillsOf(b), { 'tool/SKILL.md': 'b\n', 'tool/edit.md': 'b\n' });
+      nomad(b, ['push']);
+      const secret = ['gh', 'p_', 'BCcU4rgWmX3aPlSt9bN6yKzD7vH2eF8oG1qZ'].join('');
+      applyFiles(skillsOf(a), { 'tool/state.json': '1\n', 'tool/edit.md': `tok=${secret}\n` });
+      expect(nomad(a, ['push'], 5)).not.toContain('replaced');
+      applyFiles(skillsOf(a), { 'tool/edit.md': 'a\n' });
+      expect(nomad(a, ['push'])).toContain(
+        `replaced 1 file that another machine may have changed: ${SKILLS}/tool/edit.md`,
+      );
+      const inSkill = (file: string): string =>
+        gitOut(['show', `main:${SKILLS}/tool/${file}`], origin);
+      expect(['SKILL.md', 'edit.md', 'state.json'].map(inSkill)).toEqual(['b', 'a', '1']);
+      nomad(a, ['pull']);
+      expect(readFileSync(join(skillsOf(a), 'tool', 'SKILL.md'), 'utf8')).toBe('b\n');
+      expect(nomad(a, ['push'])).not.toContain('another machine');
+    });
+
     it('a pull stops on a damaged map with private copies, and goes on after its own advice', () => {
       const good = readFileSync(join(a.repo, 'path-map.json'), 'utf8');
       const copy = join(b.repo, SKILLS, 'tool');

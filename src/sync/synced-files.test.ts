@@ -17,6 +17,7 @@ import { dirname, join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import type * as nodeFs from 'node:fs';
 import type * as remapSize from './remap.size.ts';
 import type * as syncedStateModule from './synced-state.ts';
 import type { SyncedState } from './synced-state.ts';
@@ -117,7 +118,9 @@ describe.each(TESTED)('push of $name', ({ name, repo, local, push }) => {
       ['no record, only here', false, {}, GONE, 'base', 0, false],
       ['no record, differs', false, {}, EDIT, 'base', 0, true],
       ['no record, only there', false, GONE, {}, 'base', 0, false],
-    ] as const)('%s', async (_name, hasRecord, here, there, after, left, isNamed) => {
+    ] as const)('%s', async (caseName, hasRecord, here, there, after, left, isNamed) => {
+      // An old copy of a skill file is told from an edit by the sync repo's history.
+      const isOldSkill = name === 'skills' && /^no record, (only here|differs)$/.test(caseName);
       mine({ 'x/a.md': 'base\n', 'x/keep.md': 'keep\n' });
       await send();
       if (!hasRecord) dropRecord();
@@ -126,10 +129,11 @@ describe.each(TESTED)('push of $name', ({ name, repo, local, push }) => {
 
       const synced = await send();
 
-      expect(w.inOrigin(repo)['x/a.md']).toBe(after);
+      const theirsAfter = 'x/a.md' in there && there['x/a.md'] === null ? undefined : 'theirs';
+      expect(w.inOrigin(repo)['x/a.md']).toBe(isOldSkill ? theirsAfter : after);
       expect(w.inOrigin(repo)['x/keep.md']).toBe('keep');
-      expect(synced.left).toBe(left);
-      expect(synced.replaced).toEqual(isNamed ? [`${repo}/x/a.md`] : []);
+      expect(synced.left).toBe(isOldSkill && theirsAfter !== undefined ? 1 : left);
+      expect(synced.replaced).toEqual(isNamed && !isOldSkill ? [`${repo}/x/a.md`] : []);
       expect(gitOut(['status', '--porcelain'], w.repo)).toBe('');
     });
 
@@ -190,18 +194,16 @@ describe.each(TESTED)('push of $name', ({ name, repo, local, push }) => {
       theirs(inX({ ...GONE, 'made.bin': 'm\n' }));
       mine(inX({ 'sub/b.md': 'mine\n' }));
       await send();
-      expect(w.inOrigin(repo)).toEqual(sent({ ...SKILL, 'sub/b.md': 'mine\n', 'made.bin': 'm\n' }));
+      expect(w.inOrigin(repo)).toEqual(sent({ ...SKILL, 'sub/b.md': 'mine\n' }));
     });
 
-    it('is not one whose files only moved there', async () => {
+    it('is not one whose files only moved there, and a new file here does not undo that', async () => {
       mine(inX(SKILL));
       await send();
       theirs(inX({ ...GONE, 'in/SKILL.md': 's\n', 'in/sub/b.md': 'b\n' }));
       mine(inX({ 'n.md': 'n\n' }));
       expect((await send()).resent).toEqual([]);
-      expect(w.inOrigin(repo)).toEqual(
-        sent({ 'in/SKILL.md': 's\n', 'in/sub/b.md': 'b\n', 'n.md': 'n\n' }),
-      );
+      expect(w.inOrigin(repo)).toEqual(sent({ 'in/SKILL.md': 's\n', 'in/sub/b.md': 'b\n' }));
     });
 
     it('stays deleted when the only change here is a private file', async () => {
@@ -253,7 +255,7 @@ describe.each(TESTED)('push of $name', ({ name, repo, local, push }) => {
     });
 
     it.skipIf(process.platform === 'win32')(
-      'is not one whose name only changed case there',
+      'goes out whole beside one whose name only changed case there',
       async () => {
         const X = x.slice(0, -1) + 'X';
         mine(inX(SKILL));
@@ -261,8 +263,11 @@ describe.each(TESTED)('push of $name', ({ name, repo, local, push }) => {
         theirs({ ...inX(GONE), [`${X}/SKILL.md`]: 's\n' });
         mine(inX({ 'n.md': 'n\n' }));
         const synced = await send();
-        expect(synced.resent).toEqual([]);
-        expect(isThere(inRepo(`${x}/sub/b.md`))).toBe(false);
+        expect(synced.resent).toEqual([`${repo}/${x}/n.md`]);
+        expect(w.inOrigin(repo)).toEqual({
+          ...sent({ ...SKILL, 'n.md': 'n\n' }),
+          [`${X}/SKILL.md`]: 's',
+        });
       },
     );
 
@@ -276,13 +281,13 @@ describe.each(TESTED)('push of $name', ({ name, repo, local, push }) => {
       expect(isThere(inRepo(`${x}/sub/b.md`))).toBe(false);
     });
 
-    it('takes a change here along alone while the other machine still has part of it', async () => {
+    it('wins whole with a new SKILL.md here when only a file was removed there, and names that', async () => {
       mine(inX(SKILL));
       await send();
       theirs(inX({ 'sub/b.md': null }));
       mine(inX({ 'SKILL.md': 'mine\n' }));
-      await send();
-      expect(w.inOrigin(repo)).toEqual(sent({ 'SKILL.md': 'mine\n' }));
+      expect((await send()).replaced).toEqual([`${repo}/${x}/sub/b.md`]);
+      expect(w.inOrigin(repo)).toEqual(sent({ ...SKILL, 'SKILL.md': 'mine\n' }));
     });
   });
 
@@ -311,11 +316,8 @@ describe.each(TESTED)('push of $name', ({ name, repo, local, push }) => {
       await send();
       theirs({ [`${x}/b.md`]: 'theirs\n' });
       mine({ ...gone, [`${x}/made.bin`]: 'm\n' });
-      expect((await send()).spared).toHaveLength(1);
-      expect((await send()).spared).toEqual([]);
-      expect(Object.keys(w.inOrigin(repo)).sort()).toEqual(
-        [...Object.keys(files), `${x}/made.bin`].sort(),
-      );
+      for (let i = 0; i < 2; i++) expect((await send()).spared).toEqual([`${repo}/${x}/b.md`]);
+      expect(w.inOrigin(repo)).toEqual({ [`${x}/SKILL.md`]: 's', [`${x}/b.md`]: 'theirs' });
     });
 
     it('is not one whose files only moved here', async () => {
@@ -323,12 +325,9 @@ describe.each(TESTED)('push of $name', ({ name, repo, local, push }) => {
       await send();
       theirs({ [`${x}/b.md`]: 'theirs\n' });
       mine({ ...gone, [`${x}/in/SKILL.md`]: 's\n', [`${x}/in/b.md`]: 'b\n' });
-      expect((await send()).spared).toEqual([]);
-      expect(Object.keys(w.inOrigin(repo)).sort()).toEqual([
-        `${x}/b.md`,
-        `${x}/in/SKILL.md`,
-        `${x}/in/b.md`,
-      ]);
+      const synced = await send();
+      expect([synced.spared, synced.replaced]).toEqual([[], [`${repo}/${x}/b.md`]]);
+      expect(Object.keys(w.inOrigin(repo)).sort()).toEqual([`${x}/in/SKILL.md`, `${x}/in/b.md`]);
     });
 
     // Elsewhere both spellings are one folder.
@@ -364,103 +363,245 @@ describe.each(TESTED)('push of $name', ({ name, repo, local, push }) => {
       expect(w.inOrigin(repo)).toEqual({ [x]: 'a file' });
     });
 
-    it('loses a single file deleted here whatever changed next to it', async () => {
+    it('keeps a single file deleted here when another machine changed the skill, and says so', async () => {
       mine(files);
       await send();
       theirs({ [`${x}/SKILL.md`]: 'theirs\n' });
       mine({ [`${x}/b.md`]: null });
       const synced = await send();
-      expect(synced.spared).toEqual([]);
-      expect(w.inOrigin(repo)).toEqual({ [`${x}/SKILL.md`]: 'theirs' });
+      expect([synced.spared, synced.unsent]).toEqual([[], [`${repo}/${x}/b.md`]]);
+      expect(w.inOrigin(repo)).toEqual({ [`${x}/SKILL.md`]: 'theirs', [`${x}/b.md`]: 'b' });
     });
   });
 
-  describe('files a local .gitignore keeps private', () => {
-    const PRIVATE = { 'x/private.json': '1\n', 'x/data/d.csv': '1\n' };
+  describe('a skill both machines changed', () => {
+    const x = name === 'skills' ? 'x' : 'skills/x';
+    const inX = (files: Record<string, string | null>): Record<string, string | null> =>
+      Object.fromEntries(Object.entries(files).map(([f, c]) => [`${x}/${f}`, c]));
+    const SKILL = { 'SKILL.md': 's\n', 'b.md': 'b\n' };
+    /** The skill in origin. */
+    const after = (): Record<string, string> =>
+      Object.fromEntries(
+        Object.entries(w.inOrigin(repo)).map(([f, c]) => [f.slice(x.length + 1), c]),
+      );
 
     beforeEach(async () => {
-      mine({ 'x/S.md': 's\n', 'x/.gitignore': 'private.json\ndata/\n', ...PRIVATE });
+      mine(inX(SKILL));
       await send();
-      expect(Object.keys(w.inOrigin(repo)).sort()).toEqual(['x/.gitignore', 'x/S.md']);
     });
 
-    it.each([
-      ['deleted', { 'x/.gitignore': null }],
-      ['changed', { 'x/.gitignore': 'other\n' }],
-      ['deleted with its folder', { 'x/.gitignore': null, 'x/S.md': null }],
-    ])('stay private when another machine has it %s', async (_name, change) => {
-      theirs(change);
-      mine({ 'x/new.md': 'new\n' });
+    it('keeps their SKILL.md when it was only used here', async () => {
+      theirs(inX({ 'SKILL.md': 'theirs\n' }));
+      mine(inX({ 'state.json': '1\n', '__pycache__/r.pyc': '1\n' }));
       const synced = await send();
-      const sent = w.inOrigin(repo);
-      expect(Object.keys(sent)).not.toContain('x/private.json');
-      expect(Object.keys(sent)).not.toContain('x/data/d.csv');
-      expect(sent['x/new.md']).toBe('new');
-      expect(synced.unchecked).toEqual([]);
-      expect(isThere(inRepo('x/private.json'))).toBe(false);
-      expect(isThere(join(local(), 'x', 'private.json'))).toBe(true);
-      // And again, with the record the first push wrote.
-      await send();
-      expect(w.inOrigin(repo)).toEqual(sent);
+      expect(after()).toMatchObject({ 'SKILL.md': 'theirs', 'b.md': 'b', 'state.json': '1' });
+      expect([synced.replaced, synced.left]).toEqual([[], 1]);
     });
 
-    it.each([
-      ['added one', {}],
-      ['changed one this machine deleted', { 'x/sub/.gitignore': 'none\n' }],
-    ])('stay private when another machine %s that shows them', async (_name, own) => {
-      mine({ 'x/sub/private.json': '1\n', 'x/sub/k.md': 'k\n', ...own });
-      await send();
-      for (const rel of Object.keys(own)) rmSync(join(local(), rel));
-      theirs({ 'x/sub/.gitignore': '!private.json\n' });
-      mine({ 'x/sub/new.md': 'new\n' });
-      await send();
-      const sent = w.inOrigin(repo);
-      expect(sent['x/sub/.gitignore']).toBe('!private.json');
-      expect(sent['x/sub/new.md']).toBe('new');
-      expect(Object.keys(sent)).not.toContain('x/sub/private.json');
-      expect(isThere(join(local(), 'x', 'sub', 'private.json'))).toBe(true);
-    });
-
-    it('stay private in a skill that is a clone of its own', async () => {
-      theirs({ 'x/.gitignore': null });
-      g(['init', '-q'], join(local(), 'x'));
-      w.rebase();
-      const { readSynced } = await import('./synced-state.ts');
-      const { planFiles, syncedRoot } = await import('./synced-files.ts');
-      const plan = planFiles(syncedRoot(local(), repo, new Set()), readSynced(w.repo));
-      expect(plan.held.sort()).toEqual([join('x', 'data', 'd.csv'), join('x', 'private.json')]);
-      expect(plan.copy).not.toContain(join('x', 'private.json'));
-    });
-
-    it('are held back, and named, when git cannot say', async () => {
-      theirs({ 'x/.gitignore': null });
-      mine({ 'x/new.md': 'new\n' });
-      vi.resetModules();
-      vi.doMock('./synced-state.ts', async (importOriginal) => ({
-        ...(await importOriginal<typeof syncedStateModule>()),
-        ignoredIn: () => undefined,
-      }));
+    it('does not count what running it made as a change', async () => {
+      mine(inX({ '__pycache__/r.pyc': '1\n' }));
+      theirs(inX({ 'SKILL.md': null, 'b.md': null }));
       const synced = await send();
-      const names = ['x/data/d.csv', 'x/new.md', 'x/private.json'].map((f) => `${repo}/${f}`);
-      expect(synced.unchecked.sort()).toEqual(names);
-      expect(w.inOrigin(repo)).toEqual({ 'x/S.md': 's' });
+      expect([after(), synced.resent]).toEqual([{}, []]);
     });
 
-    it('never leave a copy in the sync repo, whose own .gitignore could stop hiding it', () => {
-      expect(isThere(inRepo('x/.gitignore'))).toBe(true);
-      expect(isThere(inRepo('x/private.json'))).toBe(false);
-      expect(isThere(inRepo('x/data'))).toBe(false);
+    it('keeps a newer one when the record is lost, and lets a deletion there through', async () => {
+      theirs(inX({ 'SKILL.md': 'theirs\n', 'b.md': 'theirs\n' }));
+      dropRecord();
+      expect((await send()).replaced).toEqual([]);
+      expect(after()).toEqual({ 'SKILL.md': 'theirs', 'b.md': 'theirs' });
+      theirs(inX({ 'SKILL.md': null, 'b.md': null }));
+      expect((await send()).resent).toEqual([]);
+      expect(after()).toEqual({});
     });
 
-    it('are left out of the dry-run scan too', async () => {
-      theirs({ 'x/.gitignore': null });
-      w.rebase();
-      const { readSynced } = await import('./synced-state.ts');
-      const { stageFiles } = await import('./synced-apply.ts');
-      const { syncedRoot } = await import('./synced-files.ts');
-      const tree = join(tmp, 'tree');
-      expect(stageFiles(syncedRoot(local(), repo, new Set()), readSynced(w.repo), tree)).toBe(0);
-      expect(isThere(tree)).toBe(false);
+    it.skipIf(name === 'skills')('is told from an edit after the project was renamed', async () => {
+      const map = { projects: { q: { 'test-host': w.proj } }, extras: { q: ['.claude'] } };
+      w.upstreamEdit((clone) => {
+        g(['mv', 'shared/extras/p', 'shared/extras/q'], clone);
+        applyFiles(clone, {
+          'path-map.json': JSON.stringify(map),
+          [`shared/extras/q/.claude/${x}/b.md`]: 'theirs\n',
+        });
+      });
+      expect((await send()).replaced).toEqual([]);
+      expect(w.inOrigin('shared/extras/q/.claude')[`${x}/b.md`]).toBe('theirs');
+    });
+
+    it('is told from an edit where git stores other line endings', async () => {
+      theirs(inX({ 'b.md': 'theirs\n' }));
+      dropRecord();
+      g(['config', 'core.autocrlf', 'true'], w.repo);
+      mine(inX({ 'SKILL.md': 's\r\n', 'b.md': 'b\r\n' }));
+      expect((await send()).replaced).toEqual([]);
+      expect(after()['b.md']).toBe('theirs');
+    });
+
+    it('names a new file that a .gitignore from there hides', async () => {
+      theirs(inX({ '.gitignore': 'n*.md\n!n2.md\n' }));
+      mine(inX({ 'n.md': 'n\n', 'n2.md': 'n\n', 'SKILL.md': 'needs n.md\n' }));
+      const synced = await send();
+      expect(synced.hidden).toEqual([`${repo}/${x}/n.md`]);
+      expect(Object.keys(after()).sort()).toEqual(['.gitignore', 'SKILL.md', 'b.md', 'n2.md']);
+    });
+
+    it.skipIf(process.platform === 'win32')(
+      'takes one with a new file there for the same skill when the disk ignores case',
+      async () => {
+        const X = x.slice(0, -1) + 'X';
+        w.upstreamEdit((clone) => {
+          g(['mv', `${repo}/${x}`, `${repo}/${X}`], clone);
+        });
+        mine(inX({ 'n.md': 'n\n' }));
+        // A link stands in for the second spelling; the listing below leaves it out, as such a disk does.
+        vi.resetModules();
+        vi.doMock('node:fs', async (importOriginal) => {
+          const actual = await importOriginal<typeof nodeFs>();
+          const real = (path: unknown): unknown =>
+            typeof path === 'string' ? path.replace(join(local(), X), join(local(), x)) : path;
+          return Object.fromEntries(
+            Object.entries(actual).map(([key, fn]) => [
+              key,
+              ['existsSync', 'lstatSync', 'readFileSync', 'copyFileSync'].includes(key)
+                ? (path: unknown, ...rest: unknown[]): unknown =>
+                    (fn as (...args: unknown[]) => unknown)(real(path), ...rest)
+                : fn,
+            ]),
+          );
+        });
+        try {
+          await send();
+        } finally {
+          vi.doUnmock('node:fs');
+        }
+        expect(Object.keys(w.inOrigin(repo)).sort()).toEqual(
+          ['SKILL.md', 'b.md', 'n.md'].map((f) => `${X}/${f}`),
+        );
+      },
+    );
+
+    it.skipIf(name === 'skills' || process.platform === 'win32')(
+      'is one with all others when the skills folder itself became a link there',
+      async () => {
+        w.upstreamEdit((clone) => {
+          rmSync(join(clone, repo, 'skills'), { recursive: true });
+          symlinkSync('../elsewhere', join(clone, repo, 'skills'));
+        });
+        const synced = await send();
+        expect(w.inOrigin(repo)).toEqual({ skills: '../elsewhere' });
+        expect(synced.left).toBe(2);
+        mine(inX({ 'b.md': 'mine\n' }));
+        await send();
+        expect(after()).toEqual({ 'SKILL.md': 's', 'b.md': 'mine' });
+      },
+    );
+  });
+
+  describe('files a local .gitignore keeps private', () => {
+    it.each([
+      ['synced it before', true],
+      ['has a file of that name from another machine', false],
+    ])('stay private when the sync repo %s', async (_n, isOurs) => {
+      if (isOurs) {
+        mine({ 'x/conf.json': 'shared\n' });
+        await send();
+      } else theirs({ 'x/conf.json': 'shared\n' });
+      mine({ 'x/.gitignore': 'conf.json\n', 'x/conf.json': 'private\n' });
+      for (let i = 0; i < 2; i++) {
+        expect((await send()).replaced).toEqual([]);
+        expect(w.inOrigin(repo)).toEqual({ 'x/.gitignore': 'conf.json', 'x/conf.json': 'shared' });
+      }
+    });
+
+    describe('that were never synced', () => {
+      const PRIVATE = { 'x/private.json': '1\n', 'x/data/d.csv': '1\n' };
+
+      beforeEach(async () => {
+        mine({ 'x/S.md': 's\n', 'x/.gitignore': 'private.json\ndata/\n', ...PRIVATE });
+        await send();
+        expect(Object.keys(w.inOrigin(repo)).sort()).toEqual(['x/.gitignore', 'x/S.md']);
+      });
+
+      it.each([
+        ['deleted', { 'x/.gitignore': null }],
+        ['changed', { 'x/.gitignore': 'other\n' }],
+        ['deleted with its folder', { 'x/.gitignore': null, 'x/S.md': null }],
+      ])('stay private when another machine has it %s', async (_name, change) => {
+        theirs(change);
+        mine({ 'x/new.md': 'new\n' });
+        const synced = await send();
+        const sent = w.inOrigin(repo);
+        expect(Object.keys(sent)).not.toContain('x/private.json');
+        expect(Object.keys(sent)).not.toContain('x/data/d.csv');
+        expect(sent['x/new.md']).toBe('new');
+        expect(synced.unchecked).toEqual([]);
+        expect(isThere(inRepo('x/private.json'))).toBe(false);
+        expect(isThere(join(local(), 'x', 'private.json'))).toBe(true);
+        // And again, with the record the first push wrote.
+        await send();
+        expect(w.inOrigin(repo)).toEqual(sent);
+      });
+
+      it.each([
+        ['added one', {}],
+        ['changed one this machine deleted', { 'x/sub/.gitignore': 'none\n' }],
+      ])('stay private when another machine %s that shows them', async (_name, own) => {
+        mine({ 'x/sub/private.json': '1\n', 'x/sub/k.md': 'k\n', ...own });
+        await send();
+        for (const rel of Object.keys(own)) rmSync(join(local(), rel));
+        theirs({ 'x/sub/.gitignore': '!private.json\n' });
+        mine({ 'x/sub/new.md': 'new\n' });
+        await send();
+        const sent = w.inOrigin(repo);
+        // In a skill, the copy with something new wins whole over one it cannot be combined with.
+        const isGone = name === 'skills' && 'x/sub/.gitignore' in own;
+        expect(sent['x/sub/.gitignore']).toBe(isGone ? undefined : '!private.json');
+        expect(sent['x/sub/new.md']).toBe('new');
+        expect(Object.keys(sent)).not.toContain('x/sub/private.json');
+        expect(isThere(join(local(), 'x', 'sub', 'private.json'))).toBe(true);
+      });
+
+      it('stay private in a skill that is a clone of its own', async () => {
+        theirs({ 'x/.gitignore': null });
+        g(['init', '-q'], join(local(), 'x'));
+        w.rebase();
+        const { readSynced } = await import('./synced-state.ts');
+        const { planFiles, syncedRoot } = await import('./synced-files.ts');
+        const plan = planFiles(syncedRoot(local(), repo, new Set()), readSynced(w.repo));
+        expect(plan.held.sort()).toEqual([join('x', 'data', 'd.csv'), join('x', 'private.json')]);
+        expect(plan.copy).not.toContain(join('x', 'private.json'));
+      });
+
+      it('are held back, and named, when git cannot say', async () => {
+        theirs({ 'x/.gitignore': null });
+        mine({ 'x/new.md': 'new\n' });
+        vi.resetModules();
+        vi.doMock('./synced-state.ts', async (importOriginal) => ({
+          ...(await importOriginal<typeof syncedStateModule>()),
+          ignoredIn: () => undefined,
+        }));
+        const synced = await send();
+        const names = ['x/data/d.csv', 'x/new.md', 'x/private.json'].map((f) => `${repo}/${f}`);
+        expect(synced.unchecked.sort()).toEqual(names);
+        expect(w.inOrigin(repo)).toEqual({ 'x/S.md': 's' });
+      });
+
+      it('never leave a copy in the sync repo, whose own .gitignore could stop hiding it', () => {
+        expect(isThere(inRepo('x/.gitignore'))).toBe(true);
+        expect(isThere(inRepo('x/private.json'))).toBe(false);
+        expect(isThere(inRepo('x/data'))).toBe(false);
+      });
+
+      it('are left out of the dry-run scan too', async () => {
+        theirs({ 'x/.gitignore': null });
+        w.rebase();
+        const { readSynced } = await import('./synced-state.ts');
+        const { stageFiles } = await import('./synced-apply.ts');
+        const { syncedRoot } = await import('./synced-files.ts');
+        const tree = join(tmp, 'tree');
+        expect(stageFiles(syncedRoot(local(), repo, new Set()), readSynced(w.repo), tree)).toBe(0);
+        expect(isThere(tree)).toBe(false);
+      });
     });
   });
 

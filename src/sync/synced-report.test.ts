@@ -1,6 +1,6 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 
-import { nameList, reportPull, reportPush } from './synced-apply.ts';
+import { nameList, reportPull, reportPush, reportRemovals } from './synced-report.ts';
 import type { SyncedState } from './synced-state.ts';
 
 let lines: string[];
@@ -28,6 +28,9 @@ const state = (replaced: string[], left: number, more: Partial<SyncedState> = {}
   unchecked: [],
   resent: [],
   spared: [],
+  unsent: [],
+  hidden: [],
+  sent: new Set(),
   keptIgnores: new Map(),
   unsure: new Set(),
   isFailed: false,
@@ -102,11 +105,32 @@ describe('reportPush', () => {
     expect(lines[1]).toContain('a change on another machine: y/b, z/c. ');
   });
 
+  it.each([
+    [false, 'did not send'],
+    [true, 'would not send'],
+  ])('names what did not go out, and why (dry run %s)', (dryRun, text) => {
+    reportPush(state([], 0, { unsent: ['x/a'], hidden: ['y/b', 'z/c'] }), dryRun);
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toContain(
+      `${text} 2 files: y/b, z/c. Another machine's .gitignore hides them`,
+    );
+    expect(lines[1]).toContain(`${text} your version of 1 file, because another machine changed`);
+    expect(lines[1]).toContain(': x/a. ');
+  });
+
   it('uses the plural', () => {
     reportPush(state(['a', 'b'], 2));
     expect(lines[0]).toContain('replaced 2 files that');
     expect(lines[1]).toContain('changes to 2 files;');
   });
+});
+
+it('reportRemovals names each removed skill with unsent changes', () => {
+  reportRemovals([], 'ts');
+  expect(lines).toEqual([]);
+  reportRemovals(['/s/x/a', '/s/y/b'], 'ts');
+  expect(lines[0]).toContain('removed 2 skills another machine deleted, with changes here');
+  expect(lines[0]).toContain('/s/x/a, /s/y/b. Copies are in ');
 });
 
 describe('reportPull', () => {
