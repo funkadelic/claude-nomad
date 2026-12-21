@@ -49,7 +49,8 @@ jobs:
           node-version-file: '.nvmrc'
 
       - name: Install deps
-        run: npm ci
+        # Install scripts could alter the tarball that publish ships.
+        run: npm ci --ignore-scripts
 
       - name: Run the prepublish checks
         # Publishing a prebuilt tarball skips prepublishOnly, so run it here.
@@ -73,7 +74,6 @@ jobs:
     # id-token: write enables OIDC trusted publishing. This job installs no
     # dependencies, so no install script can mint a publish token.
     permissions:
-      contents: read
       id-token: write
     steps:
       - name: Download tarball
