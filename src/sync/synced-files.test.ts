@@ -193,6 +193,49 @@ describe.each(TESTED)('push of $name', ({ name, repo, local, push }) => {
       expect(w.inOrigin(repo)).toEqual({});
     });
 
+    it('stays deleted, each time, when the only change here is a file git ignores', async () => {
+      w.upstream({ '.gitignore': 'made/\n' });
+      mine(inX(SKILL));
+      await send();
+      mine(inX({ 'made/c': 'c\n' }));
+      for (const back of [SKILL, {}]) {
+        theirs(inX(GONE));
+        const synced = await send();
+        expect(w.inOrigin(repo)).toEqual({});
+        expect([synced.resent, synced.left]).toEqual([[], 2]);
+        theirs(inX(back));
+        await send();
+      }
+    });
+
+    it('stays deleted when git cannot say whether a new file here is ignored', async () => {
+      mine(inX(SKILL));
+      await send();
+      theirs(inX(GONE));
+      mine(inX({ 'n.md': 'n\n' }));
+      vi.resetModules();
+      vi.doMock('./synced-state.ts', async (original) => ({
+        ...(await original<typeof syncedStateModule>()),
+        ignoredIn: () => undefined,
+      }));
+      expect((await copy()).resent).toEqual([]);
+      expect(isThere(inRepo(`${x}/SKILL.md`))).toBe(false);
+    });
+
+    it.skipIf(process.platform === 'win32')(
+      'is not one whose name only changed case there',
+      async () => {
+        const X = x.slice(0, -1) + 'X';
+        mine(inX(SKILL));
+        await send();
+        theirs({ ...inX(GONE), [`${X}/SKILL.md`]: 's\n' });
+        mine(inX({ 'n.md': 'n\n' }));
+        const synced = await send();
+        expect(synced.resent).toEqual([]);
+        expect(isThere(inRepo(`${x}/sub/b.md`))).toBe(false);
+      },
+    );
+
     it('goes out without a file that a changed .gitignore here now hides', async () => {
       mine(inX({ ...SKILL, '.gitignore': 'none\n' }));
       await send();
@@ -210,6 +253,37 @@ describe.each(TESTED)('push of $name', ({ name, repo, local, push }) => {
       mine(inX({ 'SKILL.md': 'mine\n' }));
       await send();
       expect(w.inOrigin(repo)).toEqual(sent({ 'SKILL.md': 'mine\n' }));
+    });
+  });
+
+  describe('a skill deleted here', () => {
+    const x = name === 'skills' ? 'x' : 'skills/x';
+    const files = { [`${x}/SKILL.md`]: 's\n', [`${x}/b.md`]: 'b\n' };
+    const gone = { [`${x}/SKILL.md`]: null, [`${x}/b.md`]: null };
+
+    it.each([
+      ['changed', { [`${x}/b.md`]: 'theirs\n' }, `${x}/b.md`],
+      ['added', { [`${x}/n.md`]: 'n\n' }, `${x}/n.md`],
+    ])('stays whole when another machine %s a file in it', async (_n, change, file) => {
+      mine(files);
+      await send();
+      theirs(change);
+      mine(gone);
+      const synced = await send();
+      expect(synced.spared).toEqual([`${repo}/${file}`]);
+      expect(Object.keys(w.inOrigin(repo)).sort()).toEqual(
+        Object.keys({ ...files, ...change }).sort(),
+      );
+    });
+
+    it('loses a single file deleted here whatever changed next to it', async () => {
+      mine(files);
+      await send();
+      theirs({ [`${x}/SKILL.md`]: 'theirs\n' });
+      mine({ [`${x}/b.md`]: null });
+      const synced = await send();
+      expect(synced.spared).toEqual([]);
+      expect(w.inOrigin(repo)).toEqual({ [`${x}/SKILL.md`]: 'theirs' });
     });
   });
 

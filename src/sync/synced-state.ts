@@ -39,6 +39,9 @@ export type SyncedState = {
   kept: number;
   /** Repo paths not sent because git could not say whether a local `.gitignore` covers them. */
   unchecked: string[];
+  /** A changed file of each skill push sent again, or kept, although one machine deleted it. */
+  resent: string[];
+  spared: string[];
   /** Local `.gitignore` files a pull kept, with how many private files each hides. */
   keptIgnores: Map<string, number>;
   /** Local folders whose private files a pull could not tell, so it left all that may be. */
@@ -120,6 +123,8 @@ const emptyState = (repo: string): SyncedState => ({
   left: 0,
   kept: 0,
   unchecked: [],
+  resent: [],
+  spared: [],
   keptIgnores: new Map(),
   unsure: new Set(),
   isFailed: false,

@@ -89,6 +89,8 @@ export function pushFiles(root: SyncedRoot, state: SyncedState, dryRun = false):
   const plan = planFiles(root, state);
   state.replaced.push(...plan.replaced.map((rel) => repoPathOf(root, rel)));
   state.unchecked.push(...plan.unchecked.map((rel) => repoPathOf(root, rel)));
+  state.resent.push(...plan.resent.map((rel) => repoPathOf(root, rel)));
+  state.spared.push(...plan.spared.map((rel) => repoPathOf(root, rel)));
   state.left += countLeft(root, state, plan.left);
   state.kept += plan.kept.length;
   if (dryRun) return;
@@ -165,6 +167,22 @@ export function nameList(paths: readonly string[]): string {
 /** `1 file`, `2 files`. */
 export const fileCount = (n: number): string => `${n} ${n === 1 ? 'file' : 'files'}`;
 
+/** Tell the user about skills that stay although one machine deleted them. */
+function reportSkills({ resent, spared }: SyncedState, dryRun: boolean): void {
+  const count = (paths: string[]): string =>
+    `${paths.length} ${paths.length === 1 ? 'skill' : 'skills'}`;
+  if (resent.length > 0) {
+    log(
+      `${dryRun ? 'would send' : 'sent'} ${count(resent)} again that another machine had deleted, because of a change on this machine: ${nameList(resent)}. To delete a skill for good, delete it here and push`,
+    );
+  }
+  if (spared.length > 0) {
+    log(
+      `${dryRun ? 'would keep' : 'kept'} ${count(spared)} you deleted in the sync repo, because of a change on another machine: ${nameList(spared)}. The next pull brings back what you deleted. To delete a skill for good, delete it again after that and push`,
+    );
+  }
+}
+
 /** Tell the user what push replaced, left alone, kept or held back, and what to do next. */
 export function reportPush(state: SyncedState, dryRun = false): void {
   if (state.replaced.length > 0) {
@@ -179,6 +197,7 @@ export function reportPush(state: SyncedState, dryRun = false): void {
       `${dryRun ? 'would not send' : 'did not send'} ${fileCount(state.unchecked.length)}: ${nameList(state.unchecked)}. There is a .gitignore above, and git could not say whether it keeps them private. Check that git works in ${escapeUnsafe(state.repo)}, then push again`,
     );
   }
+  reportSkills(state, dryRun);
   if (state.left > 0) {
     // A pull replaces edits that were not sent yet, so a dry run must not suggest it first.
     const next = dryRun ? 'push first, then run `nomad pull`' : 'run `nomad pull`';

@@ -234,13 +234,32 @@ describe.skipIf(!hasBinary('git', '--version') || !hasBinary('gitleaks', 'versio
       applyFiles(skillsOf(b), { 'tool/edit.md': null, 'tool/gone.md': null, 'tool/same.md': null });
       nomad(b, ['push']);
       applyFiles(skillsOf(a), { 'tool/edit.md': 'a\n' });
-      nomad(a, ['push']);
+      const said = nomad(a, ['push']);
+      expect(said).toContain('sent 1 skill again that another machine had deleted');
+      expect(said).toContain(`${SKILLS}/tool/edit.md`);
       for (const h of [a, b]) {
         nomad(h, ['pull']);
         for (const [file, text] of Object.entries(all)) {
           expect(readFileSync(join(skillsOf(h), file), 'utf8')).toBe(text);
         }
       }
+    });
+
+    it('a skill changed there and deleted here stays whole, until it is deleted after a pull', () => {
+      applyFiles(skillsOf(b), { 'tool/edit.md': 'b\n' });
+      nomad(b, ['push']);
+      rmSync(join(skillsOf(a), 'tool'), { recursive: true });
+      expect(nomad(a, ['push', '--dry-run'])).toContain('would keep 1 skill you deleted');
+      expect(nomad(a, ['push'])).toContain('kept 1 skill you deleted');
+      nomad(b, ['pull']);
+      nomad(a, ['pull']);
+      for (const h of [a, b]) {
+        expect(readFileSync(join(skillsOf(h), 'tool', 'edit.md'), 'utf8')).toBe('b\n');
+        expect(readFileSync(join(skillsOf(h), 'tool', 'same.md'), 'utf8')).toBe('1\n');
+      }
+      rmSync(join(skillsOf(a), 'tool'), { recursive: true });
+      expect(nomad(a, ['push'])).not.toContain('you deleted');
+      expect(gitOut(['ls-tree', '-r', 'main', '--', SKILLS], origin)).toBe('');
     });
 
     it('a pull stops on a damaged map with private copies, and goes on after its own advice', () => {
@@ -255,9 +274,11 @@ describe.skipIf(!hasBinary('git', '--version') || !hasBinary('gitleaks', 'versio
       expect(said).toContain('could not parse path-map.json');
       expect(existsSync(join(copy, 'a.json'))).toBe(true);
 
-      const advice = [...said.matchAll(/`(git -C [^`]+)`/g)].map(([, command]) => command);
+      const advice = [...said.matchAll(/`(git [^`]+)`/g)].map(([, command]) => command);
       expect(advice).toHaveLength(2);
-      for (const command of advice) execFileSync(command, { shell: true, stdio: 'ignore' });
+      for (const command of advice) {
+        execFileSync(command, { cwd: b.repo, shell: true, stdio: 'ignore' });
+      }
       expect(nomad(b, ['pull'])).toContain('removed 1 file that a .gitignore hides');
     });
 

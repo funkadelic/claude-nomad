@@ -26,6 +26,8 @@ const state = (replaced: string[], left: number, more: Partial<SyncedState> = {}
   left,
   kept: 0,
   unchecked: [],
+  resent: [],
+  spared: [],
   keptIgnores: new Map(),
   unsure: new Set(),
   isFailed: false,
@@ -86,6 +88,18 @@ describe('reportPush', () => {
       `${text}shared/skills/x/a. There is a .gitignore above, and git could not`,
     );
     expect(lines[0]).toContain('Check that git works in /r, then push again');
+  });
+
+  it.each([
+    [false, 'sent 1 skill again', 'kept 2 skills you deleted'],
+    [true, 'would send 1 skill again', 'would keep 2 skills you deleted'],
+  ])('names skills that stay, with the changed file (dry run %s)', (dryRun, resent, spared) => {
+    reportPush(state([], 0, { resent: ['x/a'], spared: ['y/b', 'z/c'] }), dryRun);
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toContain(resent);
+    expect(lines[0]).toContain('a change on this machine: x/a. ');
+    expect(lines[1]).toContain(spared);
+    expect(lines[1]).toContain('a change on another machine: y/b, z/c. ');
   });
 
   it('uses the plural', () => {

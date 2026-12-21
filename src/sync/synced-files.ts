@@ -54,6 +54,10 @@ export type SyncedPlan = {
   held: string[];
   /** The part of `held` git could not check. */
   unchecked: string[];
+  /** A changed file of each skill sent whole again after another machine deleted it. */
+  resent: string[];
+  /** A changed file of each skill deleted here that stays, as another machine changed it. */
+  spared: string[];
 };
 
 /**
@@ -165,23 +169,69 @@ function skillOf(root: SyncedRoot, rel: string): string | undefined {
   return names.length > depth ? names.slice(0, depth).join(sep) : undefined;
 }
 
+/** The rows of each skill, one skill for spellings that differ only in case. */
+function bySkill(root: SyncedRoot, rows: SyncedRow[]): SyncedRow[][] {
+  const skills = new Map<string, SyncedRow[]>();
+  for (const row of rows) {
+    const skill = skillOf(root, row.rel);
+    if (skill === undefined) continue;
+    const key = looseKey(skill);
+    skills.set(key, [...(skills.get(key) ?? []), row]);
+  }
+  return [...skills.values()];
+}
+
+/** A file to send that was changed or added here, leaving out new ones git would not commit. */
+function changeToSend(state: SyncedState, skill: SyncedRow[]): SyncedRow | undefined {
+  const sent = skill.filter((r) => r.verdict === 'copy');
+  const edited = sent.find((r) => r.base !== undefined);
+  if (edited !== undefined || sent.length === 0) return edited;
+  const paths = sent.map((r) => r.repoPath.split('/').join(sep));
+  const ignored = ignoredIn(state.repo, state.repo, paths);
+  return sent.find((_r, i) => ignored?.has(paths[i]) === false);
+}
+
+const hasVerdict = (skill: SyncedRow[], verdict: Verdict): boolean =>
+  skill.some((r) => r.verdict === verdict);
+
+/** Turn every `from` in the skill into `to`. */
+function turn(skill: SyncedRow[], from: Verdict, to: Verdict): void {
+  for (const row of skill.filter((r) => r.verdict === from)) row.verdict = to;
+}
+
+/** Send all of a skill another machine deleted, if it changed here. Returns the changed file. */
+function resendSkill(state: SyncedState, skill: SyncedRow[]): string | undefined {
+  if (!hasVerdict(skill, 'leave') || skill.some((r) => r.theirs !== undefined)) return undefined;
+  const change = changeToSend(state, skill);
+  if (change !== undefined) turn(skill, 'leave', 'copy');
+  return change?.rel;
+}
+
+/** Leave all of a skill deleted here, if another machine changed it. Returns the changed file. */
+function spareSkill(skill: SyncedRow[]): string | undefined {
+  if (!hasVerdict(skill, 'delete') || skill.some((r) => r.isLocal && r.base !== undefined)) {
+    return undefined;
+  }
+  const change = skill.find((r) => r.verdict === 'keep' && r.theirs !== undefined);
+  if (change !== undefined) turn(skill, 'delete', 'keep');
+  return change?.rel;
+}
+
 /**
- * When a skill another machine deleted has a change to send, send all of it: part of a skill is a
- * broken one, and the next pull would remove the rest here too. Returns whether there was any.
+ * Keep a skill whole when one machine deleted it and another changed it: part of a skill is a
+ * broken one, and a pull would then remove the rest on the machine that has it. The change wins.
  */
-function sendWholeSkills(root: SyncedRoot, rows: SyncedRow[]): boolean {
-  const skillsOf = (some: SyncedRow[]): Set<string | undefined> =>
-    new Set(some.map((r) => skillOf(root, r.rel)));
-  const upstream = skillsOf(rows.filter((r) => r.theirs !== undefined));
-  const changed = skillsOf(rows.filter((r) => r.verdict === 'copy'));
-  const rest = rows.filter((r) => {
-    const skill = skillOf(root, r.rel);
-    return (
-      r.verdict === 'leave' && skill !== undefined && changed.has(skill) && !upstream.has(skill)
-    );
-  });
-  for (const row of rest) row.verdict = 'copy';
-  return rest.length > 0;
+function keepSkillsWhole(
+  root: SyncedRoot,
+  state: SyncedState,
+  rows: SyncedRow[],
+): Pick<SyncedPlan, 'resent' | 'spared'> {
+  const skills = bySkill(root, rows);
+  const isNamed = (rel: string | undefined): rel is string => rel !== undefined;
+  return {
+    resent: skills.map((skill) => resendSkill(state, skill)).filter(isNamed),
+    spared: skills.map(spareSkill).filter(isNamed),
+  };
 }
 
 /** Paths in the upstream commit's copy of `root`, relative to it. */
@@ -225,7 +275,8 @@ export function planFiles(root: SyncedRoot, state: SyncedState): SyncedPlan {
   }));
   const unchecked = holdIgnored(root, state, rows);
   // Held files are no change to send. What goes along with one may have to be held itself.
-  if (sendWholeSkills(root, rows)) unchecked.push(...holdIgnored(root, state, rows));
+  const { resent, spared } = keepSkillsWhole(root, state, rows);
+  if (resent.length > 0) unchecked.push(...holdIgnored(root, state, rows));
 
   const pick = (...verdicts: Verdict[]): string[] =>
     rows.filter((r) => verdicts.includes(r.verdict)).map((r) => r.rel);
@@ -245,5 +296,7 @@ export function planFiles(root: SyncedRoot, state: SyncedState): SyncedPlan {
     kept: pick('keep').filter((rel) => state.theirs.has(repoPathOf(root, rel)) && !isInTheWay(rel)),
     held: pick('hold'),
     unchecked,
+    resent,
+    spared,
   };
 }

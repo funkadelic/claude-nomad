@@ -25,7 +25,6 @@ import { die, gitCaptureRaw, log, NomadFatal } from '../core/utils.ts';
 import { looseKey } from './remap.head.ts';
 import { pruneEmptyDirs } from './remap.mirror.ts';
 import { obstruction } from './remap.selective.ts';
-import { shQuotePrintable } from './resume.ts';
 import { escapeUnsafe } from './settings-classify.ts';
 import { fileCount, nameList } from './synced-apply.ts';
 import type { SyncedRoot } from './synced-files.ts';
@@ -64,10 +63,9 @@ function localFolders(repo: string): (folder: string) => string {
     );
   } catch (err) {
     // A repair by hand conflicts with one another machine already pushed, so offer that one first.
-    const git = `git -C ${shQuotePrintable(repo)}`;
     return die(
       `${escapeUnsafe(errorText(err))}. Nothing was pulled or sent. The sync repo folder has copies of private files, and nomad needs the map to tell which are old. ` +
-        `If another machine already pushed a repaired path-map.json, take that one with \`${git} fetch\` and then \`${git} checkout "@{u}" -- path-map.json\`. ` +
+        `If another machine already pushed a repaired path-map.json, go to ${escapeUnsafe(repo)} and run \`git fetch\` and then \`git checkout "@{u}" -- path-map.json\`. That replaces your path-map.json, so first save any edits you have not pushed. ` +
         `If not, repair ${escapeUnsafe(path)} by hand. Then try again.`,
     );
   }
