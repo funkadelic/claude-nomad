@@ -4,6 +4,7 @@ import {
   readdirSync,
   readFileSync,
   readlinkSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -272,11 +273,33 @@ describe('what a pull removes', () => {
     },
   );
 
-  it('forgets a file deleted here that another machine changed', async () => {
+  it.each(['one file', 'the whole folder'])(
+    'does not send an old copy back over a change when %s was gone for one push',
+    async (what) => {
+      w.upstream({ [`${SKILLS}/x/S.md`]: 'theirs\n' });
+      const [here, aside] = [
+        what === 'one file' ? join(skills(), 'x/S.md') : skills(),
+        join(tmp, 'aside'),
+      ];
+      renameSync(here, aside);
+      await send();
+      renameSync(aside, here);
+      expect((await send()).replaced).toEqual([]);
+      expect(w.inOrigin(SKILLS)['x/S.md']).toBe('theirs');
+      // An edit to the copy that came back is one to send again.
+      applyFiles(skills(), { 'x/S.md': 'mine\n' });
+      expect((await send()).replaced).toEqual([`${SKILLS}/x/S.md`]);
+      expect(w.inOrigin(SKILLS)['x/S.md']).toBe('mine');
+    },
+  );
+
+  it('never sends a second deletion of a file it kept, whatever another machine does', async () => {
     w.upstream({ [`${SKILLS}/x/S.md`]: 'theirs\n' });
     applyFiles(skills(), { 'x/S.md': null });
     await send();
-    expect(Object.keys(recorded())).not.toContain(`${SKILLS}/x/S.md`);
+    w.upstream({ [`${SKILLS}/x/S.md`]: 's\n' });
+    await send();
+    expect(w.inOrigin(SKILLS)['x/S.md']).toBe('s');
   });
 
   it('removes nothing outside a pull', async () => {

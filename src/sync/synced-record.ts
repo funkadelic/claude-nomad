@@ -100,10 +100,10 @@ function removeGone(
 
 /**
  * Record which files are the same here and in the upstream commit. A file that differs keeps its
- * old entry. One gone from both sides loses it, and so does one deleted here that stays in the sync
- * repo, or the next push could take it for a new deletion. Call it only after a push reached the
- * remote, after a push with nothing to send, or after a pull was applied. A failure warns and never
- * throws.
+ * old entry, and one gone from both sides loses it. One deleted here that stays in the sync repo is
+ * marked: the next push must not take it for a new deletion, but if the old copy comes back, it has
+ * to be known as old. Call it only after a push reached the remote, after a push with nothing to
+ * send, or after a pull was applied. A failure warns and never throws.
  *
  * @param map - Parsed `path-map.json`, for the shared names native Windows copies.
  * @param pull - A pull's backup timestamp and state; only then are files another machine deleted
@@ -138,8 +138,9 @@ export function recordSynced(
       if (row.verdict === 'same') {
         const st = lstatSync(row.abs);
         files[key] = { size: st.size, mtime: st.mtimeMs, hash: row.theirs! };
-      } else if (row.base !== undefined && row.verdict !== 'keep') {
-        files[key] = state.record![key]!;
+      } else if (row.base !== undefined) {
+        const last = state.record![key]!;
+        files[key] = row.verdict === 'keep' ? { ...last, isKept: true } : last;
       }
     }
     writeManifest(syncedRecordPath(), buildManifest(files, SYNCED_RECORD_KIND, state.firstCommit));

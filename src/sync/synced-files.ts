@@ -194,8 +194,9 @@ function changeToSend(state: SyncedState, skill: SyncedRow[]): SyncedRow | undef
   return sent.find((r) => !dropped.has(r));
 }
 
-const hasVerdict = (skill: SyncedRow[], verdict: Verdict): boolean =>
-  skill.some((r) => r.verdict === verdict);
+const isSkillFile = (rel: string): boolean => looseKey(basename(rel)) === 'skill.md';
+
+const isSent = (r: SyncedRow): boolean => r.verdict === 'copy' || r.verdict === 'replace';
 
 /** Turn every `from` in the skill into `to`. */
 function turn(skill: SyncedRow[], from: Verdict, to: Verdict): void {
@@ -204,20 +205,29 @@ function turn(skill: SyncedRow[], from: Verdict, to: Verdict): void {
 
 /** Send all of a skill another machine deleted, if it changed here. Returns the changed file. */
 function resendSkill(state: SyncedState, skill: SyncedRow[]): string | undefined {
-  if (!hasVerdict(skill, 'leave')) return undefined;
-  // A file added there after the deletion does not count, but one respelled there does.
+  if (!skill.some((r) => r.verdict === 'leave')) return undefined;
+  // Still there: a file known here, also respelled, or a `SKILL.md` in another place.
   const known = new Set(skill.filter((r) => r.base !== undefined).map((r) => looseKey(r.rel)));
-  if (skill.some((r) => r.theirs !== undefined && known.has(looseKey(r.rel)))) return undefined;
+  const isThere = (r: SyncedRow): boolean =>
+    r.theirs !== undefined && (known.has(looseKey(r.rel)) || isSkillFile(r.rel));
+  if (skill.some(isThere)) return undefined;
   const change = changeToSend(state, skill);
   if (change !== undefined) turn(skill, 'leave', 'copy');
   return change?.rel;
 }
 
 /** Leave all of a skill deleted here, if another machine changed it. Returns the changed file. */
-function spareSkill(skill: SyncedRow[]): string | undefined {
-  if (!hasVerdict(skill, 'delete') || skill.some((r) => r.isLocal && r.base !== undefined)) {
-    return undefined;
-  }
+function spareSkill(root: SyncedRoot, skill: SyncedRow[]): string | undefined {
+  const gone = skill.find((r) => r.verdict === 'delete');
+  if (gone === undefined) return undefined;
+  // Still here: a file that was synced, or a `SKILL.md` to send from another place in the folder.
+  const isHere = (r: SyncedRow): boolean =>
+    r.isLocal &&
+    (r.base !== undefined ||
+      (r.verdict === 'copy' &&
+        isSkillFile(r.rel) &&
+        skillOf(root, r.rel) === skillOf(root, gone.rel)));
+  if (skill.some(isHere)) return undefined;
   const change = skill.find((r) => r.verdict === 'keep' && r.theirs !== undefined);
   if (change !== undefined) turn(skill, 'delete', 'keep');
   return change?.rel;
@@ -233,13 +243,13 @@ function keepSkillsWhole(
   rows: SyncedRow[],
 ): Pick<SyncedPlan, 'resent' | 'spared'> {
   const skills = bySkill(root, rows);
-  // A file or link here in place of the skill's folder takes its place in the sync repo too.
+  // A file or link sent in place of the skill's folder takes its place in the sync repo too.
   const isReplaced = ({ folder }: Skill): boolean =>
-    rows.some((r) => r.isLocal && [folder, ...parentsOf(folder)].includes(r.rel));
+    rows.some((r) => isSent(r) && [folder, ...parentsOf(folder)].includes(r.rel));
   return {
     resent: skills.flatMap((skill) => resendSkill(state, skill.rows) ?? []),
     spared: skills.flatMap(
-      (skill) => (isReplaced(skill) ? undefined : spareSkill(skill.rows)) ?? [],
+      (skill) => (isReplaced(skill) ? undefined : spareSkill(root, skill.rows)) ?? [],
     ),
   };
 }
@@ -281,7 +291,10 @@ export function planFiles(root: SyncedRoot, state: SyncedState): SyncedPlan {
   const idsOf = new Map(here.map((f, i) => [f.rel, ids[i]]));
   const rows: SyncedRow[] = files.map((f) => ({
     ...f,
-    verdict: decide(idsOf.get(f.rel) ?? [], f.theirs, f.base),
+    verdict:
+      !f.isLocal && state.record?.[recordKey(f)]?.isKept === true
+        ? 'keep'
+        : decide(idsOf.get(f.rel) ?? [], f.theirs, f.base),
   }));
   const unchecked = holdIgnored(root, state, rows);
   // Held files are no change to send. What goes along with one may have to be held itself.

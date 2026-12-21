@@ -193,6 +193,17 @@ describe.each(TESTED)('push of $name', ({ name, repo, local, push }) => {
       expect(w.inOrigin(repo)).toEqual(sent({ ...SKILL, 'sub/b.md': 'mine\n', 'made.bin': 'm\n' }));
     });
 
+    it('is not one whose files only moved there', async () => {
+      mine(inX(SKILL));
+      await send();
+      theirs(inX({ ...GONE, 'in/SKILL.md': 's\n', 'in/sub/b.md': 'b\n' }));
+      mine(inX({ 'n.md': 'n\n' }));
+      expect((await send()).resent).toEqual([]);
+      expect(w.inOrigin(repo)).toEqual(
+        sent({ 'in/SKILL.md': 's\n', 'in/sub/b.md': 'b\n', 'n.md': 'n\n' }),
+      );
+    });
+
     it('stays deleted when the only change here is a private file', async () => {
       mine(inX({ ...SKILL, '.gitignore': 'a.json\n' }));
       await send();
@@ -305,6 +316,42 @@ describe.each(TESTED)('push of $name', ({ name, repo, local, push }) => {
       expect(Object.keys(w.inOrigin(repo)).sort()).toEqual(
         [...Object.keys(files), `${x}/made.bin`].sort(),
       );
+    });
+
+    it('is not one whose files only moved here', async () => {
+      mine(files);
+      await send();
+      theirs({ [`${x}/b.md`]: 'theirs\n' });
+      mine({ ...gone, [`${x}/in/SKILL.md`]: 's\n', [`${x}/in/b.md`]: 'b\n' });
+      expect((await send()).spared).toEqual([]);
+      expect(Object.keys(w.inOrigin(repo)).sort()).toEqual([
+        `${x}/b.md`,
+        `${x}/in/SKILL.md`,
+        `${x}/in/b.md`,
+      ]);
+    });
+
+    // Elsewhere both spellings are one folder.
+    it.runIf(process.platform === 'linux')(
+      'stays whole when it was renamed here in case only',
+      async () => {
+        const X = x.slice(0, -1) + 'X';
+        mine(files);
+        await send();
+        theirs({ [`${x}/b.md`]: 'theirs\n' });
+        mine({ ...gone, [`${X}/SKILL.md`]: 's\n' });
+        expect((await send()).spared).toEqual([`${repo}/${x}/b.md`]);
+        expect(w.inOrigin(repo)).toMatchObject({ [`${x}/SKILL.md`]: 's', [`${X}/SKILL.md`]: 's' });
+      },
+    );
+
+    it('stays whole when what took its place here is private', async () => {
+      mine(files);
+      await send();
+      theirs({ [`${x}/b.md`]: 'theirs\n' });
+      mine({ [x]: 'a file\n', [`${dirname(x) === '.' ? '' : 'skills/'}.gitignore`]: 'x\n' });
+      expect((await send()).spared).toEqual([`${repo}/${x}/b.md`]);
+      expect(w.inOrigin(repo)).toMatchObject({ [`${x}/SKILL.md`]: 's', [`${x}/b.md`]: 'theirs' });
     });
 
     it('goes when a file took its place here, naming only what another machine changed', async () => {
