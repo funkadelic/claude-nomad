@@ -1,9 +1,8 @@
 /** Reads what `synced-files.ts` compares: the upstream commit, this machine's record, file ids. */
 
-import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, readFileSync, readlinkSync } from 'node:fs';
-import { join, sep } from 'node:path';
+import { join } from 'node:path';
 
 import { syncedRecordPath } from '../core/config.ts';
 import { errorText } from '../core/error-text.ts';
@@ -49,7 +48,7 @@ export type SyncedState = {
   /** `recordKey` of every file push copied into the sync repo. */
   sent: Set<string>;
   /** Content the sync repo ever had in a skill; read by `synced-history.ts` when needed. */
-  history?: Map<string, Set<string>>;
+  history?: Map<string, Map<string, Set<string>>>;
   /** Local `.gitignore` files a pull kept, with how many private files each hides. */
   keptIgnores: Map<string, number>;
   /** Local folders whose private files a pull could not tell, so it left all that may be. */
@@ -233,62 +232,4 @@ export function idsOnDisk(state: SyncedState, files: Candidate[]): string[][] {
     const { repoPath } = files[i];
     return converted.has(repoPath) ? [...own, withLf.get(repoPath)!] : own;
   });
-}
-
-/** Run `git check-ignore` on `rels` in `dir`. `undefined` when git cannot say. */
-function checkIgnore(
-  repo: string,
-  dir: string,
-  rels: string[],
-  config: string[],
-  flags: string[],
-): string[] | undefined {
-  try {
-    const gitDir = gitCaptureRaw(['rev-parse', '--absolute-git-dir'], repo).replace(/\n$/, '');
-    const at = [...config, `--git-dir=${gitDir}`, `--work-tree=${dir}`];
-    const args = [...at, 'check-ignore', '--no-index', '-z', '--stdin', ...flags];
-    const out = execFileSync('git', args, {
-      cwd: dir,
-      // `./` keeps git from reading a name that starts with `:` as a pattern. It comes back too.
-      input: rels.map((rel) => `./${rel.split(sep).join('/')}`).join('\0'),
-      stdio: ['pipe', 'pipe', 'pipe'],
-      maxBuffer: 64 * 1024 * 1024,
-    });
-    return out.toString().split('\0').slice(0, -1);
-  } catch (err) {
-    // Exit status 1 is git's answer that none of them is ignored.
-    return (err as { status?: number }).status === 1 ? [] : undefined;
-  }
-}
-
-/**
- * Which of `rels` the ignore files in `dir` cover, as git would see them there. `undefined` when
- * git cannot say. `dir` needs no repo of its own: git reads it as the sync repo's work tree.
- *
- * @param isOwnOnly - Leave out the user's global ignore file.
- */
-export function ignoredIn(
-  repo: string,
-  dir: string,
-  rels: string[],
-  isOwnOnly = false,
-): Set<string> | undefined {
-  const own = isOwnOnly ? ['-c', 'core.excludesFile='] : [];
-  const paths = checkIgnore(repo, dir, rels, own, []);
-  return paths && new Set(paths.map((path) => path.slice(2).split('/').join(sep)));
-}
-
-/**
- * The ignore file that keeps git from committing each repo path, as git names it: a repo path, or
- * the path of a file outside the repo. Paths git would commit, or cannot check, are left out.
- */
-export function ignoreRules(repo: string, repoPaths: string[]): Map<string, string> {
-  const rules = new Map<string, string>();
-  if (repoPaths.length === 0) return rules;
-  // Four fields per path: source, line, pattern, path. A `!` pattern is one that shows the path.
-  const fields = checkIgnore(repo, repo, repoPaths, [], ['-v']) ?? [];
-  for (let i = 0; i < fields.length; i += 4) {
-    if (!fields[i + 2].startsWith('!')) rules.set(fields[i + 3].slice(2), fields[i]);
-  }
-  return rules;
 }

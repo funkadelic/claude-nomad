@@ -18,15 +18,15 @@ import { pruneEmptyDirs } from './remap.mirror.ts';
 import { obstruction } from './remap.selective.ts';
 import { listFiles } from './remap.size.ts';
 import { escapeUnsafe } from './settings-classify.ts';
+import { planFiles } from './synced-files.ts';
 import {
   hasRealFolder,
-  planFiles,
   recordKey,
   relOnDisk,
   repoPathOf,
   upstreamFiles,
   type SyncedRoot,
-} from './synced-files.ts';
+} from './synced-roots.ts';
 import { fileCount } from './synced-report.ts';
 import { planKept } from './synced-private.ts';
 import { idsOnDisk, type SyncedState } from './synced-state.ts';
@@ -172,7 +172,7 @@ export function stageFiles(root: SyncedRoot, state: SyncedState, tmpRoot: string
 }
 
 /**
- * Skills with changes never sent that a pull is about to remove, as another machine deleted them:
+ * Skills with changes never sent that a pull is about to remove, as the sync repo lacks them:
  * one changed file of each. Only for a message, so a folder that cannot be read has none.
  *
  * @param isRemoved - Whether the pull removes a local file the sync repo lacks.
@@ -184,8 +184,8 @@ export function unsentRemovals(
 ): string[] {
   if (state.isFailed || !hasRealFolder(root)) return [];
   try {
-    const { resent } = planFiles(root, state);
-    return resent.filter(isRemoved).map((rel) => join(root.local, rel));
+    const { resent, added } = planFiles(root, state);
+    return [...resent, ...added].filter(isRemoved).map((rel) => join(root.local, rel));
   } catch {
     return [];
   }

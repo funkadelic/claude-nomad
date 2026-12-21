@@ -51,7 +51,7 @@ function reportSkills({ resent, spared, unsent }: SyncedState, dryRun: boolean):
   }
   if (unsent.length > 0) {
     warn(
-      `${dryRun ? 'would not send' : 'did not send'} your version of ${fileCount(unsent.length)}, because another machine changed the skill too: ${nameList(unsent)}. The next pull replaces your version, after saving a copy. To send it, pull, make your change again, and push`,
+      `${dryRun ? 'would not send' : 'did not send'} your version of ${fileCount(unsent.length)}, because another machine changed the skill too: ${nameList(unsent)}. The next pull replaces or removes your version, after saving a copy. To send it, pull, make your change again, and push`,
     );
   }
 }
@@ -87,7 +87,7 @@ export function reportPush(state: SyncedState, dryRun = false): void {
 export function reportRemovals(files: string[], ts: string): void {
   if (files.length === 0) return;
   warn(
-    `removed ${files.length} ${files.length === 1 ? 'skill' : 'skills'} another machine deleted, with changes here that were never sent: ${nameList(files)}. ` +
+    `removed ${files.length} ${files.length === 1 ? 'skill' : 'skills'} the sync repo does not have, with changes here that were never sent: ${nameList(files)}. ` +
       `Copies are in ${escapeUnsafe(join(backupBase(), ts))}. To keep such a skill, push before you pull`,
   );
 }

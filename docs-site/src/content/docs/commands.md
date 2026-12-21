@@ -225,7 +225,8 @@ this machine of which files were last the same here and in the sync repo:
   synced before stays in the sync repo and its git history. To find such files, run `git ls-files
   -ci --exclude-standard` there. If one holds a secret, replace that secret, as deleting the file
   does not remove it from the history.
-- If another machine's `.gitignore` hides a file you added, git does not send it, and push names it.
+- If another machine's new or changed `.gitignore` hides a file you added, push does not send that
+  file, and names it. It keeps that `.gitignore`, even if you changed yours.
 
 Push never sends part of a skill. This covers your own skills and those in a project's `.claude`.
 When you and another machine both changed the same skill:
@@ -239,8 +240,9 @@ When you and another machine both changed the same skill:
   push names the file. A skill that writes files in its own folder can come back this way. Files in
   `__pycache__` do not count, and neither do new files that git ignores.
 
-Push your changes before you pull or sync: a pull takes the deletion of a skill, names it if you had
-changes you never sent, and keeps your version only in the backup folder.
+Push your changes before you pull or sync. A pull takes the deletion of a skill, and removes a
+skill in a project's `.claude` that was never sent. It names such a skill if it had changes you
+never sent, and keeps your version only in the backup folder.
 
 Push stops while `path-map.json` is damaged. Pull first fetches, in case another machine pushed a
 repair, and stops if the file is still damaged. If the sync repo folder on this machine still has

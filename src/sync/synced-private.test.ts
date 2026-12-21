@@ -17,7 +17,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type * as remapSize from './remap.size.ts';
-import type * as syncedStateModule from './synced-state.ts';
+import type * as syncedIgnore from './synced-ignore.ts';
 import type { SyncedState } from './synced-state.ts';
 import { g, gitOut } from '../test-support/git.ts';
 import { applyFiles, isThere, makeSyncedWorld, type SyncedWorld } from '../test-support/synced.ts';
@@ -38,7 +38,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.doUnmock('./remap.size.ts');
-  vi.doUnmock('./synced-state.ts');
+  vi.doUnmock('./synced-ignore.ts');
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
   rmSync(tmp, { recursive: true, force: true });
@@ -249,6 +249,15 @@ describe.each(TESTED)('a pull of $name', ({ name, repo, local, step }) => {
     expect(w.inOrigin(repo)).toMatchObject({ 'x/a.json': 'theirs', 'x/.gitignore': 'a.json' });
   });
 
+  it('still sends a rule added here when a pull came first and kept it', async () => {
+    mine({ 'x/.gitignore': 'a.json\n', 'x/k.md': 'k\n' });
+    await send();
+    mine({ 'x/.gitignore': 'a.json\nb.json\n', 'x/b.json': 'mine\n' });
+    expect(kept(await pull())).toEqual({ 'x/.gitignore': 1 });
+    await send();
+    expect(w.inOrigin(repo)).toEqual({ 'x/.gitignore': 'a.json\nb.json', 'x/k.md': 'k' });
+  });
+
   it('does not send a kept .gitignore again after another machine deleted it', async () => {
     mine({ 'x/.gitignore': 'a.json\n', 'x/a.json': 'mine\n', 'x/k.md': 'k\n' });
     await send();
@@ -315,8 +324,8 @@ describe.each(TESTED)('a pull of $name', ({ name, repo, local, step }) => {
     theirs({ 'x/.gitignore': 'other\n', 'x/k.md': '2\n' });
     if (how === 'cannot say') {
       vi.resetModules();
-      vi.doMock('./synced-state.ts', async (importOriginal) => ({
-        ...(await importOriginal<typeof syncedStateModule>()),
+      vi.doMock('./synced-ignore.ts', async (importOriginal) => ({
+        ...(await importOriginal<typeof syncedIgnore>()),
         ignoredIn: () => undefined,
       }));
     } else {
@@ -378,7 +387,7 @@ describe.each(TESTED)('a pull of $name', ({ name, repo, local, step }) => {
       w.rebase();
       const { findPrivate } = await import('./synced-private.ts');
       const { readForPull } = await import('./synced-state.ts');
-      const { syncedRoot } = await import('./synced-files.ts');
+      const { syncedRoot } = await import('./synced-roots.ts');
       const priv = findPrivate(syncedRoot(local(), repo, new Set()), readForPull(w.repo));
       expect([...priv.files]).toEqual([join('FOO', 'a.json')]);
     },
@@ -391,7 +400,7 @@ describe.each(TESTED)('a pull of $name', ({ name, repo, local, step }) => {
       chmodSync(join(local(), 'x', 'sub'), 0o000);
       const { previewPrivate } = await import('./synced-private.ts');
       const { readForPull } = await import('./synced-state.ts');
-      const { syncedRoot } = await import('./synced-files.ts');
+      const { syncedRoot } = await import('./synced-roots.ts');
       const root = syncedRoot(local(), repo, new Set());
       expect(previewPrivate(root, readForPull(w.repo)).files.size).toBe(0);
       chmodSync(join(local(), 'x', 'sub'), 0o755);
@@ -432,8 +441,15 @@ describe('a project skill another machine deleted, with changes never sent', () 
   it('is removed, saved and named by a pull', async () => {
     (await import('./extras/extras.ts')).remapExtrasPull('pull-x', {});
     expect(isThere(join(claude(), 'skills'))).toBe(false);
-    expect(out.join('\n')).toContain('removed 1 skill another machine deleted, with changes');
+    expect(out.join('\n')).toContain('removed 1 skill the sync repo does not have, with changes');
     expect(out.join('\n')).toContain(join(claude(), 'skills', 'x', 'SKILL.md'));
+  });
+
+  it('is named too when it is new and was never sent', async () => {
+    applyFiles(claude(), { 'skills/new/SKILL.md': 'new\n' });
+    (await import('./extras/extras.ts')).remapExtrasPull('pull-x', {});
+    expect(out.join('\n')).toContain('removed 2 skills the sync repo does not have');
+    expect(out.join('\n')).toContain(join(claude(), 'skills', 'new', 'SKILL.md'));
   });
 
   it('is not named when the folder in the sync repo cannot be read', async () => {

@@ -396,7 +396,8 @@ export async function runPushCore(
   if (dryRun) reportPush(synced, true);
   else if (!status) {
     recordSynced(map);
-    reportPush(synced);
+    // Nothing new went out, so nothing was replaced or sent again.
+    reportPush({ ...synced, replaced: [], resent: [] });
     return emptyStatusResult(st, compose, repo);
   }
   // A dry-run with no map cannot enforce nor scan: render the no-scan tree and

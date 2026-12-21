@@ -24,7 +24,7 @@ import { warn } from '../../core/utils.ts';
 import { escapeUnsafe } from '../settings-classify.ts';
 import { isLiveLink, keepUpstream, pushFiles, unsentRemovals } from '../synced-apply.ts';
 import { reportRemovals } from '../synced-report.ts';
-import { hasRealFolder, type SyncedRoot } from '../synced-files.ts';
+import { hasRealFolder, type SyncedRoot } from '../synced-roots.ts';
 import { keepPrivate } from '../synced-private.ts';
 import { readForPull, readSynced, type SyncedState } from '../synced-state.ts';
 

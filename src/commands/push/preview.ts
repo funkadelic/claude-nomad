@@ -40,7 +40,7 @@ import { type LeakVerdict, verdictFromFindings, verdictScanError } from './leak-
 import { scanStagedTree } from './gitleaks.ts';
 import { skillsRoot } from '../../sync/skills-sync.ts';
 import { stageFiles } from '../../sync/synced-apply.ts';
-import { hasRealFolder, type SyncedRoot } from '../../sync/synced-files.ts';
+import { hasRealFolder, type SyncedRoot } from '../../sync/synced-roots.ts';
 import { readSynced, type SyncedState } from '../../sync/synced-state.ts';
 import { nowTimestamp } from '../../core/utils.fs.ts';
 import { NomadFatal, warn } from '../../core/utils.ts';

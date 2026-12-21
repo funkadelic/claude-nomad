@@ -4,31 +4,26 @@
  * the record of what was last in sync here. `synced-apply.ts` carries the plan out.
  */
 
-import { existsSync, lstatSync } from 'node:fs';
-import { basename, dirname, join, relative, sep } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 
-import { isDeniedName } from '../core/config.ts';
-import { die } from '../core/utils.ts';
-import { ABSENT, decide, decideSkill, type SyncedRow, type Verdict } from './synced-decide.ts';
-import { historyOf } from './synced-history.ts';
 import { looseKey } from './remap.head.ts';
 import { parentsOf } from './remap.mirror.ts';
-import { obstruction } from './remap.selective.ts';
 import { listFiles } from './remap.size.ts';
-import { escapeUnsafe } from './settings-classify.ts';
-import { idsOnDisk, ignoredIn, ignoreRules, type SyncedState } from './synced-state.ts';
-
-/** One synced folder, or one synced file, whose only relative path is then `''`. */
-export type SyncedRoot = {
-  /** Absolute local path. */
-  local: string;
-  /** Path in the sync repo, with `/`. */
-  repo: string;
-  /** Whether a relative path never syncs. */
-  isExcluded: (rel: string) => boolean;
-  /** Folder in it with one skill per subfolder: `''` when that is the synced folder itself. */
-  skills?: '' | 'skills';
-};
+import { ABSENT, decide, decideSkill, type SyncedRow, type Verdict } from './synced-decide.ts';
+import { historyOf } from './synced-history.ts';
+import { ignoredIn, ignoreRules } from './synced-ignore.ts';
+import {
+  folderKey,
+  isOneFile,
+  localFiles,
+  recordKey,
+  relOnDisk,
+  repoPathOf,
+  skillOf,
+  upstreamFiles,
+  type SyncedRoot,
+} from './synced-roots.ts';
+import { idsOnDisk, type SyncedState } from './synced-state.ts';
 
 /** Everything push does to one synced folder, as relative paths. */
 export type SyncedPlan = {
@@ -45,6 +40,8 @@ export type SyncedPlan = {
   resent: string[];
   /** A changed file of each skill deleted here that stays, as another machine changed it. */
   spared: string[];
+  /** A changed file of each skill that was never in sync here, and that the sync repo lacks. */
+  added: string[];
   /** Files of skills that changed here and are not sent, as the other copy stays. */
   unsent: string[];
   /** New files that another machine's `.gitignore` hides, so git will not commit them. */
@@ -52,62 +49,23 @@ export type SyncedPlan = {
 };
 
 /**
- * Describe one synced folder.
- *
- * @param deny - Names that never sync, at any depth.
- * @param isRootDenied - Names that never sync at the top level only.
+ * A lookup for record entries. The sync repo and the disk can spell a name differently, and the sync
+ * repo's spelling is gone once another machine deletes the file, so one of the two may differ in case.
  */
-export function syncedRoot(
-  local: string,
-  repo: string,
-  deny: Set<string>,
-  isRootDenied: (name: string) => boolean = () => false,
-): SyncedRoot {
-  const isExcluded = (rel: string): boolean => {
-    const names = rel.split(sep);
-    return isRootDenied(names[0]) || names.some((name) => isDeniedName(deny, name));
-  };
-  return { local, repo, isExcluded };
-}
-
-/** Whether the local side is a real folder: not missing, not a link, not a file. */
-export const hasRealFolder = (root: SyncedRoot): boolean =>
-  lstatSync(root.local, { throwIfNoEntry: false })?.isDirectory() === true;
-
-/** Repo path of `rel` in `root`. */
-export const repoPathOf = (root: SyncedRoot, rel: string): string =>
-  rel === '' ? root.repo : `${root.repo}/${rel.split(sep).join('/')}`;
-
-/** Record key. Both sides are in it, so a moved or renamed project has no record. */
-export const recordKey = (row: Pick<SyncedRow, 'repoPath' | 'abs'>): string =>
-  `${row.repoPath}\0${row.abs}`;
-
-/** Refuse when a folder above the target in the sync repo is a link or a file. */
-function assertPlainParents(root: SyncedRoot, repo: string): void {
-  const target = join(repo, root.repo);
-  const blocker = obstruction(join(repo, 'shared'), target);
-  if (blocker === undefined || blocker === target) return;
-  die(
-    `${escapeUnsafe(blocker)} is a link or a file, not a real folder. Put the real folder there, then try again.`,
-  );
-}
-
-/** Whether both spellings name one file, as on a disk that ignores case. */
-const isOneFile = (a: string, b: string): boolean =>
-  existsSync(a) && lstatSync(a, { bigint: true }).ino === lstatSync(b, { bigint: true }).ino;
-
-/** Local files of `root`, each under the sync repo's spelling when the disk treats both as one file. */
-export function localFiles(root: SyncedRoot, state: SyncedState, theirs: string[]): Set<string> {
-  const local = new Set(listFiles(root.local, root.isExcluded));
-  const spelled = new Map([...local].map((rel) => [looseKey(rel), rel]));
-  for (const rel of theirs) {
-    const here = spelled.get(looseKey(rel));
-    if (here === undefined || local.has(rel) || state.theirs.has(repoPathOf(root, here))) continue;
-    if (!isOneFile(join(root.local, rel), join(root.local, here))) continue;
-    local.delete(here);
-    local.add(rel);
+function entriesOf(
+  state: SyncedState,
+): (at: Pick<SyncedRow, 'repoPath' | 'abs'>) => { hash?: unknown; mine?: unknown } {
+  const record = state.record ?? {};
+  const loose = new Map<string, string>();
+  for (const key of Object.keys(record)) {
+    const [repoPath, abs = ''] = key.split('\0');
+    loose.set(`${repoPath}\0${looseKey(abs)}`, key).set(`${looseKey(repoPath)}\0${abs}`, key);
   }
-  return local;
+  return ({ repoPath, abs }) =>
+    record[recordKey({ repoPath, abs })] ??
+    record[loose.get(`${repoPath}\0${looseKey(abs)}`) ?? ''] ??
+    record[loose.get(`${looseKey(repoPath)}\0${abs}`) ?? ''] ??
+    {};
 }
 
 /** Whether `rel` is in the folder of the file `other`, or below it, on a disk that ignores case too. */
@@ -115,10 +73,6 @@ const isBeside = (rel: string, other: string): boolean =>
   parentsOf(looseKey(rel)).includes(dirname(other) === '.' ? '' : looseKey(dirname(other)));
 
 const isSent = (r: SyncedRow): boolean => r.verdict === 'copy' || r.verdict === 'replace';
-
-/** Path of a file in the local folder, which may spell a skill's name differently than `rel`. */
-export const relOnDisk = (root: SyncedRoot, row: Pick<SyncedRow, 'abs'>): string =>
-  relative(root.local, row.abs);
 
 /**
  * Hold back files that a local `.gitignore` keeps private, also where the sync repo has a file of
@@ -143,25 +97,12 @@ function holdIgnored(root: SyncedRoot, state: SyncedState, rows: SyncedRow[]): s
   return unchecked;
 }
 
-/**
- * The skill `rel` belongs to, if any: its name in the skills folder, a link or a single file too.
- *
- * @param isOne - Whether the skills folder itself is a link or a file on one side.
- */
-function skillOf(root: SyncedRoot, rel: string, isOne: boolean): string | undefined {
-  if (root.skills === undefined) return undefined;
-  const names = rel.split(sep);
-  if (root.skills === '') return names[0];
-  if (names[0] !== root.skills) return undefined;
-  return names.slice(0, isOne ? 1 : 2).join(sep);
-}
-
 /** Decide each skill in `rows` as a whole. */
 function decideSkills(
   root: SyncedRoot,
   state: SyncedState,
   rows: SyncedRow[],
-): Pick<SyncedPlan, 'resent' | 'spared' | 'unsent'> {
+): Pick<SyncedPlan, 'resent' | 'spared' | 'added' | 'unsent'> {
   const isOne = root.skills !== '' && rows.some((r) => r.rel === root.skills);
   const skills = new Map<string, SyncedRow[]>();
   for (const row of rows) {
@@ -169,12 +110,13 @@ function decideSkills(
     if (skill !== undefined) skills.set(skill, [...(skills.get(skill) ?? []), row]);
   }
   // Before the first push nothing is another machine's, so having no record means nothing.
-  const hasRecord = state.record !== undefined || state.firstCommit === '';
+  const hasRecord = state.record?.[folderKey(root)] !== undefined || state.firstCommit === '';
   const wasSynced = historyOf(state);
   const notes = [...skills].map(([skill, own]) => decideSkill(skill, own, hasRecord, wasSynced));
   return {
     resent: notes.flatMap((n) => n.resent ?? []),
     spared: notes.flatMap((n) => n.spared ?? []),
+    added: notes.flatMap((n) => n.added ?? []),
     unsent: notes.flatMap((n) => n.unsent),
   };
 }
@@ -201,33 +143,22 @@ function respelledSkills(
   return respelled;
 }
 
-/** Paths in the upstream commit's copy of `root`, relative to it. */
-export function treeFiles(root: SyncedRoot, state: SyncedState): string[] {
-  return [...state.theirs.keys()]
-    .filter((path) => path === root.repo || path.startsWith(`${root.repo}/`))
-    .map((path) => path.slice(root.repo.length + 1).replaceAll('/', sep));
-}
-
-/** `treeFiles`, after refusing a link or a file above the repo folder. */
-export function upstreamFiles(root: SyncedRoot, state: SyncedState): string[] {
-  assertPlainParents(root, state.repo);
-  return treeFiles(root, state);
-}
-
 /** Every file of `root` on either side, with what `decide` says of it. */
 function readRows(root: SyncedRoot, state: SyncedState, theirs: string[]): SyncedRow[] {
   const onDisk = localFiles(root, state, theirs);
-  const respelled = respelledSkills(root, onDisk, theirs);
+  // From the plain listing: `localFiles` already gives known files their upstream spelling.
+  const respelled = respelledSkills(root, listFiles(root.local, root.isExcluded), theirs);
   const names = new Map([...respelled].map(([there, here]) => [here, there]));
   const rename = (rel: string, by: Map<string, string>): string => {
     const skill = skillOf(root, rel, false) ?? '';
     return (by.get(skill) ?? skill) + rel.slice(skill.length);
   };
   const local = new Set([...onDisk].map((rel) => rename(rel, names)));
+  const entryFor = entriesOf(state);
   const files = [...new Set([...local, ...theirs])].map((rel) => {
     const abs = join(root.local, rename(rel, respelled));
     const at = { rel, repoPath: repoPathOf(root, rel), abs };
-    const { hash, mine }: { hash?: unknown; mine?: unknown } = state.record?.[recordKey(at)] ?? {};
+    const { hash, mine } = entryFor(at);
     const base = typeof hash === 'string' ? hash : undefined;
     return {
       ...at,
@@ -248,6 +179,49 @@ function readRows(root: SyncedRoot, state: SyncedState, theirs: string[]): Synce
   });
 }
 
+/**
+ * Local files the sync repo lacks and git would not commit: `dropped` because of a rule outside this
+ * folder, `hidden` with the repo path of another machine's `.gitignore` in it.
+ */
+function findIgnored(
+  root: SyncedRoot,
+  state: SyncedState,
+  rows: SyncedRow[],
+): { dropped: Set<SyncedRow>; hidden: Map<SyncedRow, string> } {
+  const fresh = rows.filter(
+    (r) => r.ids.length > 0 && r.theirs === undefined && r.verdict !== 'hold',
+  );
+  const rules = ignoreRules(
+    state.repo,
+    fresh.map((r) => r.repoPath),
+  );
+  const dropped = new Set<SyncedRow>();
+  const hidden = new Map<SyncedRow, string>();
+  for (const row of fresh) {
+    const rule = rules.get(row.repoPath);
+    if (rule === undefined) continue;
+    if (!rule.startsWith(`${root.repo}/`)) dropped.add(row);
+    // One the upstream commit lacks was left by a stopped push, and goes before the next commit.
+    else if (state.theirs.has(rule)) hidden.set(row, rule);
+  }
+  return { dropped, hidden };
+}
+
+/**
+ * Leave another machine's new or changed `.gitignore` alone while it hides a file that is only here:
+ * without it that file would go out. Returns the local versions that are not sent because of that.
+ */
+function keepTheirRules(rows: SyncedRow[], inUse: Set<string>): string[] {
+  const kept = rows.filter(
+    (r) =>
+      inUse.has(r.repoPath) &&
+      r.theirs !== r.base &&
+      (r.verdict === 'replace' || r.verdict === 'delete'),
+  );
+  for (const r of kept) r.verdict = r.ids.length > 0 ? 'leave' : 'keep';
+  return kept.filter((r) => r.verdict === 'leave').map((r) => r.rel);
+}
+
 /** Plan one synced folder, writing nothing. */
 export function planFiles(root: SyncedRoot, state: SyncedState): SyncedPlan {
   const inGit = upstreamFiles(root, state);
@@ -258,20 +232,21 @@ export function planFiles(root: SyncedRoot, state: SyncedState): SyncedPlan {
   );
   const unchecked = holdIgnored(root, state, rows);
 
-  const fresh = rows.filter((r) => r.verdict === 'copy' && r.theirs === undefined);
-  const rules = ignoreRules(
-    state.repo,
-    fresh.map((r) => r.repoPath),
-  );
-  // Rules in this folder come from its other copy, which may be replaced; those above it stay.
-  const isOwnRule = (rule: string): boolean => rule.startsWith(`${root.repo}/`);
-  const isDropped = (r: SyncedRow): boolean =>
-    rules.has(r.repoPath) && !isOwnRule(rules.get(r.repoPath)!);
+  const { dropped, hidden } = findIgnored(root, state, rows);
+  const isIgnored = (r: SyncedRow): boolean => dropped.has(r) || hidden.has(r);
+  // Git will not commit these, so they must not push another machine's file out of their way.
+  const upstreamDirs = new Set(inGit.flatMap(parentsOf));
+  const isBlocked = (r: SyncedRow): boolean =>
+    upstreamDirs.has(r.rel) ||
+    parentsOf(r.rel).some((dir) => state.theirs.has(repoPathOf(root, dir)));
+  const notSent = [...hidden.keys()].filter(isSent);
+  for (const r of rows) if (isIgnored(r) && isBlocked(r)) r.verdict = 'leave';
   const notes = decideSkills(
     root,
     state,
-    rows.filter((r) => r.verdict !== 'hold' && !isDropped(r)),
+    rows.filter((r) => r.verdict !== 'hold' && !isIgnored(r)),
   );
+  const keptRules = keepTheirRules(rows, new Set(hidden.values()));
 
   const pick = (...verdicts: Verdict[]): string[] =>
     rows.filter((r) => verdicts.includes(r.verdict)).map((r) => r.rel);
@@ -284,10 +259,6 @@ export function planFiles(root: SyncedRoot, state: SyncedState): SyncedPlan {
   const changing = new Set(
     rows.filter((r) => isSent(r) || r.verdict === 'delete').map((r) => r.repoPath),
   );
-  const isHidden = (r: SyncedRow): boolean => {
-    const rule = rules.get(r.repoPath);
-    return rule !== undefined && isSent(r) && isOwnRule(rule) && !changing.has(rule);
-  };
   return {
     rows,
     copy: [...copy],
@@ -303,6 +274,7 @@ export function planFiles(root: SyncedRoot, state: SyncedState): SyncedPlan {
     held: pick('hold'),
     unchecked,
     ...notes,
-    hidden: rows.filter(isHidden).map((r) => r.rel),
+    unsent: [...notes.unsent, ...keptRules],
+    hidden: notSent.filter((r) => !changing.has(hidden.get(r)!)).map((r) => r.rel),
   };
 }

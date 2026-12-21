@@ -4,7 +4,8 @@ import { errorText } from '../core/error-text.ts';
 import { warn } from '../core/utils.ts';
 import { looseKey } from './remap.head.ts';
 import { escapeUnsafe } from './settings-classify.ts';
-import { planFiles, type SyncedRoot } from './synced-files.ts';
+import { planFiles } from './synced-files.ts';
+import { type SyncedRoot } from './synced-roots.ts';
 import { readSynced, type SyncedState } from './synced-state.ts';
 
 /** The warning for shared config the pre-pull pass could not compare, and so did not capture. */

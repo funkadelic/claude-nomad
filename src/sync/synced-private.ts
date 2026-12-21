@@ -11,8 +11,9 @@ import { type KeptPaths } from './extras/collision.ts';
 import { parentsOf } from './remap.mirror.ts';
 import { obstruction } from './remap.selective.ts';
 import { looseKey } from './remap.head.ts';
-import { localFiles, repoPathOf, treeFiles, type SyncedRoot } from './synced-files.ts';
-import { idsOnDisk, ignoredIn, type SyncedState } from './synced-state.ts';
+import { localFiles, repoPathOf, treeFiles, type SyncedRoot } from './synced-roots.ts';
+import { idsOnDisk, type SyncedState } from './synced-state.ts';
+import { ignoredIn } from './synced-ignore.ts';
 
 /** The private files of one synced folder, as relative paths. */
 export type Private = {

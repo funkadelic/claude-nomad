@@ -27,9 +27,9 @@ import { pruneEmptyDirs } from './remap.mirror.ts';
 import { obstruction } from './remap.selective.ts';
 import { escapeUnsafe } from './settings-classify.ts';
 import { fileCount, nameList } from './synced-report.ts';
-import type { SyncedRoot } from './synced-files.ts';
+import type { SyncedRoot } from './synced-roots.ts';
 import { recordedRoots } from './synced-record.ts';
-import { ignoredIn } from './synced-state.ts';
+import { ignoredIn } from './synced-ignore.ts';
 
 const isFolder = (path: string): boolean =>
   lstatSync(path, { throwIfNoEntry: false })?.isDirectory() === true;

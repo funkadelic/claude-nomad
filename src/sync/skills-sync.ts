@@ -13,7 +13,7 @@ import { copyExtrasFilteredPreservingBy } from './extras/core.ts';
 import { trackedRootSkillsAt } from './skills-sync.tracked.ts';
 import { keepUpstream, pushFiles, unsentRemovals } from './synced-apply.ts';
 import { reportRemovals } from './synced-report.ts';
-import { hasRealFolder, recordKey, syncedRoot, type SyncedRoot } from './synced-files.ts';
+import { hasRealFolder, recordKey, syncedRoot, type SyncedRoot } from './synced-roots.ts';
 import { keepPrivate } from './synced-private.ts';
 import { readForPull, readSynced, type SyncedState } from './synced-state.ts';
 import { backupBeforeWrite } from '../core/utils.fs.ts';

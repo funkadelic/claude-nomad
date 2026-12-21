@@ -105,7 +105,7 @@ describe('ignoredIn', () => {
     // A skill can be a clone of its own.
     applyFiles(dir, { 'clone/.gitignore': 'secret\n', 'clone/secret': 'x\n' });
     g(['init', '-q'], join(dir, 'clone'));
-    const { ignoredIn } = await load();
+    const { ignoredIn } = await import('./synced-ignore.ts');
     const ignored = ignoredIn(w.repo, dir, [
       ...Object.keys(files),
       join('clone', 'secret'),
@@ -117,7 +117,7 @@ describe('ignoredIn', () => {
   });
 
   it('has no answer when git fails', async () => {
-    const { ignoredIn } = await load();
+    const { ignoredIn } = await import('./synced-ignore.ts');
     expect(ignoredIn(join(tmp, 'missing'), tmp, ['x'])).toBeUndefined();
   });
 });

@@ -23,7 +23,7 @@ import { log, warn } from '../core/utils.ts';
 import { backupRepoWrite } from '../core/utils.fs.ts';
 import { looseKey } from './remap.head.ts';
 import { keepUpstream, pushFiles } from './synced-apply.ts';
-import { syncedRoot, treeFiles, type SyncedRoot } from './synced-files.ts';
+import { syncedRoot, treeFiles, type SyncedRoot } from './synced-roots.ts';
 import { type SyncedState } from './synced-state.ts';
 
 export { gateDeniedMirrorPaths } from './links.mirror.gate.ts';

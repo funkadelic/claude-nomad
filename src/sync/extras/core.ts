@@ -22,7 +22,7 @@ import {
 import { assertSafeLocalRoot, assertSafeLogical } from './guards.ts';
 import { log } from '../../core/utils.ts';
 import { readPathMap } from '../../core/utils.json.ts';
-import { syncedRoot, type SyncedRoot } from '../synced-files.ts';
+import { syncedRoot, type SyncedRoot } from '../synced-roots.ts';
 
 export {
   cpSyncGuarded,

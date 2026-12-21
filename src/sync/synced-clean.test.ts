@@ -36,7 +36,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  vi.doUnmock('./synced-state.ts');
+  vi.doUnmock('./synced-ignore.ts');
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
   rmSync(tmp, { recursive: true, force: true });
@@ -278,7 +278,7 @@ it('stops with a clear message when git cannot say what is hidden', async () => 
 it('stops when git can list the files but not check them', async () => {
   applyFiles(inRepo(), { ...HIDES, 'x/a.json': '1\n' });
   vi.resetModules();
-  vi.doMock('./synced-state.ts', () => ({ ignoredIn: () => undefined }));
+  vi.doMock('./synced-ignore.ts', () => ({ ignoredIn: () => undefined }));
   await expect(drop()).rejects.toThrow('git could not check');
   expect(isThere(inRepo('x/a.json'))).toBe(true);
 });

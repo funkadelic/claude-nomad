@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { decide, decideSkill, UNKNOWN, type SyncedRow } from './synced-decide.ts';
 
 type Copy = Record<string, string>;
-type Entries = Record<string, { base: string; mine: string } | undefined>;
+type Entries = Record<string, { base: string | undefined; mine: string } | undefined>;
 
 const idOf = (content: string): string => `100644 ${content}`;
 const entriesOf = (copy: Copy): Entries =>
@@ -127,6 +127,42 @@ describe('decideSkill, when both machines changed the skill', () => {
       { old },
     );
     expect(sent).toEqual({ 'SKILL.md': 'mine', 'ref.md': '2' });
+  });
+
+  it('names new files that are not sent, with or without a record', () => {
+    const there = { 'SKILL.md': '2', 'run.py': '1' };
+    const here = { ...BASE, 'notes.md': 'mine' };
+    expect(push(here, there, was, { old }).notes.unsent).toEqual([join('t', 'notes.md')]);
+    const edited = { ...BASE, 'ref.md': 'mine' };
+    const none = { hasRecord: false, old };
+    const theirs = { 'SKILL.md': '2', 'ref.md': '1' };
+    expect(push(edited, theirs, {}, none).notes.unsent).toEqual([join('t', 'ref.md')]);
+  });
+
+  it('sends a change here, and names a file only set back to an older version', () => {
+    const here = { ...BASE, 'run.py': 'mine', 'ref.md': '0' };
+    const { sent, notes } = push(here, { ...BASE, 'SKILL.md': '2' }, was, {
+      old: new Set([...old, 'ref.md:0']),
+    });
+    expect(sent).toEqual({ ...BASE, 'SKILL.md': '2', 'run.py': 'mine' });
+    expect(notes.unsent).toEqual([join('t', 'ref.md')]);
+  });
+
+  it('does not take a file put back here for one another machine removed', () => {
+    const { sent } = push(
+      { ...BASE, 'notes.md': '1', 'SKILL.md': 'mine' },
+      { ...BASE, 'new.md': '2' },
+      was,
+      { old: new Set([...old, 'notes.md:1']) },
+    );
+    expect(sent).toEqual({ ...BASE, 'SKILL.md': 'mine', 'notes.md': '1', 'new.md': '2' });
+  });
+
+  it('sends a kept .gitignore along with a new skill in its folder', () => {
+    const kept = { '.gitignore': { base: undefined, mine: idOf('p') } };
+    const { sent, notes } = push({ '.gitignore': 'p', 'SKILL.md': 'n' }, {}, kept);
+    expect(sent).toEqual({ '.gitignore': 'p', 'SKILL.md': 'n' });
+    expect(notes.added).toBeUndefined();
   });
 
   it('sends a skill put back here on purpose after it was deleted everywhere', () => {

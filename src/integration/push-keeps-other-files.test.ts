@@ -375,6 +375,19 @@ describe.skipIf(!hasBinary('git', '--version') || !hasBinary('gitleaks', 'versio
       expect(nomad(a, ['push'])).not.toContain("another machine's");
     });
 
+    it('a push that finds its commit waiting after a refusal does not say it replaced anything', () => {
+      change(b, { 'edit.md': 'b\n' });
+      nomad(b, ['push']);
+      change(a, { 'edit.md': 'a\n' });
+      const allow = refusePushes();
+      expect(nomad(a, ['push'], 1)).not.toContain('replaced');
+      allow();
+      const said = nomad(a, ['push']);
+      expect(said).toContain('commits an earlier push did not send');
+      expect(said).not.toContain('replaced');
+      expect(inOrigin('edit.md')).toEqual(both('b\n'));
+    });
+
     describe('the record', () => {
       it('does not move on a refused push, a leak, or a dry run', () => {
         const before = readFileSync(recordOf(a), 'utf8');
@@ -395,7 +408,9 @@ describe.skipIf(!hasBinary('git', '--version') || !hasBinary('gitleaks', 'versio
         expectUnmoved();
         allow();
         // Nothing new to commit, and the commit above is still not sent.
-        expect(nomad(a, ['push'])).toContain('commits an earlier push did not send');
+        const said = nomad(a, ['push']);
+        expect(said).toContain('commits an earlier push did not send');
+        expect(said).not.toContain('replaced');
         expectUnmoved();
         g(['push', '-q'], a.repo);
         nomad(a, ['push']);

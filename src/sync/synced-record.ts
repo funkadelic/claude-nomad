@@ -21,7 +21,8 @@ import { escapeUnsafe } from './settings-classify.ts';
 import { skillsRoot } from './skills-sync.ts';
 import { fileCount, nameList } from './synced-report.ts';
 import { ABSENT, contentOf, isCache, UNKNOWN, type SyncedRow } from './synced-decide.ts';
-import { planFiles, recordKey, relOnDisk, type SyncedRoot } from './synced-files.ts';
+import { planFiles } from './synced-files.ts';
+import { folderKey, recordKey, relOnDisk, type SyncedRoot } from './synced-roots.ts';
 import { findPrivate, keptPaths, noteKept, planKept } from './synced-private.ts';
 import { readSynced, SYNCED_RECORD_KIND, type SyncedState } from './synced-state.ts';
 
@@ -102,13 +103,16 @@ function entryOf(
     return entry(theirs);
   }
   // A difference the pull left on purpose: its disk cannot store the exec bit, or private files
-  // need the old .gitignore. One that was never synced is still to be sent.
-  const isKeptRule = state.keptIgnores.has(row.abs) && (theirs ?? row.mine) !== undefined;
+  // need the old .gitignore. One that was edited or added here is still to be sent.
+  const isSynced = row.mine !== undefined && ids.includes(row.mine);
+  const isKeptRule = isSynced && state.keptIgnores.has(row.abs);
   const isMode = ids.some((id) => contentOf(id) === contentOf(theirs));
   if (isPull && ids.length > 0 && (isMode || isKeptRule)) {
     return entry(theirs ?? ABSENT, ids[0]);
   }
-  if (row.mine !== undefined) return state.record![recordKey(row)];
+  if (row.mine !== undefined) {
+    return entry(row.base ?? ABSENT, row.mine === row.base ? undefined : row.mine);
+  }
   return row.verdict === 'leave' && row.isOld === true ? entry(UNKNOWN, ids[0]) : undefined;
 }
 
@@ -134,6 +138,22 @@ function isIn(root: SyncedRoot, key: string): boolean {
 function isAway(root: SyncedRoot): boolean {
   const st = lstatSync(root.local, { throwIfNoEntry: false });
   return st === undefined || st.isSymbolicLink();
+}
+
+/** Entries to keep as they are: of folders that are away, or that are not recorded this time. */
+function oldEntries(
+  state: SyncedState,
+  away: Recorded[],
+  only?: SyncedRoot,
+): Record<string, ManifestEntry> {
+  const isKept = (key: string): boolean =>
+    away.some(({ root }) => isIn(root, key)) || (only !== undefined && !isIn(only, key));
+  // Entries come from a file anybody can edit; `planFiles` skips those of the wrong type.
+  return Object.fromEntries(
+    Object.entries(state.record ?? {}).filter(
+      (e): e is [string, ManifestEntry] => Boolean(e[1]) && isKept(e[0]),
+    ),
+  );
 }
 
 /**
@@ -173,12 +193,9 @@ export function recordSynced(map: PathMap | null, { ts, synced, only }: After = 
       rows = rowsOf();
     }
     const after = { sent: synced?.sent ?? new Set<string>(), isPull };
-    const files: Record<string, ManifestEntry> = {};
-    for (const [key, entry] of Object.entries(state.record ?? {})) {
-      const isKept =
-        only === undefined ? away.some(({ root }) => isIn(root, key)) : !isIn(only, key);
-      // Entries come from a file anybody can edit; `planFiles` skips those of the wrong type.
-      if (isKept && entry) files[key] = entry;
+    const files = oldEntries(state, away, only);
+    for (const { root } of folders) {
+      if (root.skills !== undefined) files[folderKey(root)] = { size: 0, mtime: 0, hash: ABSENT };
     }
     for (const row of rows.flat()) {
       const entry = entryOf(row, state, after);

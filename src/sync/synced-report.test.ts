@@ -129,7 +129,7 @@ it('reportRemovals names each removed skill with unsent changes', () => {
   reportRemovals([], 'ts');
   expect(lines).toEqual([]);
   reportRemovals(['/s/x/a', '/s/y/b'], 'ts');
-  expect(lines[0]).toContain('removed 2 skills another machine deleted, with changes here');
+  expect(lines[0]).toContain('removed 2 skills the sync repo does not have, with changes here');
   expect(lines[0]).toContain('/s/x/a, /s/y/b. Copies are in ');
 });
 

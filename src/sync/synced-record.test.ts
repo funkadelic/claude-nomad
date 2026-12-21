@@ -56,7 +56,10 @@ const recorded = (): Record<string, string> => {
     files: Record<string, { hash: string }>;
   };
   return Object.fromEntries(
-    Object.entries(files).map(([key, e]) => [key.split('\0')[0], e.hash.split(' ')[1]]),
+    Object.entries(files)
+      // Not the entry that says a folder was recorded.
+      .filter(([, e]) => e.hash !== '-')
+      .map(([key, e]) => [key.split('\0')[0], e.hash.split(' ')[1]]),
   );
 };
 const blobOf = (content: string): string =>
@@ -165,6 +168,59 @@ describe('recordSynced', () => {
     renameSync(aside, join(w.proj, '.claude'));
     await send();
     expect(w.inOrigin('shared/extras/p/.claude')).toEqual({});
+  });
+
+  it.skipIf(process.platform === 'win32')(
+    'finds an entry again after the sync repo deleted a skill it spelled in another case',
+    async () => {
+      applyFiles(skills(), { 'x/SKILL.md': '1\n', 'x/b.md': '1\n' });
+      w.upstream({ [`${SKILLS}/X/SKILL.md`]: '1\n', [`${SKILLS}/X/b.md`]: '1\n' });
+      vi.resetModules();
+      vi.doMock('node:fs', asOneFolder(join(skills(), 'X'), join(skills(), 'x')));
+      await send();
+      // A new file must not hide that another one was deleted here.
+      applyFiles(skills(), { 'x/b.md': null, 'x/n.md': 'n\n' });
+      await send();
+      expect(Object.keys(w.inOrigin(SKILLS)).sort()).toEqual(['X/SKILL.md', 'X/n.md']);
+      w.upstreamEdit((clone) => rmSync(join(clone, SKILLS, 'X'), { recursive: true }));
+      expect((await send()).resent).toEqual([]);
+      expect(w.inOrigin(SKILLS)).toEqual({});
+      await record('pull');
+      expect(readdirSync(skills())).toEqual([]);
+    },
+  );
+
+  it('keeps the entries of the skills folder when it is away for a pull that then fails', async () => {
+    applyFiles(skills(), { 'x/SKILL.md': '1\n' });
+    await send();
+    const aside = join(tmp, 'aside');
+    renameSync(skills(), aside);
+    w.upstream({ [`${SKILLS}/x/SKILL.md`]: null });
+    w.rebase();
+    const { readSynced } = await import('./synced-state.ts');
+    const { skillsRoot } = await import('./skills-sync.ts');
+    const { recordSynced } = await import('./synced-record.ts');
+    recordSynced(null, { synced: readSynced(w.repo), only: skillsRoot() });
+    expect(recorded()).toEqual({ [`${SKILLS}/x/SKILL.md`]: blobOf('1\n') });
+    renameSync(aside, skills());
+    await send();
+    expect(w.inOrigin(SKILLS)).toEqual({});
+  });
+
+  it('counts a project folder as not recorded while only the skills folder is', async () => {
+    const skill = 'shared/extras/p/.claude/skills/x/SKILL.md';
+    w.upstream({ [skill]: '1\n' });
+    w.upstream({ [skill]: null });
+    applyFiles(join(w.proj, '.claude'), { 'skills/x/SKILL.md': '1\n' });
+    applyFiles(skills(), { 'x/SKILL.md': '1\n' });
+    w.rebase();
+    const { readSynced } = await import('./synced-state.ts');
+    const { skillsRoot } = await import('./skills-sync.ts');
+    const { recordSynced } = await import('./synced-record.ts');
+    recordSynced(null, { synced: readSynced(w.repo), only: skillsRoot() });
+    await send();
+    expect(w.inOrigin('shared/extras/p/.claude')).toEqual({});
+    expect(w.inOrigin(SKILLS)).toEqual({ 'x/SKILL.md': '1' });
   });
 
   it('does not record a commit that was never sent', async () => {
@@ -533,7 +589,7 @@ describe('what a pull removes', () => {
       await pull();
       expect(readdirSync(skills())).toEqual(['y']);
       expect(readFileSync(backup('skills/x/S.md'), 'utf8')).toBe('mine\n');
-      expect(out.join('\n')).toContain('removed 1 skill another machine deleted, with changes');
+      expect(out.join('\n')).toContain('removed 1 skill the sync repo does not have, with changes');
       expect(out.join('\n')).toContain(join(skills(), 'x', 'S.md'));
     });
 
