@@ -1,5 +1,6 @@
 /** What push and pull tell the user about synced files. */
 
+import { lstatSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { backupBase } from '../core/config.ts';
@@ -83,8 +84,9 @@ export function reportPush(state: SyncedState, dryRun = false): void {
   }
 }
 
-/** Name what `unsentRemovals` found, once the pull has removed it. */
-export function reportRemovals(files: string[], ts: string): void {
+/** Name what `unsentRemovals` found, once the pull has removed it: a file still there was kept. */
+export function reportRemovals(found: string[], ts: string): void {
+  const files = found.filter((f) => lstatSync(f, { throwIfNoEntry: false }) === undefined);
   if (files.length === 0) return;
   warn(
     `removed ${files.length} ${files.length === 1 ? 'skill' : 'skills'} the sync repo does not have, with changes here that were never sent: ${nameList(files)}. ` +
