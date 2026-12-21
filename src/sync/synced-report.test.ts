@@ -94,8 +94,12 @@ describe('reportPush', () => {
   });
 
   it.each([
-    [false, 'sent 1 skill again', 'kept 2 skills you deleted'],
-    [true, 'would send 1 skill again', 'would keep 2 skills you deleted'],
+    [false, 'sent 1 skill again', 'kept 2 skills in the sync repo that you deleted here'],
+    [
+      true,
+      'would send 1 skill again',
+      'would keep 2 skills in the sync repo that you deleted here',
+    ],
   ])('names skills that stay, with the changed file (dry run %s)', (dryRun, resent, spared) => {
     reportPush(state([], 0, { resent: ['x/a'], spared: ['y/b', 'z/c'] }), dryRun);
     expect(lines).toHaveLength(2);

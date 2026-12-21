@@ -25,7 +25,7 @@ export type ManifestEntry = {
   size: number;
   mtime: number;
   hash: string;
-  /** Synced files only: the id here, where a pull left it different from `hash`. */
+  /** Synced files only: git's id of this machine's file, where a pull left it different from `hash`. */
   mine?: string;
 };
 

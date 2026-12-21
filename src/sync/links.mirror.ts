@@ -519,8 +519,9 @@ function mirrorSharedNames(
  * Sends by the same rules as `syncSkillsPush` (`pushFiles`): what changed or was
  * deleted here goes out, what another machine synced stays, and
  * `ALWAYS_NEVER_SYNC` names are left out, the set `copySharedLinkPull` applies on
- * the way back. Sends nothing for a name absent from `~/.claude/`, or one that is
- * still a symlink (`keepUpstream`).
+ * the way back. Copies nothing for a name absent from `~/.claude/`, or one that is
+ * still a symlink (`keepUpstream`); files added by hand to a `shared/<name>` no
+ * machine has synced yet still go out.
  *
  * On darwin/linux this is a no-op: the symlink means an edit at
  * `~/.claude/<name>` already lands in `shared/<name>` directly, so push has

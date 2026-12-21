@@ -333,9 +333,9 @@ export async function runPushCore(
   // Collision-resistant ts for the snapshots of repo-side state below.
   const ts = freshBackupTs(backup);
   const left = dropHiddenCopies(repo, ts);
-  // Rebase BEFORE any local mutation: surfaces remote conflicts against the
-  // user's committed state, not against in-flight remapPush copies. Runs
-  // under dryRun too so the network round-trip mirrors a real push.
+  // Rebase BEFORE any file is copied in (only old private copies are gone by
+  // now): surfaces remote conflicts against the user's committed state, not
+  // against in-flight remapPush copies. Runs under dryRun too so the network round-trip mirrors a real push.
   withSpinner('Rebasing onto origin', () => rebaseBeforePush(repo, dryRun));
   dropUnmappedCopies(repo, left, ts);
   // What the other machines have, and what was last in sync here. After the rebase, so it is

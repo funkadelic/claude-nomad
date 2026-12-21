@@ -121,6 +121,16 @@ describe('recordSynced', () => {
     expect(w.inOrigin(SKILLS)).toEqual({ 'x/a.md': '3' });
   });
 
+  it.each([undefined, 'pull'])('stays as it is while path-map.json is missing', async (ts) => {
+    applyFiles(skills(), { 'x/a.md': '1\n' });
+    applyFiles(join(w.proj, '.claude'), { 'a.md': '1\n' });
+    await send();
+    const before = readFileSync(recordPath(), 'utf8');
+    rmSync(join(w.repo, 'path-map.json'));
+    await record(ts);
+    expect(readFileSync(recordPath(), 'utf8')).toBe(before);
+  });
+
   it('records one folder only, and keeps the rest', async () => {
     applyFiles(skills(), { 'x/a.md': '1\n' });
     applyFiles(join(w.proj, '.claude'), { 'a.md': '1\n' });
@@ -669,10 +679,6 @@ describe('what a pull removes', () => {
     it.each([
       ['with a record', (): void => undefined],
       ['without one', (): void => rmSync(recordPath())],
-      [
-        'when git cannot read the sync state',
-        (): void => g(['branch', '--unset-upstream'], w.repo),
-      ],
     ])('removes a skill this machine had in sync, %s', async (_name, before) => {
       deleteThere('x');
       const pre = gitOut(['rev-parse', 'HEAD'], w.repo);
@@ -680,6 +686,24 @@ describe('what a pull removes', () => {
       before();
       const post = gitOut(['rev-parse', 'HEAD'], w.repo);
       (await import('./skills-sync.ts')).syncSkillsPull('pull', { pre, post });
+      expect(readdirSync(skills())).toEqual(['y']);
+    });
+
+    it('waits with the removal until git can read the sync state again', async () => {
+      deleteThere('x');
+      const pre = gitOut(['rev-parse', 'HEAD'], w.repo);
+      w.rebase();
+      const post = gitOut(['rev-parse', 'HEAD'], w.repo);
+      g(['branch', '--unset-upstream'], w.repo);
+      const { readForPull } = await import('./synced-state.ts');
+      const { recordSynced } = await import('./synced-record.ts');
+      const synced = readForPull(w.repo);
+      (await import('./skills-sync.ts')).syncSkillsPull('pull', { pre, post }, synced);
+      recordSynced(null, { ts: 'pull', synced });
+      expect(readdirSync(skills())).toEqual(['x', 'y']);
+      g(['branch', '-q', '--set-upstream-to=origin/main'], w.repo);
+      await pull();
+      await record('pull-2');
       expect(readdirSync(skills())).toEqual(['y']);
     });
 

@@ -258,8 +258,8 @@ export function ensureSymlink(linkPath: string, target: string): void {
  *
  * @param hint - Optional sentence appended after the failure fragment,
  *   letting a caller (e.g. adopt) name its own on-disk state and next step.
- * @returns `true` when the copy ran, `false` when neither no-op guard let it
- *   (the source is missing, or it resolves outside `anchor`). A caller that
+ * @returns `true` when there is a copy: made now, or a link this run already saved. `false` when a
+ *   no-op guard stopped it (the source is missing, or it resolves outside `anchor`). A caller that
  *   tells the user where the previous content went needs the distinction: the
  *   guards are checked here, so predicting them from outside is a guess that
  *   goes stale the moment the entry changes between the two reads.

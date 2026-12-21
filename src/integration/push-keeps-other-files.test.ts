@@ -269,8 +269,10 @@ describe.skipIf(!hasBinary('git', '--version') || !hasBinary('gitleaks', 'versio
       applyFiles(skillsOf(b), { 'tool/edit.md': 'b\n' });
       nomad(b, ['push']);
       rmSync(join(skillsOf(a), 'tool'), { recursive: true });
-      expect(nomad(a, ['push', '--dry-run'])).toContain('would keep 1 skill you deleted');
-      expect(nomad(a, ['push'])).toContain('kept 1 skill you deleted');
+      expect(nomad(a, ['push', '--dry-run'])).toContain(
+        'would keep 1 skill in the sync repo that you deleted here',
+      );
+      expect(nomad(a, ['push'])).toContain('kept 1 skill in the sync repo that you deleted here');
       nomad(b, ['pull']);
       nomad(a, ['pull']);
       for (const h of [a, b]) {

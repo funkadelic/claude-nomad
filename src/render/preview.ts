@@ -339,7 +339,8 @@ export function computePreview(
   // Skills section: one glyph-free row per shared/skills/ entry a wet pull
   // would overlay, plus a retained local-only count when non-zero. See
   // buildSkillsPreviewSection's JSDoc for why this section cannot forecast an
-  // upstream skill deletion. Read-only; no mutation.
+  // upstream skill deletion. Changes nothing in ~/.claude or the sync repo;
+  // previewPrivate writes only to a temp folder.
   const skills = buildSkillsPreviewSection();
   previewPrivate(skillsRoot(), synced, removesSkill(synced, prePostHeads));
 

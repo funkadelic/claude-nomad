@@ -325,6 +325,16 @@ describe('a copy of a file that only the .gitignore of another machine hides', (
     expect(out).toEqual([]);
   });
 
+  it('is removed without touching what a link in the sync repo leads to', async () => {
+    const outside = join(tmp, 'outside');
+    mkdirSync(join(outside, '.claude', 'empty'), { recursive: true });
+    mkdirSync(inRepo('.', 'shared/extras'), { recursive: true });
+    symlinkSync(outside, inRepo('z', 'shared/extras'), 'junction');
+    await rebaseOnto({ ...NO_MAP, [`${CLAUDE}/.gitignore`]: null });
+    expect(isThere(join(w.repo, secret))).toBe(false);
+    expect(isThere(join(outside, '.claude', 'empty'))).toBe(true);
+  });
+
   it('is left alone once another machine synced a file of that name', async () => {
     await rebaseOnto({ ...NO_MAP, [`${CLAUDE}/.gitignore`]: null, [secret]: 'theirs\n' });
     expect(readFileSync(join(w.repo, secret), 'utf8')).toBe('theirs\n');

@@ -47,7 +47,7 @@ function reportSkills({ resent, spared, unsent }: SyncedState, dryRun: boolean):
   }
   if (spared.length > 0) {
     log(
-      `${dryRun ? 'would keep' : 'kept'} ${count(spared)} you deleted in the sync repo, because of a change on another machine: ${nameList(spared)}. The next pull brings back what you deleted. To delete a skill for good, delete it again after that and push`,
+      `${dryRun ? 'would keep' : 'kept'} ${count(spared)} in the sync repo that you deleted here, because of a change on another machine: ${nameList(spared)}. The next pull brings back what you deleted. To delete a skill for good, delete it again after that and push`,
     );
   }
   if (unsent.length > 0) {

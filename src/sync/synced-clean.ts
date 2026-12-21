@@ -35,7 +35,10 @@ import { BATCH } from './synced-state.ts';
 const isFolder = (path: string): boolean =>
   lstatSync(path, { throwIfNoEntry: false })?.isDirectory() === true;
 
-/** Repo folders that hold copies of this machine's files, of projects it no longer maps too. */
+/**
+ * Repo folders that hold copies of this machine's files, of projects it no longer maps too. None
+ * below a link: what is there is outside the sync repo.
+ */
 function copyFolders(repo: string): string[] {
   const namesIn = (dir: string): string[] =>
     isFolder(join(repo, dir)) ? readdirSync(join(repo, dir)) : [];
@@ -48,7 +51,11 @@ function copyFolders(repo: string): string[] {
     'shared/skills',
     ...namesIn('shared/extras').map((name) => `shared/extras/${name}/.claude`),
     ...shared.map((name) => `shared/${name}`),
-  ].filter((folder) => isFolder(join(repo, folder)));
+  ].filter((folder) => {
+    const path = join(repo, folder);
+    // For a real folder that nothing is in the way of, `obstruction` names the folder itself.
+    return obstruction(join(repo, 'shared'), path) === path;
+  });
 }
 
 /**
@@ -231,16 +238,16 @@ function untracked(repo: string, paths: string[]): string[] {
 export function dropUnmappedCopies(repo: string, left: string[], ts: string): void {
   if (left.length === 0) return;
   const localOf = localFolders(repo);
-  const folders = copyFolders(repo).filter((folder) => localOf(folder) === '');
   const copies = orStop(repo, () => {
+    const folders = copyFolders(repo).filter((folder) => localOf(folder) === '');
     const gone = left.filter((path) => folders.some((folder) => path.startsWith(`${folder}/`)));
     const old = untracked(repo, gone);
     for (const path of old) backUp(join(repo, path), ts, repo);
     for (const path of old) rmSync(join(repo, path), { force: true });
+    if (old.length > 0) for (const folder of folders) pruneEmptyDirs(join(repo, folder));
     return old;
   });
   if (copies.length === 0) return;
-  for (const folder of folders) pruneEmptyDirs(join(repo, folder));
   log(
     `removed ${fileCount(copies.length)} from the sync repo folder that this machine no longer syncs: ${nameList(copies)}. ` +
       `Copies are in ${escapeUnsafe(join(backupBase(), ts, 'repo'))}`,

@@ -38,8 +38,8 @@ type ExtrasDetail = ExtrasCounts & { done: string[]; would: string[] };
  * Shared copy loop for `remapExtrasPush` / `remapExtrasPull`. Walks every
  * surviving extras target (counts mutated via `eachExtrasTarget`; skips are
  * counted silently, no per-skip log line), resolves src/dst through the
- * side-specific `paths(...)`, and lets `apply` handle it. No per-item log lines:
- * the detail arrays carry that information to the tree renderer.
+ * side-specific `paths(...)`, and lets `apply` handle it. The loop logs
+ * nothing per item, as the detail arrays carry that to the tree renderer; `apply` may warn.
  *
  * @param v - validated path-map plus its extras block.
  * @param dryRun - when `true`, items go to `would` instead of `done`.
@@ -91,7 +91,7 @@ function pushClaude(root: SyncedRoot, synced: SyncedState, ts: string, dryRun: b
  * per-dirname; both feed the summary row. `pushed` / `wouldPush` hold
  * `<logical>/<dirname>` strings copied (wet) or that would copy under
  * `opts.dryRun` so cmdPush can render a grouped tree. Skips are counted
- * silently and per-item log lines are dropped; counts are unchanged. Legacy
+ * silently; the only per-item lines are warnings about a `.claude` that is a link or a file. Legacy
  * `path-map.json` without an `extras` key returns empty arrays and zero counts
  * cleanly.
  *

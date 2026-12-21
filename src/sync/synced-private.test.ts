@@ -361,6 +361,22 @@ describe.each(TESTED)('a pull of $name', ({ name, repo, local, step }) => {
     expect([here('x/a.json'), here('x/.gitignore')]).toEqual(['1\n', 'a.json\n']);
   });
 
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'stops with a clear message when a .gitignore in the sync repo cannot be read',
+    async () => {
+      mine({ 'x/.gitignore': 'a.json\n', 'x/a.json': '1\n', 'x/S.md': 's\n' });
+      await send();
+      const { readForPull } = await import('./synced-state.ts');
+      const synced = readForPull(w.repo);
+      const head = gitOut(['rev-parse', 'HEAD'], w.repo);
+      chmodSync(join(w.repo, repo, 'x/.gitignore'), 0);
+      await expect(step('pull-x', synced, head, head)).rejects.toThrow(
+        /could not tell which files in .* are private \(EACCES/,
+      );
+      expect(here('x/a.json')).toBe('1\n');
+    },
+  );
+
   it('never mentions a folder that only this machine has', async () => {
     mine({ 'x/S.md': 's\n' });
     await send();
@@ -508,6 +524,45 @@ describe('a project skill another machine deleted, with changes never sent', () 
     applyFiles(w.repo, { 'shared/extras/p': 'a file\n' });
     expect(unsentRemovals(root, readForPull(w.repo))).toEqual([]);
   });
+});
+
+it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+  'names no removed skills when the local folder cannot be looked up',
+  async () => {
+    const { unsentRemovals } = await import('./synced-apply.ts');
+    const { claudeExtraRoot } = await import('./extras/core.ts');
+    const { readForPull } = await import('./synced-state.ts');
+    const synced = readForPull(w.repo);
+    chmodSync(w.proj, 0);
+    const found = unsentRemovals(claudeExtraRoot('p', w.proj), synced);
+    chmodSync(w.proj, 0o700);
+    expect(found).toEqual([]);
+  },
+);
+
+it('keeps a skill another machine deleted when the sync repo cannot be read', async () => {
+  const skills = join(w.home, '.claude', 'skills');
+  applyFiles(skills, { 'x/SKILL.md': 'mine\n' });
+  w.upstream({ 'shared/skills/x/SKILL.md': '1\n', 'shared/skills/y/SKILL.md': '1\n' });
+  w.rebase();
+  const pre = gitOut(['rev-parse', 'HEAD'], w.repo);
+  w.upstream({ 'shared/skills/x/SKILL.md': null });
+  w.rebase();
+  const post = gitOut(['rev-parse', 'HEAD'], w.repo);
+  g(['branch', '--unset-upstream'], w.repo);
+  const { readForPull } = await import('./synced-state.ts');
+  const { syncSkillsPull } = await import('./skills-sync.ts');
+  syncSkillsPull('pull-x', { pre, post }, readForPull(w.repo));
+  expect(readFileSync(join(skills, 'x/SKILL.md'), 'utf8')).toBe('mine\n');
+  expect(isThere(join(skills, 'y/SKILL.md'))).toBe(true);
+});
+
+it('reads no rules through a link, also where the system cannot refuse one', async () => {
+  const { rulesOnDisk } = await import('./synced-ignore.ts');
+  applyFiles(tmp, { rules: 'a.json\n' });
+  symlinkSync('rules', join(tmp, 'link'));
+  expect(rulesOnDisk(join(tmp, 'rules'))?.toString()).toBe('a.json\n');
+  expect(rulesOnDisk(join(tmp, 'link'))).toBeUndefined();
 });
 
 describe('a link in place of the whole folder', () => {

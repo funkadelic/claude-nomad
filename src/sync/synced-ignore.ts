@@ -3,8 +3,8 @@
 import { execFileSync } from 'node:child_process';
 import {
   closeSync,
-  constants,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   openSync,
@@ -66,9 +66,9 @@ export function ignoredIn(
 export function rulesOnDisk(path: string): Buffer | undefined {
   let fd: number | undefined;
   try {
-    // Windows has no `O_NOFOLLOW`, which then counts as 0.
-    fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
-    return readFileSync(fd);
+    fd = openSync(path, 'r');
+    // Not `O_NOFOLLOW`, which Windows does not have.
+    return lstatSync(path).isSymbolicLink() ? undefined : readFileSync(fd);
   } catch {
     return undefined;
   } finally {

@@ -384,10 +384,11 @@ before pushing; if the push half fails after a successful pull, it says so
 
 One case to watch: nomad cannot tell a file you edited from an older copy you never touched. If
 another host updated a project's root `CLAUDE.md` or a `.planning/` file you already have, both
-`nomad sync` and `nomad push` copy your older version over the newer one. (Your own skills and a
-project's `.claude` extra are not affected: nomad keeps a record of those and [sends only what you
-changed](/claude-nomad/commands/#push).) The newer version stays in the sync repo's git history. If
-you expect such an update, run `nomad pull` on its own first: it backs up your copy and warns about
+`nomad sync` and `nomad push` copy your older version over the newer one. (For your own skills and a
+project's `.claude` extra, nomad keeps a record and [sends only what you
+changed](/claude-nomad/commands/#push). Only the first push after an upgrade, which has no record
+yet, can still replace a newer `.claude` file.) The newer version stays in the sync repo's git
+history. If you expect such an update, run `nomad pull` on its own first: it backs up your copy and warns about
 each file that differs. To see whether a listed file changed on another host, run
 `git -C ~/claude-nomad log -p -- shared/extras/<logical>/`. If you did not edit it, copy the new
 version from `~/claude-nomad/shared/extras/<logical>/.planning/` (or
@@ -406,10 +407,11 @@ Why this manual order works:
 1. **`nomad push` already does the pull's git half for you.** Before touching anything, push rebases
    your sync repo on the remote, so commits from other hosts are integrated first. Then your local
    changes (sessions, extras, skills) are copied into the repo and pushed. When the same file
-   changed on both sides, your local copy wins (last-write-wins is the designed model). For skills
-   and a project's `.claude` files, push names up to ten files where that happened, and leaves alone
-   the ones you did not touch. Conflicts that git cannot rebase cleanly stop the push at the rebase
-   step so you can resolve them by hand.
+   changed on both sides, your local copy wins (last-write-wins is the designed model). For a
+   project's `.claude` files, push names up to ten files where that happened, and leaves alone the
+   ones you did not touch. A skill is decided as a whole, so the other machine's copy can win;
+   [push](/claude-nomad/commands/#push) has the rules and names what it did not send. Conflicts that
+   git cannot rebase cleanly stop the push at the rebase step so you can resolve them by hand.
 
 2. **`nomad pull` then applies the merged result locally**: it regenerates `settings.json` from
    the base and host files, refreshes the symlinks, and copies down anything other hosts pushed
@@ -442,7 +444,8 @@ $ cp ~/.cache/claude-nomad/backup/<timestamp>/extras/-home-you-code-myproject/.p
 One nuance: because push is last-write-wins, if the *same file* genuinely changed on two hosts, the
 host that pushes last clobbers the other's version in the sync repo (the older copy survives only in
 git history). If you suspect a real both-sides edit on something you care about, run `nomad diff`
-first and reconcile by hand before pushing. For `.planning/` files and a root `CLAUDE.md`, the same
+first and reconcile by hand before pushing. Skills are the exception: push combines both changes or
+keeps one copy of the whole skill. For `.planning/` files and a root `CLAUDE.md`, the same
 happens when your copy is only older, not edited; see the case to watch above.
 
 ## gsd-owned directories: hooks/agents not synced

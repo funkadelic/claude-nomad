@@ -365,6 +365,8 @@ function runPullWithBackupTs(
   // Both plans are read-only and empty on darwin and linux, so a posix host
   // pays nothing for computing them here.
   const sharedPlans = dryRun ? planSharedReconcileBeforePull(repo, ts) : undefined;
+  // This and dropUnmappedCopies below also remove copies from the sync repo on a dry run, since
+  // its rebase is real too.
   const left = dropHiddenCopies(repo, ts);
   // Capture the pre/post-rebase REPO_HOME HEADs and run git pull --rebase
   // --autostash between them. capturePrePostHeads handles the unborn-HEAD

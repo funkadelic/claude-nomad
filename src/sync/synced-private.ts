@@ -7,6 +7,8 @@ import { lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync 
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, sep } from 'node:path';
 
+import { errorText } from '../core/error-text.ts';
+import { die } from '../core/utils.ts';
 import { type KeptPaths } from './extras/collision.ts';
 import { parentsOf } from './remap.mirror.ts';
 import { obstruction } from './remap.selective.ts';
@@ -15,6 +17,7 @@ import { localFiles, repoPathOf, treeFiles, type SyncedRoot } from './synced-roo
 import { rename, respelledFolders } from './synced-spelling.ts';
 import { idsOnDisk, type SyncedState } from './synced-state.ts';
 import { ignoredIn } from './synced-ignore.ts';
+import { escapeUnsafe } from './settings-classify.ts';
 
 /** The private files of one synced folder, as relative paths. */
 export type Private = {
@@ -176,8 +179,22 @@ export function noteKept(root: SyncedRoot, state: SyncedState, kept: Kept): void
   for (const [rel, count] of kept.ignores) state.keptIgnores.set(join(root.local, rel), count);
 }
 
-/** Plan what a pull keeps in one synced folder, and remember it for `reportPull`. */
-export function keepPrivate(
+/**
+ * Plan what a pull keeps in one synced folder, and remember it for `reportPull`. Stops the pull when
+ * a file cannot be read: it could then replace a private file.
+ */
+export function keepPrivate(...args: Parameters<typeof keepIn>): KeptPaths {
+  try {
+    return keepIn(...args);
+  } catch (err) {
+    return die(
+      `could not tell which files in ${escapeUnsafe(args[0].local)} are private (${escapeUnsafe(errorText(err))}). Fix that, then pull again.`,
+    );
+  }
+}
+
+/** `keepPrivate`, but for the errors. */
+function keepIn(
   root: SyncedRoot,
   state: SyncedState,
   isRemoved?: (rel: string) => boolean,

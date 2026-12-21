@@ -198,8 +198,9 @@ export function unsentRemovals(
   state: SyncedState,
   isRemoved: (rel: string) => boolean = () => true,
 ): string[][] {
-  if (state.isFailed || !hasRealFolder(root)) return [];
+  if (state.isFailed) return [];
   try {
+    if (!hasRealFolder(root)) return [];
     const { resent, added } = planFiles(root, state, true);
     return [...resent, ...added]
       .filter((files) => isRemoved(files[0]))

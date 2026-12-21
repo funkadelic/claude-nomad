@@ -153,7 +153,8 @@ export function copySkillsPull(
  *      never-pushed local skill (a top-level dst entry absent from the
  *      pre-rebase `shared/skills/` tree, per `trackedRootSkillsAt`). A root
  *      entry that WAS tracked at the pre-rebase HEAD but is now absent from
- *      `shared/skills/` (a genuine upstream deletion) is still pruned.
+ *      `shared/skills/` (a genuine upstream deletion) is still pruned, unless
+ *      this machine's record says it never had that skill in sync (`removesSkill`).
  *
  * No-op when `shared/skills/` does not exist (nothing to overlay; mirrors
  * `applySharedLinks`'s skip when the repo has no `shared/<name>` counterpart).
@@ -192,14 +193,14 @@ export function syncSkillsPull(
 /**
  * Which local skills a pull removes when the sync repo lacks them: those the repo had before the
  * rebase and, with a usable record, that this machine once had in sync. Without the latter,
- * another machine's deletion is not about the local skill of that name. Takes a path in the
- * skills folder; only its top-level name counts.
+ * another machine's deletion is not about the local skill of that name. None when the sync repo could
+ * not be read. Takes a path in the skills folder; only its top-level name counts.
  */
 export function removesSkill(
   synced: SyncedState,
   prePostHeads?: { pre: string; post: string },
 ): (rel: string) => boolean {
-  if (prePostHeads === undefined) return () => false;
+  if (prePostHeads === undefined || synced.isFailed) return () => false;
   const tracked = trackedRootSkillsAt(prePostHeads.pre, synced.repo);
   const { record } = synced;
   const keys = Object.keys(record ?? {});

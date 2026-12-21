@@ -1,6 +1,6 @@
 /** Keeps this machine's record of which synced files were last the same here and in the sync repo. */
 
-import { lstatSync, rmSync } from 'node:fs';
+import { existsSync, lstatSync, rmSync } from 'node:fs';
 import { join, sep } from 'node:path';
 
 import {
@@ -155,7 +155,8 @@ function oldEntries(
  * Record what each file was here and in the upstream commit at this sync. A file that differs keeps
  * its old entry, and one gone from both sides loses it. A folder that is missing here, or a link,
  * keeps all of its entries, as it may come back. Call it only after a push reached the remote, after
- * a push with nothing to send, or after a pull was applied. A failure warns and never throws.
+ * a push with nothing to send, or after a pull was applied. Without a path-map.json the record stays
+ * as it is. A failure warns and never throws.
  *
  * @param map - Parsed `path-map.json`, for the shared names native Windows copies.
  */
@@ -163,7 +164,8 @@ export function recordSynced(map: PathMap | null, { ts, synced, only }: After = 
   try {
     const isPull = ts !== undefined || only !== undefined;
     const state = isPull && synced !== undefined ? synced : readSynced(repoHome());
-    if (state.firstCommit === '') return;
+    // Without a map the other folders are unknown, and their entries would be lost.
+    if (state.firstCommit === '' || !existsSync(join(state.repo, 'path-map.json'))) return;
     const [away, folders] = [true, false].map((is) =>
       recordedRoots(map).filter(
         ({ root }) => isAway(root) === is && (only === undefined || only.repo === root.repo),

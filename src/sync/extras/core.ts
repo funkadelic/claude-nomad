@@ -133,8 +133,9 @@ export function copyExtrasOverlay(src: string, dst: string): void {
 }
 
 /**
- * Filtered overlay copy for `.planning`: like `copyExtrasOverlay` but skips
- * any non-root entry whose basename is in `blockSet`. Applied on both the
+ * Filtered overlay copy for `.planning` and the shared folders native Windows
+ * captures before a pull: like `copyExtrasOverlay` but skips any non-root entry
+ * whose basename is in `blockSet`, or that `skip` names. Applied on both the
  * push side (prevents ALWAYS_NEVER_SYNC files from entering the repo working
  * tree even before the allow-list gate fires) and the pull side (defense-in-
  * depth against a repo poisoned out-of-band). No preceding `rmSync`; dst-only
