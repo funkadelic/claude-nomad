@@ -75,7 +75,7 @@ function hiddenBy(
       mkdirSync(dirname(join(dir, rel)), { recursive: true });
       writeFileSync(join(dir, rel), text, 'latin1');
     }
-    return ignoredIn(state.repo, dir, files);
+    return ignoredIn(state.repo, dir, files, true);
   } catch {
     return undefined;
   } finally {

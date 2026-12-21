@@ -6,13 +6,15 @@
 import {
   existsSync,
   lstatSync,
+  mkdirSync,
   readdirSync,
   readFileSync,
   readlinkSync,
   rmSync,
   statSync,
+  symlinkSync,
 } from 'node:fs';
-import { join, sep } from 'node:path';
+import { dirname, join, relative, sep } from 'node:path';
 
 import { backupBase } from '../core/config.ts';
 import { errorText } from '../core/error-text.ts';
@@ -24,6 +26,7 @@ import { looseKey } from './remap.head.ts';
 import { pruneEmptyDirs } from './remap.mirror.ts';
 import { obstruction } from './remap.selective.ts';
 import { escapeUnsafe } from './settings-classify.ts';
+import { skillsRoot } from './skills-sync.ts';
 import { fileCount, nameList } from './synced-apply.ts';
 import { recordedRoots } from './synced-record.ts';
 import { ignoredIn } from './synced-state.ts';
@@ -47,15 +50,40 @@ function copyFolders(repo: string): string[] {
   ].filter((folder) => isFolder(join(repo, folder)));
 }
 
-/** The local folder of each repo folder. The rebase may be what repairs path-map.json, so go on. */
-function localFolders(repo: string): Map<string, string> {
+/**
+ * Where each repo folder lives here: `''` for nowhere, `undefined` when that is not known, and the
+ * folder is left alone. The rebase may be what repairs path-map.json, so a bad one is no stop.
+ */
+function localFolders(repo: string): (folder: string) => string | undefined {
+  let roots: { repo: string; local: string }[];
+  let isKnown = true;
   try {
     const path = join(repo, 'path-map.json');
-    const roots = recordedRoots(existsSync(path) ? readPathMap(path) : null);
-    return new Map(roots.map(({ root }) => [looseKey(root.repo), root.local]));
+    roots = recordedRoots(existsSync(path) ? readPathMap(path) : null).map(({ root }) => root);
   } catch {
-    return new Map();
+    roots = [skillsRoot()];
+    isKnown = false;
   }
+  const exact = new Map(roots.map((root) => [root.repo, root.local]));
+  const loose = new Map<string, Set<string>>();
+  for (const { repo: name, local } of roots) {
+    loose.set(looseKey(name), (loose.get(looseKey(name)) ?? new Set()).add(local));
+  }
+  return (folder) => {
+    // Another spelling counts only when it leads to one folder.
+    const spelled = [...(loose.get(looseKey(folder)) ?? [])];
+    const unknown = spelled.length > 1 || !isKnown ? undefined : '';
+    return exact.get(folder) ?? (spelled.length === 1 ? spelled[0] : unknown);
+  };
+}
+
+/** Back up a copy. A link is saved as a link: copying one whose target is gone fails. */
+function backUp(path: string, ts: string, repo: string): void {
+  if (!lstatSync(path).isSymbolicLink()) return backupRepoWrite(path, ts, repo);
+  const dst = join(backupBase(), ts, 'repo', relative(repo, path));
+  if (lstatSync(dst, { throwIfNoEntry: false }) !== undefined) return;
+  mkdirSync(dirname(dst), { recursive: true });
+  symlinkSync(readlinkSync(path), dst);
 }
 
 /** Whether `local` leads to `copy` itself: through a link, a mount or another spelling. */
@@ -101,7 +129,7 @@ function cleanFolder(repo: string, folder: string, found: string[], local = '', 
   const saved = copies.filter(
     (rel) => !isHere(rel) || !isSameContent(join(base, rel), join(local, rel)),
   );
-  for (const rel of saved) backupRepoWrite(join(base, rel), ts, repo);
+  for (const rel of saved) backUp(join(base, rel), ts, repo);
   for (const rel of copies) rmSync(join(base, rel), { recursive: true, force: true });
   if (copies.length > 0) pruneEmptyDirs(base);
   return saved.map((rel) => `${folder}/${rel.split(sep).join('/')}`);
@@ -124,12 +152,14 @@ export function dropHiddenCopies(repo: string, ts: string): void {
     const hidden = gitCaptureRaw(['--literal-pathspecs', ...list, '--', ...folders], repo);
     // A folder that is a git repo of its own is one entry, with a slash at the end.
     const paths = hidden.split('\0').map((path) => path.replace(/\/$/, ''));
-    const locals = localFolders(repo);
+    const localOf = localFolders(repo);
     for (const folder of folders) {
+      const local = localOf(folder);
+      if (local === undefined) continue;
       const found = paths
         .filter((path) => path.startsWith(`${folder}/`))
         .map((path) => path.slice(folder.length + 1).replaceAll('/', sep));
-      saved.push(...cleanFolder(repo, folder, found, locals.get(looseKey(folder)), ts));
+      saved.push(...cleanFolder(repo, folder, found, local, ts));
     }
   } catch (err) {
     const why = err instanceof NomadFatal ? err.message : errorText(err);

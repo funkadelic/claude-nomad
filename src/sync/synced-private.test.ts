@@ -277,13 +277,15 @@ describe.each(TESTED)('a pull of $name', ({ name, repo, local, step }) => {
     // Never sent; another tool's ignore rule is no reason for a pull to keep it.
     mine({ 'x/only.json': '1\n' });
     theirs({ 'x/.gitignore': null });
-    // The global file still hides it here, so the deletion of the .gitignore is taken.
-    expect(kept(await pull())).toEqual({});
+    // Push reads only the folder's own rules, so pull keeps the .gitignore for both.json.
+    expect(kept(await pull())).toEqual({ 'x/.gitignore': 1 });
     expect([here('x/.gitignore'), here('x/both.json'), here('x/only.json')]).toEqual([
-      undefined,
+      'both.json\n',
       '1\n',
       undefined,
     ]);
+    await send();
+    expect(isThere(join(w.repo, repo, 'x/both.json'))).toBe(false);
   });
 
   it.each(['cannot say', 'cannot compare'])('keeps all it may have to when git %s', async (how) => {

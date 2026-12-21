@@ -5,6 +5,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readlinkSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -35,6 +36,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.doUnmock('./synced-state.ts');
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
   rmSync(tmp, { recursive: true, force: true });
@@ -117,6 +119,22 @@ it.skipIf(process.platform === 'win32')('removes the copy of a private link', as
   // Only the link this machine does not have is named.
   expect(out).toHaveLength(1);
   expect(out[0]).toContain(`sync repo folder: ${SKILLS}/x/b.json. This machine`);
+  const backup = join(
+    w.home,
+    '.cache',
+    'claude-nomad',
+    'backup',
+    'ts',
+    'repo',
+    SKILLS,
+    'x',
+    'b.json',
+  );
+  expect(readlinkSync(backup)).toBe('/nowhere');
+  // A second run with the same timestamp keeps the first backup.
+  symlinkSync('/elsewhere', inRepo('x/b.json'));
+  await drop();
+  expect(readlinkSync(backup)).toBe('/nowhere');
 });
 
 it.skipIf(process.platform === 'win32')(
@@ -160,7 +178,6 @@ it.each<[string, string | null]>([
     'a project not mapped here',
     JSON.stringify({ projects: { p: { other: '/p' } }, extras: { p: ['.claude'] } }),
   ],
-  ['a damaged path-map.json', '{'],
   ['no path-map.json', null],
 ])('cleans every folder with %s', async (name, map) => {
   applyFiles(w.repo, {
@@ -177,6 +194,44 @@ it.each<[string, string | null]>([
     expect(saved('a.json', folder)).toBe(`${folder}\n`);
   }
 });
+
+it('cleans only the skills folder, against the real one, while path-map.json is damaged', async () => {
+  applyFiles(w.repo, { 'path-map.json': '{' });
+  applyFiles(inRepo(), { ...HIDES, 'x/a.json': 'only one\n', 'y/.gitignore': '*\n', 'y/b': 'b\n' });
+  mkdirSync(skills(), { recursive: true });
+  symlinkSync(inRepo('x'), skills('x'), 'junction');
+  applyFiles(inRepo('.', CLAUDE), { '.gitignore': '*\n', 'a.json': '1\n' });
+  await drop();
+  expect(readFileSync(inRepo('x/a.json'), 'utf8')).toBe('only one\n');
+  expect([isThere(inRepo('y/b')), saved('y/b')]).toEqual([false, 'b\n']);
+  expect(isThere(inRepo('a.json', CLAUDE))).toBe(true);
+});
+
+// Names that differ only in case are two folders only where the disk tells them apart.
+it.runIf(process.platform === 'linux')(
+  'never takes another project for one whose name differs only in case',
+  async () => {
+    const roots = Object.fromEntries(['ab', 'AB', 'cd'].map((name) => [name, join(tmp, name)]));
+    applyFiles(w.repo, {
+      'path-map.json': JSON.stringify({
+        projects: Object.fromEntries(
+          Object.entries(roots).map(([n, p]) => [n, { 'test-host': p }]),
+        ),
+        extras: { ab: ['.claude'], AB: ['.claude'], cd: ['.claude'] },
+      }),
+    });
+    const files = { '.gitignore': '*\n', 'a.json': '1\n' };
+    for (const name of ['AB', 'cd']) applyFiles(join(roots[name], '.claude'), files);
+    for (const name of ['ab', 'Ab', 'CD'])
+      applyFiles(inRepo('.', `shared/extras/${name}/.claude`), files);
+    await drop();
+    // ab has no such file, Ab is ab or AB, and CD can only be cd, which has the same file.
+    expect(saved('a.json', 'shared/extras/ab/.claude')).toBe('1\n');
+    expect(isThere(inRepo('a.json', 'shared/extras/Ab/.claude'))).toBe(true);
+    expect(isThere(inRepo('a.json', 'shared/extras/CD/.claude'))).toBe(false);
+    expect(saved('a.json', 'shared/extras/CD/.claude')).toBeUndefined();
+  },
+);
 
 it('looks in shared names on native Windows only', async () => {
   const platform = vi.spyOn(process, 'platform', 'get');
@@ -206,7 +261,6 @@ it('stops when git can list the files but not check them', async () => {
   vi.resetModules();
   vi.doMock('./synced-state.ts', () => ({ ignoredIn: () => undefined }));
   await expect(drop()).rejects.toThrow('git could not check');
-  vi.doUnmock('./synced-state.ts');
   expect(isThere(inRepo('x/a.json'))).toBe(true);
 });
 

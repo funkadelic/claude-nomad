@@ -54,7 +54,8 @@ session history survives different file paths and your secrets never ride along.
   in a past push; the fix is the same interactive Redact step `nomad push` offers.
 - **Preview before you trust it.** `nomad diff` shows offline what a pull would change (gsd-owned
   hook churn is filtered the same as on pull, so the preview matches what a real pull writes), and
-  `--dry-run` on pull and push prints the plan without writing anything.
+  `--dry-run` on pull and push prints the plan. The one thing it writes is the removal of old copies
+  of private files from the sync repo folder, which it backs up first.
 - **One command tells you what is wrong.** `nomad doctor` is a read-only health check: wedged sync
   repo, broken hook references, hooks that would crash on session start because of a missing
   `--preserve-symlinks-main` flag, version drift, oversized backup cache, missing git committer

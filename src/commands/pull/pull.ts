@@ -226,9 +226,8 @@ export type PullCoreResult =
  * mutating steps and renders the full preview tree via `renderTree` directly
  * (the dry-run path is not deferred to the caller; only the wet path returns
  * sections for caller-controlled rendering). The per-run backup directory
- * under `~/.cache/claude-nomad/backup/<ts>/` is intentionally NOT created
- * (no backups are written under dryRun and an empty dir would pollute the
- * cache).
+ * under `~/.cache/claude-nomad/backup/<ts>/` is not created up front; under
+ * dryRun only `dropHiddenCopies` writes there, and only when it saves a copy.
  *
  * `opts.forceRemote` (default `false`): when `true` and the repo is wedged
  * mid-rebase or mid-merge, routes to `recoverForceRemote` instead of dying.
@@ -310,9 +309,9 @@ function runPullWithBackupTs(
   if (!dryRun) {
     // Fail-fast: create backup root BEFORE any mutation. If mkdir fails
     // (out of disk, permission denied), die() throws fatally, which
-    // propagates to the caller's catch/finally. Skipped under dryRun: no
-    // backups are written, and an empty backup-root dir would pollute the
-    // cache.
+    // propagates to the caller's catch/finally. Skipped under dryRun, where
+    // only `dropHiddenCopies` may write a backup, and an empty dir would
+    // pollute the cache.
     const backupRoot = join(backup, ts);
     try {
       mkdirSync(backupRoot, { recursive: true });
