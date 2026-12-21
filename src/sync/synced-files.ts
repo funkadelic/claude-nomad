@@ -24,6 +24,8 @@ export type SyncedRoot = {
   repo: string;
   /** Whether a relative path never syncs. */
   isExcluded: (rel: string) => boolean;
+  /** Folder in it with one skill per subfolder: `''` when that is the synced folder itself. */
+  skills?: '' | 'skills';
 };
 
 /** What to do with one file. `keep` is a file only the sync repo has, `hold` one that stays private. */
@@ -154,6 +156,34 @@ function holdIgnored(root: SyncedRoot, state: SyncedState, rows: SyncedRow[]): s
   return ignored === undefined ? held.map((r) => r.rel) : [];
 }
 
+/** The skill folder `rel` is in, if any. */
+function skillOf(root: SyncedRoot, rel: string): string | undefined {
+  if (root.skills === undefined) return undefined;
+  const names = rel.split(sep);
+  if (root.skills !== '' && names[0] !== root.skills) return undefined;
+  const depth = root.skills === '' ? 1 : 2;
+  return names.length > depth ? names.slice(0, depth).join(sep) : undefined;
+}
+
+/**
+ * When a skill another machine deleted has a change to send, send all of it: part of a skill is a
+ * broken one, and the next pull would remove the rest here too. Returns whether there was any.
+ */
+function sendWholeSkills(root: SyncedRoot, rows: SyncedRow[]): boolean {
+  const skillsOf = (some: SyncedRow[]): Set<string | undefined> =>
+    new Set(some.map((r) => skillOf(root, r.rel)));
+  const upstream = skillsOf(rows.filter((r) => r.theirs !== undefined));
+  const changed = skillsOf(rows.filter((r) => r.verdict === 'copy'));
+  const rest = rows.filter((r) => {
+    const skill = skillOf(root, r.rel);
+    return (
+      r.verdict === 'leave' && skill !== undefined && changed.has(skill) && !upstream.has(skill)
+    );
+  });
+  for (const row of rest) row.verdict = 'copy';
+  return rest.length > 0;
+}
+
 /** Paths in the upstream commit's copy of `root`, relative to it. */
 export function treeFiles(root: SyncedRoot, state: SyncedState): string[] {
   return [...state.theirs.keys()]
@@ -194,6 +224,8 @@ export function planFiles(root: SyncedRoot, state: SyncedState): SyncedPlan {
     verdict: decide(idsOf.get(f.rel) ?? [], f.theirs, f.base),
   }));
   const unchecked = holdIgnored(root, state, rows);
+  // Held files are no change to send. What goes along with one may have to be held itself.
+  if (sendWholeSkills(root, rows)) unchecked.push(...holdIgnored(root, state, rows));
 
   const pick = (...verdicts: Verdict[]): string[] =>
     rows.filter((r) => verdicts.includes(r.verdict)).map((r) => r.rel);

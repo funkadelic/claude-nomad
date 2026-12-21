@@ -25,6 +25,7 @@ import { die, gitCaptureRaw, log, NomadFatal } from '../core/utils.ts';
 import { looseKey } from './remap.head.ts';
 import { pruneEmptyDirs } from './remap.mirror.ts';
 import { obstruction } from './remap.selective.ts';
+import { shQuotePrintable } from './resume.ts';
 import { escapeUnsafe } from './settings-classify.ts';
 import { fileCount, nameList } from './synced-apply.ts';
 import type { SyncedRoot } from './synced-files.ts';
@@ -62,8 +63,12 @@ function localFolders(repo: string): (folder: string) => string {
       ({ root }) => root,
     );
   } catch (err) {
+    // A repair by hand conflicts with one another machine already pushed, so offer that one first.
+    const git = `git -C ${shQuotePrintable(repo)}`;
     return die(
-      `${escapeUnsafe(errorText(err))}. Nothing was pulled or sent. The sync repo folder has copies of private files, and nomad needs the map to tell which are old. Repair ${escapeUnsafe(path)} by hand, then try again.`,
+      `${escapeUnsafe(errorText(err))}. Nothing was pulled or sent. The sync repo folder has copies of private files, and nomad needs the map to tell which are old. ` +
+        `If another machine already pushed a repaired path-map.json, take that one with \`${git} fetch\` and then \`${git} checkout "@{u}" -- path-map.json\`. ` +
+        `If not, repair ${escapeUnsafe(path)} by hand. Then try again.`,
     );
   }
   const exact = new Map(roots.map((root) => [root.repo, root.local]));
@@ -119,7 +124,6 @@ function cleanFolder(
   ts: string,
 ): string[] {
   const base = join(repo, folder);
-  const own = hiddenIn(repo, base, found);
   const isHere = (rel: string): boolean =>
     local !== '' && classifyPresence(join(local, rel)) !== 'absent';
   // A file whose rule was removed here is no longer private, and a pull needs its copy to keep it.
@@ -129,10 +133,7 @@ function cleanFolder(
   const privateHere = hiddenIn(repo, local, askable);
   const isOpen = (rel: string): boolean => askable.includes(rel) && !privateHere.has(rel);
   const copies = found.filter(
-    (rel) =>
-      own.has(rel) &&
-      !isOpen(rel) &&
-      !(isHere(rel) && isSameFile(join(base, rel), join(local, rel))),
+    (rel) => !isOpen(rel) && !(isHere(rel) && isSameFile(join(base, rel), join(local, rel))),
   );
   const saved = copies.filter(
     (rel) => !isHere(rel) || !isSameContent(join(base, rel), join(local, rel)),
@@ -155,16 +156,23 @@ function orStop<T>(repo: string, step: () => T): T {
   }
 }
 
-/** What a `.gitignore` in the sync repo hides in `folders`, as repo paths. */
-function listHidden(repo: string, folders: string[]): string[] {
+/** What each of `folders` has that a `.gitignore` in that folder hides. */
+function listHidden(repo: string, folders: string[]): { folder: string; found: string[] }[] {
   if (folders.length === 0) return [];
   const list = ['ls-files', '-z', '--others', '--ignored', '--exclude-per-directory=.gitignore'];
   const hidden = gitCaptureRaw(['--literal-pathspecs', ...list, '--', ...folders], repo);
   // A folder that is a git repo of its own is one entry, with a slash at the end.
-  return hidden
-    .split('\0')
-    .filter((path) => path !== '')
-    .map((path) => path.replace(/\/$/, ''));
+  const paths = hidden.split('\0').map((path) => path.replace(/\/$/, ''));
+  return folders
+    .map((folder) => {
+      const rels = paths
+        .filter((path) => path.startsWith(`${folder}/`))
+        .map((path) => path.slice(folder.length + 1).replaceAll('/', sep));
+      // Git also counts a .gitignore above the folder.
+      const own = hiddenIn(repo, join(repo, folder), rels);
+      return { folder, found: rels.filter((rel) => own.has(rel)) };
+    })
+    .filter(({ found }) => found.length > 0);
 }
 
 /**
@@ -176,18 +184,12 @@ function listHidden(repo: string, folders: string[]): string[] {
  */
 export function dropHiddenCopies(repo: string, ts: string): void {
   if (!existsSync(join(repo, '.git'))) return;
-  const folders = orStop(repo, () => copyFolders(repo));
-  const paths = orStop(repo, () => listHidden(repo, folders));
+  const hidden = orStop(repo, () => listHidden(repo, copyFolders(repo)));
   // With nothing to decide, a damaged path-map.json is no stop: the rebase may repair it.
-  if (paths.length === 0) return;
+  if (hidden.length === 0) return;
   const localOf = localFolders(repo);
   const saved = orStop(repo, () =>
-    folders.flatMap((folder) => {
-      const found = paths
-        .filter((path) => path.startsWith(`${folder}/`))
-        .map((path) => path.slice(folder.length + 1).replaceAll('/', sep));
-      return cleanFolder(repo, folder, found, localOf(folder), ts);
-    }),
+    hidden.flatMap(({ folder, found }) => cleanFolder(repo, folder, found, localOf(folder), ts)),
   );
   if (saved.length === 0) return;
   log(

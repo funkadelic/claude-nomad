@@ -71,7 +71,7 @@ const FOLDERS = [
 // Both go through the same code, and starting git is slow on Windows, so one is enough there.
 const TESTED = process.platform === 'win32' ? FOLDERS.slice(0, 1) : FOLDERS;
 
-describe.each(TESTED)('push of $name', ({ repo, local, push }) => {
+describe.each(TESTED)('push of $name', ({ name, repo, local, push }) => {
   /** The folder in this machine's sync repo. */
   const inRepo = (rel: string): string => join(w.repo, repo, rel);
   /** Other machine's change to the folder. */
@@ -159,6 +159,58 @@ describe.each(TESTED)('push of $name', ({ repo, local, push }) => {
     expect(readdirSync(join(fresh, repo))).toEqual(['x']);
     await record();
     expect(isThere(recordPath())).toBe(false);
+  });
+
+  describe('a skill another machine deleted', () => {
+    const x = name === 'skills' ? 'x' : 'skills/x';
+    const y = name === 'skills' ? 'y' : 'skills/y';
+    const inX = (files: Record<string, string | null>): Record<string, string | null> =>
+      Object.fromEntries(Object.entries(files).map(([f, c]) => [`${x}/${f}`, c]));
+    /** As `inOrigin` reads them, without the last newline. */
+    const sent = (files: Record<string, string>): Record<string, string> =>
+      Object.fromEntries(Object.entries(files).map(([f, c]) => [`${x}/${f}`, c.trimEnd()]));
+    const SKILL = { 'SKILL.md': 's\n', 'sub/b.md': 'b\n' };
+    const GONE = { 'SKILL.md': null, 'sub/b.md': null };
+
+    it.each<[string, Record<string, string>]>([
+      ['changed', { 'sub/b.md': 'mine\n' }],
+      ['new', { 'n.md': 'n\n' }],
+    ])('goes out whole again with a %s file here, and only that skill', async (_n, change) => {
+      mine({ ...inX(SKILL), [`${y}/SKILL.md`]: 'y\n' });
+      await send();
+      theirs({ ...inX(GONE), [`${y}/SKILL.md`]: null });
+      mine(inX(change));
+      await send();
+      expect(w.inOrigin(repo)).toEqual(sent({ ...SKILL, ...change }));
+    });
+
+    it('stays deleted when the only change here is a private file', async () => {
+      mine(inX({ ...SKILL, '.gitignore': 'a.json\n' }));
+      await send();
+      theirs(inX({ ...GONE, '.gitignore': null }));
+      mine(inX({ 'a.json': '1\n' }));
+      await send();
+      expect(w.inOrigin(repo)).toEqual({});
+    });
+
+    it('goes out without a file that a changed .gitignore here now hides', async () => {
+      mine(inX({ ...SKILL, '.gitignore': 'none\n' }));
+      await send();
+      theirs(inX({ ...GONE, '.gitignore': null }));
+      mine(inX({ '.gitignore': 'b.md\n' }));
+      await send();
+      expect(w.inOrigin(repo)).toEqual(sent({ 'SKILL.md': 's\n', '.gitignore': 'b.md\n' }));
+      expect(isThere(inRepo(`${x}/sub/b.md`))).toBe(false);
+    });
+
+    it('takes a change here along alone while the other machine still has part of it', async () => {
+      mine(inX(SKILL));
+      await send();
+      theirs(inX({ 'sub/b.md': null }));
+      mine(inX({ 'SKILL.md': 'mine\n' }));
+      await send();
+      expect(w.inOrigin(repo)).toEqual(sent({ 'SKILL.md': 'mine\n' }));
+    });
   });
 
   describe('files a local .gitignore keeps private', () => {

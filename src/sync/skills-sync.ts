@@ -213,7 +213,10 @@ export function removesSkill(
 /** `~/.claude/skills/` as a synced folder: gsd-owned, never-sync and Claude Code's own names stay out. */
 export function skillsRoot(): SyncedRoot {
   const local = join(claudeHome(), 'skills');
-  return syncedRoot(local, 'shared/skills', ALWAYS_NEVER_SYNC, isRootSkillExcluded);
+  return {
+    ...syncedRoot(local, 'shared/skills', ALWAYS_NEVER_SYNC, isRootSkillExcluded),
+    skills: '',
+  };
 }
 
 /**

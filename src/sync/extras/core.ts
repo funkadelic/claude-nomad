@@ -303,7 +303,8 @@ export function extrasRootExcluder(dirname: string): (name: string) => boolean {
 export function claudeExtraRoot(logical: string, localRoot: string): SyncedRoot {
   const repo = `shared/extras/${logical}/.claude`;
   const isRootDenied = extrasRootExcluder('.claude');
-  return syncedRoot(join(localRoot, '.claude'), repo, extrasDenySet('.claude'), isRootDenied);
+  const local = join(localRoot, '.claude');
+  return { ...syncedRoot(local, repo, extrasDenySet('.claude'), isRootDenied), skills: 'skills' };
 }
 
 /**

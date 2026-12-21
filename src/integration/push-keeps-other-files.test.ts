@@ -229,6 +229,44 @@ describe.skipIf(!hasBinary('git', '--version') || !hasBinary('gitleaks', 'versio
       },
     );
 
+    it('a skill deleted there and edited here comes back whole on both machines', () => {
+      const all = { 'tool/edit.md': 'a\n', 'tool/gone.md': '1\n', 'tool/same.md': '1\n' };
+      applyFiles(skillsOf(b), { 'tool/edit.md': null, 'tool/gone.md': null, 'tool/same.md': null });
+      nomad(b, ['push']);
+      applyFiles(skillsOf(a), { 'tool/edit.md': 'a\n' });
+      nomad(a, ['push']);
+      for (const h of [a, b]) {
+        nomad(h, ['pull']);
+        for (const [file, text] of Object.entries(all)) {
+          expect(readFileSync(join(skillsOf(h), file), 'utf8')).toBe(text);
+        }
+      }
+    });
+
+    it('a pull stops on a damaged map with private copies, and goes on after its own advice', () => {
+      const good = readFileSync(join(a.repo, 'path-map.json'), 'utf8');
+      const copy = join(b.repo, SKILLS, 'tool');
+      pushUpstreamChange(origin, tmp, 'path-map.json', '{', 'damage');
+      g(['pull', '-q', '--rebase'], b.repo);
+      applyFiles(copy, { '.gitignore': 'a.json\n', 'a.json': '1\n' });
+      pushUpstreamChange(origin, tmp, 'path-map.json', good, 'repair');
+
+      const said = nomad(b, ['pull'], 1);
+      expect(said).toContain('could not parse path-map.json');
+      expect(existsSync(join(copy, 'a.json'))).toBe(true);
+
+      const advice = [...said.matchAll(/`(git -C [^`]+)`/g)].map(([, command]) => command);
+      expect(advice).toHaveLength(2);
+      for (const command of advice) execFileSync(command, { shell: true, stdio: 'ignore' });
+      expect(nomad(b, ['pull'])).toContain('removed 1 file that a .gitignore hides');
+    });
+
+    it('a push stops on conflict markers in the map with the steps for a stuck rebase', () => {
+      writeFileSync(join(b.repo, 'path-map.json'), '<<<<<<< HEAD\n');
+      mkdirSync(join(b.repo, '.git', 'rebase-merge'));
+      expect(nomad(b, ['push'], 4)).toContain('mid-rebase');
+    });
+
     it('a push into a repo that is mid-rebase removes nothing from it', () => {
       const folder = join(b.repo, SKILLS, 'tool');
       applyFiles(folder, { '.gitignore': 'a.json\n', 'a.json': '1\n' });

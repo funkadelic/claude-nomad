@@ -205,11 +205,12 @@ it.each([
 ])('stops before touching a copy when path-map.json %s', async (_name, map, why) => {
   applyFiles(w.repo, { 'path-map.json': map });
   applyFiles(inRepo(), HIDES);
-  // With no copy to decide on, the rebase may repair the map.
+  // With no copy to decide on, the rebase may repair the map. A rule above the folder makes none.
+  applyFiles(w.repo, { 'shared/.gitignore': '*.log\n', 'shared/skills/x/run.log': 'l\n' });
   await expect(drop()).resolves.toBeUndefined();
   applyFiles(inRepo(), { 'x/a.json': '1\n' });
   await expect(drop()).rejects.toThrow(why);
-  await expect(drop()).rejects.toThrow(/path-map\.json by hand, then try again/);
+  await expect(drop()).rejects.toThrow(/path-map\.json by hand\. Then try again/);
   expect([isThere(inRepo('x/a.json')), saved('x/a.json')]).toEqual([true, undefined]);
 });
 

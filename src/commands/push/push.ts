@@ -314,6 +314,8 @@ export async function runPushCore(
   // Capture the version string for the manifest's scanner-version trigger.
   const scannerVersion = probeGitleaks();
   if (opts.privacyChecked !== true) assertPushPrivate(repo, dryRun);
+  // Before anything reads the map or a .gitignore: they may hold conflict markers.
+  assertNotWedged(repo);
   // Compute the config identity hash and read the prior manifest. A missing or
   // malformed manifest is treated as a cold start (full rescan). Load the
   // path-map now so the same instance drives both selection and allow-list
@@ -330,8 +332,6 @@ export async function runPushCore(
   );
   // Collision-resistant ts for the snapshots of repo-side state below.
   const ts = freshBackupTs(backup);
-  // Its .gitignore files may hold conflict markers, so check before the cleanup reads them.
-  assertNotWedged(repo);
   dropHiddenCopies(repo, ts);
   // Rebase BEFORE any local mutation: surfaces remote conflicts against the
   // user's committed state, not against in-flight remapPush copies. Runs
