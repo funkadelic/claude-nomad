@@ -229,6 +229,14 @@ describe.skipIf(!hasBinary('git', '--version') || !hasBinary('gitleaks', 'versio
       },
     );
 
+    it('a push into a repo that is mid-rebase removes nothing from it', () => {
+      const folder = join(b.repo, SKILLS, 'tool');
+      applyFiles(folder, { '.gitignore': 'a.json\n', 'a.json': '1\n' });
+      mkdirSync(join(b.repo, '.git', 'rebase-merge'));
+      expect(nomad(b, ['push', '--dry-run'], 4)).toContain('mid-rebase');
+      expect(existsSync(join(folder, 'a.json'))).toBe(true);
+    });
+
     it('a harmless change to a .gitignore still arrives', () => {
       change(a, { '.gitignore': 'private.json\n', 'private.json': 'mine\n' });
       nomad(a, ['push']);

@@ -136,19 +136,21 @@ export function readSynced(repo: string): SyncedState {
   // Without its own .git, git would answer for a repo further up.
   if (!existsSync(join(repo, '.git'))) return state;
   if (!hasUpstream(repo) && isRemoteEmpty(repo)) return state;
-  const config = (type: string, fallback: string, key: string): string =>
-    ask(repo, ['config', `--type=${type}`, '--default', fallback, '--get', key]).trim();
+  const config = (key: string, fallback: string, ...type: string[]): string =>
+    ask(repo, ['config', ...type, '--default', fallback, '--get', key]).trim();
+  // Not `--type=bool-or-str`, which older git does not have.
+  const crlf = config('core.autocrlf', 'false').toLowerCase();
   const roots = ask(repo, ['rev-list', '--max-parents=0', '@{u}']).trim().split('\n');
   roots.sort((a, b) => a.localeCompare(b));
   const firstCommit = roots.join(' ');
-  const modes = state.modes && config('bool', 'true', 'core.filemode') === 'true';
+  const modes = state.modes && config('core.filemode', 'true', '--type=bool') === 'true';
   return {
     ...state,
     firstCommit,
     modes,
     theirs: readTheirs(repo, modes),
     record: readRecord(firstCommit),
-    autocrlf: config('bool-or-str', 'false', 'core.autocrlf'),
+    autocrlf: crlf === 'input' ? crlf : config('core.autocrlf', 'false', '--type=bool'),
   };
 }
 

@@ -19,7 +19,7 @@ import { reportPush } from '../../sync/synced-apply.ts';
 import { readSynced } from '../../sync/synced-state.ts';
 import { dropHiddenCopies } from '../../sync/synced-clean.ts';
 import { recordSynced } from '../../sync/synced-record.ts';
-import { probeGitleaks, rebaseBeforePush } from './checks.ts';
+import { assertNotWedged, probeGitleaks, rebaseBeforePush } from './checks.ts';
 import { remapPush } from '../../sync/remap.ts';
 import { shQuotePrintable } from '../../sync/resume.ts';
 import { withSpinner } from '../../render/spinner.ts';
@@ -330,6 +330,8 @@ export async function runPushCore(
   );
   // Collision-resistant ts for the snapshots of repo-side state below.
   const ts = freshBackupTs(backup);
+  // Its .gitignore files may hold conflict markers, so check before the cleanup reads them.
+  assertNotWedged(repo);
   dropHiddenCopies(repo, ts);
   // Rebase BEFORE any local mutation: surfaces remote conflicts against the
   // user's committed state, not against in-flight remapPush copies. Runs

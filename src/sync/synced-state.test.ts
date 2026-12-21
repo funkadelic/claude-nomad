@@ -154,7 +154,7 @@ describe('idsOnDisk', () => {
       .toString()
       .trim()}`;
 
-    for (const autocrlf of [undefined, 'false', 'true', 'input', 'YES']) {
+    for (const autocrlf of [undefined, 'false', 'true', 'input', 'Input', 'YES']) {
       if (autocrlf !== undefined) g(['config', 'core.autocrlf', autocrlf], w.repo);
       const state = readSynced(w.repo);
       for (const line of ATTRIBUTES) {

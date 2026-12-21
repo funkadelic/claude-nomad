@@ -131,6 +131,10 @@ it.skipIf(process.platform === 'win32')('removes the copy of a private link', as
     'b.json',
   );
   expect(readlinkSync(backup)).toBe('/nowhere');
+  // As when the native Windows mirror already saved the folder in the same pull.
+  symlinkSync('/nowhere', inRepo('x/b.json'));
+  await drop();
+  expect([isThere(inRepo('x/b.json')), readlinkSync(backup)]).toEqual([false, '/nowhere']);
 });
 
 it.skipIf(process.platform === 'win32')(
@@ -191,43 +195,35 @@ it.each<[string, string | null]>([
   }
 });
 
-it('cleans every folder, skills against the real one, while path-map.json is damaged', async () => {
-  applyFiles(w.repo, { 'path-map.json': '{' });
-  applyFiles(inRepo(), {
-    ...HIDES,
-    'x/a.json': 'only one\n',
-    'y/.gitignore': '*\n',
-    'y/b': 'b\n',
-  });
-  mkdirSync(skills(), { recursive: true });
-  symlinkSync(inRepo('x'), skills('x'), 'junction');
-  applyFiles(inRepo('.', CLAUDE), { '.gitignore': '*\n', 'a.json': '1\n' });
-  await drop();
-  expect(readFileSync(inRepo('x/a.json'), 'utf8')).toBe('only one\n');
-  expect([isThere(inRepo('y/b')), saved('y/b')]).toEqual([false, 'b\n']);
-  expect([isThere(inRepo('a.json', CLAUDE)), saved('a.json', CLAUDE)]).toEqual([false, '1\n']);
+it.each([
+  ['cannot be read', '{', 'could not parse path-map.json'],
+  [
+    'has an unsafe path',
+    JSON.stringify({ projects: { '../p': {} }, extras: { '../p': [] } }),
+    '../p',
+  ],
+])('stops before touching a copy when path-map.json %s', async (_name, map, why) => {
+  applyFiles(w.repo, { 'path-map.json': map });
+  applyFiles(inRepo(), HIDES);
+  // With no copy to decide on, the rebase may repair the map.
+  await expect(drop()).resolves.toBeUndefined();
+  applyFiles(inRepo(), { 'x/a.json': '1\n' });
+  await expect(drop()).rejects.toThrow(why);
+  await expect(drop()).rejects.toThrow(/path-map\.json by hand, then try again/);
+  expect([isThere(inRepo('x/a.json')), saved('x/a.json')]).toEqual([true, undefined]);
 });
 
-it.each([
-  ['damaged', '{'],
-  ['missing', null],
-])(
-  'on native Windows, keeps a shared folder linked here while path-map.json is %s',
-  async (_name, map) => {
-    vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
-    vi.stubEnv('USERPROFILE', w.home);
-    applyFiles(w.repo, { 'path-map.json': map });
-    applyFiles(inRepo('.', 'shared/commands'), {
-      '.gitignore': 'a.json\n',
-      'a.json': 'only one\n',
-    });
-    mkdirSync(join(w.home, '.claude'), { recursive: true });
-    symlinkSync(inRepo('.', 'shared/commands'), join(w.home, '.claude', 'commands'), 'junction');
-    await drop();
-    expect(readFileSync(inRepo('a.json', 'shared/commands'), 'utf8')).toBe('only one\n');
-    expect(out).toEqual([]);
-  },
-);
+it('on native Windows, keeps a shared folder linked here with no path-map.json', async () => {
+  vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
+  vi.stubEnv('USERPROFILE', w.home);
+  applyFiles(w.repo, { 'path-map.json': null });
+  applyFiles(inRepo('.', 'shared/commands'), { '.gitignore': 'a.json\n', 'a.json': 'only one\n' });
+  mkdirSync(join(w.home, '.claude'), { recursive: true });
+  symlinkSync(inRepo('.', 'shared/commands'), join(w.home, '.claude', 'commands'), 'junction');
+  await drop();
+  expect(readFileSync(inRepo('a.json', 'shared/commands'), 'utf8')).toBe('only one\n');
+  expect(out).toEqual([]);
+});
 
 // Names that differ only in case are two folders only where the disk tells them apart.
 it.runIf(process.platform === 'linux')(

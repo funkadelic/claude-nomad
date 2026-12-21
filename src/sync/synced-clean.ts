@@ -16,18 +16,16 @@ import {
 } from 'node:fs';
 import { dirname, join, relative, sep } from 'node:path';
 
-import { allSharedLinks, backupBase } from '../core/config.ts';
+import { backupBase } from '../core/config.ts';
 import { errorText } from '../core/error-text.ts';
 import { classifyPresence } from '../core/fs-presence.ts';
 import { backupRepoWrite } from '../core/utils.fs.ts';
 import { readPathMap } from '../core/utils.json.ts';
 import { die, gitCaptureRaw, log, NomadFatal } from '../core/utils.ts';
 import { looseKey } from './remap.head.ts';
-import { sharedNameRoot } from './links.mirror.ts';
 import { pruneEmptyDirs } from './remap.mirror.ts';
 import { obstruction } from './remap.selective.ts';
 import { escapeUnsafe } from './settings-classify.ts';
-import { skillsRoot } from './skills-sync.ts';
 import { fileCount, nameList } from './synced-apply.ts';
 import type { SyncedRoot } from './synced-files.ts';
 import { recordedRoots } from './synced-record.ts';
@@ -53,9 +51,8 @@ function copyFolders(repo: string): string[] {
 }
 
 /**
- * Where each repo folder lives here, `''` for nowhere. The rebase may be what repairs path-map.json,
- * so a bad one is no stop: folders it would name are then backed up and cleaned as if unmapped, since
- * a copy left there would be sent once another machine's rebase shows it.
+ * Where each repo folder lives here, `''` for nowhere. Stops when path-map.json cannot be used:
+ * without it, a private file in use looks the same as an old copy.
  */
 function localFolders(repo: string): (folder: string) => string {
   const path = join(repo, 'path-map.json');
@@ -64,10 +61,10 @@ function localFolders(repo: string): (folder: string) => string {
     roots = recordedRoots(existsSync(path) ? readPathMap(path) : { projects: {} }).map(
       ({ root }) => root,
     );
-  } catch {
-    const names =
-      process.platform === 'win32' ? allSharedLinks({ projects: {} }, { quiet: true }) : [];
-    roots = [skillsRoot(), ...names.map(sharedNameRoot)];
+  } catch (err) {
+    return die(
+      `${escapeUnsafe(errorText(err))}. Nothing was pulled or sent. The sync repo folder has copies of private files, and nomad needs the map to tell which are old. Repair ${escapeUnsafe(path)} by hand, then try again.`,
+    );
   }
   const exact = new Map(roots.map((root) => [root.repo, root.local]));
   const loose = new Map<string, Set<string>>();
@@ -85,6 +82,8 @@ function localFolders(repo: string): (folder: string) => string {
 function backUp(path: string, ts: string, repo: string): void {
   if (!lstatSync(path).isSymbolicLink()) return backupRepoWrite(path, ts, repo);
   const dst = join(backupBase(), ts, 'repo', relative(repo, path));
+  // The native Windows mirror may have saved the whole folder earlier in this pull.
+  if (lstatSync(dst, { throwIfNoEntry: false }) !== undefined) return;
   mkdirSync(dirname(dst), { recursive: true });
   symlinkSync(readlinkSync(path), dst);
 }
@@ -144,6 +143,30 @@ function cleanFolder(
   return saved.map((rel) => `${folder}/${rel.split(sep).join('/')}`);
 }
 
+/** Run a step of the cleanup. Any failure stops the command, before the rebase. */
+function orStop<T>(repo: string, step: () => T): T {
+  try {
+    return step();
+  } catch (err) {
+    const why = err instanceof NomadFatal ? err.message : errorText(err);
+    return die(
+      `could not remove old copies of private files from the sync repo (${escapeUnsafe(why)}). Nothing was pulled or sent. Check that git works in ${escapeUnsafe(repo)}, and that no other program has those files open, then try again.`,
+    );
+  }
+}
+
+/** What a `.gitignore` in the sync repo hides in `folders`, as repo paths. */
+function listHidden(repo: string, folders: string[]): string[] {
+  if (folders.length === 0) return [];
+  const list = ['ls-files', '-z', '--others', '--ignored', '--exclude-per-directory=.gitignore'];
+  const hidden = gitCaptureRaw(['--literal-pathspecs', ...list, '--', ...folders], repo);
+  // A folder that is a git repo of its own is one entry, with a slash at the end.
+  return hidden
+    .split('\0')
+    .filter((path) => path !== '')
+    .map((path) => path.replace(/\/$/, ''));
+}
+
 /**
  * Remove the copies of private files from the sync repo folder: those a `.gitignore` there hides.
  * Call it right before a rebase, also on a dry run: once the rebase brings another `.gitignore`,
@@ -153,27 +176,19 @@ function cleanFolder(
  */
 export function dropHiddenCopies(repo: string, ts: string): void {
   if (!existsSync(join(repo, '.git'))) return;
-  const saved: string[] = [];
-  try {
-    const folders = copyFolders(repo);
-    if (folders.length === 0) return;
-    const list = ['ls-files', '-z', '--others', '--ignored', '--exclude-per-directory=.gitignore'];
-    const hidden = gitCaptureRaw(['--literal-pathspecs', ...list, '--', ...folders], repo);
-    // A folder that is a git repo of its own is one entry, with a slash at the end.
-    const paths = hidden.split('\0').map((path) => path.replace(/\/$/, ''));
-    const localOf = localFolders(repo);
-    for (const folder of folders) {
+  const folders = orStop(repo, () => copyFolders(repo));
+  const paths = orStop(repo, () => listHidden(repo, folders));
+  // With nothing to decide, a damaged path-map.json is no stop: the rebase may repair it.
+  if (paths.length === 0) return;
+  const localOf = localFolders(repo);
+  const saved = orStop(repo, () =>
+    folders.flatMap((folder) => {
       const found = paths
         .filter((path) => path.startsWith(`${folder}/`))
         .map((path) => path.slice(folder.length + 1).replaceAll('/', sep));
-      saved.push(...cleanFolder(repo, folder, found, localOf(folder), ts));
-    }
-  } catch (err) {
-    const why = err instanceof NomadFatal ? err.message : errorText(err);
-    die(
-      `could not remove old copies of private files from the sync repo (${escapeUnsafe(why)}). Nothing was pulled or sent. Check that git works in ${escapeUnsafe(repo)}, and that no other program has those files open, then try again.`,
-    );
-  }
+      return cleanFolder(repo, folder, found, localOf(folder), ts);
+    }),
+  );
   if (saved.length === 0) return;
   log(
     `removed ${fileCount(saved.length)} that a .gitignore hides from the sync repo folder: ${nameList(saved)}. ` +
