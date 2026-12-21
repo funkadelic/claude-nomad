@@ -16,18 +16,20 @@ import {
 } from 'node:fs';
 import { dirname, join, relative, sep } from 'node:path';
 
-import { backupBase } from '../core/config.ts';
+import { allSharedLinks, backupBase } from '../core/config.ts';
 import { errorText } from '../core/error-text.ts';
 import { classifyPresence } from '../core/fs-presence.ts';
 import { backupRepoWrite } from '../core/utils.fs.ts';
 import { readPathMap } from '../core/utils.json.ts';
 import { die, gitCaptureRaw, log, NomadFatal } from '../core/utils.ts';
 import { looseKey } from './remap.head.ts';
+import { sharedNameRoot } from './links.mirror.ts';
 import { pruneEmptyDirs } from './remap.mirror.ts';
 import { obstruction } from './remap.selective.ts';
 import { escapeUnsafe } from './settings-classify.ts';
 import { skillsRoot } from './skills-sync.ts';
 import { fileCount, nameList } from './synced-apply.ts';
+import type { SyncedRoot } from './synced-files.ts';
 import { recordedRoots } from './synced-record.ts';
 import { ignoredIn } from './synced-state.ts';
 
@@ -51,18 +53,21 @@ function copyFolders(repo: string): string[] {
 }
 
 /**
- * Where each repo folder lives here: `''` for nowhere, `undefined` when that is not known, and the
- * folder is left alone. The rebase may be what repairs path-map.json, so a bad one is no stop.
+ * Where each repo folder lives here, `''` for nowhere. The rebase may be what repairs path-map.json,
+ * so a bad one is no stop: folders it would name are then backed up and cleaned as if unmapped, since
+ * a copy left there would be sent once another machine's rebase shows it.
  */
-function localFolders(repo: string): (folder: string) => string | undefined {
-  let roots: { repo: string; local: string }[];
-  let isKnown = true;
+function localFolders(repo: string): (folder: string) => string {
+  const path = join(repo, 'path-map.json');
+  let roots: SyncedRoot[];
   try {
-    const path = join(repo, 'path-map.json');
-    roots = recordedRoots(existsSync(path) ? readPathMap(path) : null).map(({ root }) => root);
+    roots = recordedRoots(existsSync(path) ? readPathMap(path) : { projects: {} }).map(
+      ({ root }) => root,
+    );
   } catch {
-    roots = [skillsRoot()];
-    isKnown = false;
+    const names =
+      process.platform === 'win32' ? allSharedLinks({ projects: {} }, { quiet: true }) : [];
+    roots = [skillsRoot(), ...names.map(sharedNameRoot)];
   }
   const exact = new Map(roots.map((root) => [root.repo, root.local]));
   const loose = new Map<string, Set<string>>();
@@ -72,8 +77,7 @@ function localFolders(repo: string): (folder: string) => string | undefined {
   return (folder) => {
     // Another spelling counts only when it leads to one folder.
     const spelled = [...(loose.get(looseKey(folder)) ?? [])];
-    const unknown = spelled.length > 1 || !isKnown ? undefined : '';
-    return exact.get(folder) ?? (spelled.length === 1 ? spelled[0] : unknown);
+    return exact.get(folder) ?? (spelled.length === 1 ? spelled[0] : '');
   };
 }
 
@@ -81,7 +85,6 @@ function localFolders(repo: string): (folder: string) => string | undefined {
 function backUp(path: string, ts: string, repo: string): void {
   if (!lstatSync(path).isSymbolicLink()) return backupRepoWrite(path, ts, repo);
   const dst = join(backupBase(), ts, 'repo', relative(repo, path));
-  if (lstatSync(dst, { throwIfNoEntry: false }) !== undefined) return;
   mkdirSync(dirname(dst), { recursive: true });
   symlinkSync(readlinkSync(path), dst);
 }
@@ -109,7 +112,13 @@ const hiddenIn = (repo: string, dir: string, rels: string[]): Set<string> =>
     : (ignoredIn(repo, dir, rels, true) ?? die(`git could not check ${escapeUnsafe(dir)}`));
 
 /** Remove the copies in one folder. Returns the saved ones: no such file here, or another version. */
-function cleanFolder(repo: string, folder: string, found: string[], local = '', ts = ''): string[] {
+function cleanFolder(
+  repo: string,
+  folder: string,
+  found: string[],
+  local: string,
+  ts: string,
+): string[] {
   const base = join(repo, folder);
   const own = hiddenIn(repo, base, found);
   const isHere = (rel: string): boolean =>
@@ -154,12 +163,10 @@ export function dropHiddenCopies(repo: string, ts: string): void {
     const paths = hidden.split('\0').map((path) => path.replace(/\/$/, ''));
     const localOf = localFolders(repo);
     for (const folder of folders) {
-      const local = localOf(folder);
-      if (local === undefined) continue;
       const found = paths
         .filter((path) => path.startsWith(`${folder}/`))
         .map((path) => path.slice(folder.length + 1).replaceAll('/', sep));
-      saved.push(...cleanFolder(repo, folder, found, local, ts));
+      saved.push(...cleanFolder(repo, folder, found, localOf(folder), ts));
     }
   } catch (err) {
     const why = err instanceof NomadFatal ? err.message : errorText(err);
