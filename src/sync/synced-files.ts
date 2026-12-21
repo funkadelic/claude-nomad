@@ -9,20 +9,28 @@ import { basename, dirname, join } from 'node:path';
 import { looseKey } from './remap.head.ts';
 import { parentsOf } from './remap.mirror.ts';
 import { listFiles } from './remap.size.ts';
-import { ABSENT, decide, decideSkill, type SyncedRow, type Verdict } from './synced-decide.ts';
+import {
+  ABSENT,
+  decide,
+  decideSkill,
+  isChangedHere,
+  isCache,
+  isTaken,
+  type SyncedRow,
+  type Verdict,
+} from './synced-decide.ts';
 import { historyOf } from './synced-history.ts';
-import { ignoredIn, ignoreRules } from './synced-ignore.ts';
+import { ignoredIn, ignoreRules, rulesOnDisk } from './synced-ignore.ts';
 import {
   folderKey,
-  isOneFile,
   localFiles,
-  recordKey,
   relOnDisk,
   repoPathOf,
   skillOf,
   upstreamFiles,
   type SyncedRoot,
 } from './synced-roots.ts';
+import { entriesOf, rename, respelledFolders } from './synced-spelling.ts';
 import { idsOnDisk, type SyncedState } from './synced-state.ts';
 
 /** Everything push does to one synced folder, as relative paths. */
@@ -36,37 +44,19 @@ export type SyncedPlan = {
   held: string[];
   /** The part of `held` git could not check. */
   unchecked: string[];
-  /** A changed file of each skill sent whole again after another machine deleted it. */
-  resent: string[];
+  /** The changed files of each skill sent whole again after another machine deleted it. */
+  resent: string[][];
   /** A changed file of each skill deleted here that stays, as another machine changed it. */
   spared: string[];
-  /** A changed file of each skill that was never in sync here, and that the sync repo lacks. */
-  added: string[];
+  /** The files of each skill that was never in sync here, and that the sync repo lacks. */
+  added: string[][];
   /** Files of skills that changed here and are not sent, as the other copy stays. */
   unsent: string[];
   /** New files that another machine's `.gitignore` hides, so git will not commit them. */
   hidden: string[];
+  /** Every file git will not commit. */
+  ignored: Set<string>;
 };
-
-/**
- * A lookup for record entries. The sync repo and the disk can spell a name differently, and the sync
- * repo's spelling is gone once another machine deletes the file, so one of the two may differ in case.
- */
-function entriesOf(
-  state: SyncedState,
-): (at: Pick<SyncedRow, 'repoPath' | 'abs'>) => { hash?: unknown; mine?: unknown } {
-  const record = state.record ?? {};
-  const loose = new Map<string, string>();
-  for (const key of Object.keys(record)) {
-    const [repoPath, abs = ''] = key.split('\0');
-    loose.set(`${repoPath}\0${looseKey(abs)}`, key).set(`${looseKey(repoPath)}\0${abs}`, key);
-  }
-  return ({ repoPath, abs }) =>
-    record[recordKey({ repoPath, abs })] ??
-    record[loose.get(`${repoPath}\0${looseKey(abs)}`) ?? ''] ??
-    record[loose.get(`${looseKey(repoPath)}\0${abs}`) ?? ''] ??
-    {};
-}
 
 /** Whether `rel` is in the folder of the file `other`, or below it, on a disk that ignores case too. */
 const isBeside = (rel: string, other: string): boolean =>
@@ -114,47 +104,21 @@ function decideSkills(
   const wasSynced = historyOf(state);
   const notes = [...skills].map(([skill, own]) => decideSkill(skill, own, hasRecord, wasSynced));
   return {
-    resent: notes.flatMap((n) => n.resent ?? []),
+    resent: notes.flatMap((n) => (n.resent ? [n.resent] : [])),
     spared: notes.flatMap((n) => n.spared ?? []),
-    added: notes.flatMap((n) => n.added ?? []),
+    added: notes.flatMap((n) => (n.added ? [n.added] : [])),
     unsent: notes.flatMap((n) => n.unsent),
   };
-}
-
-/**
- * Skills whose name is spelled differently upstream while the disk treats both as one folder, by
- * their upstream name. Without this, a new file in one would look like part of another skill.
- */
-function respelledSkills(
-  root: SyncedRoot,
-  local: Iterable<string>,
-  theirs: string[],
-): Map<string, string> {
-  const namesIn = (rels: Iterable<string>): Set<string> =>
-    new Set([...rels].map((rel) => skillOf(root, rel, false)).filter((n) => n !== undefined));
-  const upstream = namesIn(theirs);
-  const known = new Map([...upstream].map((name) => [looseKey(name), name]));
-  const respelled = new Map<string, string>();
-  for (const here of namesIn(local)) {
-    const there = known.get(looseKey(here));
-    if (there === undefined || upstream.has(here)) continue;
-    if (isOneFile(join(root.local, there), join(root.local, here))) respelled.set(there, here);
-  }
-  return respelled;
 }
 
 /** Every file of `root` on either side, with what `decide` says of it. */
 function readRows(root: SyncedRoot, state: SyncedState, theirs: string[]): SyncedRow[] {
   const onDisk = localFiles(root, state, theirs);
   // From the plain listing: `localFiles` already gives known files their upstream spelling.
-  const respelled = respelledSkills(root, listFiles(root.local, root.isExcluded), theirs);
+  const respelled = respelledFolders(root, listFiles(root.local, root.isExcluded), theirs);
   const names = new Map([...respelled].map(([there, here]) => [here, there]));
-  const rename = (rel: string, by: Map<string, string>): string => {
-    const skill = skillOf(root, rel, false) ?? '';
-    return (by.get(skill) ?? skill) + rel.slice(skill.length);
-  };
   const local = new Set([...onDisk].map((rel) => rename(rel, names)));
-  const entryFor = entriesOf(state);
+  const entryFor = entriesOf(root, state);
   const files = [...new Set([...local, ...theirs])].map((rel) => {
     const abs = join(root.local, rename(rel, respelled));
     const at = { rel, repoPath: repoPathOf(root, rel), abs };
@@ -191,18 +155,23 @@ function findIgnored(
   const fresh = rows.filter(
     (r) => r.ids.length > 0 && r.theirs === undefined && r.verdict !== 'hold',
   );
+  // Where only this machine changed a .gitignore, the next commit has the local one.
+  const changed = rows.filter(
+    (r) => basename(r.rel) === '.gitignore' && (r.verdict === 'copy' || r.verdict === 'delete'),
+  );
   const rules = ignoreRules(
-    state.repo,
+    state,
+    root.repo,
     fresh.map((r) => r.repoPath),
+    new Map(changed.map((r) => [r.repoPath, rulesOnDisk(r.abs)])),
   );
   const dropped = new Set<SyncedRow>();
   const hidden = new Map<SyncedRow, string>();
   for (const row of fresh) {
     const rule = rules.get(row.repoPath);
     if (rule === undefined) continue;
-    if (!rule.startsWith(`${root.repo}/`)) dropped.add(row);
-    // One the upstream commit lacks was left by a stopped push, and goes before the next commit.
-    else if (state.theirs.has(rule)) hidden.set(row, rule);
+    if (rule.startsWith(`${root.repo}/`)) hidden.set(row, rule);
+    else dropped.add(row);
   }
   return { dropped, hidden };
 }
@@ -214,16 +183,19 @@ function findIgnored(
 function keepTheirRules(rows: SyncedRow[], inUse: Set<string>): string[] {
   const kept = rows.filter(
     (r) =>
-      inUse.has(r.repoPath) &&
-      r.theirs !== r.base &&
-      (r.verdict === 'replace' || r.verdict === 'delete'),
+      inUse.has(r.repoPath) && !isTaken(r) && (r.verdict === 'replace' || r.verdict === 'delete'),
   );
   for (const r of kept) r.verdict = r.ids.length > 0 ? 'leave' : 'keep';
-  return kept.filter((r) => r.verdict === 'leave').map((r) => r.rel);
+  return kept.filter((r) => r.ids.length > 0 && isChangedHere(r)).map((r) => r.rel);
 }
 
-/** Plan one synced folder, writing nothing. */
-export function planFiles(root: SyncedRoot, state: SyncedState): SyncedPlan {
+/**
+ * Plan one synced folder, writing nothing.
+ *
+ * @param isPull - Count files that another machine's `.gitignore` hides as part of their skill: a
+ *   pull that removes the skill removes them too.
+ */
+export function planFiles(root: SyncedRoot, state: SyncedState, isPull = false): SyncedPlan {
   const inGit = upstreamFiles(root, state);
   const rows = readRows(
     root,
@@ -239,12 +211,15 @@ export function planFiles(root: SyncedRoot, state: SyncedState): SyncedPlan {
   const isBlocked = (r: SyncedRow): boolean =>
     upstreamDirs.has(r.rel) ||
     parentsOf(r.rel).some((dir) => state.theirs.has(repoPathOf(root, dir)));
-  const notSent = [...hidden.keys()].filter(isSent);
+  // Files that using a skill makes are not worth a word.
+  const [blocked, notSent] = [true, false].map((is) =>
+    [...hidden.keys()].filter((r) => isSent(r) && !isCache(r.rel) && isBlocked(r) === is),
+  );
   for (const r of rows) if (isIgnored(r) && isBlocked(r)) r.verdict = 'leave';
   const notes = decideSkills(
     root,
     state,
-    rows.filter((r) => r.verdict !== 'hold' && !isIgnored(r)),
+    rows.filter((r) => r.verdict !== 'hold' && !(isPull ? dropped.has(r) : isIgnored(r))),
   );
   const keptRules = keepTheirRules(rows, new Set(hidden.values()));
 
@@ -256,9 +231,6 @@ export function planFiles(root: SyncedRoot, state: SyncedState): SyncedPlan {
   const isInTheWay = (rel: string): boolean =>
     copyDirs.has(rel) || parentsOf(rel).some((dir) => copy.has(dir));
   const inTheWay = pick('keep').filter(isInTheWay);
-  const changing = new Set(
-    rows.filter((r) => isSent(r) || r.verdict === 'delete').map((r) => r.repoPath),
-  );
   return {
     rows,
     copy: [...copy],
@@ -274,7 +246,8 @@ export function planFiles(root: SyncedRoot, state: SyncedState): SyncedPlan {
     held: pick('hold'),
     unchecked,
     ...notes,
-    unsent: [...notes.unsent, ...keptRules],
-    hidden: notSent.filter((r) => !changing.has(hidden.get(r)!)).map((r) => r.rel),
+    unsent: [...notes.unsent, ...keptRules, ...blocked.map((r) => r.rel)],
+    hidden: notSent.map((r) => r.rel),
+    ignored: new Set(rows.filter(isIgnored).map((r) => r.rel)),
   };
 }

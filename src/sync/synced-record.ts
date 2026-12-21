@@ -22,9 +22,9 @@ import { skillsRoot } from './skills-sync.ts';
 import { fileCount, nameList } from './synced-report.ts';
 import { ABSENT, contentOf, isCache, UNKNOWN, type SyncedRow } from './synced-decide.ts';
 import { planFiles } from './synced-files.ts';
-import { folderKey, recordKey, relOnDisk, type SyncedRoot } from './synced-roots.ts';
+import { folderKey, isIn, recordKey, relOnDisk, type SyncedRoot } from './synced-roots.ts';
 import { findPrivate, keptPaths, noteKept, planKept } from './synced-private.ts';
-import { readSynced, SYNCED_RECORD_KIND, type SyncedState } from './synced-state.ts';
+import { readRecord, readSynced, SYNCED_RECORD_KIND, type SyncedState } from './synced-state.ts';
 
 /** One synced folder, and how a pull removes files from it that another machine deleted. */
 type Recorded = {
@@ -104,7 +104,9 @@ function entryOf(
   }
   // A difference the pull left on purpose: its disk cannot store the exec bit, or private files
   // need the old .gitignore. One that was edited or added here is still to be sent.
-  const isSynced = row.mine !== undefined && ids.includes(row.mine);
+  // Without any record that cannot be told, but for skills, where `isOld` says it.
+  const isUnknown = state.record === undefined && row.isOld === undefined && theirs !== undefined;
+  const isSynced = row.mine === undefined ? isUnknown : ids.includes(row.mine);
   const isKeptRule = isSynced && state.keptIgnores.has(row.abs);
   const isMode = ids.some((id) => contentOf(id) === contentOf(theirs));
   if (isPull && ids.length > 0 && (isMode || isKeptRule)) {
@@ -126,14 +128,6 @@ export type After = {
   only?: SyncedRoot;
 };
 
-/** Whether a record key is about a file in `root`. */
-function isIn(root: SyncedRoot, key: string): boolean {
-  const [repoPath, abs = ''] = key.split('\0');
-  const isUnder = (path: string, dir: string, by: string): boolean =>
-    path === dir || path.startsWith(dir + by);
-  return isUnder(repoPath, root.repo, '/') && isUnder(abs, root.local, sep);
-}
-
 /** Whether nothing, or a link, is where the folder should be. */
 function isAway(root: SyncedRoot): boolean {
   const st = lstatSync(root.local, { throwIfNoEntry: false });
@@ -148,9 +142,10 @@ function oldEntries(
 ): Record<string, ManifestEntry> {
   const isKept = (key: string): boolean =>
     away.some(({ root }) => isIn(root, key)) || (only !== undefined && !isIn(only, key));
-  // Entries come from a file anybody can edit; `planFiles` skips those of the wrong type.
+  // Entries come from a file anybody can edit; `planFiles` skips those of the wrong type. Read anew,
+  // as a pull records one folder after the other with the same state.
   return Object.fromEntries(
-    Object.entries(state.record ?? {}).filter(
+    Object.entries(readRecord(state.firstCommit) ?? {}).filter(
       (e): e is [string, ManifestEntry] => Boolean(e[1]) && isKept(e[0]),
     ),
   );

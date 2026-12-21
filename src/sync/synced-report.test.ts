@@ -128,9 +128,15 @@ describe('reportPush', () => {
 it('reportRemovals names each removed skill with unsent changes', () => {
   reportRemovals([], 'ts');
   // One the pull left in place after all.
-  reportRemovals([import.meta.filename], 'ts');
+  reportRemovals([[import.meta.filename]], 'ts');
   expect(lines).toEqual([]);
-  reportRemovals(['/s/x/a', '/s/y/b'], 'ts');
+  reportRemovals(
+    [
+      [import.meta.filename, '/s/x/a'],
+      ['/s/y/b', '/s/y/c'],
+    ],
+    'ts',
+  );
   expect(lines[0]).toContain('removed 2 skills the sync repo does not have, with changes here');
   expect(lines[0]).toContain('/s/x/a, /s/y/b. Copies are in ');
 });

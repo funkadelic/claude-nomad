@@ -1,14 +1,21 @@
 /** Asks git which files of a synced folder its ignore rules hide. */
 
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
 
 import { die, gitCaptureRaw } from '../core/utils.ts';
 import { parentsOf } from './remap.mirror.ts';
-import { obstruction } from './remap.selective.ts';
-import { orStop } from './synced-state.ts';
+import { orStop, type SyncedState } from './synced-state.ts';
 
 /** Run `git check-ignore` on `rels` in `dir`. `undefined` when git cannot say. */
 function checkIgnore(
@@ -53,49 +60,62 @@ export function ignoredIn(
   return paths && new Set(paths.map((path) => path.slice(2).split('/').join(sep)));
 }
 
-/** `git check-ignore -v` for repo paths, with `dir` as the work tree. */
-const askRules = (repo: string, dir: string, paths: string[]): string[] =>
-  paths.length === 0
-    ? []
-    : orStop(repo, () => checkIgnore(repo, dir, paths, [], ['-v']) ?? die('git check-ignore'));
+/** Bytes of a real file at `path`. Git reads no rules from a link or a folder. */
+export const rulesOnDisk = (path: string): Buffer | undefined =>
+  lstatSync(path, { throwIfNoEntry: false })?.isFile() ? readFileSync(path) : undefined;
 
-/** `askRules` for paths below a link: in a folder with only the ignore files above the link. */
-function askBelowLinks(repo: string, paths: string[]): string[] {
-  if (paths.length === 0) return [];
-  const dir = mkdtempSync(join(tmpdir(), 'nomad-ignore-'));
-  try {
-    for (const parent of new Set(paths.flatMap((p) => parentsOf(p.split('/').join(sep))))) {
-      const from = join(repo, parent, '.gitignore');
-      if (obstruction(repo, from) !== undefined) continue;
-      if (!lstatSync(from, { throwIfNoEntry: false })?.isFile()) continue;
-      mkdirSync(join(dir, parent), { recursive: true });
-      copyFileSync(from, join(dir, parent, '.gitignore'));
-    }
-    return askRules(repo, dir, paths);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+/** The upstream commit's `.gitignore` at a repo path. */
+function upstreamRules(state: SyncedState, path: string): Buffer | undefined {
+  const id = state.theirs.get(path);
+  if (id === undefined || id.startsWith('120000')) return undefined;
+  const args = ['cat-file', 'blob', id.split(' ')[1]];
+  return orStop(state.repo, () =>
+    execFileSync('git', args, { cwd: state.repo, stdio: ['ignore', 'pipe', 'pipe'] }),
+  );
 }
 
 /**
  * The ignore file that keeps git from committing each repo path, as git names it: a repo path, or
  * the path of a file outside the repo. Paths git would commit are left out. Stops when git fails.
+ *
+ * Asked in a folder of its own, with the rules the next commit will have. The sync repo's folder
+ * can hold what a stopped push left, and git refuses a path below a link.
+ *
+ * @param folder - Repo path of the synced folder. Above it, the rules on disk count.
+ * @param changed - Its `.gitignore` files that push changes, by repo path; `undefined` for a deleted one.
  */
-export function ignoreRules(repo: string, repoPaths: string[]): Map<string, string> {
+export function ignoreRules(
+  state: SyncedState,
+  folder: string,
+  repoPaths: string[],
+  changed: ReadonlyMap<string, Buffer | undefined>,
+): Map<string, string> {
   const rules = new Map<string, string>();
   // Without its own .git, git would answer for a repo further up.
-  if (!existsSync(join(repo, '.git'))) return rules;
-  // Git refuses a path below a link, and then answers for none of them.
-  const isBelowLink = (path: string): boolean => {
-    const target = join(repo, path);
-    return ![undefined, target].includes(obstruction(repo, target));
+  if (repoPaths.length === 0 || !existsSync(join(state.repo, '.git'))) return rules;
+  const textOf = (path: string): Buffer | undefined => {
+    if (!path.startsWith(`${folder}/`)) return rulesOnDisk(join(state.repo, path));
+    return changed.has(path) ? changed.get(path) : upstreamRules(state, path);
   };
-  const below = repoPaths.filter(isBelowLink);
-  const plain = repoPaths.filter((path) => !below.includes(path));
-  // Four fields per path: source, line, pattern, path. A `!` pattern is one that shows the path.
-  const fields = [...askRules(repo, repo, plain), ...askBelowLinks(repo, below)];
-  for (let i = 0; i < fields.length; i += 4) {
-    if (!fields[i + 2].startsWith('!')) rules.set(fields[i + 3].slice(2), fields[i]);
+  const dir = mkdtempSync(join(tmpdir(), 'nomad-ignore-'));
+  try {
+    for (const parent of new Set(repoPaths.flatMap((p) => parentsOf(p.split('/').join(sep))))) {
+      const path = join(parent, '.gitignore');
+      const text = textOf(path.split(sep).join('/'));
+      if (text === undefined) continue;
+      mkdirSync(join(dir, parent), { recursive: true });
+      writeFileSync(join(dir, path), text);
+    }
+    // Four fields per path: source, line, pattern, path. A `!` pattern is one that shows the path.
+    const fields = orStop(
+      state.repo,
+      () => checkIgnore(state.repo, dir, repoPaths, [], ['-v']) ?? die('git check-ignore'),
+    );
+    for (let i = 0; i < fields.length; i += 4) {
+      if (!fields[i + 2].startsWith('!')) rules.set(fields[i + 3].slice(2), fields[i]);
+    }
+    return rules;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
-  return rules;
 }

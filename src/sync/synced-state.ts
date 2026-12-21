@@ -114,7 +114,7 @@ function readTheirs(repo: string, modes: boolean): Map<string, string> {
 }
 
 /** This machine's record, unless it is missing, damaged or about another sync repo. */
-function readRecord(firstCommit: string): SyncedState['record'] {
+export function readRecord(firstCommit: string): SyncedState['record'] {
   const record = readManifest(syncedRecordPath());
   return record?.scannerVersion === SYNCED_RECORD_KIND && record.configHash === firstCommit
     ? record.files

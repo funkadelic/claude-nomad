@@ -20,6 +20,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type * as remapSize from './remap.size.ts';
 import type * as syncedIgnore from './synced-ignore.ts';
 import type { SyncedRow } from './synced-decide.ts';
+import type { SyncedRoot } from './synced-roots.ts';
 import type { SyncedState } from './synced-state.ts';
 import { g, gitOut, setTestIdentity } from '../test-support/git.ts';
 import {
@@ -55,6 +56,12 @@ afterEach(() => {
 
 const recordPath = (): string =>
   join(w.home, '.cache', 'claude-nomad', 'synced-files-test-host.json');
+
+const syncedRootOf = (repo: string, local: string): SyncedRoot => ({
+  repo,
+  local,
+  isExcluded: () => false,
+});
 
 /** The two folders push sends by the same rules on every platform. */
 const FOLDERS = [
@@ -488,6 +495,111 @@ describe.each(TESTED)('push of $name', ({ name, repo, local, push }) => {
       expect(after()).toEqual({ 'SKILL.md': 's', 'b.md': 'b', 'n.md': 'n' });
     });
 
+    it('never sends what their .gitignore hides after a push that stopped', async () => {
+      mine(inX({ '.gitignore': 'a\n' }));
+      await send();
+      theirs(inX({ '.gitignore': 'a\n.secret\n', 'b.md': null }));
+      mine(inX({ 'SKILL.md': 'mine\n' }));
+      await copy();
+      mine(inX({ '.secret': 'private\n' }));
+      const synced = await send();
+      expect(synced.hidden).toEqual([`${repo}/${x}/.secret`]);
+      // The .gitignore here is an old one, not a change that was not sent.
+      expect(synced.unsent).toEqual([]);
+      expect(after()['.gitignore']).toBe('a\n.secret');
+    });
+
+    it('never sends what their .gitignore hides when the edited one here was kept by a pull', async () => {
+      const [KEPT, THEIRS] = ['priv\n', 'keys\n'];
+      mine(inX({ '.gitignore': KEPT, priv: 'p\n' }));
+      await send();
+      theirs(inX({ '.gitignore': THEIRS }));
+      w.rebase();
+      const { readSynced } = await import('./synced-state.ts');
+      const pulled = readSynced(w.repo);
+      pulled.keptIgnores.set(join(local(), x, '.gitignore'), 1);
+      const { recordSynced } = await import('./synced-record.ts');
+      recordSynced(null, { ts: 'pull', synced: pulled });
+      mine(inX({ '.gitignore': `${KEPT}more\n`, keys: 'private\n' }));
+      const synced = await send();
+      expect(after()).toEqual({ '.gitignore': 'keys', 'SKILL.md': 's', 'b.md': 'b' });
+      expect(synced.unsent).toEqual([`${repo}/${x}/.gitignore`]);
+      // With nothing left to hide, the edit goes out, and is named.
+      mine(inX({ keys: null }));
+      expect((await send()).replaced).toEqual([`${repo}/${x}/.gitignore`]);
+      expect(after()['.gitignore']).toBe('priv\nmore');
+    });
+
+    it.skipIf(process.platform === 'win32')(
+      'reads the ignore files of a sync repo that is behind a link',
+      async () => {
+        w.upstream({ '.gitignore': '*.log\n' });
+        theirs(inX({ '.gitignore': '.secret\n', 'b.md': null }));
+        mine(inX({ '.secret': 'private\n', 'run.log': 'l\n', 'SKILL.md': 'mine\n' }));
+        w.rebase();
+        const link = join(tmp, 'link');
+        symlinkSync(w.repo, link);
+        const { readSynced } = await import('./synced-state.ts');
+        const synced = readSynced(link);
+        await push(synced);
+        expect(synced.hidden).toEqual([`${repo}/${x}/.secret`]);
+        expect(readFileSync(inRepo(`${x}/.gitignore`), 'utf8')).toBe('.secret\n');
+      },
+    );
+
+    it('is sent whole once a .gitignore from there that hid all of it is removed here', async () => {
+      const above = x === 'x' ? '.gitignore' : 'skills/.gitignore';
+      theirs({ ...inX({ 'SKILL.md': null, 'b.md': null }), [above]: 'x\n' });
+      mine({ [above]: 'x\n' });
+      w.rebase();
+      await record();
+      mine({ ...inX({ 'b.md': 'mine\n' }), [above]: null });
+      await send();
+      expect(after()).toEqual({ 'SKILL.md': 's', 'b.md': 'mine' });
+    });
+
+    it('is not warned about for cache files a .gitignore from there hides', async () => {
+      theirs(inX({ '.gitignore': '__pycache__/\n' }));
+      mine(inX({ '__pycache__/r.pyc': 'x' }));
+      expect((await send()).hidden).toEqual([]);
+    });
+
+    it('says that a hidden file in the way of theirs is removed by the next pull', async () => {
+      theirs(inX({ '.gitignore': 'data/\n', data: 'a file\n' }));
+      mine(inX({ 'data/mine.md': 'm\n' }));
+      const synced = await send();
+      expect([synced.hidden, synced.unsent]).toEqual([[], [`${repo}/${x}/data/mine.md`]]);
+      expect(after().data).toBe('a file');
+    });
+
+    it('leaves a file that their .gitignore hides out of what a dry run checks', async () => {
+      theirs(inX({ '.gitignore': '.secret\n' }));
+      mine(inX({ '.secret': 'private\n', 'n.md': 'n\n' }));
+      w.rebase();
+      const { readSynced } = await import('./synced-state.ts');
+      const { stageFiles } = await import('./synced-apply.ts');
+      const root = { ...syncedRootOf(repo, local()), skills: x === 'x' ? '' : 'skills' } as const;
+      expect(stageFiles(root, readSynced(w.repo), join(tmp, 'tree'))).toBe(1);
+    });
+
+    it.skipIf(process.platform === 'win32')(
+      'protects a .gitignore in a folder spelled in another case on a disk that ignores case',
+      async () => {
+        theirs(inX({ 'sub/.gitignore': 'keys\n', 'sub/k.md': 'k\n' }));
+        mine(inX({ 'Sub/k.md': 'k\n', 'Sub/keys': 'private\n', 'Sub/n.md': 'n\n' }));
+        vi.resetModules();
+        vi.doMock('node:fs', asOneFolder(join(local(), x, 'sub'), join(local(), x, 'Sub')));
+        try {
+          expect((await send()).hidden).toEqual([`${repo}/${x}/sub/keys`]);
+        } finally {
+          vi.doUnmock('node:fs');
+        }
+        expect(Object.keys(after()).sort()).toEqual(
+          ['SKILL.md', 'b.md', 'sub/.gitignore', 'sub/k.md', 'sub/n.md'].sort(),
+        );
+      },
+    );
+
     it('is not named as sent again when a .gitignore there hides all of it', async () => {
       const above = x === 'x' ? '.gitignore' : 'skills/.gitignore';
       theirs({ ...inX({ 'SKILL.md': null, 'b.md': null }), [above]: 'x\n' });
@@ -588,10 +700,13 @@ describe.each(TESTED)('push of $name', ({ name, repo, local, push }) => {
       w.rebase();
       const { readSynced } = await import('./synced-state.ts');
       const { ignoreRules } = await import('./synced-ignore.ts');
+      const synced = readSynced(w.repo);
+      const ask = (at: string, paths: string[]): Map<string, string> =>
+        ignoreRules({ ...synced, repo: at }, repo, paths, new Map());
       applyFiles(join(tmp, 'broken'), { '.git/x': '', a: '' });
-      expect(() => ignoreRules(join(tmp, 'broken'), ['a'])).toThrow('could not read what');
-      expect(ignoreRules(tmp, ['a'])).toEqual(new Map());
-      expect(ignoreRules(readSynced(w.repo).repo, [])).toEqual(new Map());
+      expect(() => ask(join(tmp, 'broken'), ['a'])).toThrow('could not read what');
+      expect(ask(tmp, ['a'])).toEqual(new Map());
+      expect(ask(w.repo, [])).toEqual(new Map());
     });
 
     it('names a new file that a .gitignore from there hides', async () => {
@@ -1073,7 +1188,7 @@ describe.each(TESTED)('push of $name', ({ name, repo, local, push }) => {
     expect(w.inOrigin(repo)).toEqual({ 'x/a.md': 'a' });
     expect([synced.left, synced.replaced]).toEqual([0, []]);
     const saved = JSON.parse(readFileSync(recordPath(), 'utf8')) as { files: object };
-    expect(Object.keys(saved.files).filter((key) => !key.startsWith(`${repo}\0`))).toEqual([
+    expect(Object.keys(saved.files).filter((key) => !key.startsWith(`${repo}/\0`))).toEqual([
       `${repo}/x/a.md\0${join(local(), 'x', 'a.md')}`,
     ]);
   });

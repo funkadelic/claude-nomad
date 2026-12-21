@@ -92,9 +92,10 @@ function countLeft(root: SyncedRoot, state: SyncedState, left: string[]): number
  */
 export function pushFiles(root: SyncedRoot, state: SyncedState, dryRun = false): void {
   const plan = planFiles(root, state);
-  for (const what of ['replaced', 'unchecked', 'resent', 'spared', 'unsent', 'hidden'] as const) {
+  for (const what of ['replaced', 'unchecked', 'spared', 'unsent', 'hidden'] as const) {
     state[what].push(...plan[what].map((rel) => repoPathOf(root, rel)));
   }
+  state.resent.push(...plan.resent.map((files) => repoPathOf(root, files[0])));
   const changedThere = plan.rows.filter((r) => r.verdict === 'leave' && r.theirs !== r.base);
   state.left += countLeft(
     root,
@@ -164,16 +165,16 @@ export function keepUpstream(
  * same repo paths. Returns how many files that was.
  */
 export function stageFiles(root: SyncedRoot, state: SyncedState, tmpRoot: string): number {
-  const { copy, rows } = planFiles(root, state);
+  const { copy, rows, ignored } = planFiles(root, state);
   const target = join(tmpRoot, root.repo);
-  const sent = rows.filter((r) => copy.includes(r.rel));
+  const sent = rows.filter((r) => copy.includes(r.rel) && !ignored.has(r.rel));
   for (const { abs, rel } of sent) copyEntry(abs, target, join(target, rel));
   return sent.length;
 }
 
 /**
  * Skills with changes never sent that a pull is about to remove, as the sync repo lacks them:
- * one changed file of each. Only for a message, so a folder that cannot be read has none.
+ * the changed files of each. Only for a message, so a folder that cannot be read has none.
  *
  * @param isRemoved - Whether the pull removes a local file the sync repo lacks.
  */
@@ -181,11 +182,13 @@ export function unsentRemovals(
   root: SyncedRoot,
   state: SyncedState,
   isRemoved: (rel: string) => boolean = () => true,
-): string[] {
+): string[][] {
   if (state.isFailed || !hasRealFolder(root)) return [];
   try {
-    const { resent, added } = planFiles(root, state);
-    return [...resent, ...added].filter(isRemoved).map((rel) => join(root.local, rel));
+    const { resent, added } = planFiles(root, state, true);
+    return [...resent, ...added]
+      .filter((files) => isRemoved(files[0]))
+      .map((files) => files.map((rel) => join(root.local, rel)));
   } catch {
     return [];
   }

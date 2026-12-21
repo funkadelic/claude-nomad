@@ -7,15 +7,16 @@ import { idsOnDisk, orStop, type SyncedState } from './synced-state.ts';
 
 /** A repo path as the project it is in, `''` for your own skills, and the rest of the path. */
 function splitPlace(repoPath: string): { project: string; place: string } {
-  const path = looseKey(repoPath);
-  const project = /^shared\/extras\/([^/]+)\//.exec(path)?.[1] ?? '';
-  return { project, place: project === '' ? path : path.slice(`shared/extras/${project}/`.length) };
+  const project = /^shared\/extras\/([^/]+)\//.exec(repoPath)?.[1] ?? '';
+  const start = project === '' ? 0 : `shared/extras/${project}/`.length;
+  return { project, place: looseKey(repoPath.slice(start)) };
 }
 
 /** Every blob the upstream branch ever had in a skills folder, by place and then project. */
 function readHistory(repo: string): NonNullable<SyncedState['history']> {
   // The user's git config must not add lines to the output, or leave the first commit out.
-  const config = ['-c', 'log.showSignature=false', '-c', 'log.showRoot=true'];
+  const settings = ['log.showSignature=false', 'log.showRoot=true', 'log.diffMerges=separate'];
+  const config = settings.flatMap((setting) => ['-c', setting]);
   const log = ['log', '--raw', '-z', '-m', '--full-history', '--no-renames', '--no-abbrev'];
   const skills = ':(glob)shared/extras/*/.claude/skills';
   const paths = ['shared/skills', skills, `${skills}/**`];
@@ -35,7 +36,7 @@ function readHistory(repo: string): NonNullable<SyncedState['history']> {
 
 /**
  * A lookup for `decideSkill`, reading the history on first use only. Leaves out the file mode, and
- * upper and lower case. With line endings git would convert, either form counts. Another project's
+ * upper and lower case below the project. With line endings git would convert, either form counts. Another project's
  * history counts only when that project is gone from the sync repo, as it may have been renamed.
  */
 export function historyOf(state: SyncedState): (row: SyncedRow) => boolean {

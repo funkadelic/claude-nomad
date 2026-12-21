@@ -84,9 +84,11 @@ export function reportPush(state: SyncedState, dryRun = false): void {
   }
 }
 
-/** Name what `unsentRemovals` found, once the pull has removed it: a file still there was kept. */
-export function reportRemovals(found: string[], ts: string): void {
-  const files = found.filter((f) => lstatSync(f, { throwIfNoEntry: false }) === undefined);
+/** Name a file of each skill `unsentRemovals` found, once the pull is done: one still there was kept. */
+export function reportRemovals(found: string[][], ts: string): void {
+  const isGone = (file: string): boolean =>
+    lstatSync(file, { throwIfNoEntry: false }) === undefined;
+  const files = found.flatMap((own) => own.find(isGone) ?? []);
   if (files.length === 0) return;
   warn(
     `removed ${files.length} ${files.length === 1 ? 'skill' : 'skills'} the sync repo does not have, with changes here that were never sent: ${nameList(files)}. ` +

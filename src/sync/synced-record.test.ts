@@ -207,6 +207,84 @@ describe('recordSynced', () => {
     expect(w.inOrigin(SKILLS)).toEqual({});
   });
 
+  it.skipIf(process.platform === 'win32')(
+    'finds the entry of a file whose own name another machine spelled differently',
+    async () => {
+      applyFiles(skills(), { 'x/SKILL.md': '1\n', 'x/readme.md': '1\n' });
+      w.upstream({ [`${SKILLS}/x/SKILL.md`]: '1\n', [`${SKILLS}/x/Readme.md`]: '1\n' });
+      vi.resetModules();
+      const [alias, real] = ['Readme.md', 'readme.md'].map((f) => join(skills(), 'x', f));
+      vi.doMock('node:fs', asOneFolder(alias, real));
+      await send();
+      w.upstreamEdit((clone) => rmSync(join(clone, SKILLS, 'x'), { recursive: true }));
+      expect((await send()).resent).toEqual([]);
+      expect(w.inOrigin(SKILLS)).toEqual({});
+    },
+  );
+
+  it('does not take a project renamed by case only for one another machine deleted', async () => {
+    const files = { 'a.md': '1\n', 'skills/x/SKILL.md': '1\n' };
+    applyFiles(join(w.proj, '.claude'), files);
+    await send();
+    const map = join(w.repo, 'path-map.json');
+    const renamed = readFileSync(map, 'utf8').replaceAll('"p"', '"P"');
+    w.upstream({ 'path-map.json': renamed });
+    await send();
+    expect(Object.keys(w.inOrigin('shared/extras/P/.claude')).sort()).toEqual(Object.keys(files));
+    await record('pull');
+    expect(readFileSync(join(w.proj, '.claude', 'a.md'), 'utf8')).toBe('1\n');
+  });
+
+  it('records a .gitignore a pull kept, also without a record from before', async () => {
+    const at = 'shared/extras/p/.claude/.gitignore';
+    applyFiles(join(w.proj, '.claude'), { '.gitignore': 'a\nnotes.md\n', 'notes.md': 'n\n' });
+    w.upstream({ [at]: 'a\nnotes.md\n' });
+    w.upstream({ [at]: 'a\n' });
+    w.rebase();
+    const { readForPull } = await import('./synced-state.ts');
+    const synced = readForPull(w.repo);
+    (await import('./extras/extras.ts')).remapExtrasPull('pull', { synced });
+    (await import('./synced-record.ts')).recordSynced(null, { ts: 'pull', synced });
+    expect((await send()).replaced).toEqual([]);
+    expect(w.inOrigin('shared/extras/p/.claude')).toEqual({ '.gitignore': 'a' });
+  });
+
+  it('records each project right after a pull copied it', async () => {
+    const at = 'shared/extras/p/.claude/skills/x';
+    applyFiles(join(w.proj, '.claude'), { 'skills/x/SKILL.md': '1\n' });
+    applyFiles(skills(), { 'x/SKILL.md': '1\n' });
+    await send();
+    w.upstream({ [`${at}/n.md`]: 'n\n', [`${SKILLS}/x/SKILL.md`]: '2\n' });
+    w.rebase();
+    applyFiles(skills(), { 'x/SKILL.md': '2\n' });
+    const { readSynced } = await import('./synced-state.ts');
+    const { skillsRoot } = await import('./skills-sync.ts');
+    const synced = readSynced(w.repo);
+    (await import('./synced-record.ts')).recordSynced(null, { synced, only: skillsRoot() });
+    // The pull fails after this step, so nothing else is recorded.
+    (await import('./extras/extras.ts')).remapExtrasPull('pull', { synced });
+    expect(recorded()).toMatchObject({
+      [`${at}/n.md`]: blobOf('n\n'),
+      [`${SKILLS}/x/SKILL.md`]: blobOf('2\n'),
+    });
+    w.upstream({ [`${at}/n.md`]: null, [`${at}/SKILL.md`]: null });
+    expect((await send()).resent).toEqual([]);
+    expect(w.inOrigin('shared/extras/p/.claude')).toEqual({});
+  });
+
+  it.skipIf(process.platform === 'win32')(
+    'does not take a link in place of the skills folder for one deleted here',
+    async () => {
+      applyFiles(skills(), { 'x/SKILL.md': '1\n' });
+      await send();
+      w.upstreamEdit((clone) => {
+        rmSync(join(clone, SKILLS), { recursive: true });
+        symlinkSync('/nowhere', join(clone, SKILLS));
+      });
+      expect((await send()).spared).toEqual([]);
+    },
+  );
+
   it('counts a project folder as not recorded while only the skills folder is', async () => {
     const skill = 'shared/extras/p/.claude/skills/x/SKILL.md';
     w.upstream({ [skill]: '1\n' });

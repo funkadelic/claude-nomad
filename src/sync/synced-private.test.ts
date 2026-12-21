@@ -452,6 +452,25 @@ describe('a project skill another machine deleted, with changes never sent', () 
     expect(out.join('\n')).toContain(join(claude(), 'skills', 'new', 'SKILL.md'));
   });
 
+  it('is named by a file that is gone, not by the .gitignore the pull keeps', async () => {
+    applyFiles(claude(), {
+      'skills/new/.gitignore': 'priv\n',
+      'skills/new/priv': 'p\n',
+      'skills/new/SKILL.md': 'new\n',
+    });
+    (await import('./extras/extras.ts')).remapExtrasPull('pull-x', {});
+    expect(isThere(join(claude(), 'skills', 'new', '.gitignore'))).toBe(true);
+    expect(out.join('\n')).toContain(join(claude(), 'skills', 'new', 'SKILL.md'));
+  });
+
+  it('is named too when a .gitignore that comes with the pull hides it', async () => {
+    w.upstream({ 'shared/extras/p/.claude/skills/.gitignore': 'new/\n' });
+    w.rebase();
+    applyFiles(claude(), { 'skills/new/SKILL.md': 'new\n' });
+    (await import('./extras/extras.ts')).remapExtrasPull('pull-x', {});
+    expect(out.join('\n')).toContain(join(claude(), 'skills', 'new', 'SKILL.md'));
+  });
+
   it('is not named when the folder in the sync repo cannot be read', async () => {
     const { unsentRemovals } = await import('./synced-apply.ts');
     const { claudeExtraRoot } = await import('./extras/core.ts');

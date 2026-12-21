@@ -1,6 +1,6 @@
 /** One synced folder: where it is on both sides, and which files are in it. */
 
-import { existsSync, lstatSync } from 'node:fs';
+import { lstatSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 
 import { isDeniedName } from '../core/config.ts';
@@ -57,7 +57,16 @@ export const recordKey = (row: Pick<SyncedRow, 'repoPath' | 'abs'>): string =>
 
 /** Key of the entry that says a folder was recorded, so that a file without one is new. */
 export const folderKey = (root: SyncedRoot): string =>
-  recordKey({ repoPath: root.repo, abs: root.local });
+  // With a `/`, as a link in place of the folder is a file with the plain path.
+  recordKey({ repoPath: `${root.repo}/`, abs: root.local });
+
+/** Whether a record key is about `root` or a file in it. */
+export function isIn(root: SyncedRoot, key: string): boolean {
+  const [repoPath, abs = ''] = key.split('\0');
+  const isUnder = (path: string, dir: string, by: string): boolean =>
+    path === dir || path.startsWith(dir + by);
+  return isUnder(repoPath, root.repo, '/') && isUnder(abs, root.local, sep);
+}
 
 /** Refuse when a folder above the target in the sync repo is a link or a file. */
 function assertPlainParents(root: SyncedRoot, repo: string): void {
@@ -70,8 +79,10 @@ function assertPlainParents(root: SyncedRoot, repo: string): void {
 }
 
 /** Whether both spellings name one file, as on a disk that ignores case. */
-export const isOneFile = (a: string, b: string): boolean =>
-  existsSync(a) && lstatSync(a, { bigint: true }).ino === lstatSync(b, { bigint: true }).ino;
+export function isOneFile(a: string, b: string): boolean {
+  const [one, other] = [a, b].map((p) => lstatSync(p, { bigint: true, throwIfNoEntry: false }));
+  return one !== undefined && one.ino === other?.ino;
+}
 
 /** Local files of `root`, each under the sync repo's spelling when the disk treats both as one file. */
 export function localFiles(root: SyncedRoot, state: SyncedState, theirs: string[]): Set<string> {

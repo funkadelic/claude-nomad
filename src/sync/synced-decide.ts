@@ -34,12 +34,12 @@ export const ABSENT = '-';
 
 /** What push tells the user about one skill: relative paths. */
 export type SkillNotes = {
-  /** A changed file of a skill sent again after another machine deleted it. */
-  resent?: string;
+  /** The changed files of a skill sent again after another machine deleted it. */
+  resent?: string[];
   /** A file another machine changed in a skill that was deleted here, and so stays. */
   spared?: string;
-  /** A changed file of a skill that was never in sync here, and that the sync repo lacks. */
-  added?: string;
+  /** The files of a skill that was never in sync here, and that the sync repo lacks. */
+  added?: string[];
   /** Changes here that are not sent, as the other copy stays. */
   unsent: string[];
 };
@@ -51,12 +51,20 @@ export const contentOf = (id: string | undefined): string | undefined => id?.spl
 const wasRemoved = (r: Pick<SyncedRow, 'ids' | 'base' | 'mine'>): boolean =>
   r.ids.length === 0 && r.mine !== undefined && contentOf(r.mine) === contentOf(r.base);
 
+/** Whether theirs is what this machine last took over. Not where a pull kept an old `.gitignore`. */
+export const isTaken = (r: Pick<SyncedRow, 'theirs' | 'base' | 'mine'>): boolean =>
+  r.theirs === r.base && contentOf(r.mine) === contentOf(r.base);
+
+/** The verdict that sends a file changed here. */
+const send = (r: Pick<SyncedRow, 'theirs' | 'base' | 'mine'>): Verdict =>
+  r.theirs === undefined || isTaken(r) ? 'copy' : 'replace';
+
 /** Decide one file on its own. */
 export function decide(r: Pick<SyncedRow, 'ids' | 'theirs' | 'base' | 'mine'>): Verdict {
   if (r.ids.length === 0) return wasRemoved(r) && r.theirs === r.base ? 'delete' : 'keep';
   if (r.theirs !== undefined && r.ids.includes(r.theirs)) return 'same';
   if (r.mine !== undefined && r.ids.includes(r.mine)) return 'leave';
-  return r.theirs === undefined || r.theirs === r.base ? 'copy' : 'replace';
+  return send(r);
 }
 
 /** Files that running a skill makes. They go along with it, but are no change to it. */
@@ -65,7 +73,8 @@ export const isCache = (rel: string): boolean =>
 
 const isHere = (r: SyncedRow): boolean => r.ids.length > 0;
 
-const isChangedHere = (r: SyncedRow): boolean =>
+/** Whether this machine changed or removed the file since the last sync. */
+export const isChangedHere = (r: SyncedRow): boolean =>
   isHere(r)
     ? r.mine === undefined || !r.ids.includes(r.mine)
     : r.mine !== undefined && (r.base === UNKNOWN || wasRemoved(r));
@@ -88,7 +97,7 @@ function combine(rows: SyncedRow[], isNew: (r: SyncedRow) => boolean): void {
   for (const r of rows) {
     if (!isHere(r)) r.verdict = 'keep';
     else if (!isNew(r)) r.verdict = 'leave';
-    else r.verdict = r.theirs === undefined || !isChangedThere(r) ? 'copy' : 'replace';
+    else r.verdict = send(r);
   }
 }
 
@@ -100,7 +109,7 @@ function replaceWhole(rows: SyncedRow[]): void {
     if (!isHere(r)) r.verdict = r.theirs === undefined ? 'keep' : 'delete';
     else if (!isMine && !isTheirs) r.verdict = 'leave';
     // A file only the other machine deleted comes back, which counts as replacing its change.
-    else r.verdict = isTheirs && (r.theirs !== undefined || !isMine) ? 'replace' : 'copy';
+    else r.verdict = isMine ? send(r) : 'replace';
   }
 }
 
@@ -205,7 +214,7 @@ function decideFiles(
   const wasHere = rows.some((r) => r.mine !== undefined);
   if (hasRecord && !counted.some(isChangedThere)) {
     if (!isGoneThere) return { unsent: [] };
-    return { ...sendAll(differing), ...(wasHere ? {} : { added: changed[0].rel }) };
+    return { ...sendAll(differing), ...(wasHere ? {} : { added: changed.map((r) => r.rel) }) };
   }
 
   // With a record, a file that neither it nor the other copy knows was put here on purpose.
@@ -220,7 +229,7 @@ function decideFiles(
   if (fresh.length === 0) return keepTheirs();
   if (isGoneThere) {
     const isKnown = wasHere || changed.some((r) => r.isOld === true);
-    return { ...sendAll(differing), [isKnown ? 'resent' : 'added']: fresh[0].rel };
+    return { ...sendAll(differing), [isKnown ? 'resent' : 'added']: fresh.map((r) => r.rel) };
   }
   if (canCombine(folder, rows)) {
     combine(differing, isNew);
