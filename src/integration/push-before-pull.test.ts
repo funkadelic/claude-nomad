@@ -164,6 +164,97 @@ describe.skipIf(!hasBinary('git', '--version') || !hasBinary('gitleaks', 'versio
       expect(inOrigin()).toContain('other.jsonl');
     });
 
+    describe('a session another machine continued', () => {
+      const path = `${SESSIONS}/one.jsonl`;
+      const OLD = '{"a":1}\n';
+      const NEW = `${OLD}{"b":2}\n`;
+      const continueThere = (): void => pushUpstreamChange(origin, tmp, path, NEW, 'continue');
+      const synced = (): string => gitOut(['show', `main:${path}`], origin);
+
+      it.each<[string, () => void, string[]]>([
+        ['--full-scan', () => undefined, ['--full-scan']],
+        ['a push without its record', () => rmSync(manifest), []],
+      ])('%s keeps the longer copy and sends the rest', (_n, trigger, args) => {
+        push();
+        continueThere();
+        writeFileSync(join(local, 'new.jsonl'), '{}\n');
+        trigger();
+        push(...args, '--dry-run');
+        push(...args);
+        expect(synced()).toBe(NEW.trim());
+        expect(inOrigin()).toContain('new.jsonl');
+        expect(readFileSync(join(local, 'one.jsonl'), 'utf8')).toBe(OLD);
+      });
+
+      it('an ordinary push keeps it when this machine only pulled the session', () => {
+        rmSync(join(local, 'one.jsonl'));
+        push();
+        pushUpstreamChange(origin, tmp, path, OLD, 'start');
+        expect(runNomad(a, ['pull']).status).toBe(0);
+        expect(readFileSync(join(local, 'one.jsonl'), 'utf8')).toBe(OLD);
+        continueThere();
+        // Nothing here is newer, so the dry run has nothing to list or scan either.
+        const dry = push('--dry-run');
+        expect(dry).toContain('nothing to scan');
+        expect(dry).toContain('would keep 1 session file in the sync repo');
+        expect(dry).not.toMatch(/^\W*p\W*$/m);
+        const real = push();
+        expect(real).toContain('nothing to commit');
+        expect(real).toContain('kept 1 session file in the sync repo');
+        expect(synced()).toBe(NEW.trim());
+      });
+
+      it.each([[[]], [['--full-scan']]])(
+        'lines cut here after a push are removed there (%j)',
+        (args) => {
+          writeFileSync(join(local, 'one.jsonl'), NEW);
+          push();
+          writeFileSync(join(local, 'one.jsonl'), OLD);
+          expect(push(...args, '--dry-run')).not.toContain('would keep');
+          expect(push(...args)).not.toContain('kept');
+          expect(synced()).toBe(OLD.trim());
+        },
+      );
+
+      it.each([[[]], [['--full-scan']]])(
+        'lines cut here after a push that could not reach the remote do not go out (%j)',
+        (args) => {
+          push();
+          writeFileSync(join(local, 'one.jsonl'), `${NEW}{"c":3}\n`);
+          g(['remote', 'set-url', '--push', 'origin', join(tmp, 'nowhere')], a.repo);
+          expect(runNomad(a, ['push']).status).not.toBe(0);
+          g(['remote', 'set-url', '--push', 'origin', origin], a.repo);
+          writeFileSync(join(local, 'one.jsonl'), NEW);
+          push(...args);
+          expect(synced()).toBe(NEW.trim());
+        },
+      );
+
+      it('says that lines cut here stay when the record of the last push is gone', () => {
+        writeFileSync(join(local, 'one.jsonl'), NEW);
+        push();
+        rmSync(manifest);
+        writeFileSync(join(local, 'one.jsonl'), OLD);
+        expect(push()).toContain('If you cut those lines here yourself');
+        expect(synced()).toBe(NEW.trim());
+      });
+
+      it.each([[[]], [['--full-scan']]])(
+        'lines cut here after a push that stopped do not go out (%j)',
+        (args) => {
+          push();
+          const file = join(local, 'one.jsonl');
+          // Built at runtime so no secret sits in this file.
+          const secret = ['gh', 'p_', 'BCcU4rgWmX3aPlSt9bN6yKzD7vH2eF8oG1qZ'].join('');
+          writeFileSync(file, `${NEW}{"text":"tok=${secret}"}\n`);
+          expect(runNomad(a, ['push']).status).toBe(5);
+          writeFileSync(file, NEW);
+          push(...args);
+          expect(synced()).toBe(NEW.trim());
+        },
+      );
+    });
+
     it('refuses a project folder here that is a link, before changing anything', () => {
       syncOther();
       renameSync(local, `${local}-real`);

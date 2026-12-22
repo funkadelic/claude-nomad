@@ -322,6 +322,7 @@ export async function runPushCore(
   // enforcement; a missing map sets map=null (handled below).
   const configHash = computeConfigHash();
   const old = readManifest(manifestPath());
+  const record = old?.files;
   const mapPath = join(repo, 'path-map.json');
   const { map, selection, deleted, newManifest } = loadSelectionForPush(
     mapPath,
@@ -348,7 +349,7 @@ export async function runPushCore(
   // drives which files are copied; unchanged files are left at their existing
   // inode so git's stat-cache stays valid.
   const remap = withSpinner('Syncing sessions', () =>
-    copyStep('sessions', dryRun, () => remapPush(ts, { dryRun, selection, deleted })),
+    copyStep('sessions', dryRun, () => remapPush(ts, { dryRun, selection, deleted, record })),
   );
   // remapExtrasPush lands between remapPush and findGitlinks so the
   // produced `shared/extras/<logical>/<dirname>/` paths are visible to
@@ -405,7 +406,7 @@ export async function runPushCore(
   // return without dying. A real push with a non-empty status still dies.
   if (map === null) {
     if (dryRun) {
-      runDryRunPreview(st, null, repo, { selection, synced });
+      runDryRunPreview(st, null, repo, { selection, synced, record });
       return { tag: 'dry' };
     }
     return die('path-map.json missing, cannot enforce push allow-list');
@@ -417,7 +418,7 @@ export async function runPushCore(
   // which prints any recovery below the rendered tree. The manifest is never
   // written on a dry-run.
   if (dryRun) {
-    runDryRunPreview(st, map, repo, { selection, synced });
+    runDryRunPreview(st, map, repo, { selection, synced, record });
     return { tag: 'dry' };
   }
   // commitAndPush reports whether it actually committed and pushed: the

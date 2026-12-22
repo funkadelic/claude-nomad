@@ -28,9 +28,11 @@ import { claudeHome, repoHome, HOST, SUPPORTED_EXTRAS, type PathMap } from '../.
 import { assertSafeLogical } from '../../core/config.sharedDirs.guard.ts';
 import { claudeExtraRoot } from '../../sync/extras/core.ts';
 import { copyExtras } from '../../sync/extras/extras.ts';
-import { type ManifestDiff } from './manifest.ts';
+import { type Manifest, type ManifestDiff } from './manifest.ts';
 import { copyDirJsonlOnly } from '../../sync/remap.ts';
-import { hasAnyFile } from '../../sync/remap.size.ts';
+import { upstreamReader } from '../../sync/remap.head.ts';
+import { continuedElsewhere, type SyncedVersions } from '../../sync/remap.mirror.ts';
+import { hasAnyFile, listFiles } from '../../sync/remap.size.ts';
 import {
   applySelective,
   assertPlainProjectsRoot,
@@ -54,6 +56,8 @@ export type PreviewOpts = {
   selection: ManifestDiff | undefined;
   /** What push compares files with. */
   synced: SyncedState;
+  /** Files of the last push's manifest, if any. */
+  record: Manifest['files'] | undefined;
 };
 
 /** Rendered neutral Leak scan row when there was nothing to scan. */
@@ -65,6 +69,7 @@ const NOTHING_TO_SCAN_ROW = `${dim(infoGlyph)} nothing to scan, no leaks`;
  * which skips over-cap files like a real push. Without one (cold start), or
  * when the real repo copy is obstructed (`selectionNeedsMirror`, the same
  * check `remapPush` makes), falls back to `copyDirJsonlOnly` (full mirror).
+ * Sessions another machine continued are left out, as push does not send them.
  * Returns `true` when at least one file was staged, so a mirror left empty by
  * the cap is not scanned.
  *
@@ -72,6 +77,7 @@ const NOTHING_TO_SCAN_ROW = `${dim(infoGlyph)} nothing to scan, no leaks`;
  * @param dstDir - Absolute path to `<tmpRoot>/shared/projects/<logical>/`.
  * @param repoDst - Absolute path to the real `<repo>/shared/projects/<logical>/`.
  * @param selection - Manifest diff, or `undefined` for a full copy.
+ * @param versions - What tells which sessions another machine continued.
  * @returns `true` when files were staged, `false` when the dir was skipped.
  */
 function stageSessionDir(
@@ -79,11 +85,16 @@ function stageSessionDir(
   dstDir: string,
   repoDst: string,
   selection: ManifestDiff | undefined,
+  versions: SyncedVersions,
 ): boolean {
   if (selection !== undefined && !selectionNeedsMirror(selection, localDir, repoDst)) {
-    return applySelective({ changed: selection.changed, deleted: [] }, localDir, dstDir) > 0;
+    applySelective({ changed: selection.changed, deleted: [] }, localDir, dstDir);
+  } else {
+    copyDirJsonlOnly(localDir, dstDir);
   }
-  copyDirJsonlOnly(localDir, dstDir);
+  for (const rel of continuedElsewhere(localDir, repoDst, listFiles(dstDir), versions)) {
+    rmSync(join(dstDir, rel));
+  }
   return hasAnyFile(dstDir);
 }
 
@@ -100,10 +111,14 @@ function stageSessionDir(
  *
  * @param tmpRoot - Root of the throwaway staging tree.
  * @param map - Parsed `path-map.json`.
- * @param selection - Optional manifest diff.
+ * @param opts - Optional manifest diff, and the last push's record.
  * @returns Number of session directories staged.
  */
-function stageSessions(tmpRoot: string, map: PathMap, selection?: ManifestDiff): number {
+function stageSessions(
+  tmpRoot: string,
+  map: PathMap,
+  { selection, record }: Partial<PreviewOpts>,
+): number {
   if (typeof map.projects !== 'object' || map.projects === null) return 0;
 
   const reverse = new Map<string, string>();
@@ -119,13 +134,15 @@ function stageSessions(tmpRoot: string, map: PathMap, selection?: ManifestDiff):
   assertPlainProjectsRoot(repoHome());
   const repoProjects = join(repoHome(), 'shared', 'projects');
 
+  const versions = { matchesUpstream: upstreamReader(repoHome()), record };
   let staged = 0;
   for (const dir of readdirSync(localProjects)) {
     const logical = reverse.get(dir);
     if (!logical) continue;
     const localDir = join(localProjects, dir);
     const dstDir = join(tmpRoot, 'shared', 'projects', logical);
-    if (stageSessionDir(localDir, dstDir, join(repoProjects, logical), selection)) staged++;
+    const repoDst = join(repoProjects, logical);
+    if (stageSessionDir(localDir, dstDir, repoDst, selection, versions)) staged++;
   }
   return staged;
 }
@@ -185,15 +202,11 @@ function stageExtras(tmpRoot: string, map: PathMap, synced: SyncedState): number
  *
  * @returns Total number of entries staged.
  */
-function stageAll(
-  tmpRoot: string,
-  map: PathMap,
-  { selection, synced: given }: Partial<PreviewOpts>,
-): number {
+function stageAll(tmpRoot: string, map: PathMap, opts: Partial<PreviewOpts>): number {
   mkdirSync(dirname(tmpRoot), { recursive: true });
-  const synced = given ?? readSynced(repoHome());
+  const synced = opts.synced ?? readSynced(repoHome());
   const staged =
-    stageSessions(tmpRoot, map, selection) +
+    stageSessions(tmpRoot, map, opts) +
     stageExtras(tmpRoot, map, synced) +
     stageChanged(skillsRoot(), synced, tmpRoot);
   const ignoreFile = join(repoHome(), '.gitleaksignore');

@@ -19,13 +19,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { findGitlinks } from '../commands/push/checks.ts';
 import { HOST, type PathMap } from '../core/config.ts';
-import { g, gitInit } from '../test-support/git.ts';
-import { headReader } from './remap.head.ts';
+import { g, gitInit, makeCommit } from '../test-support/git.ts';
+import { headReader, upstreamReader } from './remap.head.ts';
 import {
   applyMirror,
   clearStrayCopies,
   planMirror,
   planProject,
+  reportBehind,
   reportKept,
   type MirrorPlan,
 } from './remap.mirror.ts';
@@ -247,7 +248,7 @@ describe('full re-copy of one project', () => {
       commit();
       put(dst, 'b.jsonl');
       breakGit();
-      expect(run()).toEqual({ staged: false, remove: [], restore: [], kept: 2 });
+      expect(run()).toEqual({ staged: false, remove: [], restore: [], behind: new Set(), kept: 2 });
       expect(readdirSync(dst).sort()).toEqual(['a.jsonl', 'b.jsonl']);
     });
   });
@@ -347,6 +348,7 @@ describe('full re-copy of one project', () => {
         staged: false,
         remove: [],
         restore: [{ rel: NAME, headPath: `shared/projects/p/${NAME}` }],
+        behind: new Set(),
         kept: 2,
       });
       expect([git('status', '--porcelain'), read(NAME)]).toEqual(before);
@@ -454,6 +456,7 @@ describe('full re-copy of one project', () => {
           selection: undefined,
           deleted: undefined,
           compareWithHead: headReader(repo),
+          matchesUpstream: upstreamReader(repo),
           copyLocal: copyDirJsonlOnly,
         };
         expect(() => planProject('p', local, dst, ctx)).toThrow(
@@ -477,4 +480,33 @@ it('reportKept is silent at zero and counts in plain words', () => {
   expect(lines[2]).toMatch(/(?<!would )kept 1 session file found/);
   expect(lines[3]).toMatch(/(?<!would )kept 2 session files found/);
   expect(lines[3]).toContain('comes back on the next pull');
+});
+
+describe('reportBehind', () => {
+  it.each([
+    [0, false, undefined],
+    [1, false, 'kept 1 session file in the sync repo that has more lines'],
+    [2, true, 'would keep 2 session files in the sync repo that have more lines'],
+  ])('%i files, dry run %s', (count, dryRun, text) => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    reportBehind(count, dryRun);
+    const said = log.mock.calls.flat().join('\n');
+    log.mockRestore();
+    if (text === undefined) expect(said).toBe('');
+    else expect(said).toContain(text);
+  });
+});
+
+describe('upstreamReader', () => {
+  it('confirms nothing when git cannot answer', () => {
+    const root = mkdtempSync(join(tmpdir(), 'nomad-upstream-'));
+    const dst = join(root, 'shared', 'projects', 'p');
+    mkdirSync(dst, { recursive: true });
+    writeFileSync(join(dst, 's.jsonl'), 'x\n');
+    expect(upstreamReader(root)(dst, ['s.jsonl'])).toEqual(new Set());
+    gitInit(root);
+    makeCommit(root, 'shared/projects/p/s.jsonl', 'x\n', 'no upstream');
+    expect(upstreamReader(root)(dst, ['s.jsonl'])).toEqual(new Set());
+    rmSync(root, { recursive: true, force: true });
+  });
 });

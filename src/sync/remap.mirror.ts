@@ -4,8 +4,14 @@ import { dirname, join, relative, sep } from 'node:path';
 import { HOST, type PathMap } from '../core/config.ts';
 import { die, log } from '../core/utils.ts';
 import { renameAtomicRetry } from '../core/utils.fs.ts';
-import { type ManifestDiff } from './manifest.ts';
-import { restoreKept, type CompareWithHead, type Restore } from './remap.head.ts';
+import { type Manifest, type ManifestDiff } from './manifest.ts';
+import { isGrownEntry } from './remap.grown.ts';
+import {
+  restoreKept,
+  type CompareWithHead,
+  type MatchesUpstream,
+  type Restore,
+} from './remap.head.ts';
 import {
   applySelective,
   obstruction,
@@ -27,6 +33,8 @@ export type MirrorPlan = {
   remove: string[];
   /** Kept files to put back to git HEAD's content. */
   restore: Restore[];
+  /** Local files not copied in, as the repo has a longer version (`continuedElsewhere`). */
+  behind: ReadonlySet<string>;
   /** How many files that only the repo has stay there. */
   kept: number;
 };
@@ -56,12 +64,57 @@ function assertReachable(localDir: string): void {
   );
 }
 
+/** What tells a session another machine continued from one that was cut here. */
+export type SyncedVersions = {
+  matchesUpstream: MatchesUpstream;
+  /** Files of the last push's manifest, by absolute local path; `undefined` without one. */
+  record?: Manifest['files'];
+};
+
+/**
+ * Which of the local transcripts `rels` another machine continued: the synced copy starts with the
+ * local one and is longer. Only a copy that matches the upstream commit counts. Any other is what a
+ * stopped push left, and may hold lines that were cut here since. Neither does a local file that is
+ * shorter than `record` says it was at the last push: its lines were cut here, and the cut has to
+ * go out. Without a record, a cut cannot be told apart.
+ */
+export function continuedElsewhere(
+  localDir: string,
+  repoDst: string,
+  rels: string[],
+  { matchesUpstream, record }: SyncedVersions,
+): Set<string> {
+  const longer = rels.filter((rel) => {
+    const src = join(localDir, rel);
+    const dst = join(repoDst, rel);
+    if (obstruction(repoDst, dst) !== undefined || !isGrownEntry(src, dst)) return false;
+    return (record?.[src]?.size ?? 0) <= lstatSync(src).size;
+  });
+  return matchesUpstream(repoDst, longer);
+}
+
+/** `sel` without the changed files of `localDir` that another machine continued, and their count. */
+function withoutContinued(
+  sel: ManifestDiff,
+  localDir: string,
+  repoDst: string,
+  versions: SyncedVersions,
+): { sel: ManifestDiff; behind: number } {
+  const rels = [...sel.changed]
+    .filter((src) => repoPath(localDir, repoDst, src) !== undefined)
+    .map((src) => relative(localDir, src));
+  const behind = continuedElsewhere(localDir, repoDst, rels, versions);
+  const changed = new Set([...sel.changed].filter((src) => !behind.has(relative(localDir, src))));
+  return { sel: { changed, deleted: sel.deleted }, behind: behind.size };
+}
+
 /**
  * Decide a full re-copy of one project, writing nothing. A file only the repo has is kept unless
  * the local file is over `cap`, `deleted` names it, it is a link `deleted` paths went through, or
  * git HEAD does not have it. The last cannot come from another machine, as push rebases first.
  *
  * @param deleted - Absolute local paths the old manifest has and this machine no longer has.
+ * @param versions - Without it, every local file is copied in.
  */
 export function planMirror(
   localDir: string,
@@ -69,6 +122,7 @@ export function planMirror(
   compareWithHead: CompareWithHead,
   deleted: readonly string[] = [],
   cap?: number,
+  versions?: SyncedVersions,
 ): MirrorPlan {
   assertPlainLocalDir(localDir);
   const staged = new Set(stageableFiles(localDir, cap));
@@ -99,12 +153,16 @@ export function planMirror(
     const drop = isOverCap(rel) || gone.has(rel) || isDeletedLink(rel);
     (drop ? remove : rest).push(rel);
   }
+  const behind = versions
+    ? continuedElsewhere(localDir, repoDst, [...staged], versions)
+    : new Set<string>();
   const { leftover, restore } = compareWithHead(repoDst, rest);
   remove.push(...leftover);
   return {
-    staged: staged.size > 0 || remove.length > 0,
+    staged: staged.size > behind.size || remove.length > 0,
     remove,
     restore,
+    behind,
     kept: rest.length - leftover.length,
   };
 }
@@ -132,7 +190,7 @@ export function applyMirror(
   restoreKept(plan.restore, repo, repoDst, tmp);
   copyLocal(tmp);
   for (const rel of plan.remove) rmSync(join(repoDst, rel), { force: true });
-  for (const rel of listFiles(tmp)) {
+  for (const rel of listFiles(tmp).filter((rel) => !plan.behind.has(rel))) {
     const dst = join(repoDst, rel);
     const blocker = obstruction(repoDst, dst);
     if (blocker !== undefined) rmSync(blocker, { recursive: true, force: true });
@@ -177,7 +235,7 @@ function assertTempNamesFree(logical: string, map: PathMap): void {
 }
 
 /** What every project of one push shares. */
-export type PushContext = {
+export type PushContext = SyncedVersions & {
   /** Sync repo root. */
   repo: string;
   map: PathMap;
@@ -196,6 +254,8 @@ export type ProjectPush = {
   repoDst: string;
   /** How many files that only the repo has a full re-copy keeps. */
   kept: number;
+  /** How many sessions are not sent, as another machine continued them. */
+  behind: number;
   /** Whether `write` would stage anything. */
   wouldStage: () => boolean;
   /** Write it; returns whether it staged anything. */
@@ -210,23 +270,31 @@ export function planProject(
   ctx: PushContext,
 ): ProjectPush {
   assertReachable(localDir);
-  const sel = ctx.selection;
-  if (sel !== undefined && !selectionNeedsMirror(sel, localDir, repoDst)) {
+  if (ctx.selection !== undefined && !selectionNeedsMirror(ctx.selection, localDir, repoDst)) {
+    const { sel, behind } = withoutContinued(ctx.selection, localDir, repoDst, ctx);
     return {
       logical,
       repoDst,
       kept: 0,
+      behind,
       wouldStage: () => selectiveWouldChange(sel, localDir, repoDst),
       write: () => applySelective(sel, localDir, repoDst) > 0,
     };
   }
   assertTempNamesFree(logical, ctx.map);
-  const plan = planMirror(localDir, repoDst, ctx.compareWithHead, ctx.deleted);
+  const plan = planMirror(localDir, repoDst, ctx.compareWithHead, ctx.deleted, undefined, ctx);
   const write = (): boolean => {
     applyMirror(plan, ctx.repo, repoDst, (tmp) => ctx.copyLocal(localDir, tmp));
     return plan.staged;
   };
-  return { logical, repoDst, kept: plan.kept, wouldStage: () => plan.staged, write };
+  return {
+    logical,
+    repoDst,
+    kept: plan.kept,
+    behind: plan.behind.size,
+    wouldStage: () => plan.staged,
+    write,
+  };
 }
 
 /** Say how many files only the repo has were kept because there is no record to tell deletions by. */
@@ -236,5 +304,15 @@ export function reportKept(count: number, dryRun: boolean): void {
     `${dryRun ? 'would keep' : 'kept'} ${count} session ${count === 1 ? 'file' : 'files'} found in the sync repo but not among the sessions on this machine. ` +
       'nomad has no record of what this machine had at an earlier push, so it cannot tell a session you deleted from one another machine added. ' +
       'Anything you did delete comes back on the next pull.',
+  );
+}
+
+/** Say how many sessions were not sent because the sync repo has a longer version. */
+export function reportBehind(count: number, dryRun: boolean): void {
+  if (count === 0) return;
+  log(
+    `${dryRun ? 'would keep' : 'kept'} ${count} session ${count === 1 ? 'file' : 'files'} in the sync repo that ${count === 1 ? 'has' : 'have'} more lines than here. ` +
+      'The next pull brings those lines to this machine. ' +
+      'If you cut those lines here yourself, they are still in the sync repo.',
   );
 }
