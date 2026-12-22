@@ -30,7 +30,9 @@ import { claudeExtraRoot } from '../../sync/extras/core.ts';
 import { copyExtras } from '../../sync/extras/extras.ts';
 import { type ManifestDiff } from './manifest.ts';
 import { copyDirJsonlOnly } from '../../sync/remap.ts';
-import { hasAnyFile } from '../../sync/remap.size.ts';
+import { headReader, type CompareWithHead } from '../../sync/remap.head.ts';
+import { continuedElsewhere } from '../../sync/remap.mirror.ts';
+import { hasAnyFile, listFiles } from '../../sync/remap.size.ts';
 import {
   applySelective,
   assertPlainProjectsRoot,
@@ -65,6 +67,7 @@ const NOTHING_TO_SCAN_ROW = `${dim(infoGlyph)} nothing to scan, no leaks`;
  * which skips over-cap files like a real push. Without one (cold start), or
  * when the real repo copy is obstructed (`selectionNeedsMirror`, the same
  * check `remapPush` makes), falls back to `copyDirJsonlOnly` (full mirror).
+ * Sessions another machine continued are left out, as push does not send them.
  * Returns `true` when at least one file was staged, so a mirror left empty by
  * the cap is not scanned.
  *
@@ -72,6 +75,7 @@ const NOTHING_TO_SCAN_ROW = `${dim(infoGlyph)} nothing to scan, no leaks`;
  * @param dstDir - Absolute path to `<tmpRoot>/shared/projects/<logical>/`.
  * @param repoDst - Absolute path to the real `<repo>/shared/projects/<logical>/`.
  * @param selection - Manifest diff, or `undefined` for a full copy.
+ * @param compareWithHead - Compares files with the sync repo's last commit.
  * @returns `true` when files were staged, `false` when the dir was skipped.
  */
 function stageSessionDir(
@@ -79,11 +83,16 @@ function stageSessionDir(
   dstDir: string,
   repoDst: string,
   selection: ManifestDiff | undefined,
+  compareWithHead: CompareWithHead,
 ): boolean {
   if (selection !== undefined && !selectionNeedsMirror(selection, localDir, repoDst)) {
-    return applySelective({ changed: selection.changed, deleted: [] }, localDir, dstDir) > 0;
+    applySelective({ changed: selection.changed, deleted: [] }, localDir, dstDir);
+  } else {
+    copyDirJsonlOnly(localDir, dstDir);
   }
-  copyDirJsonlOnly(localDir, dstDir);
+  for (const rel of continuedElsewhere(localDir, repoDst, listFiles(dstDir), compareWithHead)) {
+    rmSync(join(dstDir, rel));
+  }
   return hasAnyFile(dstDir);
 }
 
@@ -119,13 +128,15 @@ function stageSessions(tmpRoot: string, map: PathMap, selection?: ManifestDiff):
   assertPlainProjectsRoot(repoHome());
   const repoProjects = join(repoHome(), 'shared', 'projects');
 
+  const compareWithHead = headReader(repoHome());
   let staged = 0;
   for (const dir of readdirSync(localProjects)) {
     const logical = reverse.get(dir);
     if (!logical) continue;
     const localDir = join(localProjects, dir);
     const dstDir = join(tmpRoot, 'shared', 'projects', logical);
-    if (stageSessionDir(localDir, dstDir, join(repoProjects, logical), selection)) staged++;
+    const repoDst = join(repoProjects, logical);
+    if (stageSessionDir(localDir, dstDir, repoDst, selection, compareWithHead)) staged++;
   }
   return staged;
 }

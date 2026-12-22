@@ -188,7 +188,13 @@ setting in the sync repo's own git config still stops gitleaks from reading your
 `diff.orderFile` naming a missing file, say), push stops with a scan error rather than pushing
 unscanned.
 
-A full rescan copies every session on this machine into the sync repo again. Sessions that were
+If another machine continued a session that is unchanged here, push keeps that longer copy, and the
+next pull brings it to this machine. For the same reason, lines you cut by hand from the end of a
+session that was already pushed stay in the sync repo; use [`nomad redact`](#redact) to remove a
+secret. If a session was continued on both machines, push replaces the synced copy with this
+machine's.
+
+A full rescan copies the other sessions on this machine into the sync repo again. Sessions that were
 never on this machine stay there, even if you have not pulled them yet. A session you deleted here
 is removed from the sync repo only if it was on this machine at your last push that sent something.
 Otherwise it stays, for example when you pulled it and deleted it before pushing, and it comes back

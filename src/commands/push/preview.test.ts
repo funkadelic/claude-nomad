@@ -244,6 +244,18 @@ describe('previewPushLeaks: nothing staged (no mapped sessions, no extras)', () 
     expect(verdict.verdictRow).toMatch(/nothing to scan, no leaks/i);
   });
 
+  it('does not stage a session another machine continued (nothing to scan)', async () => {
+    const localPath = join(env.testHome, 'proj');
+    const { sid } = plantSession(env, 'p', localPath, '{"a":1}\n');
+    const repoDst = join(env.repoUnderHome, 'shared', 'projects', 'p');
+    mkdirSync(repoDst, { recursive: true });
+    writeFileSync(join(repoDst, `${sid}.jsonl`), '{"a":1}\n{"b":2}\n');
+    const { HOST } = await import('../../core/config.ts');
+    const { previewPushLeaks } = await import('./preview.ts');
+    const verdict = previewPushLeaks({ projects: { p: { [HOST]: localPath } } });
+    expect(verdict.verdictRow).toMatch(/nothing to scan/);
+  });
+
   it('returns a clean no-leaks verdict (not a nothing-to-scan row) when a session scans clean', async () => {
     // Covers the empty-findings branch of verdictFromFindings: a mapped session
     // is staged + scanned, scan returns [], so verdictRow is the clean row.

@@ -5,6 +5,7 @@ import { HOST, type PathMap } from '../core/config.ts';
 import { die, log } from '../core/utils.ts';
 import { renameAtomicRetry } from '../core/utils.fs.ts';
 import { type ManifestDiff } from './manifest.ts';
+import { isGrownEntry } from './remap.grown.ts';
 import { restoreKept, type CompareWithHead, type Restore } from './remap.head.ts';
 import {
   applySelective,
@@ -27,6 +28,8 @@ export type MirrorPlan = {
   remove: string[];
   /** Kept files to put back to git HEAD's content. */
   restore: Restore[];
+  /** Local files not copied in, as the repo has a longer version (`continuedElsewhere`). */
+  behind: ReadonlySet<string>;
   /** How many files that only the repo has stay there. */
   kept: number;
 };
@@ -54,6 +57,43 @@ function assertReachable(localDir: string): void {
     `${escapeUnsafe(localDir)} is a link to a folder nomad cannot reach, so push cannot tell which sessions you deleted. ` +
       'Reconnect that folder or remove the link, then push again.',
   );
+}
+
+/**
+ * Which of the local transcripts `rels` another machine continued: the synced copy starts with the
+ * local one and is longer. Only a copy that matches git HEAD counts. Any other is what a stopped
+ * push left, and may hold lines that were cut here since.
+ */
+export function continuedElsewhere(
+  localDir: string,
+  repoDst: string,
+  rels: string[],
+  compareWithHead: CompareWithHead,
+): Set<string> {
+  const longer = rels.filter((rel) => {
+    const dst = join(repoDst, rel);
+    return obstruction(repoDst, dst) === undefined && isGrownEntry(join(localDir, rel), dst);
+  });
+  const { leftover, restore } = compareWithHead(repoDst, longer);
+  const unsynced = new Set([...leftover, ...restore.map((r) => r.rel)]);
+  return new Set(longer.filter((rel) => !unsynced.has(rel)));
+}
+
+/** `sel` without the changed files of `localDir` that another machine continued. */
+function withoutContinued(
+  sel: ManifestDiff,
+  localDir: string,
+  repoDst: string,
+  compareWithHead: CompareWithHead,
+): ManifestDiff {
+  const rels = [...sel.changed]
+    .filter((src) => repoPath(localDir, repoDst, src) !== undefined)
+    .map((src) => relative(localDir, src));
+  const behind = continuedElsewhere(localDir, repoDst, rels, compareWithHead);
+  return {
+    changed: new Set([...sel.changed].filter((src) => !behind.has(relative(localDir, src)))),
+    deleted: sel.deleted,
+  };
 }
 
 /**
@@ -99,12 +139,14 @@ export function planMirror(
     const drop = isOverCap(rel) || gone.has(rel) || isDeletedLink(rel);
     (drop ? remove : rest).push(rel);
   }
+  const behind = continuedElsewhere(localDir, repoDst, [...staged], compareWithHead);
   const { leftover, restore } = compareWithHead(repoDst, rest);
   remove.push(...leftover);
   return {
-    staged: staged.size > 0 || remove.length > 0,
+    staged: staged.size > behind.size || remove.length > 0,
     remove,
     restore,
+    behind,
     kept: rest.length - leftover.length,
   };
 }
@@ -132,7 +174,7 @@ export function applyMirror(
   restoreKept(plan.restore, repo, repoDst, tmp);
   copyLocal(tmp);
   for (const rel of plan.remove) rmSync(join(repoDst, rel), { force: true });
-  for (const rel of listFiles(tmp)) {
+  for (const rel of listFiles(tmp).filter((rel) => !plan.behind.has(rel))) {
     const dst = join(repoDst, rel);
     const blocker = obstruction(repoDst, dst);
     if (blocker !== undefined) rmSync(blocker, { recursive: true, force: true });
@@ -210,8 +252,8 @@ export function planProject(
   ctx: PushContext,
 ): ProjectPush {
   assertReachable(localDir);
-  const sel = ctx.selection;
-  if (sel !== undefined && !selectionNeedsMirror(sel, localDir, repoDst)) {
+  if (ctx.selection !== undefined && !selectionNeedsMirror(ctx.selection, localDir, repoDst)) {
+    const sel = withoutContinued(ctx.selection, localDir, repoDst, ctx.compareWithHead);
     return {
       logical,
       repoDst,

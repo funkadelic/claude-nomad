@@ -247,7 +247,7 @@ describe('full re-copy of one project', () => {
       commit();
       put(dst, 'b.jsonl');
       breakGit();
-      expect(run()).toEqual({ staged: false, remove: [], restore: [], kept: 2 });
+      expect(run()).toEqual({ staged: false, remove: [], restore: [], behind: new Set(), kept: 2 });
       expect(readdirSync(dst).sort()).toEqual(['a.jsonl', 'b.jsonl']);
     });
   });
@@ -347,6 +347,7 @@ describe('full re-copy of one project', () => {
         staged: false,
         remove: [],
         restore: [{ rel: NAME, headPath: `shared/projects/p/${NAME}` }],
+        behind: new Set(),
         kept: 2,
       });
       expect([git('status', '--porcelain'), read(NAME)]).toEqual(before);
