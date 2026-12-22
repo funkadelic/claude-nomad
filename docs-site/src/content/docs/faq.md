@@ -291,7 +291,8 @@ continued a session that another machine continued too.** The pull half of `sync
 with the synced version. Your copy is then only in the backup folder.
 
 **If the same file changed on two machines, the last push wins.** The version it replaces stays in
-the sync repo's Git history. Skills are decided as a whole; see
+the sync repo's Git history. For sessions and memory notes, push names the file and prints a command
+that saves the other version. Skills are decided as a whole; see
 [push](/claude-nomad/commands/#skills-project-claude-and-shared-config).
 
 **Watch out for older copies.** For `.planning/` files and a root `CLAUDE.md`, nomad cannot tell

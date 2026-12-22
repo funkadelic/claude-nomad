@@ -172,18 +172,29 @@ secret too. [`nomad redact`](#redact) only finds secrets that gitleaks detects.
 
 ### Sessions
 
-If another machine continued a session that is unchanged here and pushed it, push keeps that longer
-copy, and your next pull brings it here. If a session was continued on both machines, push replaces
-the synced copy with this machine's. A pull or sync does the reverse and replaces yours, after a
-backup, so push first.
+Push compares this machine's sessions, subagent files and memory notes with what your other machines
+synced. The dry run tells you the same as the real push.
+
+- **Only another machine changed a file:** its version stays, also with `--full-scan`. Your next pull
+  brings it here.
+- **Both machines changed it:** push sends yours, because the last push wins. nomad does not merge
+  the two. It names up to ten such files, counts the rest, and prints a `git show` command that saves
+  the other version of the first one to a file. For another file, change the path in that command.
+- **You deleted a session here:** push removes it from the sync repo if nobody else changed it. If
+  another machine did, it stays, push names it, and the next pull brings it back. To delete it for
+  good, delete it again after that pull and push.
+
+A pull or sync does the reverse: it replaces your version of a file that both machines changed,
+after a backup. Push first to send yours.
 
 If you cut lines from the end of a session yourself, push sends the shorter version when the file is
-now smaller than at this machine's last push. Otherwise push cannot tell a cut from lines another
-machine added, and the old lines stay in the sync repo.
+now smaller than at this machine's last push, or when no other machine changed it since your last
+pull. Otherwise push cannot tell a cut from lines another machine added, and the old lines stay in
+the sync repo.
 
-A session you deleted here is removed from the sync repo only if it was on this machine at your last
-push that sent something. Otherwise it stays and comes back on the next pull. Without a record of
-the last push, push keeps every synced session and tells you how many files that is.
+A deletion goes out only if the session was on this machine at your last push that sent something.
+Otherwise it stays and comes back on the next pull. Without a record of the last push, push keeps
+every synced session and tells you how many files that is.
 
 A full scan also copies this machine's other sessions into the sync repo again, and clears what a
 stopped push left behind for sessions that are gone here. Two things to know about links:
@@ -194,7 +205,7 @@ stopped push left behind for sessions that are gone here. Two things to know abo
   project before.
 - If a folder inside a project's session folder is a link (a linked `memory/`, say), a full scan
   replaces that folder in the sync repo with the link. That removes files only another machine had
-  in it. Push backs them up first.
+  in it. Push names them like other replaced files, and backs them up first.
 
 ### Skills, project `.claude` and shared config
 
@@ -291,8 +302,9 @@ first ran here is not on the list, so it is sent like any other file.
   sent. Do review them: nomad has not scanned commits you made by hand.
 - **`path-map.json` is damaged:** run `nomad pull`, in case another machine pushed a repair. If that
   stops too, follow its message, or fix the file by hand.
-- **A file is over 100 MiB:** GitHub rejects those. Push leaves such a session out, removes any
-  synced copy, warns you and sends the rest. The session stays on this machine. For any other file,
+- **A file is over 100 MiB:** GitHub rejects those. Push leaves such a session out, warns you and
+  sends the rest. The session stays on this machine. Push also removes the synced copy, unless
+  another machine changed it. For any other file,
   push stops before committing and names it. For a file under `shared/extras/`, shrink or remove the
   original in your project. For a skill, or shared config on native Windows, do that under
   `~/.claude/`. For anything else, shrink or remove it in the sync repo (or run
