@@ -7,22 +7,16 @@ import { FileTree } from '@astrojs/starlight/components';
 
 ## Overview
 
-**claude-nomad** is a tool, not a config store. You install the CLI globally
-(`npm i -g claude-nomad`) and keep a separate **private** Git repo that holds only your config:
-`CLAUDE.md`, skills, settings, session transcripts. No tool source code lives in that repo.
+You install the **claude-nomad** CLI on each machine (`npm i -g claude-nomad`) and keep your config
+in a separate **private** Git repo: `CLAUDE.md`, skills, settings and session transcripts.
 
-`nomad init` creates this repo for you on GitHub (via `gh`) and scaffolds the directory structure in
-one step. To use another Git host, pass your own empty, private repo with `nomad init --remote <url>`.
-By default the private GitHub repo is named `claude-nomad-config` and is cloned locally to
-`~/claude-nomad/`, so those two names refer to the same repo (the remote and its local checkout).
-Every host after the first installs the CLI, clones your private data repo to `~/claude-nomad/`,
-and runs `nomad pull` to sync.
+`nomad init` creates that repo on GitHub with `gh`, names it `claude-nomad-config`, and sets it up
+locally in `~/claude-nomad/`. To use another Git host, pass your own empty, private repo with
+`nomad init --remote <url>`. Every other machine installs the CLI, clones the repo to
+`~/claude-nomad/` and runs `nomad pull`.
 
-By default the CLI operates on `~/claude-nomad/` (see `REPO_HOME` in `src/core/config.ts`). Developers
-working from an alternate checkout can `export NOMAD_REPO=/path/to/repo` to point the CLI at their
-working tree without symlink gymnastics; `nomad doctor` surfaces an active override via a trailing
-`(NOMAD_REPO)` annotation on the repo-state line. Empty `NOMAD_REPO` falls through to the default,
-so a clobbered dotfile variable does not break the CLI.
+To keep the repo somewhere else, set `NOMAD_REPO=/path/to/repo`. `nomad doctor` shows when it is
+set.
 
 ## Repo layout
 
@@ -62,160 +56,62 @@ What `~/claude-nomad/` looks like on a configured host:
 | **Never synced** | OAuth and MCP state, shell history, per-host overrides, caches, scratch dirs | Per-host ephemeral state; left untouched in both directions. |
 | **Installed per host** | `~/.claude/plugins/` | Not synced. Your `enabledPlugins` and marketplace list travel in `settings.json`, but each machine runs `claude plugin install <plugin>@<marketplace>` once before a plugin loads. |
 
-On native Windows the two symlinked rows are copy-synced instead: creating a symlink there needs
-Developer Mode or admin rights, so `nomad pull` materializes those names as real copies and `nomad
-push` sends your local edits back into `shared/`. Push sends only what you changed or deleted on
-this machine. The first push after an upgrade has no record of that yet, so it sends every file that
-differs, even an older one; see [`push`](/claude-nomad/commands/#push). On Windows `nomad pull` runs that mirror
-before it fetches (and `nomad sync` inherits it), so an unpublished edit is captured rather than
-overlaid. A file you did not edit, and that another machine changed or deleted, is not captured. A
-real (non-dry-run) `nomad pull` now prints a `Symlinks` section naming what it captured, so the copy
-is visible in the pull output instead of silent. A name the mirror cannot read at all, held open by
-another program or changed out from under it by a permissions edit, is left out with a warning
-naming the file and the reason, instead of vanishing from the capture list without comment. `nomad
-push` prints the same warning. When a single file inside a shared folder cannot be read, the pull
-leaves out the whole folder, and a push stops and names the file. The `nomad diff` and `--dry-run`
-previews print a read-only version of it, saying nothing was captured for the file and nothing was
-written, because they were never going to write to the repo. A shared name is skipped for a second
-reason too: when its `shared/<name>` counterpart is in the repo but leads nowhere, usually because
-the machine that shared it no longer has the original, or when that counterpart cannot be read at
-all. Those are left alone as well, with a warning naming the entry, on `nomad push` and on the
-pull-side mirror alike. Nomad does not repair either for you: remove a counterpart that leads
-nowhere from the sync repo, or restore what it points at, by hand; for one that could not be read,
-check its permissions in the sync repo instead, since nothing established where it leads. A later
-step in the same pull reads that file too, and it no longer stops there: it warns as well, naming
-the file, saying whether the file is gone or may be part-updated, and pointing at the backup copy
-when it made one, then skips that one name and finishes the rest of the pull. A file you delete from
-inside one of these directories is mirrored the same way: it is removed from `shared/` by the next
-pull, the same as deleting inside a symlinked directory already removes it on macOS or Linux, and
-that pull names the removal too, in the same `Symlinks` section as the captured rows, right after
-them. The removal is left uncommitted (it publishes on your next push, through the same secret scan
-as everything else) and the repo copy is snapshotted to the backup dir first. nomad only removes a
-file it has a record of having given this machine, so a repo file this machine has never synced is
-never touched. That record is also why the first pull after a host upgrades to this version is an
-exception: there is nothing to compare against yet, so a deletion made before that pull is restored
-once and has to be repeated. Push keeps a record of its own. If you upgrade from a version without
-it, a shared file you deleted before your first push is not removed from the sync repo, even when
-the pull named it as removed: it comes back once, and you have to delete it again. Everything else
-in the table behaves identically. See [Windows](/claude-nomad/quickstart/#windows) in the
-Quickstart.
+On native Windows, the symlinked rows are real copies instead, because symlinks there need Developer
+Mode or admin rights. `nomad pull` and `nomad push` carry your edits into `shared/`; see
+[Shared config on native Windows](/claude-nomad/commands/#shared-config-on-native-windows).
+Everything else in the table works the same.
 
-If you run GSD (`@opengsd/gsd-core`), the `.planning` overlay, the `gsd-*` skill exclusion, and the
-unsynced `hooks/` and `agents/` are all part of nomad's GSD-aware handling. See
-[GSD-aware sync](/claude-nomad/gsd-aware-sync/) for what nomad does for a GSD machine out of the box.
+If you use GSD (`@opengsd/gsd-core`), see [GSD-aware sync](/claude-nomad/gsd-aware-sync/) for how
+nomad treats its files.
 
-Pointers and specifics:
+More detail:
 
-- **Synced (symlinked)** link names live in `SHARED_LINKS` (and the optional `sharedDirs` field in
-  `path-map.json`); the **skills filtered copy** is driven by `src/sync/skills-sync.ts`
-  (`syncSkillsPull`/`syncSkillsPush`); **whitelisted extras** names in `SUPPORTED_EXTRAS`
-  (currently `.planning`, `CLAUDE.md`, and `.claude`); and the full **never-synced** set in
-  `NEVER_SYNC` (in `src/core/config.never-sync.ts`; `SHARED_LINKS` and `SUPPORTED_EXTRAS` are in
-  `src/core/config.ts`).
-- **Never synced**, in full: `~/.claude.json` (OAuth, MCP state), `.credentials.json` (OAuth
-  credential store), `history.jsonl`, `settings.local.json` (per-host overrides),
-  `stats-cache.json`, `todos/`, `shell-snapshots/`, `debug/`, `file-history/`, `plans/`,
-  `session-env/`, `statsig/`, `telemetry/`, `ide/`, plus host-local caches and runtime state
-  (`cache/`, `backups/`, `paste-cache/`, `daemon/`, `jobs/`, `tasks/`, `security/`,
-  `sessions/`, `scheduled_tasks.lock`). This set is also the deny-list the `sharedDirs` opt-in is checked against, so
-  one of these names cannot be symlinked into the shared repo by mistake. That is the full list for
-  one question only: is this NAME safe to share at all? A different, narrower question applies to
-  the CONTENT already inside a directory you have chosen to share, covered next.
-- **The win32 mirror is filtered against a narrower set once you are inside a name you already
-  share.** Copying your local edits into `shared/` (the previous bullet) never writes a path
-  carrying your Claude login or credential files, your per-host settings, or your local history and
-  stats cache as a segment, and if one reaches the sync repo working tree anyway, such as a file
-  edited directly in the repo rather than through `~/.claude/`, the next `nomad pull` removes it if
-  git is not already tracking it (snapshotting it to the backup dir first), and otherwise warns
-  once, naming the file and the exact git command to run, changing nothing itself. An ordinary
-  directory of your own inside one of your shared names (a `sessions` or `tasks` subfolder, for
-  example) is mirrored, not stopped; only that narrower credential and host-config floor is still
-  refused, matched on a whole path segment, directory or file name alike, so a file named
-  `tasks.md` is unaffected either way. Nothing in this gate can fail a pull outright: a hit is a
-  warning, never an error.
-- **Per-project extras** run a pre-pull divergence WARN that flags local edits before they get
-  overwritten.
-- **Synced skills** get the same divergence WARN as extras: if a file under `~/.claude/skills/`
-  differs from `shared/skills/`, `nomad doctor` lists it before a pull would overwrite the edit
-  without warning. `gsd-*` skills are excluded (they are not copy-synced).
-- **`nomad doctor` also checks two preflight conditions** on the sync repo itself: whether a git
-  committer identity (`user.name` and `user.email`) is configured (a WARN fires before a `nomad
-  push` would fail at commit time without one) and whether path-map entries for the current host
-  point at project folders that still exist on disk (a WARN per missing path; other hosts' entries
-  are not checked).
-- **Credentials stay blocked even inside synced extras.** A strict subset of the never-synced set
-  (`.claude.json`, `.credentials.json`, `settings.local.json`, `history.jsonl`, `stats-cache.json`)
-  is hard-blocked even when nested inside an opted-in `.planning/` extras tree, so a secret file
-  dropped under a synced `.planning/` directory can never ride through the extras gate. (`.planning/`
-  uses only this subset so its legitimate `todos/` and `plans/` content still syncs.)
-- **The `.claude/` extra is filtered against the _full_ never-synced set, not just that subset.**
-  Because a `.claude/` directory mirrors the layout of `~/.claude/`, opting it in strips every
-  ephemeral or host-local name on push: the whole `NEVER_SYNC` set plus session transcripts under
-  `projects/` (`settings.local.json`, `projects/`, `shell-snapshots/`, `sessions/`, `statsig/`,
-  `telemetry/`, `todos/`, ...), plus a `worktrees/` folder directly inside `.claude/`, where Claude
-  Code keeps its git worktree checkouts. That leaves your project config (`settings.json`,
-  `skills/`, `commands/`, `rules/`, `hooks/`, `agents/`). So syncing `.claude/` carries your
-  project's Claude setup across machines without ever leaking session transcripts or per-host
-  secrets. The same boundary is enforced a second time at the push gate as a backstop.
-- **A pull keeps each machine's own per-host files.** Because those never-synced names are stripped
-  on push, they never travel between machines. On pull, the `.claude` extra preserves any of them
-  already on disk for the current host (most importantly a project's own `settings.local.json`)
-  while still mirroring the synced config over the top, at every level of the tree. So a pull
-  updates your shared `settings.json` and the rest from the repo without ever overwriting or
-  deleting the local-only settings that machine keeps to itself. Unlike `.planning/`, a synced file
-  you edited but have not pushed yet is replaced by the repo copy: the pull warns and backs it up
-  first, so push before you pull to keep the edit.
+- **Where the lists live.** `SHARED_LINKS` (symlinked names) and `SUPPORTED_EXTRAS` (`.planning`,
+  `CLAUDE.md` and `.claude`) are in `src/core/config.ts`. `NEVER_SYNC` is in
+  `src/core/config.never-sync.ts`.
+- **Never synced, in full:** `~/.claude.json` (OAuth, MCP state), `.credentials.json`,
+  `history.jsonl`, `settings.local.json`, `stats-cache.json`, `todos/`, `shell-snapshots/`,
+  `debug/`, `file-history/`, `plans/`, `session-env/`, `statsig/`, `telemetry/`, `ide/`, `cache/`,
+  `backups/`, `paste-cache/`, `daemon/`, `jobs/`, `tasks/`, `security/`, `sessions/` and
+  `scheduled_tasks.lock`. You cannot add any of these names through `sharedDirs`.
+- **Inside a folder you share, a shorter list applies.** Your own `sessions/`, `tasks/` or `plans/`
+  subfolder is synced. These five stay blocked at any depth, also inside `.planning/`:
+  `.claude.json`, `.credentials.json`, `settings.local.json`, `history.jsonl` and
+  `stats-cache.json`. So are files named like a credential. Names match whole files or folders, so
+  `tasks.md` is fine.
+- **A project's `.claude/` uses the full list**, because it has the same layout as `~/.claude/`.
+  Push also leaves out session transcripts under `projects/` and Claude Code's Git worktrees in
+  `worktrees/`. Files named like a credential are blocked too. Everything else in the folder is
+  synced. Push checks this a second time before it commits.
+- **A pull keeps each machine's own files in a project's `.claude/`**, such as its
+  `settings.local.json`. A synced file you edited but have not pushed is replaced, after a warning
+  and a backup. Push before you pull to keep the edit.
+- **`nomad doctor` lists synced skills you edited here**, before a pull replaces them.
 
 :::note[Which `.claude/`?]
-The `.claude` extra is a project's **own** `<repo>/.claude/` directory: the project-scoped Claude
-config that lives next to your code (`skills/`, `commands/`, a project `settings.json`). That is a
-different directory from the global `~/.claude/` in your home folder, which claude-nomad already
-syncs through symlinks, skills copy-sync, and the settings deep-merge. Opting the extra in carries
-one project's local Claude setup across machines; it does not change how the global `~/.claude/` is
-handled.
+The `.claude` extra is a project's **own** `<repo>/.claude/` directory, next to your code. It is not
+the global `~/.claude/` in your home folder, which nomad already syncs.
 :::
 
 :::caution[Only sync what your project's git ignores]
-Extras are for project files your project's own git does **not** track. A file committed to the
-project repo already travels with it: clone the repo on another machine and the file is there.
-Adding that same `.claude/` (or `.planning/`, or `CLAUDE.md`) to nomad makes a second copy that
-competes with git, and because a nomad pull writes the repo extra onto your working tree
-(last write wins) it can overwrite or revert the committed version and leave the tree dirty. Opt a
-name into extras only when your project git-ignores it: local-only config you want on your own
-machines, the way claude-nomad's own `.claude/` is git-ignored and synced.
+A file committed to the project repo already travels with it. If you also add it to nomad's extras,
+a pull can overwrite the committed version and leave your working tree dirty. Only opt in `.claude`,
+`.planning` or `CLAUDE.md` when the project git-ignores it.
 :::
 
-:::note
-Plugins that depend on host-specific state (external binaries, API keys in env, MCP server
-URLs) still need that side set up on each host. Put them in `hosts/<host>.json` or the
-plugin's own per-host config.
-:::
-
-:::note[Important]
-Syncing your own `skills/` or `commands/` files copies the command shims, not the engine behind
-them. If a tool keeps a binary or runtime outside `~/.claude/` (installed with `npm i -g`, a setup
-script, and so on), nomad does not carry that part, so the synced commands appear on a new host but
-fail until the tool itself is installed there. Install such tools once per host.
-
-`gsd-*` skills (`@opengsd/gsd-core`) are excluded from sync automatically: the tool installs them
-per-host via `npm i -g @opengsd/gsd-core`, so they do not need to (and should not) travel through
-nomad. Only your own skills (unprefixed or non-`gsd-` names) are copied.
-
-Claude Code marketplace plugins (such as superpowers) are the exception: they are listed in
-`enabledPlugins`, synced via `settings.base.json`, and re-downloaded by Claude Code automatically,
-so they need no manual install.
+:::note[Tools and plugins still need installing]
+Nomad syncs your own skills and commands, not the programs they call. If a tool keeps a binary or
+runtime outside `~/.claude/`, install it once on each machine. The same goes for what a plugin needs
+from the machine, such as API keys or MCP servers: put per-host values in `hosts/<host>.json`.
 :::
 
 ## Path remapping
 
-Claude Code stores sessions in `~/.claude/projects/<encoded-path>/`, where the
-encoded path is the absolute project path with every character that isn't an ASCII letter or digit
-(`A-Z`, `a-z`, `0-9`) replaced by `-`, and any result longer than 200 characters shortened with a
-short hash on the end. So the same logical project ends up in different directories on each host.
-
-The same rule is what makes the directory name come out right on Windows-style paths too:
-`C:\Users\you\code` becomes `C--Users-you-code`, with the drive-letter colon and backslashes
-collapsing to `-` exactly as Claude Code does it.
+Claude Code stores sessions in `~/.claude/projects/<encoded-path>/`. The encoded path is the
+project's absolute path with every character other than `A-Z`, `a-z` and `0-9` replaced by `-`. A
+result over 200 characters is shortened, with a short hash at the end. So the same project gets a
+different directory on each host. Native Windows paths work the same way: `C:\Users\you\code`
+becomes `C--Users-you-code`.
 
 `path-map.json` defines logical names and where the repo lives on each host. The optional `extras`
 block opts a project into syncing whitelisted directories (or a single root file) at its root:
@@ -236,73 +132,51 @@ block opts a project into syncing whitelisted directories (or a single root file
 ```
 
 :::note[Important]
-The host-label keys must be the lowercase form of whatever you set `NOMAD_HOST=` to on each host
-(nomad lowercases the label, so a key with capitals never matches). Mismatched labels silently skip remap, so sessions land in the wrong host's encoded dir.
+The host names must be the lowercase form of each machine's `NOMAD_HOST`. Nomad lowercases the
+label, so a key with capitals never matches and that project's sessions are skipped.
 :::
 
-Use the literal string `"TBD"` for hosts you haven't onboarded yet; `remapPull` skips TBD entries
-cleanly instead of creating an orphan `~/.claude/projects/TBD/`. Replace each `"TBD"` with the
-real path when you bring up that host.
+Use `"TBD"` for a host you have not set up yet. Nomad skips it. Replace it with the real path when
+you set up that host.
 
-On `push`, sessions in `~/.claude/projects/-Users-you-code-my-example-repo/` get copied to
-`shared/projects/my-example-repo/`. On `nomad pull` on another machine, they get copied to that
-host's encoded path. `claude --resume` then finds them. If a transcript grew on this host since its
-last push (the local file is longer and starts with the synced copy), pull keeps the local file and
-the pull summary counts it; other files present on both sides take the synced copy, and local-only
-files stay.
+On push, sessions in `~/.claude/projects/-Users-you-code-my-example-repo/` are copied to
+`shared/projects/my-example-repo/`. On pull, another machine copies them to its own encoded path,
+where `claude --resume` finds them. The transcripts themselves are not changed. If a session grew on
+this machine since its last push, pull keeps the longer local file. Other files present on both
+sides take the synced copy, and local-only files stay.
 
-The `extras` block is additive and back-compatible: legacy `path-map.json` files without it keep
-working unchanged. Each value is an array of directory or root-file names (e.g. `.planning`,
-`CLAUDE.md`) checked against `SUPPORTED_EXTRAS` in `src/core/config.ts`; anything outside that
-whitelist is skipped, so an unrecognized name cannot widen the sync surface.
+The `extras` field is optional. Names other than `.planning`, `CLAUDE.md` and `.claude` are skipped.
 
-On `nomad push`, opted-in content at `<localRoot>/<name>` (a directory subtree or a single file)
-is copied to `shared/extras/<logical>/<name>` and goes through the same staged-tree gitleaks scan
-as everything else. On `nomad pull`, the reverse copy runs after `git pull --rebase`, and just
-before it writes your working tree a divergence check compares the incoming content against your
-local copy and prints a per-file WARN naming anything that differs. If that check cannot run (git
-fails, or a large `.planning/` folder takes over a minute to compare), pull copies no synced
-changes into that folder and says so, instead of overwriting your edits.
+On push, extras are copied to `shared/extras/<logical>/<name>` and go through the same secret scan
+as everything else. On pull, nomad compares the incoming content with your copy first and warns
+about each file that differs. If it cannot compare (Git fails, or a large `.planning/` takes over a
+minute), it leaves that folder alone and says so.
 
-How the copy treats files that exist on only one side depends on the extra:
+What happens to files that exist on only one side depends on the extra:
 
-- **`.planning`** syncs as an additive overlay in both directions: the copy adds and updates files
-  but never blind-deletes, so a `.planning/` file that lives only in the repo (one another host
-  pushed) survives a push from a host that lacks it, and local-only work in progress survives a
-  pull. Genuine upstream deletions still propagate on pull: nomad diffs the repo's pre- and
-  post-rebase HEADs and removes locally only the files the rebase actually deleted. That delete
-  pass is skipped on `--dry-run` and on a fresh clone where there is no pre-rebase HEAD to diff
-  against, so only the overlay runs in those cases. It is also skipped, with a warning, when the
-  project's `.planning` is itself a symlink, so the files behind the link stay in place.
-- **`.claude`** mirrors the synced config on pull but preserves any host-local files already on disk
-  (most importantly a project's own `settings.local.json`), as described above. Push sends what you
-  changed or deleted on this machine since it last synced, and leaves the files you did not change as
-  they are in the sync repo. If another machine changed the same file, yours replaces it,
-  except in `.claude/skills`, where push decides for a skill as a whole and may keep theirs. Files
-  that a `.gitignore` in the folder hides stay on this machine.
-  [`push`](/claude-nomad/commands/#push) has the details.
-- **Other extras** (such as a root `CLAUDE.md`): push replaces the repo copy with your local file. On
-  pull, an existing local copy that differs from the repo is kept, and you get a warning.
+- **`.planning`** adds and updates files in both directions, and does not delete files that only one
+  side has. If another machine deleted a file and pushed that, the next pull deletes it here too,
+  unless you edited it. Deletions are skipped with `--dry-run`, on a fresh clone, and when
+  `.planning` is a symlink.
+- **`.claude`** takes the synced version on pull but keeps this machine's own files, as described
+  above. Push sends only what you changed or deleted here. If another machine changed the same file,
+  yours replaces it, except in `.claude/skills`, where push decides for a skill as a whole. See
+  [`push`](/claude-nomad/commands/#push).
+- **A root `CLAUDE.md`** is replaced in the repo on push. On pull, a local copy that differs is
+  kept, with a warning.
 
-For `.planning` files and root files, pull only compares contents, so it cannot tell your edit from
-an older copy you never touched. An update from another host therefore does not replace a file you
-already have, and your next push overwrites the newer version in the repo with yours. If the warning
-names a file you did not edit, copy the new version from `~/claude-nomad/shared/extras/<logical>/`
-into your project before you push.
+For `.planning` files and a root `CLAUDE.md`, nomad cannot tell your edit from an older copy you
+never touched. So an update from another machine does not replace a file you already have, and
+**your next push overwrites the newer version** in the repo. If the warning names a file you did not
+edit, copy the new version from `~/claude-nomad/shared/extras/<logical>/` into your project before
+you push.
 
-Your existing local content is backed up under `~/.cache/claude-nomad/backup/<ts>/extras/` before
-the pull copy lands, so an unexpected overwrite is always recoverable.
+Pull backs up your local content under `~/.cache/claude-nomad/backup/<ts>/extras/` first.
 
 ## Shared support dirs (sharedDirs)
 
-Some tools install a `hooks` block into `settings.json` whose commands point at scripts under
-`~/.claude/hooks/`. The `hooks/` and `agents/` directories are managed directly by
-`@opengsd/gsd-core` per host via npm install, so nomad no longer syncs them. If you use a
-different tool that stores its hook scripts in a custom directory under `~/.claude/`, you can
-opt that directory in through `sharedDirs`.
-
-For any global `~/.claude/` support directory a tool needs, the optional top-level `sharedDirs`
-field in `path-map.json` opts it into symlink sync:
+If a tool keeps its scripts or other files in its own directory under `~/.claude/`, you can share
+that directory with the optional `sharedDirs` field in `path-map.json`:
 
 ```json
 {
@@ -315,63 +189,36 @@ field in `path-map.json` opts it into symlink sync:
 }
 ```
 
-What this means for you: each listed name is symlinked from `shared/<name>` into
-`~/.claude/<name>` (the same model as the built-in synced links, not a copy), so editing it on
-any host updates the one shared copy. On native Windows these names are real copies, like every
-synced link there, so both `nomad pull` (which mirrors before it fetches, naming each capture in
-its `Symlinks` section) and `nomad push` carry a local edit into the repo. Your own folders inside
-that directory, even ones spelled like `cache`, `sessions`, `tasks`, or `plans`, are carried along;
-only the credential and per-host-settings floor from the never-synced bullet above is still
-refused. On native Windows, as everywhere else, a directory the sync repo does not carry yet is
-published by an explicit `nomad adopt <name>`, and after that every push carries its edits.
-The field is additive and back-compatible: a `path-map.json`
-without it behaves exactly as before.
+Each name is symlinked from `shared/<name>` to `~/.claude/<name>`, like the built-in shared names,
+so an edit on any machine changes the shared copy. On native Windows it is a real copy that pull and
+push keep in step.
 
-Entries are validated before anything is linked. This checks the entry's own NAME, the question the
-full never-synced list above answers, not the content that ends up inside it once it is shared: a
-name is accepted only if it is a single path segment (no `/`, no `..`), is not one of the
-never-synced names, and does not collide with a
-reserved `shared/` name (`settings.base.json`, the built-in synced links, `hooks`, `agents`,
-`skills`, `hosts`, `path-map.json`). Note that `hooks`, `agents`, and `skills` are reserved and
-cannot be re-added through `sharedDirs`: `hooks` and `agents` are gsd-owned per-host, and
-`skills` is handled by the filtered copy-sync. An invalid entry is dropped with a warning rather
-than aborting the run. The contents still go through the same gitleaks scan as everything else on
-push, so do not point `sharedDirs` at a directory that holds credentials.
+A name must be a single path segment and must not be on the never-synced list or reserved. `hooks`
+and `agents` are reserved because GSD installs them on each machine, and `skills` because nomad
+already syncs it. An invalid name is skipped with a warning. The contents go through the secret scan
+on push, but do not share a directory that holds credentials.
 
-First-time setup on an already-configured repo: a symlink can only form once the directory exists
-under `shared/`. On a fresh repo `nomad init --snapshot` handles this for you. To add a new
-`sharedDirs` entry to a repo that is already set up, add the name to `path-map.json` first, then run
-`nomad adopt` on the host that has the directory:
+To share a directory you already have, add its name to `path-map.json`, then run `nomad adopt` on
+the machine that has it:
 
 ```bash
-$ nomad adopt my-tool   # on the source host, after adding "my-tool" to sharedDirs
+$ nomad adopt my-tool   # after adding "my-tool" to sharedDirs
 $ nomad push            # shares it with your other hosts
 ```
 
-`nomad adopt` only accepts a name you have already declared, so the `path-map.json` edit comes
-first: it is a mover, not a config editor, and it never writes `path-map.json` for you. It then
-backs your directory up, copies it into `shared/my-tool`, replaces `~/.claude/my-tool` with a
-symlink pointing there (a real copy on native Windows), and stages the result. It stops at that
-point, printing the `nomad push` reminder rather than committing or pushing anything itself. Use
-`nomad adopt my-tool --dry-run` first to see the backup, move, and staging it would perform without
-touching anything.
-
-Let `nomad adopt` do the move rather than moving the directory into `shared/` by hand. Only the
-command applies the name validation, the credential and never-synced refusal, and the backup, and
-only it recreates the local symlink; a manual `mv` skips all of that and leaves the local name
-missing until the next pull.
+[`nomad adopt`](/claude-nomad/commands/#adopt) backs the directory up, moves it into
+`shared/my-tool` and creates the symlink. Do not move it by hand: that skips the checks and the
+backup. On a fresh repo, `nomad init --snapshot` does this for you.
 
 ## Per-host overrides
 
-`settings.base.json` holds portable defaults (model, permissions, plugins).
-`hosts/<NOMAD_HOST>.json` holds machine-specific patches. They're deep-merged on every pull
-(scalars override, objects merge recursively, arrays replace, and an explicit `null` overrides).
-Keys that used to be
-force-marked per-host because they embedded absolute paths (`statusLine.command`, `hooks`) can
-live in `settings.base.json` if you write the commands with `$HOME` (e.g.
-`"command": "node \"$HOME/.claude/my-statusline.cjs\""`); Claude Code runs them through a shell
-so shell expansion applies. Reserve per-host files for truly machine-specific values (env, MCP
-URLs, host-only model overrides).
+`settings.base.json` holds the settings all machines share. `hosts/<NOMAD_HOST>.json` holds this
+machine's changes. Every pull merges them: single values override, objects merge, lists replace, and
+`null` overrides.
+
+Settings with paths, such as `statusLine.command` and `hooks`, can stay in the shared file if you
+write them with `$HOME`, for example `"command": "node \"$HOME/.claude/my-statusline.cjs\""`. Use
+the host file for values that differ per machine, such as env vars, MCP URLs and model choice.
 
 `shared/settings.base.json`:
 
@@ -395,66 +242,37 @@ Results on `your-other-host`: opus 4.8, the local Ollama env var, plus the share
 array.
 
 :::danger
-Never hand-edit `~/.claude/settings.json` on a synced host. It's regenerated on every
-`nomad pull` from base + host, so your edits will be clobbered. Edit the base or host file
-in the repo instead.
+Never edit `~/.claude/settings.json` by hand on a synced host. Every `nomad pull` rebuilds it, so
+your edits are lost. Edit the base or host file in the sync repo instead.
 :::
 
 ### Hook entries in settings
 
-GSD (`@opengsd/gsd-core`) installs its hook commands into `~/.claude/settings.json` per host via
-npm and manages them on every session start. These entries (scripts whose basename starts with
-`gsd-`) are **not** meant to sync across hosts: each host needs a version-current set installed
-by GSD itself, and syncing them would cause permanent drift warnings as GSD self-heals a newer
-set on each session.
+GSD manages its own hook entries in `settings.json` on each machine, so nomad does not sync them.
+See
+[GSD-aware sync](/claude-nomad/gsd-aware-sync/#gsd-owned-hook-entries-in-settings-are-not-synced).
 
-What nomad does for you:
+Hooks you add yourself do sync. `nomad pull` stops when it finds one the repo does not have, and
+`nomad capture-settings` saves it. See
+[pull](/claude-nomad/commands/#settings-the-sync-repo-does-not-have) and
+[capture-settings](/claude-nomad/commands/#capture-settings).
 
-- **On pull:** gsd-owned hook entries are filtered out of the generated `~/.claude/settings.json`
-  so the file GSD manages stays pristine.
-- **On push:** if `shared/settings.base.json` still holds leftover gsd hook entries from an
-  earlier era, nomad rewrites it to drop them before staging (a one-time self-clean; idempotent
-  on a clean base).
-- **Your own hooks still sync.** A hook entry you write yourself (whose script basename does not
-  start with `gsd-`) reaches the shared base through `nomad capture-settings`. When the repo has
-  no `hooks` key at all yet, it travels like any other ahead key. When the repo already tracks
-  `hooks`, `nomad pull` instead refuses to overwrite the new entry and names it by event;
-  `nomad capture-settings` saves it there, appending to the shared hooks for that event, or with
-  `--host`, writing that event's whole hook list into your host file. See
-  [pull](/claude-nomad/commands/#pull) and [capture-settings](/claude-nomad/commands/#capture-settings)
-  for the details.
-- **In `nomad diff` and `--dry-run`:** the preview filters both sides before comparing, so GSD's
-  per-session self-heal never renders as a phantom `hooks` change. The preview matches what a real
-  pull writes.
-
-`nomad doctor` warns when `settings.json` no longer matches the base+host merge nomad would
-write, naming the missing or changed keys: the symptom of another tool rewriting the file out
-from under you (the same clobber the warning above describes, except done by software). The fix
-is `nomad pull`. It also warns when `settings.json` carries a top-level key it does not
-recognize (a cue that Claude Code added a setting). The recognized set is kept current against
-Claude Code's published settings schema and settings reference docs by a daily automated PR in
-the public repo, so a periodic `nomad update` (to get the latest CLI) is what keeps that warning
-quiet on your hosts. To check your own `settings.json` against the live schema and docs on
-demand, run `nomad doctor --check-schema`.
+`nomad doctor` warns when `settings.json` no longer matches what a pull would write, usually because
+another tool rewrote it. It also warns about settings it does not know. The known list comes with
+the CLI, so run `nomad update` first, or `nomad doctor --check-schema` to check against the live
+schema and docs.
 
 ## What does NOT sync (deliberate trade-offs)
 
-Read these before adopting so you opt in with eyes open.
-
-- **Last-write-wins on conflicts.** Git surfaces them on merge; no field-level JSON merging.
-- **Manual push/pull.** No file watcher. Shell hooks recommended.
-- **OAuth doesn't sync.** You'll log in once per host, by design.
-- **Only sessions in `path-map.json` are remapped.** Drive-by sessions on un-mapped paths are
-  left alone.
-- **Extras are opt-in and whitelisted.** Projects without an `extras` entry in `path-map.json`
-  are unaffected. Supported names are `.planning`, `CLAUDE.md`, and `.claude`; anything outside
-  `SUPPORTED_EXTRAS` is skipped with a `skip ... not in SUPPORTED_EXTRAS` log line so an
-  unrecognized name cannot widen the sync surface. Unsafe path-map values (path-traversal in
-  `logical` keys, non-absolute or unnormalized `localRoot` values) abort the run before any file is
-  touched, so a malformed entry fails loudly instead of corrupting state.
-- **Cross-OS `claude --resume` cwd binding.** Sessions embed the cwd where they were created, so
-  Claude Code's picker's `cd ... && claude --resume <id>` line fails on a different host. Use
-  `nomad doctor --resume-cmd <id>` for a host-local equivalent (see [Usage](/claude-nomad/usage/)). The
-  sidecar approach preserves transcript byte-equality.
-- **Empty directories don't survive sync.** Git doesn't track empty dirs; `nomad doctor` reports
-  them as `missing` (benign). Drop a `.gitkeep` to force materialization.
+- **The last write wins on conflicts.** Git reports conflicts, but nomad does not merge JSON field
+  by field.
+- **You run it yourself.** There is no file watcher. A shell hook can run it for you.
+- **OAuth does not sync.** You log in once per host.
+- **Only sessions in `path-map.json` sync.** Sessions in other projects are left alone.
+- **Extras are opt-in.** Only `.planning`, `CLAUDE.md` and `.claude` are supported. An unsafe path
+  in `path-map.json` stops the run before any file is touched.
+- **Resuming on another OS needs a helper.** A session stores the directory it was started in, so
+  the `cd ... && claude --resume <id>` line from Claude Code's picker fails on another host. Use
+  `nomad doctor --resume-cmd <id>` instead (see [Usage](/claude-nomad/usage/#cross-os-resume)).
+- **Empty directories do not sync.** Git does not track them, and `nomad doctor` reports them as
+  `missing`, which is harmless. Add a `.gitkeep` to sync one.

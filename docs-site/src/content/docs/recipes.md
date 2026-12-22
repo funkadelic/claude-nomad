@@ -3,12 +3,10 @@ title: Recipes
 description: Copy-pasteable example configs for common claude-nomad setups, from a fresh host to cross-OS remapping and GSD integration.
 ---
 
-These are complete, copy-pasteable configs for common setups. Every `path-map.json` shown lives at
-the root of your private sync repo (alongside `shared/` and `hosts/`), and every `nomad` command is
-run from any host that has that repo checked out. Pick the recipe closest to what you want and adapt
-the names.
+Complete example configs for common setups. Every `path-map.json` below is at the root of your
+private sync repo. Pick the closest recipe and change the names.
 
-The repo layout these recipes assume:
+The recipes assume this layout:
 
 ```text
 <your-sync-repo>/
@@ -20,10 +18,9 @@ The repo layout these recipes assume:
     <host>.json            # per-host settings overrides
 ```
 
-Your host label comes from the `NOMAD_HOST` environment variable (it falls back to the machine
-hostname). The label is always lowercased, even if you set `NOMAD_HOST` with capitals, so the keys in
-`path-map.json` and the `hosts/<label>.json` file name must be lowercase. Set it once per machine in
-your shell rc:
+Your host label comes from the `NOMAD_HOST` environment variable, or the machine's hostname if it is
+not set. Nomad lowercases it, so the keys in `path-map.json` and the `hosts/<label>.json` file name
+must be lowercase. Set it once per machine in your shell rc:
 
 ```bash
 export NOMAD_HOST=macbook
@@ -48,11 +45,11 @@ Start here on the first machine, with nothing synced yet.
 # 1. Install the CLI.
 npm i -g claude-nomad
 
-# 2. Create your private sync repo and scaffold it.
-nomad init --repo my-config   # bare `nomad init` names it claude-nomad-config
-
-# 3. Give this machine a stable label, then reload your shell.
+# 2. Give this machine a stable label, then reload your shell.
 echo 'export NOMAD_HOST=macbook' >> ~/.zshrc && source ~/.zshrc
+
+# 3. Create your private sync repo and scaffold it.
+nomad init --repo my-config   # bare `nomad init` names it claude-nomad-config
 
 # 4. Publish the scaffold.
 nomad push
@@ -66,19 +63,14 @@ The scaffold writes a minimal `path-map.json`:
 }
 ```
 
-An empty `projects` map is fine. Your global config (`shared/CLAUDE.md`, `commands/`, `rules/`,
-`skills/`, and the generated `settings.json`) syncs without any project entries. You only add
-entries to `projects` when you want session transcripts to follow you across machines, which is the
-next recipe. The everyday loop on any host is `nomad doctor` to check state, then `nomad sync` to
-apply the repo to `~/.claude/` and publish local changes in one step (`nomad pull` and `nomad push`
-remain available as the lower-level halves).
+An empty `projects` map is fine: your global config syncs without it. Add projects when you want
+their sessions on your other machines, as in the next recipe. After this, run `nomad sync` on any
+machine to pull and push in one step.
 
 ## Cross-OS project remapping
 
-The same project lives at a different absolute path
-on each machine (`/Users/you/app` on a Mac, `/home/you/app` on Linux), so Claude Code stores its
-session transcripts under a different directory key on each host. Mapping one logical name to both
-paths lets your session history follow you.
+The same project often has a different path on each machine, so Claude Code stores its sessions in a
+different directory on each one. Map one name to both paths:
 
 ```json
 {
@@ -91,11 +83,10 @@ paths lets your session history follow you.
 }
 ```
 
-The keys under `"app"` are host labels (the `NOMAD_HOST` value on each machine); the values are that
-project's absolute path on that host. On push, nomad copies this host's transcripts into the repo
-under the logical name `app`; on pull, it copies them back into the right per-host directory. Add one
-block per project you want remapped. Projects that are not listed here are left alone in both
-directions, so you can map only the repos you actually move between machines.
+The keys under `"app"` are host labels (each machine's `NOMAD_HOST`), and the values are the
+project's absolute path there. Push copies this host's sessions into the repo under the name `app`,
+and pull copies them into the right directory on each host. Add one block per project. Projects that
+are not listed are left alone.
 
 ## Per-host settings overrides
 
@@ -126,28 +117,23 @@ shared settings in the base and per-machine differences in the host file.
 }
 ```
 
-The merged `settings.json` on `macbook` has `EDITOR` set to `code --wait` (the host value overrides
-the base scalar) and keeps the `permissions.allow` list from the base (objects merge recursively).
-One caveat: arrays replace, they do not concatenate. If `hosts/macbook.json` set its own
-`permissions.allow`, that array would replace the base list entirely rather than extend it. A `null`
-in a host file is a valid override that unsets the base value. Never hand-edit
-`~/.claude/settings.json` on a synced host: it is overwritten on the next pull. Edit the base or the
-host file in the repo instead. If you have already made local edits you want to keep, run
-`nomad capture-settings` to promote those keys into the shared base (or `--host` to write them to
-this machine's host file) before your next pull clobbers them.
+On `macbook`, `EDITOR` becomes `code --wait`, and the `permissions.allow` list from the base stays.
+Lists replace, they do not add up: if `hosts/macbook.json` set its own `permissions.allow`, it would
+replace the base list. `null` in a host file blanks out the base value.
+
+Do not edit `~/.claude/settings.json` by hand, because the next pull rebuilds it. To keep a setting
+you already added there, run `nomad capture-settings` (with `--host` for this machine only).
 
 ## Seed the repo from an existing ~/.claude/
 
-If this machine already has a populated `~/.claude/` you want to use as the starting point, seed the
-repo from it instead of pushing an empty scaffold:
+To start from the config this machine already has:
 
 ```bash
 nomad init --repo my-config --snapshot
 ```
 
-`--snapshot` stages your current global config into `shared/` and writes `hosts/<host>.json` from
-your existing `~/.claude/settings.json`. It does not modify the originals. Review what landed under
-`shared/` and `hosts/<host>.json`, then publish:
+`--snapshot` copies your global config into `shared/` and your `settings.json` into
+`hosts/<host>.json`. The originals are not changed. Look over both, then publish:
 
 ```bash
 nomad push
@@ -157,20 +143,15 @@ Other hosts then `nomad pull` to adopt the same config.
 
 ## GSD integration
 
-If you use GSD (`@opengsd/gsd-core`), most of the integration is automatic: `gsd-*` skills are
-excluded from sync (the tool installs them per-host), and `hooks/` and `agents/` are gsd-owned per
-host and are not synced at all, which avoids cross-host churn when two machines run different gsd
-versions. GSD's hook entries inside `settings.json` are likewise filtered out of the generated file
-on pull and self-cleaned from `shared/settings.base.json` on push, so they no longer surface as a
-recurring drift warning. The one manual step is installing gsd on each machine:
+Nomad leaves GSD's own skills, hooks and agents alone, because GSD installs them on each machine. So
+install it on each one:
 
 ```bash
 npm i -g @opengsd/gsd-core
 ```
 
-What you can opt into is a project's `.planning/` directory, so your roadmap and phase artifacts
-travel with the project. Add it under the `extras` field, keyed by the same logical project name you
-use in `projects`:
+To sync a project's `.planning/` directory, add it under `extras`, with the same project name as in
+`projects`:
 
 ```json
 {
@@ -186,14 +167,12 @@ use in `projects`:
 }
 ```
 
-For the full picture of what nomad does for a GSD machine out of the box, see
-[GSD-aware sync](/claude-nomad/gsd-aware-sync/).
+See [GSD-aware sync](/claude-nomad/gsd-aware-sync/) for everything nomad does with GSD.
 
 ## Per-project extras (.claude sidecar)
 
-A project can also sync its own `<repo>/.claude/` config directory (distinct from the global
-`~/.claude/`) so a project-local Claude setup travels with it. The eligible extra names are
-`.planning`, `CLAUDE.md`, and `.claude`. List the ones you want per project:
+A project can also sync its own `<repo>/.claude/` directory (not the global `~/.claude/`). List the
+extras you want per project. `.planning`, `CLAUDE.md` and `.claude` are supported:
 
 ```json
 {
@@ -203,24 +182,22 @@ A project can also sync its own `<repo>/.claude/` config directory (distinct fro
 }
 ```
 
-The `.claude` extra is filtered so only config travels and host-local or ephemeral state is stripped
-on push. See [How it works](/claude-nomad/how-it-works/) for the filtering detail. Opt a name in
-only when the project git-ignores it, otherwise the project repo already syncs it.
+Push leaves out sessions, caches, credential files and `settings.local.json`; everything else in
+`.claude/` is synced. Add a name only if the project git-ignores it. See
+[How it works](/claude-nomad/how-it-works/).
 
 ### Per-project plugins
 
-nomad syncs your plugin settings but not the installed plugins, so each machine installs a plugin
-once before it loads, whether you turn it on for every project or for one. For one project, run
-`claude plugin install <plugin>@<marketplace> --scope project` in that project on each machine (add
-the marketplace first if that machine does not have it). The install writes the setting to
-`.claude/settings.json` itself, so adding `.claude` to a project's `extras` for this gains nothing.
-Commit `.claude/settings.json` if collaborators should have the plugin turned on too; each of them
-still runs the same install.
+Nomad syncs your plugin settings but not the plugins themselves, so install each plugin once per
+machine. For one project, run `claude plugin install <plugin>@<marketplace> --scope project` in it
+on each machine (add the marketplace first if it is missing). That writes the setting to
+`.claude/settings.json`. Commit the file if collaborators should have the plugin too; each of them
+still runs the install.
 
 ## Third-party tool directory
 
-If a tool other than GSD installs a support directory under the global `~/.claude/`, opt that
-directory into symlink sync with the top-level `sharedDirs` field:
+If another tool installs a directory under the global `~/.claude/`, share it with the top-level
+`sharedDirs` field:
 
 ```json
 {
@@ -229,48 +206,34 @@ directory into symlink sync with the top-level `sharedDirs` field:
 }
 ```
 
-Each listed name is symlinked from `shared/<name>` into `~/.claude/<name>` (a real copy on native
-Windows, where `nomad pull` and `nomad push` both keep that copy and the repo in step, so edits and
-deletions travel either way round, except for your credential and per-host settings files: those are
-held back by the win32 mirror, and `nomad doctor` leaves them out of the drift comparison rather
-than warning about drift no command could reconcile. Everyday folders inside your tool's directory,
-including ones named `cache`, `sessions`, `tasks`, or `plans`, travel like anything else, because
-you asked for that directory to be shared). Entries are validated before linking: a name must be a
-single path segment (no `/` or `..`, and no trailing `.`), must not be one of the never-synced
-names, must not collide with a reserved name, must not look like a credential file (`.env`,
-`id_rsa`, `credentials`, `*.pem`, and `*.key` are all refused), and must not be a Windows device
-name with or without an extension (`nul`, `con`, `com1`, `nul.json` are all refused, on every
-platform, since `path-map.json` syncs and a name usable on Linux or macOS may still be unusable on a
-Windows host). Those name checks ignore case, so `Plans` and `Settings.local.json` are refused
-exactly like their lowercase spellings. That matters on macOS and Windows, where the two spellings
-are the same file: without it, a name that differs only in case would be linked straight over your
-real per-host settings. In particular `hooks`, `agents`, and `skills` are reserved and cannot be
-re-added this way: `hooks` and `agents` are gsd-owned per host, and `skills` is handled by the
-filtered copy-sync. `nomad doctor` lists every refused `sharedDirs` entry with its reason, and adds
-a remediation line for anything an older version of nomad already put in place:
+Then run `nomad adopt my-tool` on the machine that has it, and `nomad push`. The directory becomes a
+symlink to `shared/my-tool` (a real copy on native Windows, which pull and push keep in step).
+Everything in it is synced, except credential files and per-host settings.
 
-- If `~/.claude/<name>` is a symlink that points into `shared/<name>`, copy the content out first
-  (`cp -RL ~/.claude/<name> /somewhere/safe`) and only then remove both. Deleting the repo-side copy
-  on its own destroys the only copy you have and leaves a dangling link behind.
-- If it is a symlink pointing somewhere else, it is not nomad's: leave it alone and just drop the
-  entry from `sharedDirs`. Doctor tells these cases apart by resolving the link, so it says which
-  one you are in.
-- If the symlink is dangling (its target is gone), do not delete anything under `shared/` yet: a
-  copy there may be the only one left, and because the entry is refused nomad cannot restore the
-  name for you. Recover the content by hand if you need it, then remove the dead link.
-- If there is a leftover under `shared/` with no matching symlink, remove it by hand.
+A name is refused, in any mix of upper and lower case, when it:
 
-Nomad will not delete either one for you.
+- is not a single path segment (it has `/` or `..`, or ends in `.`)
+- is on the never-synced list, such as `plans` or `settings.local.json`
+- is reserved: `hooks`, `agents` and `skills`, among others
+- looks like a credential file: `.env`, `id_rsa`, `credentials`, `*.pem`, `*.key`
+- is a native Windows device name, such as `nul`, `con` or `com1`, on every platform
 
-Invalid entries are dropped with a warning rather than aborting the run when read by `nomad pull`.
-`nomad adopt` on such a name is the one place this differs: it stops with an error instead of
-dropping the name silently, since you named that directory explicitly.
+`nomad pull` skips a refused name with a warning, and `nomad adopt` stops with an error.
+`nomad doctor` lists each one with the reason. If an older version of nomad already shared a name
+that is now refused, clean it up by hand:
+
+- **`~/.claude/<name>` links to `shared/<name>`:** copy the content out first
+  (`cp -RL ~/.claude/<name> /somewhere/safe`), then remove both. Deleting only `shared/<name>`
+  destroys your only copy.
+- **It links somewhere else:** it is not nomad's. Leave it and remove the entry from `sharedDirs`.
+- **The link is broken:** do not delete anything under `shared/` yet, because it may hold the only
+  copy left. Recover what you need, then remove the link.
+- **Only `shared/<name>` is left:** remove it by hand.
 
 ## Stop using nomad (offboard a machine)
 
-When you are decommissioning a machine, or just want to stop syncing it, `nomad eject` leaves your
-`~/.claude/` fully working on its own. It walks every nomad-managed symlink and replaces it with a
-real copy of its target, so nothing breaks once the sync repo is deleted:
+`nomad eject` leaves your `~/.claude/` working without nomad. It replaces each nomad symlink with a
+real copy, so nothing breaks when you delete the sync repo:
 
 ```bash
 # Preview what would be materialized, without writing anything.
@@ -280,12 +243,9 @@ nomad eject --dry-run
 nomad eject
 ```
 
-Eject only touches symlinks nomad created: real files and directories are left untouched, and it
-aborts (pointing you at `nomad pull`) if it finds a dangling symlink rather than copying from an
-unknown target. On native Windows the managed names are already real copies (the win32 copy-sync
-modality), so eject has nothing to materialize and goes straight to the checklist. It also deletes
-the records nomad keeps about this machine, so setting nomad up here again later starts fresh. When
-it finishes it prints a manual-remainder checklist for the steps it cannot do for you:
+Eject leaves real files alone and stops if it finds a broken link, before it copies anything. On
+native Windows the files are already real copies. It also deletes nomad's records about this
+machine, so you can set nomad up again later. At the end it prints the steps that are left for you:
 
 ```bash
 # 1. Remove the CLI.
@@ -304,5 +264,4 @@ rm -rf ~/claude-nomad
 rm -rf ~/.cache/claude-nomad
 ```
 
-Your config, sessions, and settings stay exactly where they are; they are just plain files again
-instead of symlinks into the repo.
+Your config, sessions and settings stay where they are, as plain files.

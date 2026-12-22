@@ -5,130 +5,75 @@ description: Everything claude-nomad does, grouped by what it means for you.
 
 import pkg from '../../../../package.json';
 
-A tour of everything **claude-nomad** does, current as of <code>v{pkg.version}</code>. The first
-two sections
-are the reason the tool exists; the rest is the safety net and day-to-day tooling around them.
+What **claude-nomad** does, as of <code>v{pkg.version}</code>.
 
 ## Sessions follow you across machines
 
-Claude Code stores every conversation in a folder named after the project's absolute file path.
-The same project usually lives at a different path on each machine (`/Users/you/project` on a
-Mac, `/home/you/project` on Linux), so a transcript copied verbatim is invisible to
-`claude --resume` on the other host.
+Claude Code stores each conversation in a folder named after the project's path. That path is
+usually different on each machine (`/Users/you/project` on a Mac, `/home/you/project` on Linux), so
+`claude --resume` does not find a session you copied over by hand.
 
-**claude-nomad** fixes this with path remapping: a small `path-map.json` file in your sync repo
-records where each project lives on each machine, and every pull rewrites the transcripts for the
-host you are on. Start a conversation on your desktop, run `nomad sync` on each machine, and
-`claude --resume` on your laptop picks it up as if it never left. See
-[How it works](/claude-nomad/how-it-works/) for the mechanics.
+**claude-nomad** keeps a small `path-map.json` with each project's location on each machine, and
+puts every session where Claude Code looks for it on that host. Run `nomad sync` on both machines
+and continue the conversation. See [How it works](/claude-nomad/how-it-works/#path-remapping).
 
 ## One shared setup, per-machine exceptions
 
-Your skills, slash commands, rules, statusline, and global `CLAUDE.md` live once in the sync repo.
-Slash commands, rules, statusline, and `CLAUDE.md` are symlinked into `~/.claude/`; skills are
-copy-synced (gsd-owned `gsd-*` skills excluded). On native Windows, where symlinks need Developer
-Mode or admin rights, the symlinked names are real copies instead, kept in step for you by
-`nomad pull` and `nomad push` (except for your credential and per-host files, which the mirror
-skips; see [How it works](/claude-nomad/how-it-works/)). WSL2 gets the symlink behavior, like
-Linux; see [Quickstart](/claude-nomad/quickstart/#windows). Edit a skill anywhere and every machine
-gets it on the next pull. (`agents/` and `hooks/` are intentionally left to gsd; see GSD-aware
-sync.)
+Your skills, slash commands, rules, statusline and global `CLAUDE.md` are in the sync repo once.
+Edit one anywhere, and every machine gets it on the next sync. GSD's own files are left to GSD.
 
-Settings are smarter than a straight copy: every pull regenerates `~/.claude/settings.json` by
-merging a shared base file with a per-host override file. One machine can run a different model,
-point at a different MCP URL, or set extra environment variables without forking the rest of your
-setup. Scalars and objects merge; arrays and `null` replace. Because the file is regenerated on
-every pull, host-specific edits belong in the override file, not in `~/.claude/settings.json`
-itself.
+`~/.claude/settings.json` is built on every pull from a shared file and a file for this machine. So
+one machine can use a different model, MCP URL or environment variable. Single values override,
+objects merge, and lists replace. Make your changes in those files, because `settings.json` itself
+is rebuilt.
 
 ## What syncs, and what never does
 
-Sync is allow-list driven: only paths **claude-nomad** knows about ever leave the machine.
-Credentials, OAuth state, MCP runtime state, shell history, and per-host local settings are on a
-hard never-sync list (the authoritative list is `NEVER_SYNC` in `src/core/config.never-sync.ts`, which
-also holds ordinary ephemeral names such as `sessions`, `tasks`, `plans`, and `cache`). The match
-is on a whole path segment, directory or file name alike, so a file named `tasks.md` is unaffected.
-Inside a directory you opted into syncing the list narrows to its sensitive subset (credentials,
-OAuth state, per-host settings), which stays blocked however deeply it is nested, so legitimate
-content like a `.planning/tasks/` folder still travels; the project-local `.claude/` extra is the
-exception and is checked against the full list. Projects not listed in `path-map.json` are left
-alone in both directions.
+Only paths on an allow-list are ever pushed. Credentials, OAuth and MCP state, shell history and
+per-host settings never sync, however deep they are in a folder you share. The full list is
+`NEVER_SYNC` in `src/core/config.never-sync.ts`. Projects that are not in `path-map.json` are left
+alone.
 
 ## Opt-in per-project extras
 
-Beyond transcripts, a project can opt in to syncing named extras such as its `.planning/`
-directory, its own project-local `<repo>/.claude/` config directory, or a project-level `CLAUDE.md`.
-(That project `.claude/` next to your code is distinct from the global `~/.claude/` in your home
-folder, which claude-nomad already syncs.) Only whitelisted names are eligible, and projects that do
-not opt in are untouched. The `.claude/` extra is filtered so only config travels (`settings.json`,
-`hooks/`, `agents/`, `skills/`, `commands/`, `rules/`); host-local and ephemeral state
-(`settings.local.json`, session transcripts, caches) is stripped on push. Opt a name in only when
-your project git-ignores it: if `.claude/` is committed to the project repo, the repo already syncs
-it, and adding nomad on top would clobber the committed copy. See [Recipes](/claude-nomad/recipes/#per-project-extras-claude-sidecar)
-for how to opt a project in.
+A project can also sync its `.planning/` directory, its own `.claude/` directory or its `CLAUDE.md`.
+Sessions, caches, credentials and `settings.local.json` in `.claude/` are left out. Opt a name in
+only if your project git-ignores it; otherwise nomad can overwrite the committed version. See
+[Recipes](/claude-nomad/recipes/#per-project-extras-claude-sidecar).
 
-If you run GSD (`@opengsd/gsd-core`), the `.planning` overlay sync and the handling of gsd-owned
-files are wired for you out of the box. See [GSD-aware sync](/claude-nomad/gsd-aware-sync/) for the
-details.
+If you use GSD, see [GSD-aware sync](/claude-nomad/gsd-aware-sync/).
 
 ## Every push is secret-scanned
 
-Conversation transcripts can contain pasted API keys, tokens, and passwords. Before anything is
-published, `nomad push` scans the exact files about to leave the machine with
-[gitleaks](https://github.com/gitleaks/gitleaks) and aborts on any hit. When something is found,
-an interactive menu lets you **redact** the secret in place, **allow** a false positive, **drop**
-the session from the push, or **skip** and decide later. There is also a standalone
-`nomad redact` for transcripts already committed, `nomad drop-session` to pull a session out of a
-pending push, and an overlay file for your own allowlist entries. See
-[Recovery flows](/claude-nomad/recovery/) and [Security](/claude-nomad/security/) for the full
-story.
+Conversations can contain pasted API keys and passwords. Before `nomad push` publishes anything, it
+scans the files with [gitleaks](https://github.com/gitleaks/gitleaks). If it finds a secret, you can
+**redact** it, **allow** a false positive, **drop** the session from the push, or **skip** it for
+now. See [Recovery flows](/claude-nomad/recovery/).
 
 ## Preview before you trust it
 
-`nomad diff` shows, offline and without locks, what a pull would change. `--dry-run` on both
-`pull` and `push` prints the full plan (symlink moves, settings diff, transcript overwrites)
-without writing anything.
+`nomad diff` shows, offline, what a pull would change. `--dry-run` on `pull`, `push` and `sync`
+previews against the latest remote state.
 
 ## One command tells you what is wrong
 
-`nomad doctor` is a read-only health check covering the things that actually break: a sync repo
-stuck mid-rebase, hook references pointing at scripts missing on this host, hooks that would
-crash at session start because a Node script under a synced directory needs
-`--preserve-symlinks-main`, a `settings.json` that no longer matches the base+host merge nomad
-would write (settings drift, reported in both directions: keys missing locally point at
-`nomad pull`, local-only additions point at `nomad capture-settings`), a missing git committer
-identity in the sync repo (a push fails at commit time without one), path-map entries whose local
-project folder no longer exists on this host, synced skills you have edited locally, version drift
-between your install and the latest release, gitleaks drift against CI, and a backup cache that
-needs pruning. Each failing line carries a fix hint, and extra flags go deeper: `--check-shared`
-secret-scans what a push would publish, `--check-schema` validates your settings against the live
-Claude Code schema and settings docs, and `--check-remote` confirms the remote still has a valid
-`shared/` and `path-map.json` before you pull. See [Commands](/claude-nomad/commands/) for every
-check.
+`nomad doctor` checks your setup without changing anything: a stuck sync repo, hooks that point to
+missing scripts, settings that no longer match, missing project folders, outdated versions and more.
+Failures and warnings tell you how to fix them. Extra flags scan for secrets, check your settings
+against the live Claude Code schema, and check the remote. See
+[Commands](/claude-nomad/commands/#doctor).
 
-## Self-healing sync, with backups
+## Backups and recovery
 
-Every file a pull or push would overwrite is copied into a timestamped local backup first, and
-`nomad clean --backups` prunes old snapshots when they pile up. If a conflicted pull ever leaves
-the sync repo wedged mid-rebase, `nomad pull --force-remote` recovers automatically: it parks
-your stranded commits on a branch, resets to the shared state, and re-pulls, refusing entirely if
-any shared config would be lost. See the
-[FAQ](/claude-nomad/faq/) for the recovery walkthrough.
+Pull and push back up every file they overwrite. `nomad clean --backups` deletes old backups. If a
+conflict leaves the sync repo stuck, `nomad pull --force-remote` recovers it, and refuses if that
+would lose shared config. See the [FAQ](/claude-nomad/faq/).
 
 ## Easy on, easy off
 
-`nomad init` creates the private GitHub repo, scaffolds it, and disables GitHub Actions on it so
-no CI ever runs against your conversation history; `--snapshot` seeds it from the machine you are
-on. Not on GitHub? `nomad init --remote <url>` uses your own empty, private repo on any Git host.
-`nomad adopt <name>` moves a pre-existing `~/.claude/<name>` shared dir into the repo and replaces it
-with a managed symlink, and `nomad update` upgrades the CLI in place.
+`nomad init` creates the private GitHub repo and turns off Actions on it. Add `--snapshot` to start
+from the config this machine has, or `--remote <url>` to use another Git host. `nomad adopt <name>`
+shares a directory you already have, and `nomad update` upgrades the CLI.
 
-Leaving is just as transparent: everything **claude-nomad** manages in `~/.claude/` is plain
-files and symlinks, with no proprietary format to export from. Transcripts and `settings.json`
-are real files that keep working untouched. To walk away, run `nomad eject`: it replaces every
-managed symlink with a real dereferenced copy in one step, so your setup keeps working after you
-delete the `~/claude-nomad/` checkout and uninstall the CLI. (On native Windows, where synced
-names are already real copies, `adopt` copies back a real copy and `eject` has almost nothing to
-materialize.) It also deletes the records nomad keeps about this machine, then prints a
-checklist of the remaining manual steps (uninstall, remove the env vars, optionally delete the
-repo and nomad's cache folder). See [Commands](/claude-nomad/commands/) for the full flag reference.
+To stop, run `nomad eject`. It replaces every nomad symlink with a real copy, so your setup keeps
+working after you delete the sync repo and uninstall the CLI.

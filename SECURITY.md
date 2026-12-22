@@ -34,10 +34,9 @@ as accepted trade-offs rather than defended in code.
   individual findings; keep write access to the repo as tightly held as the secrets the scan is
   meant to protect.
 
-- **`nomad update` runs `npm install` in the local checkout.** Updating executes the dependency
-  tree's lifecycle scripts, so a compromised upstream repo (or a malicious dependency) can run code
-  on the host at update time. This is the same trust you extend to any tool installed and updated
-  from source; only run `nomad update` against a repo you trust.
+- **`nomad update` installs from npm.** It runs `npm update -g claude-nomad`, so a compromised
+  release or dependency could run code on your machine. That is the same trust you give any tool you
+  install from npm.
 
 - **The sync repo is a trust boundary for pulling hosts.** Content pulled from the repo (session
   transcripts, settings overrides, symlinked shared directories) is applied to `~/.claude/` on every
