@@ -209,6 +209,17 @@ describe('cmdInit empty-scaffold mode', () => {
     },
   );
 
+  it('scaffolds a linked worktree, whose .git is a file, and leaves nothing extra in it', async () => {
+    const repo = join(env.testHome, 'claude-nomad');
+    rmSync(join(repo, '.git'), { recursive: true });
+    writeFileSync(join(repo, '.git'), 'gitdir: /elsewhere\n');
+    const { cmdInit } = await import('./init.ts');
+    cmdInit({ run: makeOriginExistsRun() });
+    const scaffold = ['.git', '.gitattributes', 'hosts', 'path-map.json', 'shared'];
+    expect(readdirSync(repo).sort()).toEqual(scaffold);
+    expect(readFileSync(join(repo, '.git'), 'utf8')).toBe('gitdir: /elsewhere\n');
+  });
+
   it('refuses, and keeps, files that appeared while the remote was being wired', async () => {
     const repo = join(env.testHome, 'claude-nomad');
     const note = join(repo, 'shared', 'mine.md');
