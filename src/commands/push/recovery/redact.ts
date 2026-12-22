@@ -96,7 +96,7 @@ export function preflightRedactable(f: Finding, map: PathMap, nowMs: () => numbe
 
 /** Whether every file was scanned and at least one secret was found to rewrite. */
 function redacted(r: { total: number; failed: string[] } | null): boolean {
-  return r !== null && r.failed.length === 0 && r.total > 0;
+  return r?.failed.length === 0 && r.total > 0;
 }
 
 /** Copy the transcript and its `<sid>/` folder, if any, over the staged copies. */
