@@ -168,17 +168,22 @@ export const die = (
  *
  * @param cwd - Working directory for the git invocation; defaults to the process cwd.
  * @param opts - Reader options. `untrackedAll` expands collapsed untracked directory records into per-file paths.
+ *   `noRenames` gives a delete and an add instead of a rename pair. `ignored` adds a `!!` record for
+ *   each ignored file, or for a folder when a rule ignores all of it.
  * @returns The raw NUL-delimited porcelain v1 output as a string.
  */
 export const gitStatusPorcelainZ = (
   cwd?: string,
-  opts: { untrackedAll?: boolean } = {},
+  opts: { untrackedAll?: boolean; noRenames?: boolean; ignored?: boolean } = {},
 ): string => {
   const args = ['status', '--porcelain=v1', '-z'];
   if (opts.untrackedAll === true) args.push('--untracked-files=all');
+  if (opts.noRenames === true) args.push('--no-renames');
+  if (opts.ignored === true) args.push('--ignored=matching');
   return execFileSync('git', args, {
     cwd,
     stdio: ['ignore', 'pipe', 'pipe'],
+    maxBuffer: 64 * 1024 * 1024,
   }).toString();
 };
 
@@ -235,10 +240,18 @@ export function forwardGitStderr(stderr: Buffer): void {
  * to `NomadFatal`. Without this wrap, an ExecException would bubble past the
  * cmdPull/cmdPush NomadFatal-only catch blocks and surface as a stack trace;
  * the finally still releases the lock, but the user UX degrades.
+ *
+ * @param input - Text for git's stdin.
  */
-export function gitOrFatal(args: readonly string[], context: string, cwd?: string): void {
+export function gitOrFatal(
+  args: readonly string[],
+  context: string,
+  cwd?: string,
+  input?: string,
+): void {
+  const stdin = input === undefined ? 'ignore' : 'pipe';
   try {
-    execFileSync('git', args, { cwd, stdio: ['ignore', 'pipe', 'pipe'] });
+    execFileSync('git', args, { cwd, input, stdio: [stdin, 'pipe', 'pipe'] });
   } catch (err) {
     const e = err as Error & { stderr?: Buffer };
     if (e.stderr) forwardGitStderr(e.stderr);

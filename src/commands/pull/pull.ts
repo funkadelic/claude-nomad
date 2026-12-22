@@ -14,6 +14,7 @@ import {
   planSharedReconcileBeforePull,
   reconcileSharedLinksBeforePull,
 } from './win32.ts';
+import { rebaseHolding } from '../held-files.ts';
 import { pullWithCollisionRunbook } from './collision.ts';
 import { remoteIsEmpty } from '../push/first-push.ts';
 import { buildWetPullSections } from './wet-sections.ts';
@@ -375,17 +376,19 @@ function runPullWithBackupTs(
   // When pre === post (already up to date) the diff is empty and nothing
   // is deleted (benign no-op).
   const prePostHeads = capturePrePostHeads(repo, () => {
-    pullWithCollisionRunbook(repo, mirrored);
+    rebaseHolding(repo, left, () => {
+      pullWithCollisionRunbook(repo, mirrored);
+      // Re-probe immediately after the pull returns: git pull --rebase
+      // --autostash exits 0 even when the autostash POP itself conflicts, so a
+      // non-throwing gitOrFatal call above does not by itself mean the repo is
+      // clean. This must fire before applySharedLinks (inside
+      // buildWetPullSections below) ever runs, on BOTH the wet and dry-run
+      // paths (dry-run still runs the real pull, so it can leave the repo just
+      // as wedged). Deliberately not folded into handleWedge: that helper's
+      // --force-remote recovery dispatch must not run at this seam.
+      assertNoAutostashConflict(repo, 'nomad pull');
+    });
   });
-  // Re-probe immediately after the pull returns: git pull --rebase
-  // --autostash exits 0 even when the autostash POP itself conflicts, so a
-  // non-throwing gitOrFatal call above does not by itself mean the repo is
-  // clean. This must fire before applySharedLinks (inside
-  // buildWetPullSections below) ever runs, on BOTH the wet and dry-run
-  // paths (dry-run still runs the real pull, so it can leave the repo just
-  // as wedged). Deliberately not folded into handleWedge: that helper's
-  // --force-remote recovery dispatch must not run at this seam.
-  assertNoAutostashConflict(repo, 'nomad pull');
   dropUnmappedCopies(repo, left, ts);
   // Read path-map.json for sharedDirs/symlink threading. Falls back to a
   // no-sharedDirs map when the file is absent (fresh-clone before init).

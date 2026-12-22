@@ -33,7 +33,7 @@ import {
   forceTextDiff,
   removeScratch,
   repoExecOpts,
-  stageAll,
+  stageForScan,
   scratchExecOpts,
   stagedRelPath,
   stageScratchCopy,
@@ -306,7 +306,7 @@ function scanStagedIndex(repoDir: string, forwardStreams: boolean): Finding[] | 
   try {
     execFileSync('git', ['init', '-q'], opts);
     restore = forceTextDiff(opts);
-    stageAll(opts);
+    stageForScan(opts);
     const errLog = runGitleaks(args, gitleaksOpts, `${reportPath}.log`);
     return errLog === null ? [] : loggedErrorFailure(errLog, forwardStreams);
   } catch (err) {

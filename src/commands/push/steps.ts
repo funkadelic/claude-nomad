@@ -13,12 +13,13 @@ import { type DoctorSection, renderTree } from '../../render/output-tree.ts';
 import { collectGlobalConfigChanges } from './global-config.ts';
 import { scanPushVerdict } from './leak-verdict.ts';
 import { previewPushLeaks, type PreviewOpts } from './preview.ts';
+import { readPushStatus, stageAll } from '../held-files.ts';
 import { headResolves } from './first-push.ts';
 import { assertStagedUnderCap } from './size-gate.ts';
 import { shQuotePrintable } from '../../sync/resume.ts';
 import { escapeUnsafe } from '../../sync/settings-classify.ts';
 import { withSpinner } from '../../render/spinner.ts';
-import { fail, gitOrFatal, gitStatusPorcelainZ, log, warn } from '../../core/utils.ts';
+import { fail, gitOrFatal, log, warn } from '../../core/utils.ts';
 
 /**
  * Say which deleted gsd files a push leaves in the repo, and how to remove them
@@ -46,7 +47,7 @@ function warnKeptGsdFiles(repo: string, status: string): void {
  * @returns `true` when nothing else is staged, so there is nothing to commit.
  */
 function unstageGsdDropped(repo: string, opts: { report?: boolean } = {}): boolean {
-  const status = gitStatusPorcelainZ(repo);
+  const { status } = readPushStatus(repo);
   if (opts.report === true) warnKeptGsdFiles(repo, status);
   const staged = parsePorcelainZ(status);
   const toDrop = staged.filter((p) => isGsdDropped(p));
@@ -103,7 +104,7 @@ export async function commitAndPush(
   newManifest: Manifest,
   render: boolean,
 ): Promise<{ outcome: 'pushed' | 'nothing'; sections: DoctorSection[] }> {
-  gitOrFatal(['add', '-A'], 'git add', repo);
+  stageAll(repo);
   // gsd reinstalls these per host, so they must never enter the shared commit.
   // If the gsd payload was the only staged change, the index is now empty and a
   // commit would fail with "nothing to commit". This is the pure issue #294 case
@@ -199,7 +200,10 @@ export function runDryRunPreview(
   opts: PreviewOpts,
 ): void {
   // Dry-run stages nothing, so diff against HEAD to capture working-tree changes.
-  st.globalConfig = collectGlobalConfigChanges(repo, HOST, { staged: false, map });
+  const held = new Set(readPushStatus(repo).paths);
+  st.globalConfig = collectGlobalConfigChanges(repo, HOST, { staged: false, map }).filter(
+    ({ path }) => !held.has(path),
+  );
   if (map === null) {
     renderNoScanTree(st, { noMapHint: true });
     return;

@@ -256,6 +256,26 @@ On native Windows, a shared folder that the sync repo does not have yet stays on
 you run `nomad adopt <name>`. If `shared/<name>` is a broken link or cannot be read, push skips that
 name and warns you. If a file inside a shared folder here cannot be read, push stops and names it.
 
+### Private files in shared folders
+
+On macOS, Linux and WSL2, `~/.claude/commands` and the other shared folders are links into the sync
+repo. A file that a `.gitignore` hides there is not sent. If another machine removes or changes that
+rule, push still keeps your file out, this time and every later time, and names it. Everything else
+is sent as usual. The same goes for any other file in the sync repo folder that Git ignored until
+then.
+
+Nomad keeps the names in a list on this machine, the file `.git/info/nomad-private` in the sync repo
+folder:
+
+- **To share a file,** delete its line there and push again. The message shows the full path. A line
+  that ends with `/` stands for a whole folder.
+- **To keep a file private without the message,** add a rule for it to a `.gitignore` again.
+
+If you remove the rule on this machine yourself, nomad takes that as your wish to share the file, and
+the next push sends it. The list goes by name, so a file you rename counts as a new one. It also
+covers only what nomad itself brings in: after a `git pull` by hand in the sync repo, check
+`git status` there before you push.
+
 ### When a push stops or is refused
 
 - **GitHub refuses it:** change or undo the files on this machine and run `nomad push` again. It

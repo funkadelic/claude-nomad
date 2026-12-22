@@ -17,6 +17,7 @@ import {
 } from 'node:fs';
 import { dirname, join, resolve, sep } from 'node:path';
 
+import { stageAll } from '../held-files.ts';
 import { claudeHome } from '../../core/config.ts';
 import { warn } from '../../core/utils.ts';
 
@@ -85,13 +86,16 @@ export function forceTextDiff(opts: ExecFileSyncOptions): () => void {
 /**
  * `git add -A` in the repo `opts` point at. Drops stdout and raises the stderr
  * buffer: a per-file CRLF warning (Git for Windows default) across thousands
- * of files would overflow the 1 MB default.
+ * of files would overflow the 1 MB default. In the sync repo, held files stay out.
  */
-export function stageAll(opts: ExecFileSyncOptions): void {
-  execFileSync('git', ['add', '-A'], {
-    ...opts,
-    stdio: ['ignore', 'ignore', 'pipe'],
-    maxBuffer: 64 * 1024 * 1024,
+export function stageForScan(opts: ExecFileSyncOptions): void {
+  stageAll(String(opts.cwd), (args, input) => {
+    execFileSync('git', args, {
+      ...opts,
+      input,
+      stdio: [input === undefined ? 'ignore' : 'pipe', 'ignore', 'pipe'],
+      maxBuffer: 64 * 1024 * 1024,
+    });
   });
 }
 

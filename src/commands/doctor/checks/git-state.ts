@@ -22,7 +22,7 @@ import { gitProbe } from '../../../core/git-probe.ts';
 import { findGitlinks } from '../../push/checks.ts';
 import { gitlinkLines } from '../../push/gitlink-lines.ts';
 import { stripUrlUserinfo } from '../../../core/strip-userinfo.ts';
-import { gitStatusPorcelainZ } from '../../../core/utils.ts';
+import { readPushStatus } from '../../held-files.ts';
 
 /**
  * Git-state reporters for `cmdDoctor`: the gitleaks presence probe, the
@@ -102,7 +102,8 @@ export function reportRemote(section: DoctorSection): void {
 /** WARNs when ~/claude-nomad/ has uncommitted changes (autostash territory for push). */
 export function reportRebaseClean(section: DoctorSection): void {
   try {
-    const status = gitStatusPorcelainZ(repoHome());
+    // Files push leaves out on purpose are no change to act on.
+    const { status } = readPushStatus(repoHome());
     if (status.length > 0) {
       addItem(
         section,
@@ -110,7 +111,7 @@ export function reportRebaseClean(section: DoctorSection): void {
       );
     }
   } catch {
-    // gitStatusPorcelainZ failure on a missing or non-repo REPO_HOME is
+    // A git failure on a missing or non-repo REPO_HOME is
     // already surfaced by reportHostAndPaths (warnGlyph on the `repo:` line
     // when the directory is absent) and reportRepoState ('empty' FAIL when
     // the scaffold is absent). Swallowing here avoids double-reporting.

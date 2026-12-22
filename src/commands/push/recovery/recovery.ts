@@ -34,13 +34,14 @@ import {
   dispatchActions,
   findingKey,
 } from './actions.ts';
+import { stageAll } from '../../held-files.ts';
 import { redactAllFindings } from './redact-all.ts';
 import { EXIT } from '../../../core/exit-codes.ts';
 import type { ScanFn } from '../gitleaks.scan.ts';
 import { scanFile } from '../gitleaks.scan.ts';
 import { buildSessionAwareFatal, partitionFindings } from '../gitleaks.ts';
 import type { LeakVerdict } from '../leak-verdict.ts';
-import { NomadFatal, gitOrFatal, log } from '../../../core/utils.ts';
+import { NomadFatal, log } from '../../../core/utils.ts';
 import { isTTY } from '../../../core/tty.ts';
 import { withSpinner } from '../../../render/spinner.ts';
 
@@ -112,7 +113,7 @@ export function printRecoveryLegend(print: (line: string) => void = console.log)
  */
 function restageAndScan(scanVerdict: (repo: string) => LeakVerdict, repo: string): LeakVerdict {
   return withSpinner('Re-scanning for secrets', (sp) => {
-    gitOrFatal(['add', '-A'], 'git add', repo);
+    stageAll(repo);
     const verdict = scanVerdict(repo);
     // A leak with no findings means the scan crashed, so show no check mark.
     if (verdict.leak && verdict.findings.length === 0) sp.stop();

@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { allSharedLinks, backupBase, HOST, manifestPath, repoHome } from '../../core/config.ts';
 import { copyStep } from './copy-step.ts';
 import { computeConfigHash, readManifest } from './manifest.ts';
+import { readPushStatus, rebaseHolding, reportHeld } from '../held-files.ts';
 import { assertPushPrivate } from './privacy-gate.ts';
 import { loadSelectionForPush } from './selection.ts';
 import { enforceAllowList } from './allowlist.ts';
@@ -23,15 +24,7 @@ import { assertNotWedged, probeGitleaks, rebaseBeforePush } from './checks.ts';
 import { remapPush } from '../../sync/remap.ts';
 import { shQuotePrintable } from '../../sync/resume.ts';
 import { withSpinner } from '../../render/spinner.ts';
-import {
-  die,
-  fail,
-  gitCaptureRaw,
-  gitStatusPorcelainZ,
-  log,
-  NomadFatal,
-  warn,
-} from '../../core/utils.ts';
+import { die, fail, gitCaptureRaw, log, NomadFatal, warn } from '../../core/utils.ts';
 import { freshBackupTs } from '../../core/utils.fs.ts';
 import { acquireLock, releaseLock } from '../../core/utils.lockfile.ts';
 import { EXIT } from '../../core/exit-codes.ts';
@@ -337,7 +330,9 @@ export async function runPushCore(
   // Rebase BEFORE any file is copied in (only old private copies are gone by
   // now): surfaces remote conflicts against the user's committed state, not
   // against in-flight remapPush copies. Runs under dryRun too so the network round-trip mirrors a real push.
-  withSpinner('Rebasing onto origin', () => rebaseBeforePush(repo, dryRun));
+  withSpinner('Rebasing onto origin', () =>
+    rebaseHolding(repo, left, () => rebaseBeforePush(repo, dryRun)),
+  );
   dropUnmappedCopies(repo, left, ts);
   // What the other machines have, and what was last in sync here. After the rebase, so it is
   // current, and before any copy, so a git failure stops the push with nothing written.
@@ -383,15 +378,16 @@ export async function runPushCore(
   });
   const st: PushState = { dryRun, remap, extras, globalConfig: [] };
   guardGitlinks(repo);
-  // Routed through the shell-free, untrimmed helper because `sh` would .trim()
-  // the leading status-space and shift parsePorcelainZ's offsets.
-  // `untrackedAll` (issue #111): the allow-list runs on this snapshot BEFORE
+  // Untrimmed: `sh` would .trim() the leading status-space and shift parsePorcelainZ's offsets.
+  // Lists each untracked file (issue #111): the allow-list runs on this snapshot BEFORE
   // `git add -A`. Without it, a fresh host whose entire `shared/extras/`
   // subtree is untracked yields a single collapsed `?? shared/extras/`
   // record that the `shared/extras/<logical>/<dirname>/` child prefix cannot
   // match, so the first extras push is rejected. Expanding to per-file paths
   // lets the existing allow-list accept them while keeping the gate order.
-  const status = gitStatusPorcelainZ(repo, { untrackedAll: true });
+  const found = readPushStatus(repo);
+  const { status } = found;
+  reportHeld(repo, found, dryRun);
   // REAL-PUSH-ONLY early return: a dry-run copies nothing into shared/, so an
   // empty status is the normal headline case (clean repo, new mapped
   // sessions) and must still reach the dry-run preview below.
