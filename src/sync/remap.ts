@@ -8,18 +8,20 @@ import { claudeHome, repoHome, HOST, type PathMap } from '../core/config.ts';
 import { escapeUnsafe } from '../core/escape-unsafe.ts';
 import { type Manifest, type ManifestDiff } from './manifest.ts';
 import { forgetPushed, isGrownEntry, listGrownLocally } from './remap.grown.ts';
-import { headReader, upstreamReader } from './remap.head.ts';
+import { headReader } from './remap.head.ts';
 import {
   clearStrayCopies,
   planProject,
-  reportBehind,
-  reportKept,
   TMP_SUFFIX,
   type ProjectPush,
   type PushContext,
 } from './remap.mirror.ts';
+import { reportSessions } from './remap.report.ts';
 import { assertPlainProjectsRoot, skipForSelection } from './remap.selective.ts';
+import { settleManifest } from './remap.settle.ts';
 import { skipOversize } from './remap.size.ts';
+import { closeTheirs, openTheirs, recordPulled } from './remap.theirs.ts';
+import { readSynced, type SyncedState } from './synced-state.ts';
 import { die, item, log } from '../core/utils.ts';
 import { backupBeforeWrite, backupRepoWrite, renameAtomicRetry } from '../core/utils.fs.ts';
 import { encodePath, readPathMap } from '../core/utils.json.ts';
@@ -238,6 +240,7 @@ export function remapPull(
     pulled.push(logical);
   }
   forgetPushed(kept);
+  if (!dryRun) recordPulled(repo);
   return { unmapped, pulled, wouldPull, grownKept: grownKept + kept.length };
 }
 
@@ -298,6 +301,18 @@ function writeProjects(projects: ProjectPush[], backup: (repoDst: string) => voi
   return staged;
 }
 
+/** What `remapPush` did, or would do. */
+type RemapPushResult = {
+  unmapped: number;
+  collisions: number;
+  pushed: string[];
+  wouldPush: string[];
+  /** Absolute local paths that are not sent, as the sync repo has a newer version. */
+  withheld?: ReadonlySet<string>;
+  /** Make the new manifest say what really went out (`settleManifest`). */
+  settle?: (next: Manifest, hadLeak: boolean) => void;
+};
+
 /**
  * Push: copy local path-encoded dirs back to repo under logical names.
  *
@@ -343,7 +358,8 @@ function writeProjects(projects: ProjectPush[], backup: (repoDst: string) => voi
  * @param opts.selection - manifest delta; when absent the full dir is copied.
  * @param opts.deleted - local paths the old manifest has and this machine no
  *   longer has; taken from `selection` when there is one, `undefined` with no manifest.
- * @param opts.record - files of the old manifest, to tell lines cut here from lines added elsewhere.
+ * @param opts.record - files of the old manifest, to tell what this machine sent itself.
+ * @param opts.synced - what the other machines have; read when absent.
  */
 export function remapPush(
   ts: string,
@@ -352,8 +368,9 @@ export function remapPush(
     selection?: ManifestDiff;
     deleted?: readonly string[];
     record?: Manifest['files'];
+    synced?: SyncedState;
   } = {},
-): { unmapped: number; collisions: number; pushed: string[]; wouldPush: string[] } {
+): RemapPushResult {
   const dryRun = opts.dryRun === true;
   let unmapped = 0;
   const pushed: string[] = [];
@@ -378,47 +395,54 @@ export function remapPush(
   }
 
   const deleted = opts.selection?.deleted ?? opts.deleted;
-  const ctx: PushContext = {
-    repo,
-    map,
-    selection: opts.selection,
-    deleted,
-    compareWithHead: headReader(repo),
-    matchesUpstream: upstreamReader(repo),
-    record: opts.record,
-    copyLocal: copyDirJsonlOnly,
-  };
-  const projects: ProjectPush[] = [];
-  for (const dir of readdirSync(localProjects)) {
-    // Ignore staging dirs left by a copy interrupted before its rename swap;
-    // they are not projects and a later remap of the real dir cleans them up.
-    if (dir.endsWith(TMP_SUFFIX)) continue;
-    const logical = reverse.get(dir);
-    if (!logical) {
-      unmapped++;
-      continue;
+  const synced = opts.synced ?? readSynced(repo);
+  const theirs = openTheirs(synced, map, opts.record);
+  try {
+    const projects: ProjectPush[] = [];
+    const ctx: PushContext = {
+      repo,
+      map,
+      selection: opts.selection,
+      deleted,
+      compareWithHead: headReader(repo),
+      theirs,
+      copyLocal: copyDirJsonlOnly,
+    };
+    for (const dir of readdirSync(localProjects)) {
+      // Ignore staging dirs left by a copy interrupted before its rename swap;
+      // they are not projects and a later remap of the real dir cleans them up.
+      if (dir.endsWith(TMP_SUFFIX)) continue;
+      const logical = reverse.get(dir);
+      if (!logical) {
+        unmapped++;
+        continue;
+      }
+      const localDir = join(localProjects, dir);
+      const repoDst = join(repoProjects, logical);
+      // With a selection, skip logicals that have no changed or deleted files.
+      if (skipForSelection(opts.selection, localDir)) continue;
+      projects.push(planProject(logical, localDir, repoDst, ctx));
     }
-    const localDir = join(localProjects, dir);
-    const repoDst = join(repoProjects, logical);
-    // With a selection, skip logicals that have no changed or deleted files.
-    if (skipForSelection(opts.selection, localDir)) continue;
-    projects.push(planProject(logical, localDir, repoDst, ctx));
+    if (dryRun) {
+      wouldPush.push(...projects.filter((p) => p.wouldStage()).map((p) => p.logical));
+    } else {
+      // Created only now, so a refused push leaves no empty shared/projects/ behind.
+      mkdirSync(repoProjects, { recursive: true });
+      clearStrayCopies(repoProjects, map);
+      pushed.push(...writeProjects(projects, (dst) => backupRepoWrite(dst, ts, repo)));
+    }
+    reportSessions(repo, projects, deleted === undefined, dryRun);
+    return {
+      unmapped,
+      collisions: 0,
+      pushed,
+      wouldPush,
+      withheld: new Set(
+        projects.flatMap((p) => [...p.judged.keep].map((rel) => join(p.localDir, rel))),
+      ),
+      settle: (next, hadLeak) => settleManifest(next, projects, theirs, hadLeak),
+    };
+  } finally {
+    closeTheirs(theirs);
   }
-  if (dryRun) {
-    wouldPush.push(...projects.filter((p) => p.wouldStage()).map((p) => p.logical));
-  } else {
-    // Created only now, so a refused push leaves no empty shared/projects/ behind.
-    mkdirSync(repoProjects, { recursive: true });
-    clearStrayCopies(repoProjects, map);
-    pushed.push(...writeProjects(projects, (dst) => backupRepoWrite(dst, ts, repo)));
-  }
-  reportBehind(
-    projects.reduce((n, p) => n + p.behind, 0),
-    dryRun,
-  );
-  if (deleted === undefined) {
-    const kept = projects.reduce((n, p) => n + p.kept, 0);
-    reportKept(kept, dryRun);
-  }
-  return { unmapped, collisions: 0, pushed, wouldPush };
 }

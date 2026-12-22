@@ -24,6 +24,8 @@ export type SyncedState = {
   firstCommit: string;
   /** Git ids of the upstream commit's files, by repo path. */
   theirs: Map<string, string>;
+  /** Git blobs of the upstream commit's session files, by repo path. */
+  sessions: Map<string, string>;
   /** The record's entries, by `recordKey`; `undefined` without a usable record. */
   record: Record<string, ManifestEntry | undefined> | undefined;
   /** `core.autocrlf`. */
@@ -99,18 +101,20 @@ function gitId(state: Pick<SyncedState, 'modes'>, mode: string, bytes: Buffer): 
   return `${state.modes ? mode : '100644'} ${blob}`;
 }
 
-/** Ids of the upstream commit's files under `shared/`, sessions left out. */
-function readTheirs(repo: string, modes: boolean): Map<string, string> {
+/** Ids of the upstream commit's files under `shared/`. */
+function readTheirs(repo: string, modes: boolean): Pick<SyncedState, 'theirs' | 'sessions'> {
   const out = ask(repo, ['ls-tree', '-r', '-z', '@{u}', '--', 'shared/']);
   const theirs = new Map<string, string>();
+  const sessions = new Map<string, string>();
   for (const line of out.split('\0')) {
     const tab = line.indexOf('\t');
     const path = line.slice(tab + 1);
-    if (tab === -1 || path.startsWith('shared/projects/')) continue;
+    if (tab === -1) continue;
     const [mode, , blob] = line.slice(0, tab).split(' ');
-    theirs.set(path, `${modes ? mode : '100644'} ${blob}`);
+    if (path.startsWith('shared/projects/')) sessions.set(path, blob);
+    else theirs.set(path, `${modes ? mode : '100644'} ${blob}`);
   }
-  return theirs;
+  return { theirs, sessions };
 }
 
 /** This machine's record, unless it is missing, damaged or about another sync repo. */
@@ -126,6 +130,7 @@ const emptyState = (repo: string): SyncedState => ({
   repo,
   firstCommit: '',
   theirs: new Map(),
+  sessions: new Map(),
   record: undefined,
   autocrlf: 'false',
   modes: process.platform !== 'win32',
@@ -166,7 +171,7 @@ export function readSynced(repo: string): SyncedState {
     ...state,
     firstCommit,
     modes,
-    theirs: readTheirs(repo, modes),
+    ...readTheirs(repo, modes),
     record: readRecord(firstCommit),
     autocrlf: crlf === 'input' ? crlf : config('core.autocrlf', 'false', '--type=bool'),
   };

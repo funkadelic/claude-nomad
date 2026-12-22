@@ -132,22 +132,26 @@ export function upstreamReader(repo: string): MatchesUpstream {
   };
 }
 
-/** Put files back to HEAD's content through the temp folder `tmp`, one rename each. */
-export function restoreKept(restore: Restore[], repo: string, repoDst: string, tmp: string): void {
-  // `--work-tree` sends HEAD's files to `tmp` and leaves the index alone. Absolute, as git runs in `repo`.
+/** Write the version `ref` has of each repo path into the folder `tmp`. */
+export function checkoutTo(repo: string, ref: string, paths: string[], tmp: string): void {
+  // `--work-tree` sends the files to `tmp` and leaves the index alone. Absolute, as git runs in `repo`.
   // The temp path is longer than the final one, so let git go past the 260-character limit on Windows.
   const config = ['-c', 'core.longpaths=true', '-c', 'core.autocrlf=false'];
   const git = [...config, '--literal-pathspecs', `--work-tree=${resolve(tmp)}`];
-  const args = [...git, 'restore', '--source=HEAD', '--worktree', '--'];
+  const args = [...git, 'restore', `--source=${ref}`, '--worktree', '--'];
+  for (let i = 0; i < paths.length; i += BATCH) {
+    gitOrFatal([...args, ...paths.slice(i, i + BATCH)], 'git restore', repo);
+  }
+}
+
+/** Put files back to HEAD's content through the temp folder `tmp`, one rename each. */
+export function restoreKept(restore: Restore[], repo: string, repoDst: string, tmp: string): void {
   let left = restore;
   while (left.length > 0) {
     mkdirSync(tmp, { recursive: true });
     // One file per HEAD path each round: two repo files can share one, and each move uses it up.
     const round = new Map(left.map((r) => [r.headPath, r.rel]));
-    const paths = [...round.keys()];
-    for (let i = 0; i < paths.length; i += BATCH) {
-      gitOrFatal([...args, ...paths.slice(i, i + BATCH)], 'git restore', repo);
-    }
+    checkoutTo(repo, 'HEAD', [...round.keys()], tmp);
     for (const [headPath, rel] of round) renameAtomicRetry(join(tmp, headPath), join(repoDst, rel));
     left = left.filter((r) => round.get(r.headPath) !== r.rel);
   }

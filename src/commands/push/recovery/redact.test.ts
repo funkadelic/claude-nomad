@@ -1,10 +1,12 @@
 import {
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -85,7 +87,7 @@ describe('applyRedact: subagent-only secret is redacted and whole subtree is sta
     else delete process.env.NOMAD_HOST;
   });
 
-  it('redacts agent-2.jsonl when the secret is ONLY in the subagent and stages the subtree', async () => {
+  it('redacts agent-2.jsonl when the secret is ONLY in the subagent and leaves the other staged files alone', async () => {
     const { projectsDir, transcriptPath, sessionDir, farFuture, map } =
       makeSubtreeFixture(testHome);
 
@@ -99,9 +101,14 @@ describe('applyRedact: subagent-only secret is redacted and whole subtree is sta
     // Also write main transcript without the secret.
     writeFileSync(transcriptPath, '{"text":"main-clean"}\n');
 
-    // Create staged tree dirs.
+    // The copies push staged.
     const stagedProjectDir = join(testHome, 'shared', 'projects', 'myproject');
-    mkdirSync(stagedProjectDir, { recursive: true });
+    cpSync(projectsDir, stagedProjectDir, { recursive: true });
+    // Another machine's newer version, which push kept.
+    const newer = '{"text":"main-clean"}\n{"text":"theirs"}\n';
+    writeFileSync(join(stagedProjectDir, 'sid123.jsonl'), newer);
+    // A file that is not part of this push.
+    rmSync(join(stagedProjectDir, 'sid123', 'subagents', 'agent-1.jsonl'));
 
     vi.doMock('../../../core/utils.fs.ts', async (importOriginal) => {
       const actual = await importOriginal<typeof utilsFsModule>();
@@ -154,8 +161,8 @@ describe('applyRedact: subagent-only secret is redacted and whole subtree is sta
     const agent2Written = readFileSync(agent2Path, 'utf8');
     expect(agent2Written).toContain('[REDACTED:test-rule]');
     expect(agent2Written).not.toContain('real-secret-value');
-    // The main transcript must have been staged.
-    expect(existsSync(join(stagedProjectDir, 'sid123.jsonl'))).toBe(true);
+    expect(readFileSync(join(stagedProjectDir, 'sid123.jsonl'), 'utf8')).toBe(newer);
+    expect(existsSync(join(stagedProjectDir, 'sid123', 'subagents', 'agent-1.jsonl'))).toBe(false);
     // The agent-2 staged copy must exist.
     const stagedAgent2 = join(stagedProjectDir, 'sid123', 'subagents', 'agent-2.jsonl');
     expect(existsSync(stagedAgent2)).toBe(true);
@@ -271,8 +278,9 @@ describe('applyRedact: .meta.json is copied as-is and never carries [REDACTED:',
     else delete process.env.NOMAD_HOST;
   });
 
-  it('stages .meta.json unchanged alongside agent-*.jsonl', async () => {
-    const { transcriptPath, sessionDir, farFuture, map } = makeSubtreeFixture(testHome);
+  it('leaves the staged .meta.json unchanged', async () => {
+    const { projectsDir, transcriptPath, sessionDir, farFuture, map } =
+      makeSubtreeFixture(testHome);
     writeFileSync(transcriptPath, '{"text":"main-clean"}\n');
 
     const subagentsDir = join(sessionDir, 'subagents');
@@ -283,7 +291,7 @@ describe('applyRedact: .meta.json is copied as-is and never carries [REDACTED:',
     writeFileSync(metaPath, '{"metadata":"original"}\n');
 
     const stagedProjectDir = join(testHome, 'shared', 'projects', 'myproject');
-    mkdirSync(stagedProjectDir, { recursive: true });
+    cpSync(projectsDir, stagedProjectDir, { recursive: true });
 
     vi.doMock('../../../core/utils.fs.ts', async (importOriginal) => {
       const actual = await importOriginal<typeof utilsFsModule>();
@@ -322,7 +330,6 @@ describe('applyRedact: .meta.json is copied as-is and never carries [REDACTED:',
     const result = applyRedact(trigger, 'ts-x', map, () => farFuture, fakeScan);
     expect(result).toBe(true);
 
-    // .meta.json is copied alongside the subagents dir.
     const stagedMeta = join(stagedProjectDir, 'sid123', 'subagents', 'agent-1.meta.json');
     expect(existsSync(stagedMeta)).toBe(true);
     // It must never carry [REDACTED: in its content.
@@ -458,8 +465,9 @@ describe('applyRedact: clean agent file does not abort the whole operation', () 
     else delete process.env.NOMAD_HOST;
   });
 
-  it('returns true and stages the subtree when main has findings but agent is clean', async () => {
-    const { transcriptPath, sessionDir, farFuture, map } = makeSubtreeFixture(testHome);
+  it('redacts both copies when main has findings but agent is clean', async () => {
+    const { projectsDir, transcriptPath, sessionDir, farFuture, map } =
+      makeSubtreeFixture(testHome);
     // Main has the secret; agent is clean.
     writeFileSync(transcriptPath, '{"text":"real-secret-value"}\n');
 
@@ -469,7 +477,7 @@ describe('applyRedact: clean agent file does not abort the whole operation', () 
     writeFileSync(agentPath, '{"text":"clean"}\n');
 
     const stagedProjectDir = join(testHome, 'shared', 'projects', 'myproject');
-    mkdirSync(stagedProjectDir, { recursive: true });
+    cpSync(projectsDir, stagedProjectDir, { recursive: true });
 
     const backupSpy = vi.fn();
     vi.doMock('../../../core/utils.fs.ts', async (importOriginal) => {
@@ -514,8 +522,7 @@ describe('applyRedact: clean agent file does not abort the whole operation', () 
     expect(mainContent).toContain('[REDACTED:test-rule]');
     // Agent file is unchanged (clean scan, no write).
     expect(readFileSync(agentPath, 'utf8')).toBe('{"text":"clean"}\n');
-    // Staged subtree directory was created.
-    expect(existsSync(join(stagedProjectDir, 'sid123.jsonl'))).toBe(true);
+    expect(readFileSync(join(stagedProjectDir, 'sid123.jsonl'), 'utf8')).toBe(mainContent);
   });
 });
 
@@ -569,6 +576,7 @@ describe('applyRedact: no subagents dir - works as before (main only)', () => {
 
     const stagedProjectDir = join(testHome, 'shared', 'projects', 'myproject');
     mkdirSync(stagedProjectDir, { recursive: true });
+    cpSync(transcriptPath, join(stagedProjectDir, 'sid-nodir.jsonl'));
 
     vi.doMock('../../../core/utils.fs.ts', async (importOriginal) => {
       const actual = await importOriginal<typeof utilsFsModule>();
@@ -608,7 +616,7 @@ describe('applyRedact: no subagents dir - works as before (main only)', () => {
     expect(result).toBe(true);
     const mainContent = readFileSync(transcriptPath, 'utf8');
     expect(mainContent).toContain('[REDACTED:test-rule]');
-    expect(existsSync(join(stagedProjectDir, 'sid-nodir.jsonl'))).toBe(true);
+    expect(readFileSync(join(stagedProjectDir, 'sid-nodir.jsonl'), 'utf8')).toBe(mainContent);
   });
 });
 
@@ -658,7 +666,7 @@ describe('applyRedact: secret in tool-results/*.txt is staged as scrubbed', () =
     writeFileSync(toolFilePath, 'output containing real-secret-value\n');
 
     const stagedProjectDir = join(testHome, 'shared', 'projects', 'myproject');
-    mkdirSync(stagedProjectDir, { recursive: true });
+    cpSync(projectsDir, stagedProjectDir, { recursive: true });
 
     vi.doMock('../../../core/utils.fs.ts', async (importOriginal) => {
       const actual = await importOriginal<typeof utilsFsModule>();
@@ -709,6 +717,40 @@ describe('applyRedact: secret in tool-results/*.txt is staged as scrubbed', () =
     expect(stagedContent).toContain('[REDACTED:test-rule]');
     expect(stagedContent).not.toContain('real-secret-value');
     void projectsDir;
+  });
+
+  // A folder link needs no extra rights on Windows as a junction.
+  it('does not write through a link in the staged tree', async () => {
+    const { projectsDir, sessionDir, farFuture, map } = makeSubtreeFixture(testHome);
+    writeFileSync(join(sessionDir, 'x.txt'), 'real-secret-value\n');
+    const outside = join(testHome, 'outside');
+    cpSync(sessionDir, outside, { recursive: true });
+    const stagedProjectDir = join(testHome, 'shared', 'projects', 'myproject');
+    cpSync(projectsDir, stagedProjectDir, { recursive: true });
+    rmSync(join(stagedProjectDir, 'sid123'), { recursive: true });
+    symlinkSync(outside, join(stagedProjectDir, 'sid123'), 'junction');
+    const { applyRedact } = await import('./redact.ts');
+    const finding: Finding = {
+      RuleID: 'test-rule',
+      File: 'shared/projects/myproject/sid123.jsonl',
+      StartLine: 1,
+      StartColumn: 1,
+      EndColumn: 17,
+      Match: 'real-secret-value',
+      Fingerprint: 'fp',
+    };
+    expect(
+      applyRedact(
+        finding,
+        'ts-x',
+        map,
+        () => farFuture,
+        () => [finding],
+      ),
+    ).toBe(true);
+    expect(readFileSync(join(outside, 'x.txt'), 'utf8')).toBe('real-secret-value\n');
+    const main = readFileSync(join(stagedProjectDir, 'sid123.jsonl'), 'utf8');
+    expect(main).toContain('REDACTED');
   });
 });
 

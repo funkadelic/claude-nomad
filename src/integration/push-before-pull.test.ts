@@ -10,6 +10,7 @@ import {
   renameSync,
   rmSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -235,7 +236,7 @@ describe.skipIf(!hasBinary('git', '--version') || !hasBinary('gitleaks', 'versio
         push();
         rmSync(manifest);
         writeFileSync(join(local, 'one.jsonl'), OLD);
-        expect(push()).toContain('If you cut those lines here yourself');
+        expect(push()).toContain('If you cut lines from the end of a session here');
         expect(synced()).toBe(NEW.trim());
       });
 
@@ -253,6 +254,63 @@ describe.skipIf(!hasBinary('git', '--version') || !hasBinary('gitleaks', 'versio
           expect(synced()).toBe(NEW.trim());
         },
       );
+    });
+
+    describe('a file changed on both machines', () => {
+      const path = `${SESSIONS}/one.jsonl`;
+      const OLD = '{"a":1}\n';
+      const THEIRS = `${OLD}{"by":"b"}\n`;
+      const changeThere = (): void => pushUpstreamChange(origin, tmp, path, THEIRS, 'continue');
+      const synced = (p = path): string => gitOut(['show', `main:${p}`], origin);
+
+      it('sends the version here, names it, and gives a command that saves the other one', () => {
+        push();
+        changeThere();
+        appendFileSync(join(local, 'one.jsonl'), '{"by":"a"}\n');
+        const text = 'that another machine may have changed too: shared/projects/p/one.jsonl.';
+        const runs = [['push', '--dry-run'], ['push']].map((args) => runNomad(a, args));
+        expect(runs.map((r) => r.status)).toEqual([0, 0]);
+        expect(runs[0].stderr).toContain(`would replace 1 session file ${text}`);
+        expect(runs[1].stderr).toContain(`replaces 1 session file ${text}`);
+        expect(synced()).toBe(`${OLD}{"by":"a"}`);
+        const command = /run `(git -C .* > other-version\.jsonl)`/.exec(runs[1].stderr)![1];
+        // Git Bash on Windows; `cmd` does not know single quotes.
+        execFileSync('bash', ['-c', command], { cwd: tmp });
+        expect(readFileSync(join(tmp, 'other-version.jsonl'), 'utf8')).toBe(THEIRS);
+      });
+
+      it('keeps a session deleted here until a pull brought it back and it is deleted again', () => {
+        push();
+        changeThere();
+        rmSync(join(local, 'one.jsonl'));
+        expect(push('--dry-run')).toContain('would keep 1 session file in the sync repo that you');
+        writeFileSync(join(local, 'new.jsonl'), '{}\n');
+        expect(push()).toContain(`because another machine changed it too: ${path}.`);
+        expect(synced()).toBe(THEIRS.trim());
+        expect(runNomad(a, ['pull']).status).toBe(0);
+        expect(readFileSync(join(local, 'one.jsonl'), 'utf8')).toBe(THEIRS);
+        rmSync(join(local, 'one.jsonl'));
+        expect(push()).not.toContain('kept');
+        expect(inOrigin()).toEqual(['gone.jsonl', 'new.jsonl']);
+      });
+
+      it('redacting one file of a session leaves the newer transcript in the sync repo', () => {
+        push();
+        changeThere();
+        // Built at runtime so no secret sits in this file.
+        const secret = ['gh', 'p_', 'BCcU4rgWmX3aPlSt9bN6yKzD7vH2eF8oG1qZ'].join('');
+        const sub = join(local, 'one', 'sub.jsonl');
+        mkdirSync(join(local, 'one'));
+        writeFileSync(sub, `{"text":"tok=${secret}"}\n`);
+        const before = new Date(Date.now() - 3_600_000);
+        for (const f of [sub, join(local, 'one.jsonl')]) utimesSync(f, before, before);
+        push('--redact-all');
+        expect(synced()).toBe(THEIRS.trim());
+        expect(synced(`${SESSIONS}/one/sub.jsonl`)).toContain('REDACTED');
+        expect(readFileSync(sub, 'utf8')).not.toContain(secret);
+        // What was recorded is what went out, so nothing is left to send.
+        expect(push()).toContain('nothing to commit');
+      });
     });
 
     it('refuses a project folder here that is a link, before changing anything', () => {

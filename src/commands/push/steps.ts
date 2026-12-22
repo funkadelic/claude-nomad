@@ -153,6 +153,7 @@ export async function commitAndPush(
   // remotely, so a manifest-write failure is best-effort: warn but do not fail
   // the command (the worst case is one redundant full rescan next push).
   try {
+    st.remap.settle?.(newManifest, hadLeak);
     writeManifest(manifestPath(), newManifest);
   } catch (err) {
     warn(`could not write push manifest (next push will full-rescan): ${String(err)}`);

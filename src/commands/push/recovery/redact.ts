@@ -2,9 +2,8 @@
  * The Redact action for the push-time recovery menu. `applyRedact` resolves a
  * finding's local transcript, refuses live sessions, re-scans the local
  * subtree (main transcript plus every file under `<sid>/`) WITHOUT `--redact`
- * to recover real secret values, rewrites each dirty file in place, and copies
- * the WHOLE session subtree (main `<sid>.jsonl` plus `<sid>/`) back to the
- * staged tree.
+ * to recover real secret values, and rewrites each dirty file in place, here and
+ * in the staged tree.
  *
  * Split from `commands/push/recovery/actions.ts` to keep both modules under
  * the ~220-line cap; also depended on by `commands/push/recovery/redact-all.ts`
@@ -13,14 +12,21 @@
  * actions/redact-all -> redact.
  */
 
-import { cpSync, existsSync, mkdirSync } from 'node:fs';
-import { basename, dirname, join, relative, sep } from 'node:path';
+import { lstatSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join, relative, sep } from 'node:path';
 
 import type { PathMap } from '../../../core/config.ts';
 import { claudeHome, HOST, repoHome } from '../../../core/config.ts';
 import { assertSafeLogical } from '../../../core/config.sharedDirs.guard.ts';
+import { obstruction } from '../../../sync/remap.selective.ts';
+import { applyRedactions } from '../../redact/core.ts';
 import { resolveLiveTranscript } from '../../redact/redact.ts';
-import { applySubtreeRedactions, isSubtreeActive, listSubtreeFiles } from '../../redact/subtree.ts';
+import {
+  applySubtreeRedactions,
+  type DirtyFile,
+  isSubtreeActive,
+  listSubtreeFiles,
+} from '../../redact/subtree.ts';
 import type { Finding, ScanFn } from '../gitleaks.scan.ts';
 import { scanFile } from '../gitleaks.scan.ts';
 import { encodePath } from '../../../core/utils.json.ts';
@@ -99,12 +105,17 @@ function redacted(r: { total: number; failed: string[] } | null): boolean {
   return r?.failed.length === 0 && r.total > 0;
 }
 
-/** Copy the transcript and its `<sid>/` folder, if any, over the staged copies. */
-function copySessionToStaged(localPath: string, sessionDir: string, stagedDir: string): void {
-  mkdirSync(stagedDir, { recursive: true });
-  cpSync(localPath, join(stagedDir, basename(localPath)), { force: true });
-  if (existsSync(sessionDir)) {
-    cpSync(sessionDir, join(stagedDir, basename(sessionDir)), { force: true, recursive: true });
+/**
+ * Make the same redactions in the staged copies. They are edited, not replaced by the local files:
+ * push keeps another machine's newer version of a file in place, and leaves out files that are too
+ * large or were dropped.
+ */
+function redactStaged(dirty: readonly DirtyFile[], localDir: string, stagedDir: string): void {
+  for (const { path, findings } of dirty) {
+    const staged = join(stagedDir, relative(localDir, path));
+    if (obstruction(stagedDir, staged) !== undefined) continue;
+    if (!lstatSync(staged, { throwIfNoEntry: false })?.isFile()) continue;
+    writeFileSync(staged, applyRedactions(readFileSync(staged, 'utf8'), findings), 'utf8');
   }
 }
 
@@ -113,15 +124,14 @@ function copySessionToStaged(localPath: string, sessionDir: string, stagedDir: s
  * checks the live-session guard across the WHOLE subtree (main + every file
  * under `<sid>/`), re-scans each file in the subtree without `--redact` to
  * obtain real secret values, backs up, rewrites each dirty file in place, then
- * copies the WHOLE session subtree (main `<sid>.jsonl` plus `<sid>/`) back to
- * the staged tree. Returns true on success, false when the session is active,
+ * redacts the staged copies of those files. Returns true on success, false when the session is active,
  * unresolvable, or the whole subtree scan finds nothing to redact.
  *
  * Redaction scope equals staging scope: `copyDirJsonlOnly` in `remap.ts`
  * stages every file under `<sid>/` (no extension filter on subdirectories),
  * and `applyRedact` scans and redacts that same set via `listSubtreeFiles`.
  * A secret in `tool-results/*.txt` (or any other subtree file) is therefore
- * caught and scrubbed before the staged copy is written.
+ * caught and scrubbed in both copies.
  *
  * The trigger finding `f` provides session-id extraction, but its `Match`
  * field comes from a `--redact` scan and is masked. The local re-scan (via
@@ -212,7 +222,7 @@ export function applyRedact(
         stagedDir,
         note: (msg) => later(() => warn(msg)),
       });
-      if (redacted(result)) copySessionToStaged(localPath, sessionDir, stagedProjectDir);
+      if (redacted(result)) redactStaged(result.dirty, dirname(localPath), stagedProjectDir);
       return result;
     },
     redacted,

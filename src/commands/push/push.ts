@@ -345,7 +345,9 @@ export async function runPushCore(
   // drives which files are copied; unchanged files are left at their existing
   // inode so git's stat-cache stays valid.
   const remap = withSpinner('Syncing sessions', () =>
-    copyStep('sessions', dryRun, () => remapPush(ts, { dryRun, selection, deleted, record })),
+    copyStep('sessions', dryRun, () =>
+      remapPush(ts, { dryRun, selection, deleted, record, synced }),
+    ),
   );
   // remapExtrasPush lands between remapPush and findGitlinks so the
   // produced `shared/extras/<logical>/<dirname>/` paths are visible to
@@ -403,7 +405,7 @@ export async function runPushCore(
   // return without dying. A real push with a non-empty status still dies.
   if (map === null) {
     if (dryRun) {
-      runDryRunPreview(st, null, repo, { selection, synced, record });
+      runDryRunPreview(st, null, repo, { selection, synced, withheld: remap.withheld });
       return { tag: 'dry' };
     }
     return die('path-map.json missing, cannot enforce push allow-list');
@@ -415,7 +417,7 @@ export async function runPushCore(
   // which prints any recovery below the rendered tree. The manifest is never
   // written on a dry-run.
   if (dryRun) {
-    runDryRunPreview(st, map, repo, { selection, synced, record });
+    runDryRunPreview(st, map, repo, { selection, synced, withheld: remap.withheld });
     return { tag: 'dry' };
   }
   // commitAndPush reports whether it actually committed and pushed: the

@@ -373,11 +373,10 @@ describe('redact progress', () => {
     expect(idx((e) => e.includes(warning))).toBeGreaterThan(-1);
   });
 
-  it('shows no check mark when the copy to the staged tree fails', async () => {
+  it('shows no check mark when redacting the staged copy fails', async () => {
     useAnimatedSpinner();
     const { transcript } = makeSession();
-    mkdirSync(join(testHome, 'shared', 'projects'), { recursive: true });
-    writeFileSync(join(testHome, 'shared', 'projects', 'myproject'), 'a file, not a folder');
+    writeFileSync(join(testHome, 'shared'), 'a file, not a folder');
     const { applyRedact } = await import('./redact.ts');
     expect(() => applyRedact(makeFinding(), 'ts', map, farFuture, scanHit(transcript))).toThrow();
     expect(doneIdx('Redacting secrets')).toBe(-1);
@@ -431,7 +430,7 @@ describe('redact progress', () => {
       return { local, call: (scan) => applySkillRedact(f, 'ts', scan) };
     }
 
-    it('shows no check mark when the copy to the staged tree fails', async () => {
+    it('shows no check mark when redacting the staged copy fails', async () => {
       useAnimatedSpinner();
       const { local, call } = await setup();
       writeFileSync(join(testHome, 'shared'), 'a file, not a folder');

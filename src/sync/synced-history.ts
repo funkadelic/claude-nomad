@@ -12,24 +12,45 @@ function splitPlace(repoPath: string): { project: string; place: string } {
   return { project, place: looseKey(repoPath.slice(start)) };
 }
 
-/** Every blob the upstream branch ever had in a skills folder, by place and then project. */
-function readHistory(repo: string): NonNullable<SyncedState['history']> {
+/** Most paths `blobsEver` looks up one by one, since Windows limits a command line. */
+const MAX_PATHS = 50;
+
+/**
+ * Every blob the upstream branch ever had at `paths`, as pairs of repo path and blob id.
+ *
+ * @param folder - Read all of this folder instead when there are too many paths for one command.
+ */
+export function blobsEver(repo: string, paths: string[], folder: string): [string, string][] {
+  const specs = paths.length > MAX_PATHS ? [folder] : paths.map((path) => `:(literal)${path}`);
+  return readBlobs(repo, specs);
+}
+
+/** Every blob the upstream branch ever had under `specs`, as pairs of repo path and blob id. */
+function readBlobs(repo: string, specs: string[]): [string, string][] {
   // The user's git config must not add lines to the output, or leave the first commit out.
   const settings = ['log.showSignature=false', 'log.showRoot=true', 'log.diffMerges=separate'];
   const config = settings.flatMap((setting) => ['-c', setting]);
   const log = ['log', '--raw', '-z', '-m', '--full-history', '--no-renames', '--no-abbrev'];
-  const skills = ':(glob)shared/extras/*/.claude/skills';
-  const paths = ['shared/skills', skills, `${skills}/**`];
-  const args = [...config, ...log, '--no-color', '--format=', '@{u}', '--', ...paths];
+  const args = [...config, ...log, '--no-color', '--format=', '@{u}', '--', ...specs];
   const out = orStop(repo, () => gitCaptureRaw(args, repo));
-  const history = new Map<string, Map<string, Set<string>>>();
+  const blobs: [string, string][] = [];
   // Two fields per change: `:<old mode> <new mode> <old blob> <new blob> <status>`, then the path.
   const fields = out.split('\0');
   for (let i = 0; i + 1 < fields.length; i += 2) {
-    const { project, place } = splitPlace(fields[i + 1]);
+    blobs.push([fields[i + 1], fields[i].split(' ')[3]]);
+  }
+  return blobs;
+}
+
+/** Every blob the upstream branch ever had in a skills folder, by place and then project. */
+function readHistory(repo: string): NonNullable<SyncedState['history']> {
+  const skills = ':(glob)shared/extras/*/.claude/skills';
+  const history = new Map<string, Map<string, Set<string>>>();
+  for (const [path, blob] of readBlobs(repo, ['shared/skills', skills, `${skills}/**`])) {
+    const { project, place } = splitPlace(path);
     const projects = history.get(place) ?? new Map<string, Set<string>>();
     history.set(place, projects);
-    projects.set(project, (projects.get(project) ?? new Set()).add(fields[i].split(' ')[3]));
+    projects.set(project, (projects.get(project) ?? new Set()).add(blob));
   }
   return history;
 }

@@ -8,7 +8,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -1915,7 +1915,7 @@ describe('applyRedact: no map-match returns false and emits message', () => {
     expect(msg).toMatch(/[Dd]rop session|[Ss]kip/);
   });
 
-  it('prefix-collision: writes staged copy under the correct logical (foobar not foo)', async () => {
+  it('prefix-collision: redacts the staged copy under the correct logical (foobar not foo)', async () => {
     // Two logicals: foo -> /x/foo, foobar -> /x/foobar.
     // The live transcript lives under foobar's encoded dir.
     // The cpSync must target foobar, not foo.
@@ -1951,6 +1951,13 @@ describe('applyRedact: no map-match returns false and emits message', () => {
       return { ...actual, backupBeforeWrite: vi.fn() };
     });
 
+    const staged = (logical: string): string =>
+      join(testHome, 'shared', 'projects', logical, 'sid-bar.jsonl');
+    for (const logical of ['foo', 'foobar']) {
+      mkdirSync(dirname(staged(logical)), { recursive: true });
+      writeFileSync(staged(logical), readFileSync(transcriptPath));
+    }
+
     const { applyRedact } = await import('./redact.ts');
     const trigger: Finding = {
       RuleID: 'test-rule',
@@ -1976,9 +1983,8 @@ describe('applyRedact: no map-match returns false and emits message', () => {
     const result = applyRedact(trigger, 'ts-x', map, () => farFuture, fakeScan);
 
     expect(result).toBe(true);
-    // Staged copy must exist under foobar, not foo.
-    expect(existsSync(join(testHome, 'shared', 'projects', 'foobar', 'sid-bar.jsonl'))).toBe(true);
-    expect(existsSync(join(testHome, 'shared', 'projects', 'foo', 'sid-bar.jsonl'))).toBe(false);
+    expect(readFileSync(staged('foobar'), 'utf8')).toContain('REDACTED');
+    expect(readFileSync(staged('foo'), 'utf8')).toContain('real-secret');
   });
 });
 
