@@ -187,10 +187,11 @@ synced. The dry run tells you the same as the real push.
 A pull or sync does the reverse: it replaces your version of a file that both machines changed,
 after a backup. Push first to send yours.
 
-If you cut lines from the end of a session yourself, push sends the shorter version when the file is
-now smaller than at this machine's last push, or when no other machine changed it since your last
-pull. Otherwise push cannot tell a cut from lines another machine added, and the old lines stay in
-the sync repo.
+Cutting lines from a session, or putting back an earlier version of a file, is a change like any
+other, and push sends it. nomad can only tell that from an old copy with its record of the last push
+or pull. Without one (a new install, or the first push after an upgrade), it can take your change
+for an old copy. It then keeps the version in the sync repo and names the file. Pull, make the change
+again, and push.
 
 A deletion goes out only if the session was on this machine at your last push that sent something.
 Otherwise it stays and comes back on the next pull. Without a record of the last push, push keeps
