@@ -441,7 +441,7 @@ export function cmdAdopt(name: string, opts: { dryRun?: boolean } = {}): void {
   // throw rather than calling process.exit, so a caller that wraps cmdAdopt
   // sees the refusal and the top-level handler owns the exit.
   const rejection = validateSharedDirEntry(name);
-  if (rejection !== null && rejection.reason === 'secret-shaped') {
+  if (rejection?.reason === 'secret-shaped') {
     throw new NomadFatal(
       `cannot adopt ${JSON.stringify(name)}: ${rejection.message}. If it is listed in sharedDirs in path-map.json, remove it there too.`,
       { code: EXIT.GENERIC_FAILURE },
