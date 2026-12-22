@@ -188,11 +188,15 @@ setting in the sync repo's own git config still stops gitleaks from reading your
 `diff.orderFile` naming a missing file, say), push stops with a scan error rather than pushing
 unscanned.
 
-If another machine continued a session that is unchanged here, push keeps that longer copy, and the
-next pull brings it to this machine. For the same reason, lines you cut by hand from the end of a
-session that was already pushed stay in the sync repo; use [`nomad redact`](#redact) to remove a
-secret. If a session was continued on both machines, push replaces the synced copy with this
+If another machine continued a session that is unchanged here, push keeps that longer copy and says
+so, and the next pull brings it to this machine. If you cut lines from the end of a session yourself,
+push sends the shorter version when the file is now smaller than at the last push from this machine.
+Otherwise push cannot tell a cut from lines another machine added, and the old lines stay in the
+sync repo. If a session was continued on both machines, push replaces the synced copy with this
 machine's.
+
+Removing a secret from a session does not remove it from the sync repo's git history, so revoke the
+secret too. [`nomad redact`](#redact) only finds secrets that gitleaks detects.
 
 A full rescan copies the other sessions on this machine into the sync repo again. Sessions that were
 never on this machine stay there, even if you have not pulled them yet. A session you deleted here

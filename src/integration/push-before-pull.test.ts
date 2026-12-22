@@ -196,8 +196,32 @@ describe.skipIf(!hasBinary('git', '--version') || !hasBinary('gitleaks', 'versio
         // Nothing here is newer, so the dry run has nothing to list or scan either.
         const dry = push('--dry-run');
         expect(dry).toContain('nothing to scan');
+        expect(dry).toContain('would keep 1 session file in the sync repo');
         expect(dry).not.toMatch(/^\W*p\W*$/m);
-        expect(push()).toContain('nothing to commit');
+        const real = push();
+        expect(real).toContain('nothing to commit');
+        expect(real).toContain('kept 1 session file in the sync repo');
+        expect(synced()).toBe(NEW.trim());
+      });
+
+      it.each([[[]], [['--full-scan']]])(
+        'lines cut here after a push are removed there (%j)',
+        (args) => {
+          writeFileSync(join(local, 'one.jsonl'), NEW);
+          push();
+          writeFileSync(join(local, 'one.jsonl'), OLD);
+          expect(push(...args, '--dry-run')).not.toContain('would keep');
+          expect(push(...args)).not.toContain('kept');
+          expect(synced()).toBe(OLD.trim());
+        },
+      );
+
+      it('says that lines cut here stay when the record of the last push is gone', () => {
+        writeFileSync(join(local, 'one.jsonl'), NEW);
+        push();
+        rmSync(manifest);
+        writeFileSync(join(local, 'one.jsonl'), OLD);
+        expect(push()).toContain('If you cut those lines here yourself');
         expect(synced()).toBe(NEW.trim());
       });
 

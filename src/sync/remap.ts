@@ -6,12 +6,13 @@ import { cpSyncGuarded, stripCollidingDstSymlinks } from './extras/core.ts';
 import { assertSafeLocalRoot } from './extras/guards.ts';
 import { claudeHome, repoHome, HOST, type PathMap } from '../core/config.ts';
 import { escapeUnsafe } from '../core/escape-unsafe.ts';
-import { type ManifestDiff } from './manifest.ts';
+import { type Manifest, type ManifestDiff } from './manifest.ts';
 import { forgetPushed, isGrownEntry, listGrownLocally } from './remap.grown.ts';
 import { headReader } from './remap.head.ts';
 import {
   clearStrayCopies,
   planProject,
+  reportBehind,
   reportKept,
   TMP_SUFFIX,
   type ProjectPush,
@@ -342,10 +343,16 @@ function writeProjects(projects: ProjectPush[], backup: (repoDst: string) => voi
  * @param opts.selection - manifest delta; when absent the full dir is copied.
  * @param opts.deleted - local paths the old manifest has and this machine no
  *   longer has; taken from `selection` when there is one, `undefined` with no manifest.
+ * @param opts.record - files of the old manifest, to tell lines cut here from lines added elsewhere.
  */
 export function remapPush(
   ts: string,
-  opts: { dryRun?: boolean; selection?: ManifestDiff; deleted?: readonly string[] } = {},
+  opts: {
+    dryRun?: boolean;
+    selection?: ManifestDiff;
+    deleted?: readonly string[];
+    record?: Manifest['files'];
+  } = {},
 ): { unmapped: number; collisions: number; pushed: string[]; wouldPush: string[] } {
   const dryRun = opts.dryRun === true;
   let unmapped = 0;
@@ -377,6 +384,7 @@ export function remapPush(
     selection: opts.selection,
     deleted,
     compareWithHead: headReader(repo),
+    record: opts.record,
     copyLocal: copyDirJsonlOnly,
   };
   const projects: ProjectPush[] = [];
@@ -403,6 +411,10 @@ export function remapPush(
     clearStrayCopies(repoProjects, map);
     pushed.push(...writeProjects(projects, (dst) => backupRepoWrite(dst, ts, repo)));
   }
+  reportBehind(
+    projects.reduce((n, p) => n + p.behind, 0),
+    dryRun,
+  );
   if (deleted === undefined) {
     const kept = projects.reduce((n, p) => n + p.kept, 0);
     reportKept(kept, dryRun);

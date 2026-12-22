@@ -26,6 +26,7 @@ import {
   clearStrayCopies,
   planMirror,
   planProject,
+  reportBehind,
   reportKept,
   type MirrorPlan,
 } from './remap.mirror.ts';
@@ -478,4 +479,19 @@ it('reportKept is silent at zero and counts in plain words', () => {
   expect(lines[2]).toMatch(/(?<!would )kept 1 session file found/);
   expect(lines[3]).toMatch(/(?<!would )kept 2 session files found/);
   expect(lines[3]).toContain('comes back on the next pull');
+});
+
+describe('reportBehind', () => {
+  it.each([
+    [0, false, undefined],
+    [1, false, 'kept 1 session file in the sync repo that has more lines'],
+    [2, true, 'would keep 2 session files in the sync repo that have more lines'],
+  ])('%i files, dry run %s', (count, dryRun, text) => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    reportBehind(count, dryRun);
+    const said = log.mock.calls.flat().join('\n');
+    log.mockRestore();
+    if (text === undefined) expect(said).toBe('');
+    else expect(said).toContain(text);
+  });
 });
