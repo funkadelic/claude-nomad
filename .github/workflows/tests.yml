@@ -19,12 +19,17 @@ concurrency:
   # runs instead queue and all complete.
   cancel-in-progress: ${{ github.event_name != 'push' }}
 
+env:
+  # Named once so the step that writes the report and the step that uploads
+  # it cannot drift apart. Gitignored, so it never lands in a commit.
+  JUNIT_REPORT: ./test-report.junit.xml
+
+# The steps marked with an anchor (`&name`) run in the `windows` job too.
 jobs:
   test:
-    name: test (${{ matrix.os }}, node ${{ matrix.node-version }}${{ matrix.shard && format(', shard {0}', matrix.shard) }})
+    name: test (${{ matrix.os }}, node ${{ matrix.node-version }})
     runs-on: ${{ matrix.os }}
-    # Windows runners are slower, and a cancelled job does not say which test was running.
-    timeout-minutes: ${{ matrix.os == 'windows-latest' && 20 || 15 }}
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -33,33 +38,12 @@ jobs:
         # If the floor moves, bump the '22' entry.
         node-version: ['22', '24', '26']
         os: [ubuntu-latest]
-        # windows-latest is the only win32 verification channel for this
-        # project (no local Windows host); it runs the same suite as
-        # ubuntu-latest, minus coverage/Sonar/Codecov (see the OS-gated
-        # steps below).
-        #
-        # Node-version regressions surface on the ubuntu legs; the windows
-        # leg guards platform behavior, which does not vary by node line.
-        # Windows runs on 24 only (the recommended runtime), in two shards
-        # because starting processes is slow there. Branch protection requires
-        # the ubuntu legs and the `test-windows` job below; update it in the
-        # same change if a name moves.
-        include:
-          - os: windows-latest
-            node-version: '24'
-            shard: 1/2
-          - os: windows-latest
-            node-version: '24'
-            shard: 2/2
     # Every leg diffs the same commits, so it does not matter which one sets this.
     outputs:
       skip: ${{ steps.gate.outputs.skip }}
-    env:
-      # Named once so the step that writes the report and the step that uploads
-      # it cannot drift apart. Gitignored, so it never lands in a commit.
-      JUNIT_REPORT: ./test-report.junit.xml
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           # Full history on every leg: the gate step's `git diff BASE HEAD` needs
@@ -77,7 +61,8 @@ jobs:
       # prefix, but cannot make its head repo equal this one, so the skip never
       # fires for forks. Untrusted inputs (head_commit.message, head.ref, SHAs)
       # are passed via env: so they only enter the shell as quoted vars.
-      - name: Decide whether to run heavy steps
+      - &gate
+        name: Decide whether to run heavy steps
         id: gate
         # windows-latest defaults run: steps to pwsh, which hard-parse-errors
         # on this bash script; pin Git Bash explicitly (no-op on ubuntu-latest).
@@ -149,7 +134,8 @@ jobs:
             echo "reason=no changes the suite can observe" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Set up Node ${{ matrix.node-version }}
+      - &setup-node
+        name: Set up Node ${{ matrix.node-version }}
         if: steps.gate.outputs.skip != 'true'
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v6
         with:
@@ -167,10 +153,142 @@ jobs:
       - name: Verify lockfile in sync with manifest
         if: >-
           ${{ steps.gate.outputs.skip != 'true'
-          && matrix.os == 'ubuntu-latest' && matrix.node-version == '24' }}
+          && matrix.node-version == '24' }}
         run: |
           npm install --package-lock-only --ignore-scripts --no-audit --no-fund
           git diff --exit-code package-lock.json
+
+      - &install
+        name: Install deps
+        if: steps.gate.outputs.skip != 'true'
+        run: npm ci
+
+      # The default shell here is `bash -e`, so a failed curl aborts the step
+      # on its own error and never reaches sha256sum: a network failure cannot
+      # masquerade as a checksum mismatch the way it could on the pwsh leg
+      # below. The retry flags only stop a transient reset from failing the job.
+      - name: Install gitleaks (Linux)
+        if: steps.gate.outputs.skip != 'true'
+        env:
+          GITLEAKS_VERSION: 8.30.1
+          GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+        run: |
+          curl -fsSL --retry 3 --retry-delay 2 --retry-all-errors \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
+            -o /tmp/gitleaks.tar.gz
+          echo "${GITLEAKS_SHA256}  /tmp/gitleaks.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/gitleaks.tar.gz -C /tmp gitleaks
+          sudo mv /tmp/gitleaks /usr/local/bin/gitleaks
+          gitleaks version
+
+      # The junit reporter runs beside the default one, so console output is
+      # unchanged. One file covers both vitest projects and scripts/, keyed by
+      # test file path, which is how Codecov identifies a test across runs.
+      - name: Run tests with coverage
+        if: steps.gate.outputs.skip != 'true'
+        run: npm run coverage -- --reporter=default --reporter=junit --outputFile.junit=${{ env.JUNIT_REPORT }}
+
+      # Codecov Test Analytics: failure rates, flake detection and per-test
+      # timing over the JUnit XML the steps above write. Same action and pin as
+      # the coverage upload below, switched to test results by `report_type`;
+      # the standalone codecov/test-results-action is archived.
+      #
+      # A step defaults to running only on success, so `!cancelled()` is what
+      # makes this one run after a failing suite, the run the data is most
+      # wanted for. `handle_no_reports_found` covers the other side of that:
+      # an earlier failure can mean no suite ever wrote a report. Every leg
+      # uploads, unlike coverage, because a flake belongs to the OS and node
+      # version that produced it.
+      - &upload-results
+        name: Upload test results to Codecov
+        if: >-
+          ${{ !cancelled() && steps.gate.outputs.skip != 'true'
+          && !contains(github.event.pull_request.labels.*.name, 'autorelease: pending') }}
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          report_type: test_results
+          files: ${{ env.JUNIT_REPORT }}
+          disable_search: true
+          handle_no_reports_found: true
+          flags: ${{ matrix.os }}-node${{ matrix.node-version }}
+          fail_ci_if_error: false
+          token: ${{ secrets.CODECOV_TOKEN }}
+
+      - name: Upload coverage for Sonar
+        if: >-
+          ${{ steps.gate.outputs.skip != 'true'
+          && matrix.node-version == '24' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage
+          path: coverage/lcov.info
+          if-no-files-found: error
+
+      - name: Upload coverage to Codecov
+        if: >-
+          ${{ steps.gate.outputs.skip != 'true'
+          && matrix.node-version == '24'
+          && !contains(github.event.pull_request.labels.*.name, 'autorelease: pending') }}
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          files: ./coverage/lcov.info
+          flags: unittests
+          name: codecov-umbrella
+          fail_ci_if_error: false
+          token: ${{ secrets.CODECOV_TOKEN }}
+
+      # The README test-count badge reads its number from a gist, so a new count
+      # costs no commit. Only a push to main on the ubuntu node-24 leg publishes,
+      # so the other legs and open PRs never change it. GIST_TOKEN is a personal
+      # access token with the gist scope; GITHUB_TOKEN cannot write gists.
+      - name: Count tests
+        id: test-count
+        if: >-
+          ${{ github.event_name == 'push' && github.ref == 'refs/heads/main'
+          && steps.gate.outputs.skip != 'true'
+          && matrix.node-version == '24' }}
+        env:
+          GIST_TOKEN: ${{ secrets.GIST_TOKEN }}
+        run: |
+          if [ -z "$GIST_TOKEN" ]; then
+            echo "GIST_TOKEN is not set; leaving the badge at its last value."
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "publish=true" >> "$GITHUB_OUTPUT"
+          node -e 'const x = require("fs").readFileSync(process.argv[1], "utf8"); console.log("count=" + /<testsuites\b[^>]*\stests="(\d+)"/.exec(x)[1]);' "$JUNIT_REPORT" >> "$GITHUB_OUTPUT"
+
+      - name: Publish the test-count badge
+        if: steps.test-count.outputs.publish == 'true'
+        uses: schneegans/dynamic-badges-action@28b0fa8bdeb46170ac397105ece0c1fe58f68910 # v1.9.0
+        with:
+          auth: ${{ secrets.GIST_TOKEN }}
+          gistID: e814bc9b80ce48781f29b860011051d9
+          filename: claude-nomad-tests.json
+          label: tests
+          message: ${{ steps.test-count.outputs.count }}
+          color: blue
+
+  # The only win32 check for this project (no local Windows host). It runs the
+  # same suite as `test`, minus coverage. Node 24 only: node-version regressions
+  # surface on the ubuntu legs, and platform behavior does not vary by node line.
+  # In shards because starting processes is slow there. A job of its own, so
+  # `sonar` does not wait for it.
+  windows:
+    name: test (${{ matrix.os }}, node ${{ matrix.node-version }}, shard ${{ matrix.shard }})
+    runs-on: ${{ matrix.os }}
+    # Windows runners are slower, and a cancelled job does not say which test was running.
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest]
+        node-version: ['24']
+        shard: ['1/3', '2/3', '3/3']
+    steps:
+      - *checkout
+      - *gate
+      - *setup-node
 
       # Exclude the workspace and runner temp dir from Defender real-time
       # scanning. The subprocess test project spawns node (cold-start type
@@ -185,7 +303,6 @@ jobs:
       - name: Exclude workspace from Defender scanning (Windows)
         if: >-
           ${{ steps.gate.outputs.skip != 'true'
-          && matrix.os == 'windows-latest'
           && (github.event_name != 'pull_request'
           || github.event.pull_request.head.repo.full_name == github.repository) }}
         shell: pwsh
@@ -196,27 +313,7 @@ jobs:
             Write-Warning "Defender exclusion skipped (service unavailable): $_"
           }
 
-      - name: Install deps
-        if: steps.gate.outputs.skip != 'true'
-        run: npm ci
-
-      # The default shell here is `bash -e`, so a failed curl aborts the step
-      # on its own error and never reaches sha256sum: a network failure cannot
-      # masquerade as a checksum mismatch the way it could on the pwsh leg
-      # below. The retry flags only stop a transient reset from failing the job.
-      - name: Install gitleaks (Linux)
-        if: steps.gate.outputs.skip != 'true' && matrix.os == 'ubuntu-latest'
-        env:
-          GITLEAKS_VERSION: 8.30.1
-          GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
-        run: |
-          curl -fsSL --retry 3 --retry-delay 2 --retry-all-errors \
-            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
-            -o /tmp/gitleaks.tar.gz
-          echo "${GITLEAKS_SHA256}  /tmp/gitleaks.tar.gz" | sha256sum -c -
-          tar -xzf /tmp/gitleaks.tar.gz -C /tmp gitleaks
-          sudo mv /tmp/gitleaks /usr/local/bin/gitleaks
-          gitleaks version
+      - *install
 
       # Windows counterpart of the Linux direct-download step above: same
       # pinned GITLEAKS_VERSION, same release, a windows_x64.zip asset
@@ -232,7 +329,7 @@ jobs:
       # missing or truncated file and reports a checksum mismatch, which reads
       # as possible tampering when the real cause is the network.
       - name: Install gitleaks (Windows)
-        if: steps.gate.outputs.skip != 'true' && matrix.os == 'windows-latest'
+        if: steps.gate.outputs.skip != 'true'
         shell: pwsh
         env:
           GITLEAKS_VERSION: 8.30.1
@@ -257,103 +354,18 @@ jobs:
           Add-Content -Path $env:GITHUB_PATH -Value $destDir
           & "$destDir\gitleaks.exe" version
 
-      # The junit reporter runs beside the default one, so console output is
-      # unchanged. One file covers both vitest projects and scripts/, keyed by
-      # test file path, which is how Codecov identifies a test across runs.
-      - name: Run tests with coverage
-        if: steps.gate.outputs.skip != 'true' && matrix.os == 'ubuntu-latest'
-        run: npm run coverage -- --reporter=default --reporter=junit --outputFile.junit=${{ env.JUNIT_REPORT }}
-
       # Windows leg runs the plain suite (no coverage upload) to avoid a
       # second, redundant Sonar/Codecov submission from a second OS; picocolors
       # forces color on for win32 regardless of TTY, so NO_COLOR=1 keeps
       # doctor-glyph string assertions stable here. Test results still upload
       # from this leg, which is the one that flakes.
       - name: Run tests (Windows)
-        if: steps.gate.outputs.skip != 'true' && matrix.os == 'windows-latest'
+        if: steps.gate.outputs.skip != 'true'
         env:
           NO_COLOR: '1'
         run: npx vitest run --shard=${{ matrix.shard }} --reporter=default --reporter=junit --outputFile.junit=${{ env.JUNIT_REPORT }}
 
-      # Codecov Test Analytics: failure rates, flake detection and per-test
-      # timing over the JUnit XML the steps above write. Same action and pin as
-      # the coverage upload below, switched to test results by `report_type`;
-      # the standalone codecov/test-results-action is archived.
-      #
-      # A step defaults to running only on success, so `!cancelled()` is what
-      # makes this one run after a failing suite, the run the data is most
-      # wanted for. `handle_no_reports_found` covers the other side of that:
-      # an earlier failure can mean no suite ever wrote a report. Every leg
-      # uploads, unlike coverage, because a flake belongs to the OS and node
-      # version that produced it.
-      - name: Upload test results to Codecov
-        if: >-
-          ${{ !cancelled() && steps.gate.outputs.skip != 'true'
-          && !contains(github.event.pull_request.labels.*.name, 'autorelease: pending') }}
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
-        with:
-          report_type: test_results
-          files: ${{ env.JUNIT_REPORT }}
-          disable_search: true
-          handle_no_reports_found: true
-          flags: ${{ matrix.os }}-node${{ matrix.node-version }}
-          fail_ci_if_error: false
-          token: ${{ secrets.CODECOV_TOKEN }}
-
-      - name: Upload coverage for Sonar
-        if: >-
-          ${{ steps.gate.outputs.skip != 'true'
-          && matrix.os == 'ubuntu-latest' && matrix.node-version == '24' }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: coverage
-          path: coverage/lcov.info
-          if-no-files-found: error
-
-      - name: Upload coverage to Codecov
-        if: >-
-          ${{ steps.gate.outputs.skip != 'true'
-          && matrix.os == 'ubuntu-latest' && matrix.node-version == '24'
-          && !contains(github.event.pull_request.labels.*.name, 'autorelease: pending') }}
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
-        with:
-          files: ./coverage/lcov.info
-          flags: unittests
-          name: codecov-umbrella
-          fail_ci_if_error: false
-          token: ${{ secrets.CODECOV_TOKEN }}
-
-      # The README test-count badge reads its number from a gist, so a new count
-      # costs no commit. Only a push to main on the ubuntu node-24 leg publishes,
-      # so the other legs and open PRs never change it. GIST_TOKEN is a personal
-      # access token with the gist scope; GITHUB_TOKEN cannot write gists.
-      - name: Count tests
-        id: test-count
-        if: >-
-          ${{ github.event_name == 'push' && github.ref == 'refs/heads/main'
-          && steps.gate.outputs.skip != 'true'
-          && matrix.os == 'ubuntu-latest' && matrix.node-version == '24' }}
-        env:
-          GIST_TOKEN: ${{ secrets.GIST_TOKEN }}
-        run: |
-          if [ -z "$GIST_TOKEN" ]; then
-            echo "GIST_TOKEN is not set; leaving the badge at its last value."
-            echo "publish=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          echo "publish=true" >> "$GITHUB_OUTPUT"
-          node -e 'const x = require("fs").readFileSync(process.argv[1], "utf8"); console.log("count=" + /<testsuites\b[^>]*\stests="(\d+)"/.exec(x)[1]);' "$JUNIT_REPORT" >> "$GITHUB_OUTPUT"
-
-      - name: Publish the test-count badge
-        if: steps.test-count.outputs.publish == 'true'
-        uses: schneegans/dynamic-badges-action@28b0fa8bdeb46170ac397105ece0c1fe58f68910 # v1.9.0
-        with:
-          auth: ${{ secrets.GIST_TOKEN }}
-          gistID: e814bc9b80ce48781f29b860011051d9
-          filename: claude-nomad-tests.json
-          label: tests
-          message: ${{ steps.test-count.outputs.count }}
-          color: blue
+      - *upload-results
 
   sonar:
     needs: test
@@ -446,12 +458,14 @@ jobs:
         with:
           args: -Dsonar.projectVersion=${{ steps.pkgver.outputs.version }}
 
-  # Reports the windows shards under the one name branch protection requires.
-  # `needs` has a single result for the whole matrix, so a failed ubuntu leg
-  # fails this too. `always()` because a skipped required check counts as passed.
+  # Reports the windows shards under the one name branch protection requires,
+  # which the shards' own names do not match. Branch protection also requires the
+  # ubuntu legs; update it in the same change if a name moves. Needs `test` too,
+  # so a failed ubuntu leg fails this as well. `always()` because a skipped
+  # required check counts as passed.
   test-windows:
     name: test (windows-latest, node 24)
-    needs: test
+    needs: [test, windows]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -459,7 +473,8 @@ jobs:
     steps:
       - name: Check the test legs
         env:
-          RESULT: ${{ needs.test.result }}
+          LINUX: ${{ needs.test.result }}
+          WINDOWS: ${{ needs.windows.result }}
         run: |
-          echo "test legs: $RESULT"
-          [ "$RESULT" = "success" ]
+          echo "ubuntu legs: $LINUX, windows shards: $WINDOWS"
+          [ "$LINUX" = "success" ] && [ "$WINDOWS" = "success" ]
