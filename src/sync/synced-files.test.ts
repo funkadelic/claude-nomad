@@ -13,7 +13,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -983,6 +983,86 @@ describe.each(TESTED)('push of $name', ({ name, repo, local, push }) => {
       const { readSynced } = await import('./synced-state.ts');
       await push({ ...readSynced(w.repo), firstCommit: '', theirs: new Map() });
       expect(readFileSync(inRepo('x/draft.md'), 'utf8')).toBe('draft\n');
+    });
+  });
+
+  describe('a folder that is a link to its own copy in the sync repo', () => {
+    beforeEach(async () => {
+      mine({ 'x/a.md': 'a\n', 'x/b.md': 'b\n', 'y/a.md': 'y\n' });
+      await send();
+      rmSync(join(local(), 'x'), { recursive: true });
+      symlinkSync(inRepo('x'), join(local(), 'x'));
+    });
+
+    it('stays as it is in the sync repo', async () => {
+      const synced = await send();
+      expect(w.inOrigin(repo)).toEqual({ 'x/a.md': 'a', 'x/b.md': 'b', 'y/a.md': 'y' });
+      expect(lstatSync(inRepo('x')).isDirectory()).toBe(true);
+      expect(readlinkSync(join(local(), 'x'))).toBe(inRepo('x'));
+      expect([synced.replaced, synced.spared, synced.unsent, synced.kept]).toEqual([[], [], [], 0]);
+    });
+
+    it('sends the edits made through it, also when the rest of the folder is put back', async () => {
+      applyFiles(inRepo('x'), { 'a.md': 'edit\n', 'b.md': null, 'new.md': 'new\n' });
+      applyFiles(inRepo('y'), { 'a.md': 'left by a stopped push\n' });
+      await send();
+      expect(w.inOrigin(repo)).toEqual({ 'x/a.md': 'edit', 'x/new.md': 'new', 'y/a.md': 'y' });
+    });
+
+    it('is not sent as a link after another machine deleted it', async () => {
+      theirs({ 'x/a.md': null, 'x/b.md': null });
+      await send();
+      expect(w.inOrigin(repo)).toEqual({ 'y/a.md': 'y' });
+    });
+
+    it('is not sent after such a deletion when the link spells the name differently', async () => {
+      const spelled = inRepo('x').replace(/x$/, 'X');
+      rmSync(join(local(), 'x'));
+      symlinkSync(spelled, join(local(), 'x'));
+      theirs({ 'x/a.md': null, 'x/b.md': null });
+      await send();
+      expect(w.inOrigin(repo)).toEqual({ 'y/a.md': 'y' });
+    });
+
+    // Only a disk that respects case can have both folders.
+    it.skipIf(process.platform !== 'linux')(
+      'is not confused with another folder whose name differs only in case',
+      async () => {
+        applyFiles(w.repo, { [`${repo}/X/a.md`]: 'other\n' });
+        rmSync(join(local(), 'x'));
+        symlinkSync(inRepo('X'), join(local(), 'x'));
+        const { isOwnLink } = await import('./synced-roots.ts');
+        expect(isOwnLink(join(local(), 'x'), inRepo('x'))).toBe(false);
+      },
+    );
+
+    it('is known as its own link also when the sync repo path is relative', async () => {
+      const { isOwnLink } = await import('./synced-roots.ts');
+      rmSync(inRepo('x'), { recursive: true });
+      const own = relative(process.cwd(), inRepo('x'));
+      expect(isOwnLink(join(local(), 'x'), own)).toBe(true);
+    });
+
+    it('is left alone when the link reaches it another way, never-sync names too', async () => {
+      const alias = join(tmp, 'alias');
+      symlinkSync(w.repo, alias);
+      rmSync(join(local(), 'x'));
+      symlinkSync(join(alias, repo, 'x'), join(local(), 'x'));
+      theirs({ 'x/settings.local.json': '{}\n' });
+      await send();
+      expect(Object.keys(w.inOrigin(repo)).sort()).toEqual([
+        'x/a.md',
+        'x/b.md',
+        'x/settings.local.json',
+        'y/a.md',
+      ]);
+    });
+
+    it('is deleted there once the link is removed here', async () => {
+      await send();
+      rmSync(join(local(), 'x'));
+      await send();
+      expect(w.inOrigin(repo)).toEqual({ 'y/a.md': 'y' });
     });
   });
 

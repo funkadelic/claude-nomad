@@ -1,11 +1,12 @@
 /** One synced folder: where it is on both sides, and which files are in it. */
 
-import { lstatSync } from 'node:fs';
-import { join, relative, sep } from 'node:path';
+import { lstatSync, readlinkSync, realpathSync } from 'node:fs';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 
 import { isDeniedName } from '../core/config.ts';
 import { die } from '../core/utils.ts';
 import { looseKey } from './remap.head.ts';
+import { parentsOf } from './remap.mirror.ts';
 import { obstruction } from './remap.selective.ts';
 import { listFiles } from './remap.size.ts';
 import { escapeUnsafe } from './settings-classify.ts';
@@ -83,6 +84,23 @@ export function isOneFile(a: string, b: string): boolean {
   const [one, other] = [a, b].map((p) => lstatSync(p, { bigint: true, throwIfNoEntry: false }));
   return one !== undefined && one.ino === other?.ino;
 }
+
+/** Whether `abs` is a link to `own`, its own copy in the sync repo, also when that copy is gone. */
+export function isOwnLink(abs: string, own: string): boolean {
+  if (!lstatSync(abs, { throwIfNoEntry: false })?.isSymbolicLink()) return false;
+  const target = resolve(dirname(abs), readlinkSync(abs));
+  if (target === resolve(own)) return true;
+  try {
+    return isOneFile(realpathSync(abs), own);
+  } catch {
+    // The copy is gone, so the disk can no longer say whether both spellings are one.
+    return looseKey(target) === looseKey(resolve(own));
+  }
+}
+
+/** Whether `rel` is one of `paths`, or below one. */
+export const isWithin = (rel: string, paths: ReadonlySet<string>): boolean =>
+  [rel, ...parentsOf(rel)].some((path) => paths.has(path));
 
 /** Local files of `root`, each under the sync repo's spelling when the disk treats both as one file. */
 export function localFiles(root: SyncedRoot, state: SyncedState, theirs: string[]): Set<string> {

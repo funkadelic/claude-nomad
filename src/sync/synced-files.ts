@@ -23,6 +23,8 @@ import { historyOf } from './synced-history.ts';
 import { ignoredIn, ignoreRules, rulesOnDisk } from './synced-ignore.ts';
 import {
   folderKey,
+  isOwnLink,
+  isWithin,
   localFiles,
   relOnDisk,
   repoPathOf,
@@ -56,6 +58,8 @@ export type SyncedPlan = {
   hidden: string[];
   /** Every file git will not commit. */
   ignored: Set<string>;
+  /** Links to their own copy in the sync repo. What is there is this machine's, so push leaves it. */
+  linked: Set<string>;
 };
 
 /** Whether `rel` is in the folder of the file `other`, or below it, on a disk that ignores case too. */
@@ -236,6 +240,12 @@ function planOnce(
     state,
     inGit.filter((rel) => !root.isExcluded(rel)),
   );
+  const linked = new Set(
+    rows
+      .filter((r) => r.ids.length > 0 && isOwnLink(r.abs, join(state.repo, r.repoPath)))
+      .map((r) => r.rel),
+  );
+  for (const r of rows) if (isWithin(r.rel, linked)) r.verdict = 'hold';
   const unchecked = holdIgnored(root, state, rows);
 
   const asked = rules ?? rulesWith(rows, 'copy', 'delete');
@@ -269,7 +279,11 @@ function planOnce(
   const plan = {
     rows,
     copy: [...copy],
-    remove: [...inGit.filter(root.isExcluded), ...pick('delete'), ...inTheWay],
+    remove: [
+      ...inGit.filter((rel) => root.isExcluded(rel) && !isWithin(rel, linked)),
+      ...pick('delete'),
+      ...inTheWay,
+    ],
     replaced: [
       ...pick('replace'),
       ...rows.filter((r) => r.verdict === 'delete' && r.theirs !== r.base).map((r) => r.rel),
@@ -284,6 +298,7 @@ function planOnce(
     unsent: [...notes.unsent, ...keptRules, ...blocked.map((r) => r.rel)],
     hidden: notSent.map((r) => r.rel),
     ignored: new Set(rows.filter(isIgnored).map((r) => r.rel)),
+    linked,
   };
   return { plan, asked };
 }
