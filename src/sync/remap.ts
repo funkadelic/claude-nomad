@@ -7,7 +7,8 @@ import { assertSafeLocalRoot } from './extras/guards.ts';
 import { claudeHome, repoHome, HOST, type PathMap } from '../core/config.ts';
 import { escapeUnsafe } from '../core/escape-unsafe.ts';
 import { type Manifest, type ManifestDiff } from './manifest.ts';
-import { forgetPushed, isGrownEntry, listGrownLocally } from './remap.grown.ts';
+import { recordPulled, settleManifest } from './remap.base.ts';
+import { isGrownEntry, listGrownLocally } from './remap.grown.ts';
 import { headReader } from './remap.head.ts';
 import {
   clearStrayCopies,
@@ -16,11 +17,10 @@ import {
   type ProjectPush,
   type PushContext,
 } from './remap.mirror.ts';
-import { reportSessions } from './remap.report.ts';
+import { replacedReporter, reportSessions } from './remap.report.ts';
 import { assertPlainProjectsRoot, skipForSelection } from './remap.selective.ts';
-import { settleManifest } from './remap.settle.ts';
 import { skipOversize } from './remap.size.ts';
-import { closeTheirs, openTheirs, recordPulled } from './remap.theirs.ts';
+import { closeTheirs, openTheirs } from './remap.theirs.ts';
 import { readSynced, type SyncedState } from './synced-state.ts';
 import { die, item, log } from '../core/utils.ts';
 import { backupBeforeWrite, backupRepoWrite, renameAtomicRetry } from '../core/utils.fs.ts';
@@ -204,43 +204,50 @@ export function remapPull(
   const localProjects = join(claude, 'projects');
   if (!dryRun) mkdirSync(localProjects, { recursive: true });
 
-  for (const [logical, hosts] of Object.entries(map.projects)) {
-    assertSafeLogical(logical);
-    const localPath = hosts[HOST];
-    if (!localPath || localPath === 'TBD') {
-      unmapped++;
-      continue;
+  const dirs = new Map<string, string>();
+  let isComplete = false;
+  try {
+    for (const [logical, hosts] of Object.entries(map.projects)) {
+      assertSafeLogical(logical);
+      const localPath = hosts[HOST];
+      if (!localPath || localPath === 'TBD') {
+        unmapped++;
+        continue;
+      }
+      // Guard the host VALUE, not just the logical KEY: encodePath only rewrites
+      // separators, so a separator-free '..' or '.' survives and join() escapes
+      // the projects dir (a '..' resolves dst to ~/.claude itself, which the
+      // overlay would then write into). assertSafeLocalRoot rejects non-absolute and
+      // unnormalized values, matching the extras-pull defense.
+      assertSafeLocalRoot(localPath, logical);
+      const src = join(repoProjects, logical);
+      if (!existsSync(src)) continue;
+      const dst = join(localProjects, encodePath(localPath));
+      if (dryRun) {
+        wouldPull.push(logical);
+        grownKept += listGrownLocally(src, dst).size;
+        emitPreview(
+          opts.onPreview,
+          { kind: 'overwrite', dst, src },
+          `would overwrite: ${dst} (from ${src})`,
+        );
+        continue;
+      }
+      // Snapshot prior encoded-path-dir state BEFORE the overlay overwrites any
+      // repo-tracked file (defense-in-depth; retain-merge means local-only
+      // entries survive, so this backup is a safety net, not the primary guard).
+      backupBeforeWrite(dst, ts);
+      // Retain-merge overlay (never mirror-replace): local-only transcripts,
+      // subagents/ dirs, and memory/ files absent from the repo survive the pull.
+      overlaySessionDir(src, dst, kept);
+      pulled.push(logical);
+      dirs.set(logical, dst);
     }
-    // Guard the host VALUE, not just the logical KEY: encodePath only rewrites
-    // separators, so a separator-free '..' or '.' survives and join() escapes
-    // the projects dir (a '..' resolves dst to ~/.claude itself, which the
-    // overlay would then write into). assertSafeLocalRoot rejects non-absolute and
-    // unnormalized values, matching the extras-pull defense.
-    assertSafeLocalRoot(localPath, logical);
-    const src = join(repoProjects, logical);
-    if (!existsSync(src)) continue;
-    const dst = join(localProjects, encodePath(localPath));
-    if (dryRun) {
-      wouldPull.push(logical);
-      grownKept += listGrownLocally(src, dst).size;
-      emitPreview(
-        opts.onPreview,
-        { kind: 'overwrite', dst, src },
-        `would overwrite: ${dst} (from ${src})`,
-      );
-      continue;
-    }
-    // Snapshot prior encoded-path-dir state BEFORE the overlay overwrites any
-    // repo-tracked file (defense-in-depth; retain-merge means local-only
-    // entries survive, so this backup is a safety net, not the primary guard).
-    backupBeforeWrite(dst, ts);
-    // Retain-merge overlay (never mirror-replace): local-only transcripts,
-    // subagents/ dirs, and memory/ files absent from the repo survive the pull.
-    overlaySessionDir(src, dst, kept);
-    pulled.push(logical);
+    isComplete = true;
+  } finally {
+    // Also after a failure: the projects before it have their files.
+    if (!dryRun) recordPulled(repo, { dirs, kept, isComplete });
   }
-  forgetPushed(kept);
-  if (!dryRun) recordPulled(repo);
   return { unmapped, pulled, wouldPull, grownKept: grownKept + kept.length };
 }
 
@@ -311,6 +318,8 @@ type RemapPushResult = {
   withheld?: ReadonlySet<string>;
   /** Make the new manifest say what really went out (`settleManifest`). */
   settle?: (next: Manifest, hadLeak: boolean) => void;
+  /** Name the versions this machine's replace (`replacedReporter`). */
+  reportReplaced?: (isSent: boolean) => void;
 };
 
 /**
@@ -358,7 +367,7 @@ type RemapPushResult = {
  * @param opts.selection - manifest delta; when absent the full dir is copied.
  * @param opts.deleted - local paths the old manifest has and this machine no
  *   longer has; taken from `selection` when there is one, `undefined` with no manifest.
- * @param opts.record - files of the old manifest, to tell what this machine sent itself.
+ * @param opts.old - the old manifest, to tell what this machine sent itself.
  * @param opts.synced - what the other machines have; read when absent.
  */
 export function remapPush(
@@ -367,7 +376,7 @@ export function remapPush(
     dryRun?: boolean;
     selection?: ManifestDiff;
     deleted?: readonly string[];
-    record?: Manifest['files'];
+    old?: Manifest | null;
     synced?: SyncedState;
   } = {},
 ): RemapPushResult {
@@ -396,7 +405,7 @@ export function remapPush(
 
   const deleted = opts.selection?.deleted ?? opts.deleted;
   const synced = opts.synced ?? readSynced(repo);
-  const theirs = openTheirs(synced, map, opts.record);
+  const theirs = openTheirs(synced, opts.old);
   try {
     const projects: ProjectPush[] = [];
     const ctx: PushContext = {
@@ -431,16 +440,19 @@ export function remapPush(
       clearStrayCopies(repoProjects, map);
       pushed.push(...writeProjects(projects, (dst) => backupRepoWrite(dst, ts, repo)));
     }
-    reportSessions(repo, projects, deleted === undefined, dryRun);
+    reportSessions(projects, deleted === undefined, dryRun);
+    const reportReplaced = replacedReporter(repo, projects);
+    if (dryRun) reportReplaced(false);
     return {
       unmapped,
       collisions: 0,
       pushed,
       wouldPush,
       withheld: new Set(
-        projects.flatMap((p) => [...p.judged.keep].map((rel) => join(p.localDir, rel))),
+        projects.flatMap((p) => [...p.judged.keep.keys()].map((rel) => join(p.localDir, rel))),
       ),
       settle: (next, hadLeak) => settleManifest(next, projects, theirs, hadLeak),
+      reportReplaced,
     };
   } finally {
     closeTheirs(theirs);

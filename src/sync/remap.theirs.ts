@@ -3,13 +3,20 @@
  * changed in the sync repo since this machine last had them.
  */
 
-import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import {
+  cpSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readlinkSync,
+  rmSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, sep } from 'node:path';
+import { dirname, join, resolve, sep } from 'node:path';
 
-import { HOST, type PathMap } from '../core/config.ts';
 import { gitCaptureRaw } from '../core/utils.ts';
-import { hashFile, type Manifest } from './manifest.ts';
+import { hashFile, knownFiles, type Manifest } from './manifest.ts';
 import { isGrownEntry } from './remap.grown.ts';
 import { checkoutTo, looseKey, upstreamReader, type MatchesUpstream } from './remap.head.ts';
 import { obstruction } from './remap.selective.ts';
@@ -17,56 +24,16 @@ import { isOversize } from './remap.size.ts';
 import { blobsEver } from './synced-history.ts';
 import { orStop, type SyncedState } from './synced-state.ts';
 
-/** The upstream commit this machine's sessions were last pulled from, and its path-map.json then. */
-const PULLED = 'refs/nomad/pulled';
-const PULLED_MAP = 'refs/nomad/pulled-map';
-
-/** Remember in the sync repo's own git data what a finished pull brought here. */
-export function recordPulled(repo: string): void {
-  // Without its own .git, git would write to a repo further up.
-  if (!existsSync(join(repo, '.git'))) return;
-  const git = (...args: string[]): string => gitCaptureRaw(args, repo).trim();
-  try {
-    git('update-ref', PULLED_MAP, git('hash-object', '-w', '--', 'path-map.json'));
-    git('update-ref', PULLED, git('merge-base', 'HEAD', '@{u}'));
-  } catch {
-    // An older record or none only makes push take more files for another machine's.
-  }
-}
-
-/** What changed upstream since the last pull. */
-type Pulled = {
-  /** Git blob each changed file had at that pull, by repo path. */
-  since: Map<string, string>;
-  projects: PathMap['projects'];
-};
-
-/** Read what `recordPulled` wrote; `undefined` without a usable record. */
-function readPulled(repo: string): Pulled | undefined {
-  try {
-    const map = JSON.parse(gitCaptureRaw(['cat-file', 'blob', PULLED_MAP], repo)) as PathMap;
-    const diff = ['diff-tree', '-r', '-z', '--raw', '--no-renames', '--no-abbrev'];
-    const out = gitCaptureRaw([...diff, PULLED, '@{u}', '--', 'shared/projects'], repo);
-    // Two fields per change: `:<old mode> <new mode> <old blob> <new blob> <status>`, then the path.
-    const fields = out.split('\0');
-    const since = new Map<string, string>();
-    for (let i = 0; i + 1 < fields.length; i += 2)
-      since.set(fields[i + 1], fields[i].split(' ')[2]);
-    return { since, projects: map.projects };
-  } catch {
-    return undefined;
-  }
-}
+/** The upstream commit as of this machine's last finished pull or push. */
+export const SYNCED_REF = 'refs/nomad/synced';
 
 /** What one push compares its session files with. */
 export type Theirs = {
   repo: string;
-  map: PathMap;
   /** Git blobs of the upstream commit's session files, by repo path. */
   sessions: SyncedState['sessions'];
-  /** Files of the last push's manifest, by absolute local path. */
+  /** Files of the manifest, by absolute local path. */
   record: Manifest['files'];
-  pulled: Pulled | undefined;
   /** Every folder that has files upstream. */
   folders: Set<string>;
   /** Upstream paths by a key that ignores how a name is spelled. */
@@ -81,18 +48,12 @@ const foldersOf = (path: string): string[] =>
   path.split('/').map((_, i, names) => names.slice(0, i).join('/'));
 
 /** Read what the other machines have. Call `closeTheirs` when done. */
-export function openTheirs(
-  { repo, sessions }: SyncedState,
-  map: PathMap,
-  record: Manifest['files'] = {},
-): Theirs {
+export function openTheirs({ repo, sessions }: SyncedState, old: Manifest | null = null): Theirs {
   const paths = [...sessions.keys()];
   return {
     repo,
-    map,
     sessions,
-    record,
-    pulled: paths.length === 0 ? undefined : readPulled(repo),
+    record: knownFiles(old),
     folders: new Set(paths.flatMap(foldersOf)),
     loose: new Map(paths.map((path) => [looseKey(path), path])),
     matchesUpstream: upstreamReader(repo),
@@ -106,8 +67,10 @@ export function closeTheirs({ tmp }: Theirs): void {
 
 /** What push does with the files of one project that changed upstream. */
 export type Judged = {
-  /** Local files that are not sent, relative to the project folder. */
-  keep: Set<string>;
+  /** Older local files that are not sent, by path in the project folder, with their git blob if known. */
+  keep: Map<string, string | undefined>;
+  /** Those of `keep` that are over the size cap. */
+  tooBig: Set<string>;
   /** Repo paths of files deleted here that stay in the sync repo, by path in the project folder. */
   spared: Map<string, string>;
   /** Repo paths of upstream versions that this machine's replace. */
@@ -147,59 +110,97 @@ const isLoaded = ({ tmp }: Theirs, path: string): boolean =>
 const theirFile = (t: Theirs, path: string): string =>
   join(isLoaded(t, path) ? t.tmp! : t.repo, path);
 
-/** Whether the upstream version of `path` is the one this machine sent for `src` at its last push. */
-function isOurs(t: Theirs, src: string, path: string): boolean {
-  const sent = t.record[src];
+/** Whether the upstream version of `path` is what was last in sync with `src`. */
+function isBase(t: Theirs, src: string, path: string): boolean {
+  // `?.` as the record is a file that can be damaged.
+  const base = t.record[src];
+  if (base?.blob !== undefined) return base.blob === t.sessions.get(path);
+  // Written by an older nomad, which only recorded what this machine sent.
   const file = theirFile(t, path);
   const st = lstatSync(file);
-  // `?.` as the record is a file that can be damaged.
-  return st.isFile() && st.size === sent?.size && hashFile(file) === sent.hash;
+  return st.isFile() && st.size === base?.size && hashFile(file) === base.hash;
 }
 
-/** Git blobs of local files, by path. Links and other non-files are left out. */
-function blobsHere(repo: string, open: Open[]): Map<string, string> {
-  const files = open.map(({ src }) => src).filter((src) => lstatSync(src).isFile());
-  if (files.length === 0) return new Map();
+/** Git blobs of local files, by path: for a link, of the link that a copy of it makes. */
+export function blobsHere(repo: string, paths: string[]): Map<string, string> {
+  const ask = (args: string[], input: string): string[] =>
+    orStop(repo, () => gitCaptureRaw(['hash-object', ...args], repo, undefined, input)).split('\n');
+  const blobs = new Map<string, string>();
+  const files = paths.filter((src) => lstatSync(src).isFile());
+  for (const src of paths.filter((path) => lstatSync(path).isSymbolicLink())) {
+    blobs.set(src, ask(['--stdin'], resolve(dirname(src), readlinkSync(src)))[0]);
+  }
+  if (files.length === 0) return blobs;
   // Git reads a quoted line with escapes, so any name fits on one.
   const quote = (name: string): string => {
     const escaped = name.replaceAll(/["\\]/g, String.raw`\$&`).replaceAll('\n', String.raw`\n`);
     return `"${escaped}"\n`;
   };
-  const input = files.map(quote).join('');
-  const out = orStop(repo, () => gitCaptureRaw(['hash-object', '--stdin-paths'], repo, undefined, input));
-  const blobs = out.split('\n');
-  return new Map(files.map((f, i) => [f, blobs[i]]));
+  const ids = ask(['--stdin-paths'], files.map(quote).join(''));
+  files.forEach((src, i) => blobs.set(src, ids[i]));
+  return blobs;
 }
 
-/** Decide one local file whose upstream version came from another machine. */
-function decide(
-  t: Theirs,
-  { src, path, theirs }: Open,
-  blob: string | undefined,
-  wasSynced: (path: string, blob: string) => boolean,
-): 'keep' | 'replace' | 'send' {
-  const [first] = theirs;
-  const isFlip = first !== path && looseKey(first) !== looseKey(path);
-  if (!isFlip && blob === t.sessions.get(first)) return 'send';
-  // Smaller than at the last push, and not because a pull brought a smaller one: it was cut here.
-  const isCut =
-    lstatSync(src).size < (t.record[src]?.size ?? 0) && blob !== t.pulled?.since.get(first);
-  const isStart = !isFlip && isGrownEntry(src, theirFile(t, first));
-  if (!isCut && (isStart || (blob !== undefined && wasSynced(path, blob)))) return 'keep';
-  return !isFlip && isGrownEntry(theirFile(t, first), src) ? 'send' : 'replace';
-}
+/** What tells an old copy from a change made here. */
+type Past = {
+  /** Whether a pull may have brought `blob` since the last one that finished. */
+  isRecent: (path: string, blob: string) => boolean;
+  /** Whether the upstream branch ever had `blob` at `path`. */
+  wasSynced: (path: string, blob: string) => boolean;
+};
 
-/** A lookup of which content the upstream branch ever had at `open` paths, read on first use. */
-function historyOf(repo: string, open: Open[]): (path: string, blob: string) => boolean {
-  let history: Set<string> | undefined;
-  return (path, blob) => {
-    const paths = open.map((o) => o.path);
-    history ??= new Set(blobsEver(repo, paths, 'shared/projects').map((pair) => pair.join(' ')));
-    return history.has(`${path} ${blob}`);
+/** Look up the past of `paths`, each part on first use. */
+function pastOf(repo: string, paths: string[]): Past {
+  const lookup = (range: () => string | undefined): Past['isRecent'] => {
+    let known: Set<string> | undefined;
+    return (path, blob) => {
+      if (known === undefined) {
+        const commits = range();
+        const pairs = commits ? blobsEver(repo, commits, paths, 'shared/projects') : [];
+        known = new Set(pairs.map((pair) => pair.join(' ')));
+      }
+      return known.has(`${path} ${blob}`);
+    };
+  };
+  return {
+    // A new clone of the sync repo has no such commit; then no pull stopped in it either.
+    isRecent: lookup(() => (isCommit(repo, SYNCED_REF) ? `${SYNCED_REF}..@{u}` : undefined)),
+    wasSynced: lookup(() => '@{u}'),
   };
 }
 
-/** The files of `rels` that would replace upstream ones this machine neither pulled nor sent. */
+/** Whether `ref` names a commit the repo has. */
+function isCommit(repo: string, ref: string): boolean {
+  try {
+    gitCaptureRaw(['rev-parse', '--verify', '-q', `${ref}^{commit}`], repo);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Whether the local file is the one that was last in sync here, and not a change made here. */
+function isOldCopy(t: Theirs, { src, path, theirs }: Open, blob: string, past: Past): boolean {
+  const base = t.record[src];
+  if (base?.blob !== undefined) return blob === base.blob || past.isRecent(path, blob);
+  if (past.wasSynced(path, blob)) return true;
+  const { size } = lstatSync(src);
+  if (size === base?.size && hashFile(src) === base.hash) return true;
+  // No record can tell. A shorter transcript was cut here if it was longer at the last push.
+  const isCut = size < (base?.size ?? 0);
+  return !isCut && theirs[0] === path && isGrownEntry(src, theirFile(t, path));
+}
+
+/** Decide one local file whose upstream version came from another machine. */
+function decide(t: Theirs, o: Open, blob: string, past: Past): 'keep' | 'replace' | 'send' {
+  const [first] = o.theirs;
+  const isSamePlace = looseKey(first) === looseKey(o.path);
+  if (isSamePlace && blob === t.sessions.get(first)) return 'send';
+  if (isOldCopy(t, o, blob, past)) return 'keep';
+  return isSamePlace && isGrownEntry(theirFile(t, first), o.src) ? 'send' : 'replace';
+}
+
+/** The files of `rels` and `gone` whose upstream version is not what was last in sync here. */
 function openFiles(
   t: Theirs,
   logical: string,
@@ -207,37 +208,32 @@ function openFiles(
   { rels, gone }: { rels: string[]; gone: string[] },
 ): { changed: Open[]; deleted: Open[] } {
   const root = `shared/projects/${logical}/`;
-  const wasPulled = t.pulled?.projects?.[logical]?.[HOST] === t.map.projects[logical][HOST];
-  const open = (rel: string): Open => {
-    const path = root + rel.split(sep).join('/');
-    const theirs = theirsAt(t, path).filter((p) => !wasPulled || t.pulled!.since.has(p));
-    return { rel, src: join(localDir, rel), path, theirs };
-  };
-  const isOpen = ({ theirs }: Open): boolean => theirs.length > 0;
-  const changed = rels.map(open).filter(isOpen);
-  const deleted = gone.map(open).filter((o) => o.theirs[0] === o.path);
-  loadTheirs(
-    t,
-    [...changed, ...deleted].flatMap((o) => o.theirs),
-  );
   const srcOf = (o: Open, p: string): string =>
     looseKey(p) === looseKey(o.path) ? o.src : join(localDir, p.slice(root.length));
-  const isNotOurs = (o: Open): Open => ({
-    ...o,
-    theirs: o.theirs.filter((p) => !isOurs(t, srcOf(o, p), p)),
-  });
-  return {
-    changed: changed.map(isNotOurs).filter(isOpen),
-    deleted: deleted.map(isNotOurs).filter(isOpen),
+  const open = (rel: string): Open => {
+    const path = root + rel.split(sep).join('/');
+    return { rel, src: join(localDir, rel), path, theirs: theirsAt(t, path) };
   };
+  const all = rels.map(open);
+  const goneToo = gone.map(open).filter((o) => o.theirs[0] === o.path);
+  const isInSync = (o: Open, p: string): boolean =>
+    t.record[srcOf(o, p)]?.blob === t.sessions.get(p);
+  loadTheirs(
+    t,
+    [...all, ...goneToo].flatMap((o) => o.theirs.filter((p) => !isInSync(o, p))),
+  );
+  const news = (open: Open[]): Open[] =>
+    open
+      .map((o) => ({ ...o, theirs: o.theirs.filter((p) => !isBase(t, srcOf(o, p), p)) }))
+      .filter((o) => o.theirs.length > 0);
+  return { changed: news(all), deleted: news(goneToo) };
 }
 
 /**
- * Compare one project's files with the upstream commit. Only files that changed there since this
- * machine last pulled or sent them are read.
+ * Compare one project's files with the upstream commit and with what was last in sync here (the
+ * manifest). Upstream files that are still what was last in sync are not looked at.
  *
- * - A local file with content that was synced before, or that is only the beginning of the upstream
- *   version, is kept back. So is one over the size cap.
+ * - A local file that is still what was last in sync, or over the size cap, is not sent.
  * - A local file with only lines added to the upstream version is sent.
  * - Any other is sent too, and the upstream version is reported as replaced.
  * - A file deleted here stays upstream.
@@ -252,19 +248,33 @@ export function judgeProject(
   files: { rels: string[]; gone: string[] },
 ): Judged {
   const judged: Judged = {
-    keep: new Set(),
+    keep: new Map(),
+    tooBig: new Set(),
     spared: new Map(),
     replaced: new Set(),
     stay: new Set(),
   };
   if (t.sessions.size === 0) return judged;
   const { changed, deleted } = openFiles(t, logical, localDir, files);
-  const blobs = blobsHere(t.repo, changed);
-  const wasSynced = historyOf(t.repo, changed);
-  for (const o of changed) {
-    const verdict = isOversize(o.src) ? 'keep' : decide(t, o, blobs.get(o.src), wasSynced);
+  const [big, rest] = [true, false].map((is) => changed.filter((o) => isOversize(o.src) === is));
+  for (const o of big) {
+    judged.keep.set(o.rel, undefined);
+    judged.tooBig.add(o.rel);
+    for (const p of o.theirs) judged.stay.add(p);
+  }
+  const blobs = blobsHere(
+    t.repo,
+    rest.map((o) => o.src),
+  );
+  const past = pastOf(
+    t.repo,
+    rest.map((o) => o.path),
+  );
+  for (const o of rest) {
+    const blob = blobs.get(o.src)!;
+    const verdict = decide(t, o, blob, past);
     if (verdict === 'send') continue;
-    if (verdict === 'keep') judged.keep.add(o.rel);
+    if (verdict === 'keep') judged.keep.set(o.rel, blob);
     for (const p of o.theirs) judged[verdict === 'keep' ? 'stay' : 'replaced'].add(p);
   }
   for (const { rel, path } of deleted.filter((o) => !judged.replaced.has(o.path))) {

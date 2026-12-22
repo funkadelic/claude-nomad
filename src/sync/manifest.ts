@@ -35,6 +35,8 @@ export type ManifestEntry = {
   hash: string;
   /** Synced files only: git's id of this machine's file, where a pull left it different from `hash`. */
   mine?: string;
+  /** Session files only: git blob of the version that was last in sync here. */
+  blob?: string;
 };
 
 /**
@@ -48,7 +50,18 @@ export type Manifest = {
   scannerVersion: string;
   configHash: string;
   files: Record<string, ManifestEntry>;
+  /**
+   * Push manifest only: files a pull brought and no push from here had yet. Apart from `files`, as
+   * deleting one here must not delete it elsewhere.
+   */
+  pulled?: Record<string, ManifestEntry>;
 };
+
+/** Every file of the manifest, by absolute local path. */
+export const knownFiles = (manifest: Manifest | null): Manifest['files'] => ({
+  ...manifest?.pulled,
+  ...manifest?.files,
+});
 
 /**
  * Result of `diffManifest`: the set of source paths that changed or are new

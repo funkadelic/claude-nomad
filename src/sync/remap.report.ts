@@ -1,6 +1,6 @@
 /** What push tells the user about session files that another machine changed too. */
 
-import { extname } from 'node:path';
+import { extname, sep } from 'node:path';
 
 import { gitCaptureRaw, log, warn } from '../core/utils.ts';
 import type { ProjectPush } from './remap.mirror.ts';
@@ -20,25 +20,33 @@ export function reportKept(count: number, dryRun: boolean): void {
 }
 
 /**
- * Say which session files are not sent, stay although deleted here, or replace another version.
+ * Say which session files are not sent, or stay in the sync repo although deleted here.
  *
- * @param hasNoRecord - Whether there is no manifest, so nomad cannot tell what was deleted here.
+ * @param hasNoRecord - Whether nomad cannot tell what was deleted here.
  */
 export function reportSessions(
-  repo: string,
   projects: readonly ProjectPush[],
   hasNoRecord: boolean,
   dryRun: boolean,
 ): void {
-  const kept = projects.reduce((n, p) => n + p.judged.keep.size, 0);
-  const spared = projects.flatMap((p) => [...p.judged.spared.values()]);
-  const replaced = projects.flatMap((p) => [...p.judged.replaced]);
   const verb = dryRun ? 'would keep' : 'kept';
-  if (kept > 0) {
+  const pathsOf = (p: ProjectPush, rels: Iterable<string>): string[] =>
+    [...rels].map((rel) => `shared/projects/${p.logical}/${rel.split(sep).join('/')}`);
+  const isBig = (p: ProjectPush, is: boolean): string[] =>
+    [...p.judged.keep.keys()].filter((rel) => p.judged.tooBig.has(rel) === is);
+  const older = projects.flatMap((p) => pathsOf(p, isBig(p, false)));
+  const tooBig = projects.flatMap((p) => pathsOf(p, isBig(p, true)));
+  const spared = projects.flatMap((p) => [...p.judged.spared.values()]);
+  if (older.length > 0) {
     log(
-      `${verb} ${files(kept)} in the sync repo that ${kept === 1 ? 'is' : 'are'} newer than here. ` +
-        `The next pull brings the newer ${kept === 1 ? 'version' : 'versions'} to this machine. ` +
+      `${verb} ${files(older.length)} in the sync repo that ${older.length === 1 ? 'is' : 'are'} newer than here: ${nameList(older)}. ` +
+        `The next pull brings the newer ${older.length === 1 ? 'version' : 'versions'} to this machine. ` +
         'If you cut lines from the end of a session here yourself, they are still in the sync repo.',
+    );
+  }
+  if (tooBig.length > 0) {
+    log(
+      `${verb} another machine's version of ${files(tooBig.length)} in the sync repo, as the version here is too large to send: ${nameList(tooBig)}.`,
     );
   }
   if (spared.length > 0) {
@@ -47,22 +55,32 @@ export function reportSessions(
         'The next pull brings back what you deleted. To delete it for good, delete it again after that and push.',
     );
   }
-  if (replaced.length > 0) {
-    // Read before this push adds its commit, so it is the one with the other versions.
-    const commit = gitCaptureRaw(['rev-parse', '@{u}'], repo).trim();
-    const [first] = replaced;
-    const version = shQuotePrintable(`${commit}:${first}`);
-    const show = `show ${version} > other-version${extname(first)}`;
-    warn(
-      `this machine's copy ${dryRun ? 'would replace' : 'replaces'} ${files(replaced.length)} that another machine may have changed too: ${nameList(replaced)}. ` +
-        `The other ${replaced.length === 1 ? 'version stays' : 'versions stay'} in the sync repo's Git history. ` +
-        `To save the other version of the first one to a file, run \`git -C ${shQuotePrintable(repo)} ${show}\``,
-    );
-  }
   if (hasNoRecord) {
     reportKept(
       projects.reduce((n, p) => n + p.kept, 0),
       dryRun,
     );
   }
+}
+
+/**
+ * Prepare to name the versions this machine's replace. Call it before the push adds its commit, and
+ * the result with whether that commit reached the remote.
+ */
+export function replacedReporter(
+  repo: string,
+  projects: readonly ProjectPush[],
+): (isSent: boolean) => void {
+  const replaced = projects.flatMap((p) => [...p.judged.replaced]);
+  if (replaced.length === 0) return () => undefined;
+  const commit = gitCaptureRaw(['rev-parse', '@{u}'], repo).trim();
+  const [first] = replaced;
+  const version = shQuotePrintable(`${commit}:${first}`);
+  const file = shQuotePrintable(`other-version${extname(first)}`);
+  return (isSent) =>
+    warn(
+      `this machine's copy ${isSent ? 'replaced' : 'would replace'} ${files(replaced.length)} that another machine may have changed too: ${nameList(replaced)}. ` +
+        `The other ${replaced.length === 1 ? 'version stays' : 'versions stay'} in the sync repo's Git history. ` +
+        `To save the other version of the first one to a file, run \`git -C ${shQuotePrintable(repo)} show ${version} > ${file}\``,
+    );
 }

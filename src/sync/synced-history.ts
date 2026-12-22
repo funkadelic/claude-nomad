@@ -16,28 +16,35 @@ function splitPlace(repoPath: string): { project: string; place: string } {
 const MAX_PATHS = 50;
 
 /**
- * Every blob the upstream branch ever had at `paths`, as pairs of repo path and blob id.
+ * Every blob the commits in `range` had at `paths`, before or after each change, as pairs of repo
+ * path and blob id.
  *
  * @param folder - Read all of this folder instead when there are too many paths for one command.
  */
-export function blobsEver(repo: string, paths: string[], folder: string): [string, string][] {
+export function blobsEver(
+  repo: string,
+  range: string,
+  paths: string[],
+  folder: string,
+): [string, string][] {
   const specs = paths.length > MAX_PATHS ? [folder] : paths.map((path) => `:(literal)${path}`);
-  return readBlobs(repo, specs);
+  return readBlobs(repo, range, specs);
 }
 
-/** Every blob the upstream branch ever had under `specs`, as pairs of repo path and blob id. */
-function readBlobs(repo: string, specs: string[]): [string, string][] {
+/** `blobsEver` for git pathspecs. */
+function readBlobs(repo: string, range: string, specs: string[]): [string, string][] {
   // The user's git config must not add lines to the output, or leave the first commit out.
   const settings = ['log.showSignature=false', 'log.showRoot=true', 'log.diffMerges=separate'];
   const config = settings.flatMap((setting) => ['-c', setting]);
   const log = ['log', '--raw', '-z', '-m', '--full-history', '--no-renames', '--no-abbrev'];
-  const args = [...config, ...log, '--no-color', '--format=', '@{u}', '--', ...specs];
+  const args = [...config, ...log, '--no-color', '--format=', range, '--', ...specs];
   const out = orStop(repo, () => gitCaptureRaw(args, repo));
   const blobs: [string, string][] = [];
   // Two fields per change: `:<old mode> <new mode> <old blob> <new blob> <status>`, then the path.
   const fields = out.split('\0');
   for (let i = 0; i + 1 < fields.length; i += 2) {
-    blobs.push([fields[i + 1], fields[i].split(' ')[3]]);
+    const [, , before, after] = fields[i].split(' ');
+    blobs.push([fields[i + 1], before], [fields[i + 1], after]);
   }
   return blobs;
 }
@@ -46,7 +53,7 @@ function readBlobs(repo: string, specs: string[]): [string, string][] {
 function readHistory(repo: string): NonNullable<SyncedState['history']> {
   const skills = ':(glob)shared/extras/*/.claude/skills';
   const history = new Map<string, Map<string, Set<string>>>();
-  for (const [path, blob] of readBlobs(repo, ['shared/skills', skills, `${skills}/**`])) {
+  for (const [path, blob] of readBlobs(repo, '@{u}', ['shared/skills', skills, `${skills}/**`])) {
     const { project, place } = splitPlace(path);
     const projects = history.get(place) ?? new Map<string, Set<string>>();
     history.set(place, projects);

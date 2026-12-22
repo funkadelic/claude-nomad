@@ -457,7 +457,7 @@ describe('full re-copy of one project', () => {
           selection: undefined,
           deleted: undefined,
           compareWithHead: headReader(repo),
-          theirs: openTheirs(readSynced(repo), map),
+          theirs: openTheirs(readSynced(repo)),
           copyLocal: copyDirJsonlOnly,
         };
         expect(() => planProject('p', local, dst, ctx)).toThrow(

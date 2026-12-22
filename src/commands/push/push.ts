@@ -316,7 +316,6 @@ export async function runPushCore(
   // enforcement; a missing map sets map=null (handled below).
   const configHash = computeConfigHash();
   const old = readManifest(manifestPath());
-  const record = old?.files;
   const mapPath = join(repo, 'path-map.json');
   const { map, selection, deleted, newManifest } = loadSelectionForPush(
     mapPath,
@@ -345,9 +344,7 @@ export async function runPushCore(
   // drives which files are copied; unchanged files are left at their existing
   // inode so git's stat-cache stays valid.
   const remap = withSpinner('Syncing sessions', () =>
-    copyStep('sessions', dryRun, () =>
-      remapPush(ts, { dryRun, selection, deleted, record, synced }),
-    ),
+    copyStep('sessions', dryRun, () => remapPush(ts, { dryRun, selection, deleted, old, synced })),
   );
   // remapExtrasPush lands between remapPush and findGitlinks so the
   // produced `shared/extras/<logical>/<dirname>/` paths are visible to
@@ -399,6 +396,8 @@ export async function runPushCore(
     recordSynced(map);
     // Nothing new went out, so nothing was replaced or sent again.
     reportPush({ ...synced, replaced: [], resent: [] });
+    // Only where an earlier push made the commit but could not send it.
+    remap.reportReplaced?.(false);
     return emptyStatusResult(st, compose, repo);
   }
   // A dry-run with no map cannot enforce nor scan: render the no-scan tree and
@@ -439,6 +438,7 @@ export async function runPushCore(
   recordSynced(map, outcome === 'pushed' ? { synced } : {});
   // Only now is it true: a leak or a refused push ends the command before this.
   reportPush(synced);
+  remap.reportReplaced?.(outcome === 'pushed');
   return toPushCoreResult(outcome, sections, compose, repo, st);
 }
 

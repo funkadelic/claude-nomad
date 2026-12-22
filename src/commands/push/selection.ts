@@ -7,6 +7,7 @@ import {
   diffManifest,
   enumerateSourceFiles,
   hashFile,
+  knownFiles,
   type Manifest,
   type ManifestDiff,
   type ManifestEntry,
@@ -71,6 +72,7 @@ function computePushSelection(
   fullScan: boolean,
 ): { selection: ManifestDiff | undefined; deleted: string[] | undefined; newManifest: Manifest } {
   const current = buildCurrentMap(map);
+  const known = knownFiles(old);
   const fullRescan = shouldFullRescan(old, scannerVersion, configHash, fullScan);
   const hashCache = new Map<string, string>();
   const cachedHash = (p: string): string => {
@@ -84,18 +86,21 @@ function computePushSelection(
   // is (re)hashed, on an incremental push only the changed set is.
   const delta: ManifestDiff = fullRescan
     ? { changed: new Set(Object.keys(current)), deleted: [] }
-    : diffManifest(old, current, cachedHash);
+    : diffManifest({ ...old!, files: known }, current, cachedHash);
   // Not `diffManifest`: it reads each entry, and a full rescan must survive a corrupt one.
-  const deleted = old === null ? undefined : Object.keys(old.files).filter((k) => !(k in current));
+  // Without a scanner version, only pulls wrote it.
+  const deleted = old?.scannerVersion
+    ? Object.keys(old.files).filter((k) => !(k in current))
+    : undefined;
   const files: Record<string, ManifestEntry> = {};
   for (const [key, meta] of Object.entries(current)) {
-    const hash = delta.changed.has(key) ? cachedHash(key) : old!.files[key].hash;
-    files[key] = { size: meta.size, mtime: meta.mtime, hash };
+    const hash = delta.changed.has(key) ? cachedHash(key) : known[key].hash;
+    files[key] = { size: meta.size, mtime: meta.mtime, hash, blob: known[key]?.blob };
   }
   // A full rescan returns NO selection so remapPush and the dry-run preview copy
   // every project in full; `deleted` then says which repo files may go.
   return {
-    selection: fullRescan ? undefined : delta,
+    selection: fullRescan ? undefined : { changed: delta.changed, deleted: deleted! },
     deleted,
     newManifest: buildManifest(files, scannerVersion, configHash),
   };

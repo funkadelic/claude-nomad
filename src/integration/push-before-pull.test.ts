@@ -197,11 +197,8 @@ describe.skipIf(!hasBinary('git', '--version') || !hasBinary('gitleaks', 'versio
         // Nothing here is newer, so the dry run has nothing to list or scan either.
         const dry = push('--dry-run');
         expect(dry).toContain('nothing to scan');
-        expect(dry).toContain('would keep 1 session file in the sync repo');
         expect(dry).not.toMatch(/^\W*p\W*$/m);
-        const real = push();
-        expect(real).toContain('nothing to commit');
-        expect(real).toContain('kept 1 session file in the sync repo');
+        expect(push()).toContain('nothing to commit');
         expect(synced()).toBe(NEW.trim());
       });
 
@@ -268,12 +265,21 @@ describe.skipIf(!hasBinary('git', '--version') || !hasBinary('gitleaks', 'versio
         changeThere();
         appendFileSync(join(local, 'one.jsonl'), '{"by":"a"}\n');
         const text = 'that another machine may have changed too: shared/projects/p/one.jsonl.';
-        const runs = [['push', '--dry-run'], ['push']].map((args) => runNomad(a, args));
-        expect(runs.map((r) => r.status)).toEqual([0, 0]);
-        expect(runs[0].stderr).toContain(`would replace 1 session file ${text}`);
-        expect(runs[1].stderr).toContain(`replaces 1 session file ${text}`);
-        expect(synced()).toBe(`${OLD}{"by":"a"}`);
-        const command = /run `(git -C .* > other-version\.jsonl)`/.exec(runs[1].stderr)![1];
+        const run = (...args: string[]) => runNomad(a, ['push', ...args]);
+        expect(run('--dry-run').stderr).toContain(`would replace 1 session file ${text}`);
+        // Refused by the remote, so nothing is replaced yet, also when it is tried again.
+        g(['remote', 'set-url', '--push', 'origin', join(tmp, 'nowhere')], a.repo);
+        const refused = run();
+        expect(refused.status).not.toBe(0);
+        expect(refused.stderr).not.toContain('another machine');
+        expect(run().stderr).toContain(`would replace 1 session file ${text}`);
+        g(['remote', 'set-url', '--push', 'origin', origin], a.repo);
+        appendFileSync(join(local, 'one.jsonl'), '{"by":"a2"}\n');
+        const sent = run();
+        expect(sent.status).toBe(0);
+        expect(sent.stderr).toContain(`replaced 1 session file ${text}`);
+        expect(synced()).toBe(`${OLD}{"by":"a"}\n{"by":"a2"}`);
+        const command = /run `(git -C .* > 'other-version\.jsonl')`/.exec(sent.stderr)![1];
         // Git Bash on Windows; `cmd` does not know single quotes.
         execFileSync('bash', ['-c', command], { cwd: tmp });
         expect(readFileSync(join(tmp, 'other-version.jsonl'), 'utf8')).toBe(THEIRS);

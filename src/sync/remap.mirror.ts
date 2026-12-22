@@ -246,7 +246,7 @@ export function planProject(
       kept: 0,
       wouldStage: () => selectiveWouldChange(sel, localDir, repoDst),
       write: () => {
-        for (const rel of judged.keep) skipOversize(join(localDir, rel));
+        for (const rel of judged.tooBig) skipOversize(join(localDir, rel));
         const count = applySelective(sel, localDir, repoDst);
         putBack(theirs, repoDst, judged);
         return count > 0;
@@ -254,7 +254,8 @@ export function planProject(
     };
   }
   const compare = ctx.compareWithHead;
-  const plan = planMirror(localDir, repoDst, compare, deleted, undefined, judged.keep);
+  const keep = new Set(judged.keep.keys());
+  const plan = planMirror(localDir, repoDst, compare, deleted, undefined, keep);
   return {
     ...project,
     kept: plan.kept,

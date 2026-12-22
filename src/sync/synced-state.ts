@@ -101,16 +101,26 @@ function gitId(state: Pick<SyncedState, 'modes'>, mode: string, bytes: Buffer): 
   return `${state.modes ? mode : '100644'} ${blob}`;
 }
 
+/** The files `ref` has under `folder`. */
+export function lsTree(
+  repo: string,
+  ref: string,
+  folder: string,
+): { path: string; mode: string; blob: string }[] {
+  const lines = ask(repo, ['ls-tree', '-r', '-z', ref, '--', folder]).split('\0');
+  // The last one is empty.
+  return lines.slice(0, -1).map((line) => {
+    const tab = line.indexOf('\t');
+    const [mode, , blob] = line.slice(0, tab).split(' ');
+    return { path: line.slice(tab + 1), mode, blob };
+  });
+}
+
 /** Ids of the upstream commit's files under `shared/`. */
 function readTheirs(repo: string, modes: boolean): Pick<SyncedState, 'theirs' | 'sessions'> {
-  const out = ask(repo, ['ls-tree', '-r', '-z', '@{u}', '--', 'shared/']);
   const theirs = new Map<string, string>();
   const sessions = new Map<string, string>();
-  for (const line of out.split('\0')) {
-    const tab = line.indexOf('\t');
-    const path = line.slice(tab + 1);
-    if (tab === -1) continue;
-    const [mode, , blob] = line.slice(0, tab).split(' ');
+  for (const { path, mode, blob } of lsTree(repo, '@{u}', 'shared/')) {
     if (path.startsWith('shared/projects/')) sessions.set(path, blob);
     else theirs.set(path, `${modes ? mode : '100644'} ${blob}`);
   }
