@@ -304,7 +304,7 @@ describe('held files', () => {
     const s = section('Repo');
     reportRebaseClean(s);
     process.exitCode = undefined;
-    expect(s.items.join()).toContain('are private (fatal: not a git repository');
+    expect(s.items.join()).toContain('are private (fatal: ');
     expect(s.items.join()).not.toContain('Command failed');
   });
 

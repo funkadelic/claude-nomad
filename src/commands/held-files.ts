@@ -85,7 +85,6 @@ function finder(entries: string[]): (path: string) => string | undefined {
  */
 export function readList(repo: string): string[] {
   const path = orStop(repo, () => listPath(repo));
-  if (statSync(path, { throwIfNoEntry: false }) === undefined) return [];
   try {
     // An editor can save it in another encoding, which would change the names. This also drops a
     // byte order mark.
@@ -93,7 +92,8 @@ export function readList(repo: string): string[] {
     if (text.includes('\0')) throw new Error('UTF-16');
     const lines = text.split(/\r?\n/).filter(Boolean);
     return lines.map((line) => (line.startsWith('"') ? String(JSON.parse(line)) : line));
-  } catch {
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return [];
     return die(
       `could not read ${escapeUnsafe(path)}, the list of files nomad keeps private. nomad sends nothing until it can. Save it as UTF-8 text, and make sure that a line that starts with a quote is complete. To share the file on a line, delete the line.`,
     );
