@@ -27,13 +27,14 @@ server URLs and environment variables.
 
 ## Works across platforms
 
-claude-nomad runs on macOS, Linux, WSL2 and native Windows, and you use it the same way on all of
-them. See the [Quickstart](/claude-nomad/quickstart/#windows) for the native Windows steps.
+claude-nomad runs on macOS, Linux, WSL2 and native Windows, with the same commands. Native Windows
+keeps real copies instead of symlinks; see the [Quickstart](/claude-nomad/quickstart/#windows).
 
 ## What it is not
 
-claude-nomad only syncs Claude Code. For backups or other dotfiles, use another tool. Your
-credentials never sync; see [Security](/claude-nomad/security/).
+claude-nomad only syncs Claude Code. For backups or other dotfiles, use another tool. Credential
+files never sync, and everything else is scanned for secrets before a push; see
+[Security](/claude-nomad/security/).
 
 If you use Claude Code on one machine and do not plan to move, you do not need it.
 

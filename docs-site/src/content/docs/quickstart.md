@@ -139,17 +139,18 @@ Good to know on native Windows (WSL2 behaves like Linux):
 
 Keep your sync repo private: session transcripts contain the full text of your conversations.
 `nomad init` stops if a GitHub repo you give it, or one that already has the name you picked, is not
-private. When it cannot check (`gh` is missing, logged out or fails, or the repo is not on
-`github.com`), it carries on and reminds you to make sure the repo is private before you push.
+private. Creating a new GitHub repo needs `gh`. With a repo of your own that it cannot check (no
+working `gh`, or not on `github.com`), init carries on and reminds you to make sure the repo is
+private before you push.
 
 `nomad push` and `nomad sync` check again every time. If GitHub says the repo is not private, they
 stop before changing anything, and no flag overrides that. `nomad pull` and `--dry-run` previews
 still work. When push or sync cannot check, they carry on without a message; `nomad doctor` tells
 you the privacy was not checked.
 
-`nomad init` also turns off GitHub Actions on the new repo, so no workflow can print your
-transcripts into build logs. Pass `--keep-actions` to skip that, for example when your organization
-already has an Actions policy.
+`nomad init` also tries to turn off GitHub Actions on the new repo, so no workflow can print your
+transcripts into build logs. If that fails, it prints the command to run yourself. Pass
+`--keep-actions` to skip that, for example when your organization already has an Actions policy.
 
 :::caution
 If you ever make the repo public, anyone can read your session transcripts. **Keep it private.**
@@ -234,4 +235,5 @@ export NOMAD_HOST=<your-host-label>
 $ nomad pull   # apply config to ~/.claude/
 ```
 
-The first run needs no network: nothing is compiled or downloaded when you start `nomad`.
+Starting `nomad` compiles and downloads nothing. `nomad pull` does need the network, to reach your
+sync repo.

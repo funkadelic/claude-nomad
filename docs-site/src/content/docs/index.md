@@ -22,8 +22,8 @@ Run `nomad sync` on any machine: it pulls your latest config, then publishes you
 
 - **Resume your sessions on any machine.** Start a conversation on your desktop and continue it on
   your laptop, even if the project is in a different folder there.
-- **Every push is scanned for secrets.** Your credentials never sync. Only paths on an allow-list
-  are pushed, and [gitleaks](https://github.com/gitleaks/gitleaks) scans them first. If it finds
-  something, the push stops.
+- **Every push is scanned for secrets.** Your credential files never sync. Only paths on an
+  allow-list are pushed, and [gitleaks](https://github.com/gitleaks/gitleaks) scans them first. If
+  it finds something, the push stops.
 - **One setup, with per-machine settings.** Your skills, slash commands, rules and settings are the
   same everywhere. Model choice, MCP URLs and env vars can differ per machine.

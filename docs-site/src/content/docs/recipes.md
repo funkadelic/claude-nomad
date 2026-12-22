@@ -122,7 +122,8 @@ Lists replace, they do not add up: if `hosts/macbook.json` set its own `permissi
 replace the base list. `null` in a host file blanks out the base value.
 
 Do not edit `~/.claude/settings.json` by hand, because the next pull rebuilds it. To keep a setting
-you already added there, run `nomad capture-settings` (with `--host` for this machine only).
+you already added there, run `nomad capture-settings` (with `--host` for this machine only). It
+cannot save every kind of change; see [capture-settings](/claude-nomad/commands/#capture-settings).
 
 ## Seed the repo from an existing ~/.claude/
 
@@ -182,7 +183,8 @@ extras you want per project. `.planning`, `CLAUDE.md` and `.claude` are supporte
 }
 ```
 
-Push leaves out sessions, caches, credential files and `settings.local.json`; everything else in
+Push leaves out credential files, `worktrees/`, files a `.gitignore` in the folder hides, and names
+on the never-synced list, such as `settings.local.json`, `plans/` and `tasks/`. Everything else in
 `.claude/` is synced. Add a name only if the project git-ignores it. See
 [How it works](/claude-nomad/how-it-works/).
 

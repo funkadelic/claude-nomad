@@ -20,7 +20,8 @@ and continue the conversation. See [How it works](/claude-nomad/how-it-works/#pa
 ## One shared setup, per-machine exceptions
 
 Your skills, slash commands, rules, statusline and global `CLAUDE.md` are in the sync repo once.
-Edit one anywhere, and every machine gets it on the next sync. GSD's own files are left to GSD.
+Edit one anywhere and run `nomad push`, and your other machines get it on their next sync. Push
+skill edits before you pull or sync, because a pull replaces them. GSD's own files are left to GSD.
 
 `~/.claude/settings.json` is built on every pull from a shared file and a file for this machine. So
 one machine can use a different model, MCP URL or environment variable. Single values override,
@@ -66,8 +67,10 @@ against the live Claude Code schema, and check the remote. See
 ## Backups and recovery
 
 Pull and push back up every file they overwrite. `nomad clean --backups` deletes old backups. If a
-conflict leaves the sync repo stuck, `nomad pull --force-remote` recovers it, and refuses if that
-would lose shared config. See the [FAQ](/claude-nomad/faq/).
+conflict leaves the sync repo stuck, `nomad pull --force-remote` recovers it. What it resets or
+keeps depends on how the repo is stuck, so read the
+[FAQ](/claude-nomad/faq/#every-pull-fails-with-pulling-is-not-possible-because-you-have-unmerged-files)
+first.
 
 ## Easy on, easy off
 

@@ -20,7 +20,8 @@ general, see [How it works](/claude-nomad/how-it-works/).
 ## .planning overlay sync
 
 When a project opts in `.planning/` through the `extras` field in `path-map.json`, nomad adds and
-updates files in both directions, and does not delete files that only one side has.
+updates files in both directions. It does not delete a file that only one side has, unless another
+machine deleted it.
 
 - **On push,** your `.planning/` is copied to `shared/extras/<logical>/.planning/`. Credential files
   are left out; `todos/` and `plans/` are included.
@@ -37,9 +38,9 @@ if another machine updated a file you already have. This works for any project, 
 
 ## gsd-owned hooks and agents are not synced
 
-GSD installs `hooks/` and `agents/` on each machine, so nomad does not sync them. Machines with
-different GSD versions would overwrite each other's files. You cannot add these names through
-`sharedDirs` either.
+GSD installs `hooks/` and `agents/` on each machine, so nomad does not sync them. If it did,
+machines with different GSD versions would overwrite each other's files. You cannot add these names
+through `sharedDirs` either.
 
 ## gsd-owned hook entries in settings are not synced
 
@@ -59,8 +60,9 @@ it yet, `nomad pull` stops until you do. See
 ## gsd-prefixed skills are excluded
 
 Skills whose folder name starts with `gsd-` belong to GSD, which installs them on each machine. Pull
-never touches them, and push removes any that an older nomad put in the sync repo. All your other
-skills sync as usual; see [`push`](/claude-nomad/commands/#skills-project-claude-and-shared-config).
+never touches them, and push removes any that an older nomad put in the sync repo, as long as
+`~/.claude/skills/` is a real folder. All your other skills sync as usual; see
+[`push`](/claude-nomad/commands/#skills-project-claude-and-shared-config).
 
 ## Same version everywhere
 
@@ -70,10 +72,11 @@ it. See the
 
 ## .claude extras filtering
 
-When a project opts in its own `.claude/`, everything in it is synced except session transcripts,
-`settings.local.json`, caches, files named like a credential and Claude Code's `worktrees/`. The
-full list is `CLAUDE_EXTRA_NEVER_SYNC` in `src/core/config.never-sync.ts`, and push checks it a
-second time before it commits.
+When a project opts in its own `.claude/`, everything in it is synced except files its `.gitignore`
+hides, files named like a credential, Claude Code's `worktrees/`, and the names on the never-synced
+list, such as `settings.local.json`, `history.jsonl`, `projects/`, `sessions/`, `plans/` and
+`todos/`. The full list is `CLAUDE_EXTRA_NEVER_SYNC` in `src/core/config.never-sync.ts`, and push
+checks it a second time before it commits.
 
 ## The one manual step
 

@@ -43,13 +43,14 @@ or someone breaks into it, these become risks:
   `path-map.json` before it writes, and a symlink in the repo cannot make a pull write outside the
   project.
 
-**Credential files are always blocked**, also inside the extras you opt in: `.claude.json`,
-`.credentials.json`, `settings.local.json`, `history.jsonl`, `stats-cache.json`, `.env` files,
-`*.pem` and `*.key` files, `.netrc` and `.npmrc`. Upper and lower case, trailing dots and trailing
-spaces make no difference. A project's own `.claude/` is checked against a longer list, which also
-leaves out session transcripts and per-host state.
+**Credential files are blocked by name** in shared folders and the extras you opt in:
+`.claude.json`, `.credentials.json`, `settings.local.json`, `history.jsonl`, `stats-cache.json`,
+`.env` files, `*.pem` and `*.key` files, `.netrc` and `.npmrc`. Upper and lower case, trailing dots
+and trailing spaces make no difference. A project's own `.claude/` is checked against a longer list,
+which also leaves out session transcripts and per-host state.
 
-If only you can write to the repo, nobody can use these risks remotely.
+If only you can write to the repo, nobody can use the repo risks remotely. The npm risk does not
+depend on the repo.
 
 ## Always push with nomad
 

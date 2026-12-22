@@ -18,7 +18,8 @@ description: Pruning backups, dropping sessions, redacting secrets, and managing
 ## Pruning old backups
 
 Pull and push copy each file they are about to overwrite to `~/.cache/claude-nomad/backup/<ts>/`, so
-you can get it back. Nomad never deletes these backups by itself. They stay on this machine.
+you can get it back. Nomad does not delete these by itself, apart from empty ones. They stay on this
+machine.
 
 `nomad clean --backups` deletes old ones. **Run it with `--dry-run` first** to see which:
 
@@ -51,9 +52,9 @@ pending session matches, and 2 if the id is missing or not valid.
 session again, secret included. Redact or delete the local transcript too. Nomad prints its path.
 Until then, `nomad doctor --check-shared` keeps reporting it.
 
-If an earlier push already sent the session, nomad warns you that the secret is still in the
-remote's history. Revoke the secret, then rewrite the history (for example with `git filter-repo`)
-and force-push, together with anyone else who cloned the repo.
+If an earlier push already sent the session, the secret is still in the remote's history. Nomad
+warns you when it can tell, but it cannot always tell. Revoke the secret, then rewrite the history
+(for example with `git filter-repo`) and force-push, together with anyone else who cloned the repo.
 
 ## nomad redact
 
@@ -144,8 +145,8 @@ see a warning:
   warn:  Allow also suppresses 1 other distinct secret on this line
 ```
 
-Nomad then writes the entry only when you have allowed, redacted or dropped every secret it covers.
-If one is left, the push stays blocked.
+If you chose Allow for one of them, nomad writes the entry only when the others are allowed,
+redacted or dropped too. If one is left, the push stays blocked.
 
 What the choices do:
 
@@ -167,7 +168,8 @@ again.
 Without a terminal there is no menu, and the push stops. These flags work without one:
 
 - `nomad push --redact-all` redacts every finding, after a backup. If it cannot redact one of them
-  (a secret in a project's extras, or a session in use), it changes nothing.
+  (a secret in a project's extras, or a session in use), it stops before changing anything. If
+  redacting fails later on, some files can already be redacted; their backups have the originals.
 - `nomad push --allow <rule>` allows every finding of one gitleaks rule, such as `generic-api-key`.
 - `nomad push --allow-all` allows every current finding.
 
@@ -243,7 +245,7 @@ gitleaks can mistake harmless tool output for a secret. Nomad ships a `.gitleaks
 the common cases, so they do not block your pushes. Real key formats such as `ghp_*`, `sk_live_*`,
 `xoxb-*` and `AKIA*` are still caught.
 
-Allowed in session transcripts only:
+Allowed in session transcripts, and in memory notes where noted:
 
 - Sonar issue keys (`AY` and 17 to 22 more characters)
 - the GitHub token that nomad's own docs use as an example (also in memory notes)
@@ -326,7 +328,7 @@ paths = [
 condition = "AND"
 ```
 
-Run `nomad push` to send the overlay to your other machines.
+Run `nomad push` to send the overlay to the sync repo, then `nomad pull` on your other machines.
 
 To suggest a pattern for everyone, open a PR that changes `.gitleaks.toml` in the public repo. Write
 each regex as a TOML literal string (`'''regex'''`), and check that it does not match real key

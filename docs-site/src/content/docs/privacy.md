@@ -21,9 +21,9 @@ Your Claude Code configuration and session transcripts sync only between your ow
 private Git repo you set up, on GitHub or any other Git host. You control that repo, and claude-nomad
 never copies your configuration anywhere else.
 
-If nomad hits a bug, it writes a crash report to `~/.cache/claude-nomad/crash/` on this machine.
-Only you can read the file, and nothing is ever uploaded. You can attach it to a bug report if you
-want.
+If nomad hits a bug, it writes a crash report to `~/.cache/claude-nomad/crash/` on this machine. On
+macOS, Linux and WSL2 only you can read the file; on native Windows it has the permissions of its
+folder. Nothing is ever uploaded. You can attach it to a bug report if you want.
 
 Before saving, nomad replaces your home directory and hostname, and removes credentials it
 recognizes (GitHub, GitLab, Slack and AWS keys, and logins in URLs). gitleaks then removes other
@@ -61,9 +61,9 @@ control.
 `nomad update` runs `npm update -g claude-nomad`, which downloads the new release from the npm
 registry. It does this only when you run it.
 
-Like any request, these show your IP address to the service you contact (GitHub, npm, the schema
-store or the Claude Code docs). The claude-nomad project and its author do not receive it. You can
-also use the tool offline; these checks then report as unavailable.
+Like any request, these show your IP address to the service you contact (your Git host, GitHub, npm,
+the schema store or the Claude Code docs). The claude-nomad project and its author do not receive
+it. You can also use the tool offline; these checks then report as unavailable.
 
 ## The Claude Code plugin
 

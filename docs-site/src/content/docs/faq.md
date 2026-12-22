@@ -49,11 +49,12 @@ You do not have to do anything. If you want to tidy up:
 
 ## What never leaves my machine?
 
-Your credentials and MCP state (`.claude.json`, `.credentials.json`), prompt history
-(`history.jsonl`), per-host settings (`settings.local.json`), and runtime folders such as `todos/`,
-`shell-snapshots/`, caches and telemetry. The full list is `NEVER_SYNC` in
-`src/core/config.never-sync.ts`. Beyond that, only paths on an allow-list can be pushed, and
-gitleaks scans everything first. See [Security](/claude-nomad/security/).
+These never sync: your credentials and MCP state (`.claude.json`, `.credentials.json`), prompt
+history (`history.jsonl`), per-host settings (`settings.local.json`), and runtime folders such as
+`todos/`, `shell-snapshots/`, caches and telemetry. The full lists are in
+`src/core/config.never-sync.ts`: `NEVER_SYNC`, and `SECRET_FILE_PATTERNS` for files named like a
+credential. Beyond that, only paths on an allow-list can be pushed, and gitleaks scans everything
+first. See [Security](/claude-nomad/security/).
 
 ## Push says gitleaks found a secret. Now what?
 
@@ -107,10 +108,11 @@ $ ls ~/claude-nomad/.git/rebase-merge 2>/dev/null && echo "mid-rebase" || \
 
 **Automatic recovery (recommended):** `nomad pull --force-remote`. It aborts the rebase or merge,
 moves your unsent commits to a `nomad/stranded-<ts>` branch, resets to `origin/main` and pulls
-again. If `shared/`, `hosts/` or `path-map.json` differ between your repo and `origin/main`, it
-refuses and lists the paths. That can also happen when only the remote is ahead. By then it has
-already aborted the rebase or merge, but it has not saved anything for you, so use the manual steps
-below.
+again. Uncommitted changes to tracked files elsewhere in the repo, such as a README, are lost, so
+copy those out first. If `shared/`, `hosts/` or `path-map.json` differ between your repo and
+`origin/main`, it refuses and lists the paths. That can also happen when only the remote is ahead.
+By then it has already aborted the rebase or merge, but it has not saved anything for you, so use
+the manual steps below.
 
 On native Windows, the reset also replaces your shared config with the repo's version. The pull
 warns you and says where your previous copies are.
@@ -250,7 +252,7 @@ native Windows, where shared directories are real copies.
 The command stops with an error. A dead HTTPS transfer ends after two minutes, and a dead SSH
 connection after about one. Run the command again when you are back online. If push had already
 saved its commit, the next `nomad push` sends it with any new changes, or prints the commands to
-send it.
+review and send it. Review it first: nomad has not scanned commits you made by hand.
 
 Nomad sets its own SSH timeouts, which replace any `ServerAlive` settings in `~/.ssh/config` for its
 Git calls. If you set timeouts or an SSH command for Git yourself, nomad leaves them alone:
@@ -265,7 +267,8 @@ No. `nomad update` runs that command for you.
 ## How do I stop using nomad without breaking my setup?
 
 Run `nomad eject`. It replaces every nomad symlink in `~/.claude/` with a real copy, so your config
-keeps working without the sync repo, and then lists the remaining steps. Preview it with
+keeps working without the sync repo, and then lists the remaining steps. If it finds a broken link,
+it stops before changing anything; run `nomad pull` to restore it, then try again. Preview it with
 `nomad eject --dry-run`. See the
 [offboard a machine](/claude-nomad/recipes/#stop-using-nomad-offboard-a-machine) recipe.
 

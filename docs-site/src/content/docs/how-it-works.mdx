@@ -81,8 +81,9 @@ More detail:
   `tasks.md` is fine.
 - **A project's `.claude/` uses the full list**, because it has the same layout as `~/.claude/`.
   Push also leaves out session transcripts under `projects/` and Claude Code's Git worktrees in
-  `worktrees/`. Files named like a credential are blocked too. Everything else in the folder is
-  synced. Push checks this a second time before it commits.
+  `worktrees/`. Files named like a credential are blocked too, and files that a `.gitignore` in the
+  folder hides stay on this machine. Everything else in the folder is synced. Push checks this a
+  second time before it commits.
 - **A pull keeps each machine's own files in a project's `.claude/`**, such as its
   `settings.local.json`. A synced file you edited but have not pushed is replaced, after a warning
   and a backup. Push before you pull to keep the edit.
@@ -141,9 +142,9 @@ you set up that host.
 
 On push, sessions in `~/.claude/projects/-Users-you-code-my-example-repo/` are copied to
 `shared/projects/my-example-repo/`. On pull, another machine copies them to its own encoded path,
-where `claude --resume` finds them. The transcripts themselves are not changed. If a session grew on
-this machine since its last push, pull keeps the longer local file. Other files present on both
-sides take the synced copy, and local-only files stay.
+where `claude --resume` finds them. The transcripts themselves are not changed. If a session only
+grew on this machine since its last push (the local file starts with the synced copy), pull keeps
+the local file. Other files present on both sides take the synced copy, and local-only files stay.
 
 The `extras` field is optional. Names other than `.planning`, `CLAUDE.md` and `.claude` are skipped.
 
@@ -159,7 +160,8 @@ What happens to files that exist on only one side depends on the extra:
   unless you edited it. Deletions are skipped with `--dry-run`, on a fresh clone, and when
   `.planning` is a symlink.
 - **`.claude`** takes the synced version on pull but keeps this machine's own files, as described
-  above. Push sends only what you changed or deleted here. If another machine changed the same file,
+  above. Push sends only what you changed or deleted here. The first push without a record of that
+  sends every file that differs, and deletes nothing. If another machine changed the same file,
   yours replaces it, except in `.claude/skills`, where push decides for a skill as a whole. See
   [`push`](/claude-nomad/commands/#push).
 - **A root `CLAUDE.md`** is replaced in the repo on push. On pull, a local copy that differs is
@@ -207,8 +209,9 @@ $ nomad push            # shares it with your other hosts
 ```
 
 [`nomad adopt`](/claude-nomad/commands/#adopt) backs the directory up, moves it into
-`shared/my-tool` and creates the symlink. Do not move it by hand: that skips the checks and the
-backup. On a fresh repo, `nomad init --snapshot` does this for you.
+`shared/my-tool` and puts a symlink in its place (a real copy on native Windows). Do not move it by
+hand: that skips the checks and the backup. `nomad init --snapshot` only copies the built-in shared
+names, so you need `adopt` for your own.
 
 ## Per-host overrides
 
@@ -252,9 +255,9 @@ GSD manages its own hook entries in `settings.json` on each machine, so nomad do
 See
 [GSD-aware sync](/claude-nomad/gsd-aware-sync/#gsd-owned-hook-entries-in-settings-are-not-synced).
 
-Hooks you add yourself do sync. `nomad pull` stops when it finds one the repo does not have, and
-`nomad capture-settings` saves it. See
-[pull](/claude-nomad/commands/#settings-the-sync-repo-does-not-have) and
+Hooks you add yourself do sync. When `nomad pull` finds one the repo does not have, it leaves
+`settings.json` as it is, updates everything else and exits with code 6. `nomad capture-settings`
+saves the hook. See [pull](/claude-nomad/commands/#settings-the-sync-repo-does-not-have) and
 [capture-settings](/claude-nomad/commands/#capture-settings).
 
 `nomad doctor` warns when `settings.json` no longer matches what a pull would write, usually because

@@ -16,9 +16,9 @@ $ nomad push              # publish the captured state to the private remote
 $ nomad pull              # materializes the symlinks
 ```
 
-Pull moves each file that the sync repo also has into `~/.cache/claude-nomad/backup/<ts>/`, then
-creates the symlink (a real copy on native Windows). Files the sync repo does not have are left
-alone.
+Pull moves each real file that the sync repo also has into `~/.cache/claude-nomad/backup/<ts>/`,
+then creates the symlink (a real copy on native Windows). It leaves alone existing symlinks and
+files the sync repo does not have.
 
 If you ran `nomad init` without `--snapshot`, the sync repo starts with an empty `CLAUDE.md` and
 empty folders. Pull and sync never replace your own files with those: they keep yours and print a
@@ -37,8 +37,8 @@ For what native Windows does differently, see
 $ nomad update
 ```
 
-This runs `npm update -g claude-nomad` and prints a link to the release notes. It does not pull your
-synced config; run `nomad pull` for that.
+This runs `npm update -g claude-nomad` and prints a link to the release notes, if it can read the
+installed version. It does not pull your synced config; run `nomad pull` for that.
 
 `nomad doctor` tells you when a newer version is out:
 `warning claude-nomad: <local> -> <latest> (run nomad update)`. If it cannot find out, it says
@@ -128,7 +128,7 @@ the error. Warnings and failures go to stderr.
 - **Settings exist only here** (Claude Code or GSD added them, say): run `nomad capture-settings` to
   save them, with `--host` for this machine only. `nomad pull` stops until you save or delete them.
 - **A setting has different values here and in the repo:** `nomad doctor` cannot tell which is
-  newer. Run `nomad diff` to compare. `nomad pull` takes the repo's value. To keep yours, put it in
-  the base or host file.
+  newer. Run `nomad diff` to compare. `nomad pull` takes the repo's value. (If you added a field or
+  list item inside a setting, pull stops as above.) To keep yours, put it in the base or host file.
 
 See [settings drift](/claude-nomad/commands/#settings-drift) for all cases.
