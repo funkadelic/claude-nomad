@@ -3,6 +3,7 @@
 import { execFileSync } from 'node:child_process';
 import {
   closeSync,
+  constants,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -66,9 +67,9 @@ export function ignoredIn(
 export function rulesOnDisk(path: string): Buffer | undefined {
   let fd: number | undefined;
   try {
-    fd = openSync(path, 'r');
-    // Not `O_NOFOLLOW`, which Windows does not have.
-    return lstatSync(path).isSymbolicLink() ? undefined : readFileSync(fd);
+    // `O_NONBLOCK` keeps a pipe from hanging the open. Windows has neither flag, so `lstat` checks too.
+    fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    return lstatSync(path).isFile() ? readFileSync(fd) : undefined;
   } catch {
     return undefined;
   } finally {

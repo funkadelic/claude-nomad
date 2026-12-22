@@ -262,9 +262,9 @@ own copy on every push, so upgrade all of your machines.
 
 If GitHub refuses a push, change or undo the files on this machine and run `nomad push` again; it
 sends what you have now. If push finds nothing new to commit, it tells you to review the waiting
-commits with `git log "@{u}.."` and then send them with `git push`. Do review them: nomad has not
-scanned commits you made by hand for secrets. Run `nomad push` once more after that, so nomad
-records what was sent.
+commits with `git log "@{u}.."` and then send them with `git push`. Run both in the sync repo; the
+commands push prints already name its folder. Do review the commits: nomad has not scanned commits
+you made by hand for secrets. Run `nomad push` once more after that, so nomad records what was sent.
 
 Make changes to these files in their own folders too, not in the sync repo: a commit you make there
 by hand and have not sent yet is undone by the next push, and then exists only in the git history.

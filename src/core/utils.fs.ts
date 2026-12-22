@@ -303,8 +303,8 @@ function backupUnder(
  *
  * @param hint - Optional sentence a caller adds to a snapshot-failure
  *   message; see `backupUnder`.
- * @returns `true` when the copy ran, `false` when it was a no-op (source
- *   missing, or outside `claudeHome()`). The sibling wrappers below return
+ * @returns `true` when there is a copy, `false` when it was a no-op (source
+ *   missing, or outside `claudeHome()`); see `backupUnder`. The sibling wrappers below return
  *   nothing: only this one has a caller that reports the snapshot to the user.
  * @throws {NomadFatal} When the snapshot write itself fails; see
  *   `backupUnder`. A caller that must survive a failed snapshot wraps the

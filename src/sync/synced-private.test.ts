@@ -564,6 +564,7 @@ it('reads no rules through a link, also where the system cannot refuse one', asy
   symlinkSync('rules', join(tmp, 'link'));
   expect(rulesOnDisk(join(tmp, 'rules'))?.toString()).toBe('a.json\n');
   expect(rulesOnDisk(join(tmp, 'link'))).toBeUndefined();
+  expect(rulesOnDisk(tmp)).toBeUndefined();
 });
 
 it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
