@@ -13,7 +13,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -1013,6 +1013,22 @@ describe.each(TESTED)('push of $name', ({ name, repo, local, push }) => {
       theirs({ 'x/a.md': null, 'x/b.md': null });
       await send();
       expect(w.inOrigin(repo)).toEqual({ 'y/a.md': 'y' });
+    });
+
+    it('is not sent after such a deletion when the link spells the name differently', async () => {
+      const spelled = inRepo('x').replace(/x$/, 'X');
+      rmSync(join(local(), 'x'));
+      symlinkSync(spelled, join(local(), 'x'));
+      theirs({ 'x/a.md': null, 'x/b.md': null });
+      await send();
+      expect(w.inOrigin(repo)).toEqual({ 'y/a.md': 'y' });
+    });
+
+    it('is known as its own link also when the sync repo path is relative', async () => {
+      const { isOwnLink } = await import('./synced-roots.ts');
+      rmSync(inRepo('x'), { recursive: true });
+      const own = relative(process.cwd(), inRepo('x'));
+      expect(isOwnLink(join(local(), 'x'), own)).toBe(true);
     });
 
     it('is left alone when the link reaches it another way, never-sync names too', async () => {

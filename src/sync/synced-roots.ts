@@ -88,7 +88,8 @@ export function isOneFile(a: string, b: string): boolean {
 /** Whether `abs` is a link to `own`, its own copy in the sync repo, also when that copy is gone. */
 export function isOwnLink(abs: string, own: string): boolean {
   if (!lstatSync(abs, { throwIfNoEntry: false })?.isSymbolicLink()) return false;
-  if (resolve(dirname(abs), readlinkSync(abs)) === own) return true;
+  const target = resolve(dirname(abs), readlinkSync(abs));
+  if (looseKey(target) === looseKey(resolve(own))) return true;
   try {
     return isOneFile(realpathSync(abs), own);
   } catch {
