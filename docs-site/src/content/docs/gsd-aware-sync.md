@@ -101,9 +101,12 @@ preview, the drift comparison, and the push-time base self-clean.
 `gsd-` name prefix: any skill whose directory name starts with `gsd-` is treated as gsd-owned and
 excluded from both push and pull.
 
-On push: only non-`gsd-` skills are copied from `~/.claude/skills/` to `shared/skills/`. On pull:
-only non-`gsd-` skills are overlaid from `shared/skills/` into `~/.claude/skills/`; `gsd-*` names
-are never touched.
+On push: what you changed or deleted among your non-`gsd-` skills goes from `~/.claude/skills/` to
+`shared/skills/`. Skills other machines synced stay there; [`push`](/claude-nomad/commands/#push)
+says what happens when two machines changed the same skill, and on the first push after an upgrade.
+Any `gsd-*` entry is removed, as long as `~/.claude/skills/` is a real folder. On
+pull: only non-`gsd-` skills are overlaid from `shared/skills/` into `~/.claude/skills/`; `gsd-*`
+names are never touched.
 
 This means your own skills (any name that does not start with `gsd-`) travel across machines
 normally, while gsd's own skills stay out of the sync repo and are reinstalled per-host by

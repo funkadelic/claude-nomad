@@ -3,6 +3,8 @@ import { join } from 'node:path';
 
 import { assertNoAutostashConflict } from '../autostash-guard.ts';
 import { backupBase, HOST, repoHome, type PathMap } from '../../core/config.ts';
+import { dropHiddenCopies, dropUnmappedCopies } from '../../sync/synced-clean.ts';
+import { readForPull } from '../../sync/synced-state.ts';
 import { divergenceCheckExtras } from '../../sync/extras/extras.ts';
 import {
   buildMirrorSection,
@@ -224,9 +226,8 @@ export type PullCoreResult =
  * mutating steps and renders the full preview tree via `renderTree` directly
  * (the dry-run path is not deferred to the caller; only the wet path returns
  * sections for caller-controlled rendering). The per-run backup directory
- * under `~/.cache/claude-nomad/backup/<ts>/` is intentionally NOT created
- * (no backups are written under dryRun and an empty dir would pollute the
- * cache).
+ * under `~/.cache/claude-nomad/backup/<ts>/` is not created up front; under
+ * dryRun only `dropHiddenCopies` and `dropUnmappedCopies` write there, and only to save a copy.
  *
  * `opts.forceRemote` (default `false`): when `true` and the repo is wedged
  * mid-rebase or mid-merge, routes to `recoverForceRemote` instead of dying.
@@ -308,9 +309,9 @@ function runPullWithBackupTs(
   if (!dryRun) {
     // Fail-fast: create backup root BEFORE any mutation. If mkdir fails
     // (out of disk, permission denied), die() throws fatally, which
-    // propagates to the caller's catch/finally. Skipped under dryRun: no
-    // backups are written, and an empty backup-root dir would pollute the
-    // cache.
+    // propagates to the caller's catch/finally. Skipped under dryRun, where
+    // only the two steps that drop copies may write a backup, and an empty dir would
+    // pollute the cache.
     const backupRoot = join(backup, ts);
     try {
       mkdirSync(backupRoot, { recursive: true });
@@ -364,6 +365,9 @@ function runPullWithBackupTs(
   // Both plans are read-only and empty on darwin and linux, so a posix host
   // pays nothing for computing them here.
   const sharedPlans = dryRun ? planSharedReconcileBeforePull(repo, ts) : undefined;
+  // This and dropUnmappedCopies below also remove copies from the sync repo on a dry run, since
+  // its rebase is real too.
+  const left = dropHiddenCopies(repo, ts);
   // Capture the pre/post-rebase REPO_HOME HEADs and run git pull --rebase
   // --autostash between them. capturePrePostHeads handles the unborn-HEAD
   // case (fresh clone, no commits) by returning undefined; when undefined
@@ -382,6 +386,7 @@ function runPullWithBackupTs(
   // as wedged). Deliberately not folded into handleWedge: that helper's
   // --force-remote recovery dispatch must not run at this seam.
   assertNoAutostashConflict(repo, 'nomad pull');
+  dropUnmappedCopies(repo, left, ts);
   // Read path-map.json for sharedDirs/symlink threading. Falls back to a
   // no-sharedDirs map when the file is absent (fresh-clone before init).
   // A parse failure dies fatally, which propagates to the caller's
@@ -396,7 +401,9 @@ function runPullWithBackupTs(
   // wet pull emits that WARN from remapExtrasPull, so passing heads here too
   // would double it. The return value splits the both-sides-modified files
   // into kept-local and replaced (`.claude`), carried into the wet result.
-  const diverged = divergenceCheckExtras(ts, dryRun ? prePostHeads : undefined, dryRun);
+  // What the sync repo has now, for every step that must keep private files.
+  const synced = readForPull(repo);
+  const diverged = divergenceCheckExtras(ts, dryRun ? prePostHeads : undefined, dryRun, synced);
   if (dryRun) {
     // computePreview renders the full tree including the Summary row with
     // verb='pull'; no separate emitSummary call (it would duplicate the row).
@@ -408,7 +415,7 @@ function runPullWithBackupTs(
     // sections for cmdPull to render: a composing caller (cmdSync) continues
     // with its own output afterwards, and a 'complete' line mid-stream reads
     // as if the command had ended.
-    computePreview(ts, map, 'pull', plansAgainst(sharedPlans, map), prePostHeads);
+    computePreview(ts, map, 'pull', plansAgainst(sharedPlans, map), prePostHeads, synced);
     return { tag: 'dry' };
   }
   // The discard the warning below names does not happen here; it happens a
@@ -448,6 +455,7 @@ function runPullWithBackupTs(
       prePostHeads,
       namesAlreadyReported(namesDerived, derivedSharedDirs, map),
       mirrorEvents.filter((e) => e.kind === 'mirror').map((e) => e.name),
+      synced,
     );
   // An unborn/uncapturable pre-rebase HEAD (fresh clone) is treated as
   // "changes present" so a first-ever pull is never collapsed to a no-op;

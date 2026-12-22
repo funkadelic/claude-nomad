@@ -5,7 +5,7 @@
  */
 
 import { existsSync, lstatSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 
 import {
   allSharedLinks,
@@ -17,9 +17,14 @@ import {
 } from '../core/config.ts';
 import { errorText } from '../core/error-text.ts';
 import { copyExtrasFiltered, copyExtrasOverlayFiltered } from './extras/core.ts';
+import { readForMirror, staleFiles } from './links.mirror.stale.ts';
 import { classifyPresence, isUnusableTarget, type PresenceState } from '../core/fs-presence.ts';
 import { log, warn } from '../core/utils.ts';
 import { backupRepoWrite } from '../core/utils.fs.ts';
+import { looseKey } from './remap.head.ts';
+import { keepUpstream, pushFiles } from './synced-apply.ts';
+import { syncedRoot, treeFiles, type SyncedRoot } from './synced-roots.ts';
+import { type SyncedState } from './synced-state.ts';
 
 export { gateDeniedMirrorPaths } from './links.mirror.gate.ts';
 
@@ -57,7 +62,13 @@ type MirrorOpts = {
   onPreview?: (e: MirrorPreviewEvent) => void;
   /** Pre-derived name list; falls back to `allSharedLinks(map)` when absent. */
   linkNames?: ValidatedSharedNames;
+  /** State to share with the other push steps; read here when absent. */
+  synced?: SyncedState;
 };
+
+/** One shared name as a synced folder, or as a synced file such as `CLAUDE.md`. */
+export const sharedNameRoot = (name: string): SyncedRoot =>
+  syncedRoot(join(claudeHome(), name), `shared/${name}`, ALWAYS_NEVER_SYNC);
 
 /**
  * Emit a dry-run mirror event via `onPreview`, or fall back to `log()` when
@@ -95,10 +106,10 @@ function emitMirrorWet(
 
 /** How one mirror pass treats the repo side. See the two exported wrappers. */
 type SharedMirrorPolicy = {
-  /** Overlay onto the repo copy instead of replacing it wholesale. */
+  /** Copy local files over the repo's, removing nothing, instead of sending this machine's changes. */
   overlay: boolean;
-  /** When set, snapshot the repo copy under `backup/<ts>/repo/` before writing. */
-  backupTs?: string;
+  /** Backup timestamp; repo copies are saved under `backup/<ts>/repo/`. */
+  ts: string;
 };
 
 /**
@@ -184,7 +195,7 @@ function notShared(target: string): boolean {
  * A third outcome sits above the `notShared` check: `shared/<name>` can also
  * be a symlink that does not resolve, distinct from both "not shared" (never
  * published, silent, unchanged) and "shared" (mirrors normally, unchanged).
- * The mirror still writes nothing for that case, `copyExtrasFiltered`'s
+ * The mirror still writes nothing for that case, a copy's
  * behavior against a dangling destination is unproven, and probing the
  * target and then writing through it anyway would open a TOCTOU window this
  * phase deliberately does not open, but it always WARNs first, via
@@ -298,7 +309,7 @@ function mirrorOneSharedName(
   claude: string,
   repo: string,
   policy: SharedMirrorPolicy,
-  opts: MirrorOpts,
+  opts: MirrorOpts & { synced: SyncedState },
 ): void {
   const localPath = join(claude, name);
   const target = join(repo, 'shared', name);
@@ -309,28 +320,40 @@ function mirrorOneSharedName(
     warnUnreadableLocalName(name, target, err, opts.dryRun === true);
     return;
   }
-  if (stat === undefined) return; // absent: nothing to mirror
-  if (stat.isSymbolicLink()) return; // symlink-era live link; defer to next pull
   const targetState = classifyPresence(target);
+  if (stat === undefined || stat.isSymbolicLink()) {
+    // Nothing here to mirror; a link is replaced by the next pull. A push must still not send what
+    // a stopped one left in the repo copy. A folder the other machines have nothing in can only
+    // have been filled by hand, so it goes out as it is.
+    const root = sharedNameRoot(name);
+    const isShared = treeFiles(root, opts.synced).some((rel) => basename(rel) !== '.gitkeep');
+    if (policy.overlay || isUnusableTarget(targetState) || !isShared) return;
+    keepUpstream(root, opts.synced, policy.ts, opts.dryRun);
+    return;
+  }
   if (isUnusableTarget(targetState)) {
     warnUnusableSharedTarget(name, opts.dryRun === true, targetState);
     return;
   }
   if (notShared(target)) return; // repo does not share this name
 
-  if (opts.dryRun === true) {
+  const dryRun = opts.dryRun === true;
+  const root = sharedNameRoot(name);
+  const left = policy.overlay ? staleFiles(name, root, opts.synced, dryRun) : new Set<string>();
+  // Nothing to capture: the name is one unedited old file, or it could not be compared.
+  if (left === undefined || left.has('')) return;
+  if (!dryRun && policy.overlay) backupRepoWrite(target, policy.ts, repo);
+  if (!policy.overlay) pushFiles(root, opts.synced, dryRun);
+  if (dryRun) {
     emitMirror(opts.onPreview, name, localPath, target);
     return;
   }
-
-  if (policy.backupTs !== undefined) backupRepoWrite(target, policy.backupTs, repo);
-  // Overlay is directory-only (`copyExtrasOverlayFiltered` walks the source with
-  // readdirSync). A SHARED_LINKS FILE entry like CLAUDE.md has no repo-only
-  // sibling to preserve in the first place, so the plain filtered copy IS the
-  // overlay for it, and routing files here keeps the primitive's contract intact.
+  // The overlay copy takes folders only. A file such as CLAUDE.md has no repo-only sibling to
+  // keep, so it is replaced.
   if (policy.overlay && stat.isDirectory()) {
-    copyExtrasOverlayFiltered(localPath, target, ALWAYS_NEVER_SYNC);
-  } else {
+    const isLeft = (rel: string): boolean => left.has(looseKey(rel));
+    copyExtrasOverlayFiltered(localPath, target, ALWAYS_NEVER_SYNC, isLeft);
+  } else if (policy.overlay) {
     copyExtrasFiltered(localPath, target, ALWAYS_NEVER_SYNC);
   }
   emitMirrorWet(opts.onPreview, name, localPath, target);
@@ -465,8 +488,10 @@ function mirrorSharedNames(
     return;
   }
   const linkNames = opts.linkNames ?? allSharedLinks(map);
+  const synced = opts.synced ?? readForMirror(repo, policy.overlay, opts.dryRun === true);
+  if (synced === undefined) return;
   for (const name of linkNames) {
-    mirrorOneSharedName(name, claude, repo, policy, opts);
+    mirrorOneSharedName(name, claude, repo, policy, { ...opts, synced });
   }
 }
 
@@ -491,20 +516,12 @@ function mirrorSharedNames(
  * and is re-mirrored on every push exactly as before, so nothing already
  * published stops publishing and no host needs a migration step.
  *
- * Mirrors `syncSkillsPush`'s pattern otherwise: skip a name absent from
- * `~/.claude/` (nothing to mirror), skip a name that is still a live symlink
- * (a symlink-era leftover, or a host sharing `~/.claude` with a
- * symlink-capable OS; mirroring through it would rm the copy target from
- * under the `cpSync` source and crash), otherwise mirror via
- * `copyExtrasFiltered` with a blockSet seeded from `ALWAYS_NEVER_SYNC`, so a
- * host-local sensitive name cannot ride from `~/.claude/` into the repo. This
- * write half and `copySharedLinkPull`'s repo-to-host read half now apply the
- * identical set, so what a push carries into the repo is exactly what a pull
- * carries back onto a host, with nothing stripped in one direction that
- * survived in the other. Both wrappers now decline to adopt a new name, so
- * the only remaining difference between this push policy and
- * `stageLocalSharedEdits`'s pre-pull policy is `overlay` and the backup
- * snapshot.
+ * Sends by the same rules as `syncSkillsPush` (`pushFiles`): what changed or was
+ * deleted here goes out, what another machine synced stays, and
+ * `ALWAYS_NEVER_SYNC` names are left out, the set `copySharedLinkPull` applies on
+ * the way back. Copies nothing for a name absent from `~/.claude/`, or one that is
+ * still a symlink (`keepUpstream`); files added by hand to a `shared/<name>` no
+ * machine has synced yet still go out.
  *
  * On darwin/linux this is a no-op: the symlink means an edit at
  * `~/.claude/<name>` already lands in `shared/<name>` directly, so push has
@@ -523,12 +540,11 @@ function mirrorSharedNames(
  * re-emit any `sharedDirs` rejection WARN once per call).
  *
  * @param map - Parsed `path-map.json`, or `null` when the file is absent.
- * @param opts - `linkNames`; see {@link MirrorOpts}. `dryRun`/`onPreview` are
- *   accepted for signature symmetry with `stageLocalSharedEdits` but are not
- *   exercised by the real-push-only call site today.
+ * @param ts - Backup timestamp namespace.
+ * @param opts - `linkNames`/`synced`/`dryRun`/`onPreview`; see {@link MirrorOpts}.
  */
-export function syncSharedLinksPush(map: PathMap | null, opts: MirrorOpts = {}): void {
-  mirrorSharedNames(map, { overlay: false }, opts);
+export function syncSharedLinksPush(map: PathMap | null, ts: string, opts: MirrorOpts = {}): void {
+  mirrorSharedNames(map, { overlay: false, ts }, opts);
 }
 
 /**
@@ -555,7 +571,11 @@ export function syncSharedLinksPush(map: PathMap | null, opts: MirrorOpts = {}):
  *   not that the repo becomes a byte-exact mirror of the host; byte-exact
  *   mirroring belongs to the push, where the user asked for it.
  *
- * `backupTs` additionally snapshots each repo-side copy under
+ * - Leaves out a file this machine did not change since its last sync when the
+ *   sync repo's copy changed or is gone (`staleFiles`): the copy would put old
+ *   content back. When that cannot be told, the name is skipped with a warning.
+ *
+ * `ts` additionally snapshots each repo-side copy under
  * `backup/<ts>/repo/` first, so an uncommitted working-tree edit under
  * `shared/` stays recoverable (git cannot recover it: it was never committed).
  *
@@ -581,5 +601,5 @@ export function stageLocalSharedEdits(
   ts: string,
   opts: MirrorOpts = {},
 ): void {
-  mirrorSharedNames(map, { overlay: true, backupTs: ts }, opts);
+  mirrorSharedNames(map, { overlay: true, ts }, opts);
 }

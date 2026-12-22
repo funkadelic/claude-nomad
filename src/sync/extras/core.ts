@@ -17,10 +17,12 @@ import {
   cpSyncGuarded,
   isRootExcludedEntry,
   stripCollidingDstSymlinks,
+  type KeptPaths,
 } from './collision.ts';
 import { assertSafeLocalRoot, assertSafeLogical } from './guards.ts';
 import { log } from '../../core/utils.ts';
 import { readPathMap } from '../../core/utils.json.ts';
+import { syncedRoot, type SyncedRoot } from '../synced-roots.ts';
 
 export {
   cpSyncGuarded,
@@ -131,8 +133,9 @@ export function copyExtrasOverlay(src: string, dst: string): void {
 }
 
 /**
- * Filtered overlay copy for `.planning`: like `copyExtrasOverlay` but skips
- * any non-root entry whose basename is in `blockSet`. Applied on both the
+ * Filtered overlay copy for `.planning` and the shared folders native Windows
+ * captures before a pull: like `copyExtrasOverlay` but skips any non-root entry
+ * whose basename is in `blockSet`, or that `skip` names. Applied on both the
  * push side (prevents ALWAYS_NEVER_SYNC files from entering the repo working
  * tree even before the allow-list gate fires) and the pull side (defense-in-
  * depth against a repo poisoned out-of-band). No preceding `rmSync`; dst-only
@@ -157,17 +160,25 @@ export function copyExtrasOverlay(src: string, dst: string): void {
  * @param src - Source directory to copy from.
  * @param dst - Destination path; dst-only files survive unchanged.
  * @param blockSet - Basenames to exclude from the copy (see `extrasDenySet`).
+ * @param skip - Files to leave alone in `dst`, by path relative to `src`.
  */
-export function copyExtrasOverlayFiltered(src: string, dst: string, blockSet: Set<string>): void {
+export function copyExtrasOverlayFiltered(
+  src: string,
+  dst: string,
+  blockSet: Set<string>,
+  skip: (rel: string) => boolean = () => false,
+): void {
   const dstStat = lstatSync(dst, { throwIfNoEntry: false });
   if (dstStat !== undefined && !dstStat.isDirectory()) {
     rmSync(dst, { recursive: true, force: true });
   }
-  stripCollidingDstSymlinks(src, dst, (name) => isDeniedName(blockSet, name));
+  const isLeft = (name: string, srcPath: string): boolean =>
+    isDeniedName(blockSet, name) || skip(relative(src, srcPath));
+  stripCollidingDstSymlinks(src, dst, isLeft);
   cpSyncGuarded(
     src,
     dst,
-    (srcEntry) => srcEntry === src || !isDeniedName(blockSet, basename(srcEntry)),
+    (srcEntry) => srcEntry === src || !isLeft(basename(srcEntry), srcEntry),
     'copyExtrasOverlayFiltered',
   );
 }
@@ -289,12 +300,21 @@ export function extrasRootExcluder(dirname: string): (name: string) => boolean {
   return (name) => claude && isDeniedName(CLAUDE_EXTRA_ROOT_NEVER_SYNC, name);
 }
 
+/** A project's `.claude` as a synced folder. */
+export function claudeExtraRoot(logical: string, localRoot: string): SyncedRoot {
+  const repo = `shared/extras/${logical}/.claude`;
+  const isRootDenied = extrasRootExcluder('.claude');
+  const local = join(localRoot, '.claude');
+  return { ...syncedRoot(local, repo, extrasDenySet('.claude'), isRootDenied), skills: 'skills' };
+}
+
 /**
- * Filtered mirror copy for the push side: behaves like `copyExtras` but skips
- * any non-root entry whose basename is in `blockSet`. The root `src` entry is
- * always kept (the denylist applies to contents, not the source dir itself), so
- * a source whose own basename collides with a denied name is still mirrored
- * rather than silently producing an empty `dst`. Callers select `blockSet` via
+ * Filtered mirror copy into the sync repo, for root files and `nomad adopt`:
+ * behaves like `copyExtras` but skips any non-root entry whose basename is in
+ * `blockSet`. The root `src` entry is always kept (the denylist applies to
+ * contents, not the source dir itself), so a source whose own basename collides
+ * with a denied name is still mirrored rather than silently producing an empty
+ * `dst`. Callers select `blockSet` via
  * `extrasDenySet(dirname)`. The unfiltered `copyExtras` is intentionally left
  * unchanged so callers wanting an exact byte-mirror keep it.
  *
@@ -346,12 +366,14 @@ export function copyExtrasFiltered(
  *   copy (see `extrasDenySet`).
  * @param isRootExcluded - Optional root-only predicate; a matching top-level
  *   entry is left untouched in dst and never copied from src.
+ * @param keep - Files in dst to neither remove nor write, at any depth.
  */
 export function copyExtrasFilteredPreserving(
   src: string,
   dst: string,
   blockSet: Set<string>,
   isRootExcluded?: (name: string) => boolean,
+  keep?: KeptPaths,
 ): void {
   copyExtrasFilteredPreservingBy(
     src,
@@ -359,5 +381,6 @@ export function copyExtrasFilteredPreserving(
     (name) => isDeniedName(blockSet, name),
     undefined,
     isRootExcluded,
+    keep,
   );
 }

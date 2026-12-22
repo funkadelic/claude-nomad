@@ -172,6 +172,11 @@ describe('cmdPush Phase 3 push-boundary safety', () => {
     expect(scanPushVerdictMock).not.toHaveBeenCalled();
     // previewPushLeaks MUST be called (via the spinner wrapper).
     expect(previewPushLeaksMock).toHaveBeenCalledOnce();
+    // The preview compares with the state push read, not with a second reading.
+    expect(previewPushLeaksMock).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ synced: expect.any(Object) as unknown }),
+    );
     // withSpinner MUST be called with the scan label on the dry-run path.
     expect(withSpinnerSpy).toHaveBeenCalledWith('Scanning for secrets', expect.any(Function));
     // git add / commit / push skipped.

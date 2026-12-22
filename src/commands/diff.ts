@@ -3,6 +3,7 @@ import { join } from 'node:path';
 
 import { backupBase, repoHome, type PathMap } from '../core/config.ts';
 import { divergenceCheckExtras } from '../sync/extras/extras.ts';
+import { readForPull } from '../sync/synced-state.ts';
 import { computePreview } from '../render/preview.ts';
 import { die, fail, NomadFatal } from '../core/utils.ts';
 import { freshBackupTs } from '../core/utils.fs.ts';
@@ -49,10 +50,11 @@ export function cmdDiff(): void {
     // network) and writes nothing, so cmdDiff's offline/lockless/no-backup-dir
     // contract holds. A malformed path-map raises NomadFatal into the catch
     // below (fail + exitCode 1), matching computePreview's tolerance boundary.
-    divergenceCheckExtras(ts, undefined, true);
+    const synced = readForPull(repo);
+    divergenceCheckExtras(ts, undefined, true, synced);
     // computePreview renders the full tree including the Summary row; no
     // separate emitSummary call needed (it would print a duplicate).
-    computePreview(ts, map, 'diff');
+    computePreview(ts, map, 'diff', undefined, undefined, synced);
   } catch (err) {
     if (err instanceof NomadFatal) {
       fail(err.message);

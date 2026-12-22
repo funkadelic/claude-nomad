@@ -8,7 +8,11 @@ import { existsSync, lstatSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { ALWAYS_NEVER_SYNC, isDeniedName, type ValidatedSharedNames } from '../core/config.ts';
+import { type KeptPaths } from './extras/collision.ts';
 import { copyExtrasFilteredPreservingBy } from './extras/core.ts';
+import { sharedNameRoot } from './links.mirror.ts';
+import { planPrivate, previewPrivate } from './synced-private.ts';
+import { readForPull, type SyncedState } from './synced-state.ts';
 import { log, warn, NomadFatal } from '../core/utils.ts';
 import { backupBeforeWrite } from '../core/utils.fs.ts';
 
@@ -16,9 +20,12 @@ import { backupBeforeWrite } from '../core/utils.fs.ts';
  * Copies `shared/<name>` from the repo into `~/.claude/<name>` on win32,
  * filtered by `ALWAYS_NEVER_SYNC` (not the full `NEVER_SYNC`: this is the
  * read half, see `links.mirror.ts`'s wider filter for the write half).
+ *
+ * @param keep - Files in dst to neither remove nor write (`planPrivate`).
  */
-export function copySharedLinkPull(src: string, dst: string): void {
-  copyExtrasFilteredPreservingBy(src, dst, (name) => isDeniedName(ALWAYS_NEVER_SYNC, name));
+export function copySharedLinkPull(src: string, dst: string, keep?: KeptPaths): void {
+  const isPreserved = (name: string): boolean => isDeniedName(ALWAYS_NEVER_SYNC, name);
+  copyExtrasFilteredPreservingBy(src, dst, isPreserved, undefined, undefined, keep);
 }
 
 /** Whether something (possibly a dangling symlink) still occupies `abs`; an unstat-able path reports present rather than guessing absent. */
@@ -91,7 +98,13 @@ function emitCopy(
  * leftover, then overlay. A `NomadFatal` rethrows; any other failure warns
  * and continues so one locked file doesn't abort the whole pull.
  */
-function applyOneSharedLinkWin32(target: string, linkPath: string, ts: string): void {
+function applyOneSharedLinkWin32(
+  name: string,
+  target: string,
+  linkPath: string,
+  ts: string,
+  synced: SyncedState,
+): void {
   let snapshotted = false;
   try {
     const stat = lstatSync(linkPath, { throwIfNoEntry: false });
@@ -103,7 +116,7 @@ function applyOneSharedLinkWin32(target: string, linkPath: string, ts: string): 
         rmSync(linkPath, { recursive: true, force: true });
       }
     }
-    copySharedLinkPull(target, linkPath);
+    copySharedLinkPull(target, linkPath, planPrivate(sharedNameRoot(name), synced));
   } catch (err) {
     if (err instanceof NomadFatal) throw err;
     warnWin32ApplyFailed(linkPath, ts, err, snapshotted);
@@ -123,15 +136,18 @@ export function applySharedLinksWin32(
   ts: string,
   dryRun: boolean,
   onPreview: ((e: { kind: 'copy'; from: string; to: string }) => void) | undefined,
+  synced?: SyncedState,
 ): void {
+  const state = synced ?? readForPull(repo);
   for (const name of linkNames) {
     const target = join(repo, 'shared', name);
     if (!existsSync(target)) continue;
     const linkPath = join(claude, name);
     if (dryRun) {
+      previewPrivate(sharedNameRoot(name), state);
       emitCopy(onPreview, linkPath, target);
       continue;
     }
-    applyOneSharedLinkWin32(target, linkPath, ts);
+    applyOneSharedLinkWin32(name, target, linkPath, ts, state);
   }
 }

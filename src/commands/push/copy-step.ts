@@ -17,9 +17,9 @@ export function isSystemError(err: unknown): boolean {
  * Run one push copy step, turning a system error into a `NomadFatal` that
  * names the step. Anything else (a bug, a `NomadFatal`) is rethrown unchanged.
  *
- * The wet message recommends `--full-scan` because extras and skills are cleared
- * before they are copied, and a failed session copy can leave a project dir
- * partly updated, which a full re-copy finishes.
+ * The wet message recommends `--full-scan` because a failed copy can leave any of
+ * these folders partly updated. For sessions only a full re-copy finishes that;
+ * the other steps go over every file on each push.
  *
  * @param what - What is being copied, as shown to the user (e.g. `extras`).
  * @param dryRun - When `true`, nothing was written, so the recovery text is left out.

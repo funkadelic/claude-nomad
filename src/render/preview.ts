@@ -1,3 +1,7 @@
+import { removesSkill, skillsRoot } from '../sync/skills-sync.ts';
+import { reportPull } from '../sync/synced-report.ts';
+import { previewPrivate } from '../sync/synced-private.ts';
+import { readForPull, type SyncedState } from '../sync/synced-state.ts';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -276,6 +280,7 @@ export function computePreview(
   verb: PreviewVerb = 'pull',
   plans?: SharedLinkPlans,
   prePostHeads?: { pre: string; post: string },
+  synced: SyncedState = readForPull(repoHome()),
 ): { unmapped: number; collisions: number; localOnly: number } {
   const repo = repoHome();
   const claude = claudeHome();
@@ -295,6 +300,7 @@ export function computePreview(
     dryRun: true,
     quietNames: namesDerived,
     captured,
+    synced,
     onPreview: (e) => addItem(links, formatLinkRow(e)),
   });
 
@@ -333,8 +339,10 @@ export function computePreview(
   // Skills section: one glyph-free row per shared/skills/ entry a wet pull
   // would overlay, plus a retained local-only count when non-zero. See
   // buildSkillsPreviewSection's JSDoc for why this section cannot forecast an
-  // upstream skill deletion. Read-only; no mutation.
+  // upstream skill deletion. Changes nothing in ~/.claude or the sync repo;
+  // previewPrivate writes only to a temp folder.
   const skills = buildSkillsPreviewSection();
+  previewPrivate(skillsRoot(), synced, removesSkill(synced, prePostHeads));
 
   // Extras section: one glyph-free row per <logical>/<dirname> a wet pull
   // would copy, sourced from remapExtrasPull's dry-run detail (no backup, no
@@ -349,7 +357,7 @@ export function computePreview(
   let extrasSkipped = 0;
   let extrasUnmapped = 0;
   if (existsSync(join(repo, 'path-map.json')) && existsSync(join(repo, 'shared', 'extras'))) {
-    const extrasResult = remapExtrasPull(ts, { dryRun: true });
+    const extrasResult = remapExtrasPull(ts, { dryRun: true, synced });
     for (const entry of extrasResult.wouldPull) {
       addItem(extras, entry);
     }
@@ -375,6 +383,7 @@ export function computePreview(
   );
 
   renderTree([links, settingsSection, sessions, skills, extras, summary]);
+  reportPull(synced, true);
 
   return { unmapped: remapResult.unmapped, collisions: 0, localOnly };
 }

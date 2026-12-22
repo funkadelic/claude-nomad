@@ -15,13 +15,7 @@ import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import {
-  copySkillsPull,
-  copySkillsPush,
-  isGsdOwned,
-  isRootSkillExcluded,
-  isSkillExcluded,
-} from './skills-sync.ts';
+import { copySkillsPull, isGsdOwned, isRootSkillExcluded, isSkillExcluded } from './skills-sync.ts';
 
 /**
  * Run a git command with an explicit cwd; throws on non-zero exit.
@@ -115,117 +109,6 @@ describe('isRootSkillExcluded', () => {
 
   it('does not exclude synced-notes', () => {
     expect(isRootSkillExcluded('synced-notes')).toBe(false);
-  });
-});
-
-describe('copySkillsPush', () => {
-  let tmp: string;
-  let src: string;
-  let dst: string;
-
-  beforeEach(() => {
-    tmp = mkdtempSync(join(tmpdir(), 'nomad-skills-push-'));
-    src = join(tmp, 'src-skills');
-    dst = join(tmp, 'dst-skills');
-    mkdirSync(src, { recursive: true });
-  });
-
-  afterEach(() => {
-    rmSync(tmp, { recursive: true, force: true });
-  });
-
-  it('copies user skills to dst and excludes gsd-owned entries', () => {
-    mkdirSync(join(src, 'graphify'), { recursive: true });
-    writeFileSync(join(src, 'graphify', 'SKILL.md'), '# graphify\n');
-    mkdirSync(join(src, 'pr-feedback-sweep'), { recursive: true });
-    writeFileSync(join(src, 'pr-feedback-sweep', 'SKILL.md'), '# pr-feedback-sweep\n');
-    mkdirSync(join(src, 'gsd-foo'), { recursive: true });
-    writeFileSync(join(src, 'gsd-foo', 'SKILL.md'), '# gsd-foo\n');
-
-    copySkillsPush(src, dst);
-
-    const dstNames = readdirSync(dst).sort();
-    expect(dstNames).toEqual(['graphify', 'pr-feedback-sweep']);
-    expect(existsSync(join(dst, 'gsd-foo'))).toBe(false);
-  });
-
-  it('removes a pre-existing stale gsd-* entry in dst (push is a mirror)', () => {
-    // A stale gsd-* entry left from the symlink era must be removed on push.
-    mkdirSync(dst, { recursive: true });
-    mkdirSync(join(dst, 'gsd-stale'), { recursive: true });
-    writeFileSync(join(dst, 'gsd-stale', 'old.md'), 'stale\n');
-
-    mkdirSync(join(src, 'graphify'), { recursive: true });
-    writeFileSync(join(src, 'graphify', 'SKILL.md'), '# graphify\n');
-    // gsd-stale is NOT in src (simulates stale repo content from symlink era).
-
-    copySkillsPush(src, dst);
-
-    // gsd-stale must not survive in dst after the mirror copy.
-    expect(existsSync(join(dst, 'gsd-stale'))).toBe(false);
-    expect(existsSync(join(dst, 'graphify'))).toBe(true);
-  });
-
-  it('produces an empty dst when src contains only gsd-owned entries', () => {
-    mkdirSync(join(src, 'gsd-a'), { recursive: true });
-    mkdirSync(join(src, 'gsd-b'), { recursive: true });
-
-    copySkillsPush(src, dst);
-
-    expect(existsSync(dst)).toBe(true);
-    expect(readdirSync(dst)).toEqual([]);
-  });
-
-  it('excludes a NEVER_SYNC file nested inside a user skill', () => {
-    mkdirSync(join(src, 'graphify'), { recursive: true });
-    writeFileSync(join(src, 'graphify', 'SKILL.md'), '# graphify\n');
-    // A stray host-config file nested under a user skill must not ride into dst.
-    writeFileSync(join(src, 'graphify', 'settings.local.json'), '{}\n');
-
-    copySkillsPush(src, dst);
-
-    expect(existsSync(join(dst, 'graphify', 'SKILL.md'))).toBe(true);
-    expect(existsSync(join(dst, 'graphify', 'settings.local.json'))).toBe(false);
-  });
-
-  it('excludes the root synced/ folder and removes a stale repo copy', () => {
-    mkdirSync(join(src, 'graphify'), { recursive: true });
-    writeFileSync(join(src, 'graphify', 'SKILL.md'), '# graphify\n');
-    mkdirSync(join(src, 'synced', 'org_acct', 'docx'), { recursive: true });
-    writeFileSync(join(src, 'synced', '.bucket-org_acct'), '');
-    writeFileSync(join(src, 'synced', 'org_acct', 'manifest.json'), '{}\n');
-    writeFileSync(join(src, 'synced', 'org_acct', 'docx', 'SKILL.md'), '# docx\n');
-    mkdirSync(join(dst, 'synced', 'old'), { recursive: true });
-    writeFileSync(join(dst, 'synced', 'old', 'manifest.json'), '{}\n');
-
-    copySkillsPush(src, dst);
-
-    expect(readdirSync(dst).sort()).toEqual(['graphify']);
-    expect(existsSync(join(dst, 'synced'))).toBe(false);
-  });
-
-  it('excludes the root .trash/ and .staging/ folders and still copies nested ones', () => {
-    for (const dir of ['.trash', '.staging']) {
-      mkdirSync(join(src, dir, 'old'), { recursive: true });
-      writeFileSync(join(src, dir, 'old', 'SKILL.md'), '# old\n');
-      mkdirSync(join(src, 'my-skill', dir), { recursive: true });
-      writeFileSync(join(src, 'my-skill', dir, 'x.md'), '# nested\n');
-    }
-
-    copySkillsPush(src, dst);
-
-    expect(readdirSync(dst)).toEqual(['my-skill']);
-    expect(existsSync(join(dst, 'my-skill', '.trash', 'x.md'))).toBe(true);
-    expect(existsSync(join(dst, 'my-skill', '.staging', 'x.md'))).toBe(true);
-  });
-
-  it('still copies a synced/ folder nested inside a user skill (root-only exclusion)', () => {
-    mkdirSync(join(src, 'my-skill', 'synced'), { recursive: true });
-    writeFileSync(join(src, 'my-skill', 'synced', 'x.md'), '# nested\n');
-
-    copySkillsPush(src, dst);
-
-    expect(existsSync(join(dst, 'my-skill', 'synced', 'x.md'))).toBe(true);
   });
 });
 
@@ -663,7 +546,7 @@ describe('syncSkillsPull', () => {
 
     const { syncSkillsPull, syncSkillsPush } = await import('./skills-sync.ts');
     syncSkillsPull('20260720-sync-pull', { pre, post });
-    syncSkillsPush();
+    syncSkillsPush('ts');
 
     // Present in BOTH the local tree and the repo after the pull-then-push
     // sequence: nomad sync no longer loses the never-pushed skill.
@@ -708,7 +591,7 @@ describe('syncSkillsPush', () => {
     mkdirSync(join(localSkills, 'pr-feedback-sweep'), { recursive: true });
     writeFileSync(join(localSkills, 'pr-feedback-sweep', 'SKILL.md'), '# pr-feedback-sweep\n');
     const { syncSkillsPush } = await import('./skills-sync.ts');
-    syncSkillsPush();
+    syncSkillsPush('ts');
     expect(existsSync(join(sharedSkills, 'pr-feedback-sweep'))).toBe(true);
   });
 
@@ -718,7 +601,7 @@ describe('syncSkillsPush', () => {
     mkdirSync(join(localSkills, 'gsd-foo'), { recursive: true });
     writeFileSync(join(localSkills, 'gsd-foo', 'SKILL.md'), '# gsd-foo\n');
     const { syncSkillsPush } = await import('./skills-sync.ts');
-    syncSkillsPush();
+    syncSkillsPush('ts');
     expect(existsSync(join(sharedSkills, 'graphify'))).toBe(true);
     expect(existsSync(join(sharedSkills, 'gsd-foo'))).toBe(false);
   });
@@ -731,7 +614,7 @@ describe('syncSkillsPush', () => {
     mkdirSync(join(localSkills, 'graphify'), { recursive: true });
     writeFileSync(join(localSkills, 'graphify', 'SKILL.md'), '# graphify\n');
     const { syncSkillsPush } = await import('./skills-sync.ts');
-    syncSkillsPush();
+    syncSkillsPush('ts');
     expect(existsSync(join(sharedSkills, 'gsd-stale'))).toBe(false);
     expect(existsSync(join(sharedSkills, 'graphify'))).toBe(true);
   });
@@ -740,7 +623,7 @@ describe('syncSkillsPush', () => {
     rmSync(localSkills, { recursive: true, force: true });
     const { syncSkillsPush } = await import('./skills-sync.ts');
     // Must not throw and must not create sharedSkills.
-    syncSkillsPush();
+    syncSkillsPush('ts');
     expect(existsSync(sharedSkills)).toBe(false);
   });
 
@@ -756,7 +639,7 @@ describe('syncSkillsPush', () => {
     expect(lstatSync(localSkills).isSymbolicLink()).toBe(true);
 
     const { syncSkillsPush } = await import('./skills-sync.ts');
-    expect(() => syncSkillsPush()).not.toThrow();
+    expect(() => syncSkillsPush('ts')).not.toThrow();
 
     // shared/skills and its content must survive untouched (not wiped).
     expect(existsSync(join(sharedSkills, 'graphify', 'SKILL.md'))).toBe(true);
@@ -770,7 +653,7 @@ describe('syncSkillsPush', () => {
     mkdirSync(join(localSkills, 'graphify'), { recursive: true });
     writeFileSync(join(localSkills, 'graphify', 'SKILL.md'), '# graphify\n');
     const { syncSkillsPush } = await import('./skills-sync.ts');
-    syncSkillsPush();
+    syncSkillsPush('ts');
     expect(existsSync(join(sharedSkills, 'synced'))).toBe(false);
     expect(existsSync(join(sharedSkills, 'graphify'))).toBe(true);
   });

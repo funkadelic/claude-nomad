@@ -166,6 +166,7 @@ describe('cmdPull / cmdPush lock release on fatal', () => {
     // triggers `die('path-map.json missing...')`. cmdPush's catch sets
     // exitCode and finally releases the lock.
     vi.doMock('../commands/push/checks.ts', () => ({
+      assertNotWedged: () => undefined,
       findGitlinks: vi.fn(() => []),
       probeGitleaks: vi.fn(() => 'v8.0.0'),
       rebaseBeforePush: vi.fn(),
@@ -198,6 +199,7 @@ describe('cmdPull / cmdPush lock release on fatal', () => {
     // pre-checks no-op; the malformed file on disk drives the actual parse.
     writeFileSync(join(repoUnderHome, 'path-map.json'), '{');
     vi.doMock('../commands/push/checks.ts', () => ({
+      assertNotWedged: () => undefined,
       findGitlinks: vi.fn(() => []),
       probeGitleaks: vi.fn(() => 'v8.0.0'),
       rebaseBeforePush: vi.fn(),
@@ -225,6 +227,7 @@ describe('cmdPull / cmdPush lock release on fatal', () => {
       return { ...actual, execFileSync: vi.fn(() => Buffer.from('')) };
     });
     vi.doMock('../commands/push/checks.ts', () => ({
+      assertNotWedged: () => undefined,
       findGitlinks: vi.fn(() => []),
       probeGitleaks: vi.fn(() => 'v8.0.0'),
       rebaseBeforePush: vi.fn(),

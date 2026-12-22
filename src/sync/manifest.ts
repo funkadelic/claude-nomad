@@ -21,7 +21,13 @@ import { writeJsonAtomic } from '../core/utils.fs.ts';
 // ---------------------------------------------------------------------------
 
 /** Per-file record written into the manifest after a successful push. */
-export type ManifestEntry = { size: number; mtime: number; hash: string };
+export type ManifestEntry = {
+  size: number;
+  mtime: number;
+  hash: string;
+  /** Synced files only: git's id of this machine's file, where a pull left it different from `hash`. */
+  mine?: string;
+};
 
 /**
  * A manifest as persisted under `~/.cache/claude-nomad/` (the push manifest,

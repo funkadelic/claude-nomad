@@ -35,6 +35,7 @@ const subprocessTests = allTestFiles.filter((path) =>
 // setupFiles applies NO_COLOR and (on win32) deletes USERPROFILE; both
 // projects need it explicitly since projects do not inherit root test options.
 const SETUP_FILES = ['./vitest.setup.ts'];
+const SUBPROCESS_TIMEOUT = process.platform === 'win32' ? 60000 : 20000;
 const SHARED_EXCLUDE = ['**/node_modules/**', '**/dist/**', '.stryker-tmp/**'];
 
 export default defineConfig({
@@ -81,9 +82,10 @@ export default defineConfig({
           // never contends with the unit group's parallel phase.
           maxWorkers: 2,
           // Node cold-start plus type-stripping, esbuild, real git, and
-          // gitleaks legitimately need headroom beyond the default 5s.
-          testTimeout: 20000,
-          hookTimeout: 20000,
+          // gitleaks legitimately need headroom beyond the default 5s. Windows
+          // runners also stall: tests that take 4s have taken over 30s.
+          testTimeout: SUBPROCESS_TIMEOUT,
+          hookTimeout: SUBPROCESS_TIMEOUT,
         },
       },
     ],

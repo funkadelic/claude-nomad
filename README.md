@@ -54,7 +54,9 @@ session history survives different file paths and your secrets never ride along.
   in a past push; the fix is the same interactive Redact step `nomad push` offers.
 - **Preview before you trust it.** `nomad diff` shows offline what a pull would change (gsd-owned
   hook churn is filtered the same as on pull, so the preview matches what a real pull writes), and
-  `--dry-run` on pull and push prints the plan without writing anything.
+  `--dry-run` on pull and push prints the plan. It still fetches and rebases the sync repo, and
+  removes untracked copies of private files from it, saving any that this machine has no identical
+  file for.
 - **One command tells you what is wrong.** `nomad doctor` is a read-only health check: wedged sync
   repo, broken hook references, hooks that would crash on session start because of a missing
   `--preserve-symlinks-main` flag, version drift, oversized backup cache, missing git committer
@@ -158,14 +160,14 @@ Native Windows cannot use symlinks, so claude-nomad keeps a real copy of your sh
 `~/.claude/` instead of a symlink. `nomad pull` and `nomad sync` both mirror your local copies into
 the repo before they fetch, so an edit you have not published yet is captured rather than
 overwritten. If a file cannot be read, because another program is holding it open or its permissions
-changed, the pull warns naming the file and the reason, skips that one file, and finishes everything
-else normally. Close whatever is holding it, or fix its permissions, and run again to pick it up. A
-shared name whose copy in the sync repo is there but points at content that is not, usually because
-the machine that shared it no longer has the original, is skipped the same way, with a warning
-naming it. Remove it from the sync repo, or restore what it points at, by hand. A copy in the sync
-repo that cannot be read at all is skipped and named too, with its own wording: nothing checked
-where it leads, so the warning asks you to look at its permissions in the sync repo rather than to
-restore anything.
+changed, the pull warns naming the file and the reason, skips that file (or the whole shared folder
+it is in), and finishes everything else normally. Close whatever is holding it, or fix its
+permissions, and run again to pick it up. A shared name whose copy in the sync repo is there but
+points at content that is not, usually because the machine that shared it no longer has the
+original, is skipped the same way, with a warning naming it. Remove it from the sync repo, or
+restore what it points at, by hand. A copy in the sync repo that cannot be read at all is skipped
+and named too, with its own wording: nothing checked where it leads, so the warning asks you to look
+at its permissions in the sync repo rather than to restore anything.
 
 ```powershell
 # 1. Install prerequisites and the CLI. (Using Scoop instead? scoop install gh gitleaks.)

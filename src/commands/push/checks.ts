@@ -172,6 +172,12 @@ function wedgePreflight(wedge: NonNullable<ReturnType<typeof classifyWedge>>): s
   return wedgeMarkerRunbookText(state);
 }
 
+/** Stop a push while the sync repo is mid-rebase, mid-merge or has unmerged files. */
+export function assertNotWedged(repo: string): void {
+  const wedge = classifyWedge(repo);
+  if (wedge !== null) throw new NomadFatal(wedgePreflight(wedge), { code: EXIT.CONFLICT });
+}
+
 /**
  * Run `git pull --rebase --autostash` in REPO_HOME before push.
  * The `--autostash` absorbs dirty trees (in-progress path-map.json edits,
@@ -210,8 +216,7 @@ function wedgePreflight(wedge: NonNullable<ReturnType<typeof classifyWedge>>): s
  * @param dryRun When `true`, the first-push setup changes nothing.
  */
 export function rebaseBeforePush(repo: string, dryRun = false): void {
-  const wedge = classifyWedge(repo);
-  if (wedge !== null) throw new NomadFatal(wedgePreflight(wedge), { code: EXIT.CONFLICT });
+  assertNotWedged(repo);
   // First push to an empty remote: nothing to pull, so skip the rebase.
   if (prepareFirstPush(repo, dryRun)) return;
   try {

@@ -53,10 +53,10 @@ What `~/claude-nomad/` looks like on a configured host:
 | Category | Items | Behavior |
 | -------- | ----- | -------- |
 | **Synced (symlinked)** | `CLAUDE.md`, `commands/`, `rules/`, `my-statusline.cjs` | Symlinked into `~/.claude/` from `shared/`. |
-| **Synced (filtered copy)** | `skills/` | Copied to/from `shared/skills/` on every pull/push; your own skills travel, `gsd-*` skills are excluded (they are installed per-host by the `@opengsd/gsd-core` tool via npm). |
+| **Synced (filtered copy)** | `skills/` | Copied to/from `shared/skills/`; your own skills travel, `gsd-*` skills are excluded (they are installed per-host by the `@opengsd/gsd-core` tool via npm). Push sends only what you changed or deleted on this machine and keeps what other machines synced. A skill that changed on two machines is [handled as a whole](/claude-nomad/commands/#push). |
 | **Generated** | `settings.json` | Deep-merge of `settings.base.json` with `hosts/<hostname>.json`; rewritten every pull. |
 | **Remapped** | `projects/` session transcripts | Copied with path translation per `path-map.json`. |
-| **Per-project extras** | Whitelisted dirs like `.planning/` or a project's own `<repo>/.claude/`, or a root file like `CLAUDE.md` | Opt-in via the `extras` field in `path-map.json`; copied to/from `shared/extras/<logical>/`. `.planning` syncs as an additive overlay (repo-only and local-only files survive); `.claude` keeps host-local files on pull; a root file like `CLAUDE.md` is replaced in the repo on push, and on pull an existing local copy that differs is kept (with a warning). |
+| **Per-project extras** | Whitelisted dirs like `.planning/` or a project's own `<repo>/.claude/`, or a root file like `CLAUDE.md` | Opt-in via the `extras` field in `path-map.json`; copied to/from `shared/extras/<logical>/`. `.planning` syncs as an additive overlay (repo-only and local-only files survive); `.claude` keeps host-local files on pull, and push sends only what you changed or deleted on this machine; a root file like `CLAUDE.md` is replaced in the repo on push, and on pull an existing local copy that differs is kept (with a warning). |
 | **Shared support dirs** | Opt-in global `~/.claude/` dirs that another tool installs (e.g. `my-tool/`) | Opt-in via the `sharedDirs` field in `path-map.json`; symlinked into `~/.claude/` from `shared/`. |
 | **gsd-owned (not synced)** | `hooks/`, `agents/` | Installed per-host by `@opengsd/gsd-core` via npm. Not synced; syncing them caused cross-host churn when two machines ran different gsd versions. |
 | **Never synced** | OAuth and MCP state, shell history, per-host overrides, caches, scratch dirs | Per-host ephemeral state; left untouched in both directions. |
@@ -64,34 +64,40 @@ What `~/claude-nomad/` looks like on a configured host:
 
 On native Windows the two symlinked rows are copy-synced instead: creating a symlink there needs
 Developer Mode or admin rights, so `nomad pull` materializes those names as real copies and `nomad
-push` mirrors your local edits back into `shared/`. On Windows `nomad pull` runs that mirror before
-it fetches (and `nomad sync` inherits it), so an unpublished edit is captured rather than overlaid,
-and a real (non-dry-run) `nomad pull` now prints a `Symlinks` section naming what it captured, so
-the copy is visible in the pull output instead of silent. A name the mirror cannot read at all, held
-open by another program or changed out from under it by a permissions edit, is left out with a
-warning naming the file and the reason, instead of vanishing from the capture list without comment.
-`nomad push` prints the same warning. The `nomad diff` and `--dry-run` previews print a read-only
-version of it, saying nothing was captured for the file and nothing was written, because they were
-never going to write to the repo. A shared name is skipped for a second reason too: when its
-`shared/<name>` counterpart is in the repo but leads nowhere, usually because the machine that
-shared it no longer has the original, or when that counterpart cannot be read at all. Those are left
-alone as well, with a warning naming the entry, on `nomad push` and on the pull-side mirror alike.
-Nomad does not repair either for you: remove a counterpart that leads nowhere from the sync repo, or
-restore what it points at, by hand; for one that could not be read, check its permissions in the
-sync repo instead, since nothing established where it leads. A later step in the same pull reads
-that file too, and it no longer stops there: it warns as well, naming the file, saying whether the
-file is gone or may be part-updated, and pointing at the backup copy when it made one, then skips
-that one name and finishes the rest of the pull. A file you delete from inside one of these
-directories is mirrored
-the same way: it is removed from `shared/` by the next pull, the same as deleting inside a symlinked
-directory already removes it on macOS or Linux, and that pull names the removal too, in the same
-`Symlinks` section as the captured rows, right after them. The removal is left uncommitted (it
-publishes on your next push, through the same secret scan as everything else) and the repo copy is
-snapshotted to the backup dir first. nomad only removes a file it has a record of having given this
-machine, so a repo file this machine has never synced is never touched. That record is also why the
-first pull after a host upgrades to this version is an exception: there is nothing to compare
-against yet, so a deletion made before that pull is restored once and has to be repeated. Everything
-else in the table behaves identically. See [Windows](/claude-nomad/quickstart/#windows) in the
+push` sends your local edits back into `shared/`. Push sends only what you changed or deleted on
+this machine. The first push after an upgrade has no record of that yet, so it sends every file that
+differs, even an older one; see [`push`](/claude-nomad/commands/#push). On Windows `nomad pull` runs that mirror
+before it fetches (and `nomad sync` inherits it), so an unpublished edit is captured rather than
+overlaid. A file you did not edit, and that another machine changed or deleted, is not captured. A
+real (non-dry-run) `nomad pull` now prints a `Symlinks` section naming what it captured, so the copy
+is visible in the pull output instead of silent. A name the mirror cannot read at all, held open by
+another program or changed out from under it by a permissions edit, is left out with a warning
+naming the file and the reason, instead of vanishing from the capture list without comment. `nomad
+push` prints the same warning. When a single file inside a shared folder cannot be read, the pull
+leaves out the whole folder, and a push stops and names the file. The `nomad diff` and `--dry-run`
+previews print a read-only version of it, saying nothing was captured for the file and nothing was
+written, because they were never going to write to the repo. A shared name is skipped for a second
+reason too: when its `shared/<name>` counterpart is in the repo but leads nowhere, usually because
+the machine that shared it no longer has the original, or when that counterpart cannot be read at
+all. Those are left alone as well, with a warning naming the entry, on `nomad push` and on the
+pull-side mirror alike. Nomad does not repair either for you: remove a counterpart that leads
+nowhere from the sync repo, or restore what it points at, by hand; for one that could not be read,
+check its permissions in the sync repo instead, since nothing established where it leads. A later
+step in the same pull reads that file too, and it no longer stops there: it warns as well, naming
+the file, saying whether the file is gone or may be part-updated, and pointing at the backup copy
+when it made one, then skips that one name and finishes the rest of the pull. A file you delete from
+inside one of these directories is mirrored the same way: it is removed from `shared/` by the next
+pull, the same as deleting inside a symlinked directory already removes it on macOS or Linux, and
+that pull names the removal too, in the same `Symlinks` section as the captured rows, right after
+them. The removal is left uncommitted (it publishes on your next push, through the same secret scan
+as everything else) and the repo copy is snapshotted to the backup dir first. nomad only removes a
+file it has a record of having given this machine, so a repo file this machine has never synced is
+never touched. That record is also why the first pull after a host upgrades to this version is an
+exception: there is nothing to compare against yet, so a deletion made before that pull is restored
+once and has to be repeated. Push keeps a record of its own. If you upgrade from a version without
+it, a shared file you deleted before your first push is not removed from the sync repo, even when
+the pull named it as removed: it comes back once, and you have to delete it again. Everything else
+in the table behaves identically. See [Windows](/claude-nomad/quickstart/#windows) in the
 Quickstart.
 
 If you run GSD (`@opengsd/gsd-core`), the `.planning` overlay, the `gsd-*` skill exclusion, and the
@@ -268,8 +274,13 @@ How the copy treats files that exist on only one side depends on the extra:
   pass is skipped on `--dry-run` and on a fresh clone where there is no pre-rebase HEAD to diff
   against, so only the overlay runs in those cases. It is also skipped, with a warning, when the
   project's `.planning` is itself a symlink, so the files behind the link stay in place.
-- **`.claude`** mirrors the synced config on pull but preserves any host-local files already on
-  disk (most importantly a project's own `settings.local.json`), as described above.
+- **`.claude`** mirrors the synced config on pull but preserves any host-local files already on disk
+  (most importantly a project's own `settings.local.json`), as described above. Push sends what you
+  changed or deleted on this machine since it last synced, and leaves the files you did not change as
+  they are in the sync repo. If another machine changed the same file, yours replaces it,
+  except in `.claude/skills`, where push decides for a skill as a whole and may keep theirs. Files
+  that a `.gitignore` in the folder hides stay on this machine.
+  [`push`](/claude-nomad/commands/#push) has the details.
 - **Other extras** (such as a root `CLAUDE.md`): push replaces the repo copy with your local file. On
   pull, an existing local copy that differs from the repo is kept, and you get a warning.
 

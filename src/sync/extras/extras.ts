@@ -3,9 +3,17 @@ import { join, sep } from 'node:path';
 
 import { backupBase, deniedSegmentFor, isClaudeExtraName, repoHome } from '../../core/config.ts';
 import { listDivergingModified } from './diff.ts';
-import { eachExtrasTarget, loadValidatedExtras, type ExtrasCounts } from './core.ts';
+import {
+  claudeExtraRoot,
+  eachExtrasTarget,
+  loadValidatedExtras,
+  type ExtrasCounts,
+  type ExtrasTarget,
+} from './core.ts';
 import { warn } from '../../core/utils.ts';
 import { escapeUnsafe } from '../settings-classify.ts';
+import { previewPrivate } from '../synced-private.ts';
+import { readForPull, type SyncedState } from '../synced-state.ts';
 import { encodePath } from '../../core/utils.json.ts';
 
 // Re-export `copyExtras` so import sites that pull it from this module's public
@@ -29,6 +37,12 @@ function pullOverwritten(logical: string, dirname: string, modified: string[]): 
   const repoRel = (f: string) => `shared/extras/${logical}/${dirname}/${f.split(sep).join('/')}`;
   return modified.filter((f) => deniedSegmentFor(repoRel(f)) === null);
 }
+
+/** Files of a `.claude` folder the pull leaves alone although the sync repo has another version. */
+const keptHere = (t: ExtrasTarget, synced: SyncedState): ReadonlySet<string> =>
+  isClaudeExtraName(t.dirname)
+    ? previewPrivate(claudeExtraRoot(t.logical, t.localRoot), synced).files
+    : new Set();
 
 /**
  * Both-sides-modified files the pull overwrites or keeps; none when the comparison
@@ -111,6 +125,7 @@ function divergenceWarnLine(o: {
  *   `undefined` for the WET pull and offline `nomad diff`.
  * @param dryRun - `true` for `pull --dry-run` and `nomad diff`, which write no
  *   backup, so the WARN does not name a backup path.
+ * @param synced - State to share with the other pull steps; read here when absent.
  * @returns Both-sides-modified (M) file counts across every diverging extra,
  *   split into files the pull keeps local and `.claude` files it replaces with
  *   the repo copy. Callers that only need the WARN output may ignore it.
@@ -119,6 +134,7 @@ export function divergenceCheckExtras(
   ts: string,
   prePostHeads?: { pre: string; post: string },
   dryRun = false,
+  synced: SyncedState = readForPull(repoHome()),
 ): DivergenceCounts {
   const total: DivergenceCounts = { keptLocal: 0, replaced: 0 };
   const v = loadValidatedExtras({});
@@ -135,7 +151,10 @@ export function divergenceCheckExtras(
     // Repo-only (A) files are added by the pull and local-only (D) files survive
     // regardless, so neither is a conflict; counting them would over-state the
     // keep-local reassurance (the honest-count goal).
-    const modified = divergingFor(local, repoEntry, logical, dirname, dryRun);
+    const kept = keptHere({ logical, localRoot, dirname }, synced);
+    const modified = divergingFor(local, repoEntry, logical, dirname, dryRun).filter(
+      (file) => !kept.has(file),
+    );
     if (modified.length === 0) continue;
     if (isClaudeExtraName(dirname)) total.replaced += modified.length;
     else total.keptLocal += modified.length;

@@ -19,13 +19,14 @@
  */
 
 import { randomBytes } from 'node:crypto';
-import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 
 import { dim, infoGlyph } from '../../render/color.ts';
 import { claudeHome, repoHome, HOST, SUPPORTED_EXTRAS, type PathMap } from '../../core/config.ts';
 import { assertSafeLogical } from '../../core/config.sharedDirs.guard.ts';
+import { claudeExtraRoot } from '../../sync/extras/core.ts';
 import { copyExtras } from '../../sync/extras/extras.ts';
 import { type ManifestDiff } from './manifest.ts';
 import { copyDirJsonlOnly } from '../../sync/remap.ts';
@@ -37,12 +38,23 @@ import {
 } from '../../sync/remap.selective.ts';
 import { type LeakVerdict, verdictFromFindings, verdictScanError } from './leak-verdict.ts';
 import { scanStagedTree } from './gitleaks.ts';
-import { copySkillsPush, isRootSkillExcluded } from '../../sync/skills-sync.ts';
+import { skillsRoot } from '../../sync/skills-sync.ts';
+import { stageFiles } from '../../sync/synced-apply.ts';
+import { hasRealFolder, type SyncedRoot } from '../../sync/synced-roots.ts';
+import { readSynced, type SyncedState } from '../../sync/synced-state.ts';
 import { nowTimestamp } from '../../core/utils.fs.ts';
 import { NomadFatal, warn } from '../../core/utils.ts';
 import { escapeUnsafe } from '../../sync/settings-classify.ts';
 import { isSystemError } from './copy-step.ts';
 import { encodePath } from '../../core/utils.json.ts';
+
+/** What a push already worked out before the preview. */
+export type PreviewOpts = {
+  /** Manifest diff; absent for a full scan. */
+  selection: ManifestDiff | undefined;
+  /** What push compares files with. */
+  synced: SyncedState;
+};
 
 /** Rendered neutral Leak scan row when there was nothing to scan. */
 const NOTHING_TO_SCAN_ROW = `${dim(infoGlyph)} nothing to scan, no leaks`;
@@ -119,6 +131,13 @@ function stageSessions(tmpRoot: string, map: PathMap, selection?: ManifestDiff):
 }
 
 /**
+ * Stage the files push would send from one synced folder. Nothing when the local side is a link
+ * or missing, as in the real push.
+ */
+const stageChanged = (root: SyncedRoot, synced: SyncedState, tmpRoot: string): number =>
+  hasRealFolder(root) ? stageFiles(root, synced, tmpRoot) : 0;
+
+/**
  * Stage whitelisted extras for HOST into
  * `<tmpRoot>/shared/extras/<logical>/<dirname>/`. Mirrors the skip semantics of
  * `remapExtrasPush`: skips logicals with no host path or `'TBD'`, skips
@@ -128,13 +147,14 @@ function stageSessions(tmpRoot: string, map: PathMap, selection?: ManifestDiff):
  * Guards a non-object or missing `map.projects` defensively (mirroring
  * `stageSessions`): a malformed map with an `extras` block but no usable
  * `projects` stages nothing rather than throwing on the `map.projects[logical]`
- * read.
+ * read. Only the files push would send are staged for `.claude` (`stageChanged`).
  *
  * @param tmpRoot - Root of the throwaway staging tree.
  * @param map - Parsed `path-map.json`.
- * @returns Number of extras entries staged.
+ * @param synced - What push compares `.claude` files with.
+ * @returns How much was staged, zero when nothing was.
  */
-function stageExtras(tmpRoot: string, map: PathMap): number {
+function stageExtras(tmpRoot: string, map: PathMap, synced: SyncedState): number {
   if (typeof map.projects !== 'object' || map.projects === null) return 0;
   const extrasMap = map.extras ?? {};
   const whitelist: readonly string[] = SUPPORTED_EXTRAS;
@@ -147,6 +167,10 @@ function stageExtras(tmpRoot: string, map: PathMap): number {
       if (!whitelist.includes(name)) continue;
       const src = join(localRoot, name);
       if (!existsSync(src)) continue;
+      if (name === '.claude') {
+        staged += stageChanged(claudeExtraRoot(logical, localRoot), synced, tmpRoot);
+        continue;
+      }
       const dst = join(tmpRoot, 'shared', 'extras', logical, name);
       copyExtras(src, dst);
       staged++;
@@ -156,48 +180,22 @@ function stageExtras(tmpRoot: string, map: PathMap): number {
 }
 
 /**
- * Stage non-gsd user skills for the preview scan into
- * `<tmpRoot>/shared/skills/<name>/...`, mirroring `syncSkillsPush`'s copy: the
- * same symlink guard (a symlinked `~/.claude/skills` is the symlink-era live
- * link, skipped) and the same `copySkillsPush` filter (gsd-owned names and
- * `ALWAYS_NEVER_SYNC` denylist excluded at every depth). Writes only into the
- * throwaway `tmpRoot`, never `REPO_HOME/shared`.
- *
- * The returned count is the number of top-level user-skill names that will be
- * copied (`isRootSkillExcluded` false), used only for the nothing-to-scan
- * gate. It is a lower bound on real coverage, never a false zero: any name it
- * counts is definitely copied by `copySkillsPush`, whose block set is a
- * subset of the exclusion `isRootSkillExcluded` applies.
- *
- * @param tmpRoot - Root of the throwaway staging tree.
- * @returns Number of top-level user skills staged.
- */
-function stageSkills(tmpRoot: string): number {
-  const localSkills = join(claudeHome(), 'skills');
-  const stat = lstatSync(localSkills, { throwIfNoEntry: false });
-  // Symlink-era host (skills not yet copy-migrated): the preview stages nothing,
-  // so it does not re-scan any skill content already committed to shared/skills/
-  // that a real push would still cover. Transient (one `nomad pull` migrates the
-  // link) and no new leak (that content was scanned when first pushed).
-  if (stat === undefined || stat.isSymbolicLink()) return 0;
-  const names = readdirSync(localSkills, { encoding: 'utf8' }).filter(
-    (n) => !isRootSkillExcluded(n),
-  );
-  if (names.length === 0) return 0;
-  copySkillsPush(localSkills, join(tmpRoot, 'shared', 'skills'));
-  return names.length;
-}
-
-/**
  * Create the cache dir and stage sessions, extras and skills into `tmpRoot`,
  * copying the repo `.gitleaksignore` alongside when anything was staged.
  *
  * @returns Total number of entries staged.
  */
-function stageAll(tmpRoot: string, map: PathMap, selection: ManifestDiff | undefined): number {
+function stageAll(
+  tmpRoot: string,
+  map: PathMap,
+  { selection, synced: given }: Partial<PreviewOpts>,
+): number {
   mkdirSync(dirname(tmpRoot), { recursive: true });
+  const synced = given ?? readSynced(repoHome());
   const staged =
-    stageSessions(tmpRoot, map, selection) + stageExtras(tmpRoot, map) + stageSkills(tmpRoot);
+    stageSessions(tmpRoot, map, selection) +
+    stageExtras(tmpRoot, map, synced) +
+    stageChanged(skillsRoot(), synced, tmpRoot);
   const ignoreFile = join(repoHome(), '.gitleaksignore');
   if (staged > 0 && existsSync(ignoreFile)) {
     copyFileSync(ignoreFile, join(tmpRoot, '.gitleaksignore'));
@@ -212,9 +210,8 @@ function stageAll(tmpRoot: string, map: PathMap, selection: ManifestDiff | undef
  * (`shared/extras/<logical>/<dirname>`), and non-gsd user skills
  * (`shared/skills/<name>/...`).
  *
- * Skills parity: `stageSkills` mirrors `syncSkillsPush` so a secret in a user
- * skill file is surfaced by `nomad push --dry-run` at the same fidelity as a
- * real push (which scans skills via the post-`git add -A` staged-tree scan).
+ * Skills and `.claude` files are staged from the same plan the real push carries
+ * out, so the scan covers the files that push would send and no others.
  * The preview stages into the throwaway tree only; `REPO_HOME/shared/skills` is
  * never written.
  *
@@ -245,20 +242,17 @@ function stageAll(tmpRoot: string, map: PathMap, selection: ManifestDiff | undef
  * @param opts - Optional `selection` from `ManifestDiff`; when provided only
  *   the changed files are staged (delta scan), omitting files unchanged since
  *   the last push. Omit or pass `{}` for a full scan (cold start or
- *   `--full-scan`).
+ *   `--full-scan`). `synced` is the state push already read.
  * @returns The structured verdict for the Leak scan section.
  */
-export function previewPushLeaks(
-  map: PathMap,
-  opts: { selection?: ManifestDiff } = {},
-): LeakVerdict {
+export function previewPushLeaks(map: PathMap, opts: Partial<PreviewOpts> = {}): LeakVerdict {
   const stamp = `${nowTimestamp()}-${process.pid}-${randomBytes(4).toString('hex')}`;
   const tmpRoot = join(homedir(), '.cache', 'claude-nomad', `push-preview-tree-${stamp}`);
 
   try {
     let staged: number;
     try {
-      staged = stageAll(tmpRoot, map, opts.selection);
+      staged = stageAll(tmpRoot, map, opts);
     } catch (err) {
       // Only filesystem errors are expected; a bug still reaches the crash report.
       if (err instanceof NomadFatal || !isSystemError(err)) throw err;

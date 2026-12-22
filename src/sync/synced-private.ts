@@ -1,0 +1,224 @@
+/**
+ * What a pull must leave alone in one synced folder: files a local `.gitignore` hides, and the
+ * `.gitignore` files themselves while another machine's version would stop hiding such a file.
+ */
+
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { basename, dirname, join, sep } from 'node:path';
+
+import { errorText } from '../core/error-text.ts';
+import { die } from '../core/utils.ts';
+import { type KeptPaths } from './extras/collision.ts';
+import { parentsOf } from './remap.mirror.ts';
+import { obstruction } from './remap.selective.ts';
+import { looseKey } from './remap.head.ts';
+import { localFiles, repoPathOf, treeFiles, type SyncedRoot } from './synced-roots.ts';
+import { rename, respelledFolders } from './synced-spelling.ts';
+import { idsOnDisk, type SyncedState } from './synced-state.ts';
+import { ignoredIn } from './synced-ignore.ts';
+import { escapeUnsafe } from './settings-classify.ts';
+
+/** The private files of one synced folder, as relative paths. */
+export type Private = {
+  files: Set<string>;
+  /** `false` when git could not answer; `files` then holds every file that may be private. */
+  isSure: boolean;
+};
+
+/** What a pull keeps in one synced folder. */
+export type Kept = {
+  files: Set<string>;
+  /** How many private files each kept `.gitignore` hides, by its relative path. */
+  ignores: Map<string, number>;
+  isSure: boolean;
+};
+
+const isIgnoreFile = (rel: string): boolean => basename(rel) === '.gitignore';
+
+/** Relative path of the `.gitignore` in `dir`. */
+const ignoreIn = (dir: string): string => join(dir, '.gitignore');
+
+/**
+ * The local files that the folder's own `.gitignore` files hide, unless the sync repo has the same.
+ * Never-sync names count too, except at the top level, where a pull never touches them.
+ */
+export function findPrivate(root: SyncedRoot, state: SyncedState): Private {
+  const theirs = treeFiles(root, state).filter((rel) => !root.isExcluded(rel));
+  const isRootExcluded = (rel: string): boolean => !rel.includes(sep) && root.isExcluded(rel);
+  const local = localFiles({ ...root, isExcluded: isRootExcluded }, state, theirs);
+  const ignores = new Set([...local].filter(isIgnoreFile).map(looseKey));
+  const beside = [...local].filter((rel) =>
+    parentsOf(looseKey(rel)).some((dir) => ignores.has(ignoreIn(dir))),
+  );
+  const inGit = beside
+    .map((rel) => ({ rel, repoPath: repoPathOf(root, rel), abs: join(root.local, rel) }))
+    .map((f) => ({ ...f, wanted: [state.theirs.get(f.repoPath)] }))
+    .filter((f) => f.wanted[0] !== undefined);
+  const ids = idsOnDisk(state, inGit);
+  const shared = new Set(inGit.filter((f, i) => ids[i].includes(f.wanted[0]!)).map((f) => f.rel));
+  const mayBe = beside.filter((rel) => !shared.has(rel));
+  if (mayBe.length === 0) return { files: new Set(), isSure: true };
+  const files = state.isFailed ? undefined : ignoredIn(state.repo, root.local, mayBe, true);
+  if (files !== undefined) return { files, isSure: true };
+  // A file the sync repo has is most likely a shared one, and the pull saves a copy.
+  const synced = new Set(inGit.map((f) => f.rel));
+  return { files: new Set(mayBe.filter((rel) => !synced.has(rel))), isSure: false };
+}
+
+/** Text of `rel` in `base`; git reads no rules from a missing `.gitignore`, a link or a folder. */
+function rulesAt(base: string, rel: string): string | undefined {
+  const path = join(base, rel);
+  if (obstruction(base, path) !== undefined) return undefined;
+  if (!lstatSync(path, { throwIfNoEntry: false })?.isFile()) return undefined;
+  return readFileSync(path, 'latin1');
+}
+
+/** Which of `files` the given `.gitignore` texts hide, or `undefined` when that cannot be told. */
+function hiddenBy(
+  state: SyncedState,
+  rules: Map<string, string | undefined>,
+  files: string[],
+): Set<string> | undefined {
+  let dir: string | undefined;
+  try {
+    dir = mkdtempSync(join(tmpdir(), 'nomad-ignore-'));
+    for (const [rel, text] of rules) {
+      if (text === undefined) continue;
+      mkdirSync(dirname(join(dir, rel)), { recursive: true });
+      writeFileSync(join(dir, rel), text, 'latin1');
+    }
+    return ignoredIn(state.repo, dir, files, true);
+  } catch {
+    return undefined;
+  } finally {
+    if (dir !== undefined) rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/** The `.gitignore` texts above `files`: as they are here, and as the pull would leave them. */
+function rulesAbove(
+  root: SyncedRoot,
+  state: SyncedState,
+  files: string[],
+  stays: (rel: string, incoming: string | undefined) => boolean,
+): { now: Map<string, string | undefined>; next: Map<string, string | undefined> } {
+  const now = new Map<string, string | undefined>();
+  const next = new Map<string, string | undefined>();
+  for (const dir of new Set(files.flatMap(parentsOf))) {
+    const rel = ignoreIn(dir);
+    const incoming = rulesAt(join(state.repo, root.repo), rel);
+    now.set(rel, rulesAt(root.local, rel));
+    next.set(rel, stays(rel, incoming) ? now.get(rel) : incoming);
+  }
+  return { now, next };
+}
+
+/**
+ * Decide what a pull keeps in one synced folder, writing nothing there. Every other incoming
+ * `.gitignore` is applied. Call it after the rebase and before the first copy.
+ *
+ * @param isRemoved - Whether the pull would remove a local file the sync repo lacks.
+ * @param priv - The private files, when the caller already has them.
+ */
+export function planKept(
+  root: SyncedRoot,
+  state: SyncedState,
+  isRemoved: (rel: string) => boolean = () => true,
+  priv: Private = findPrivate(root, state),
+): Kept {
+  // A never-sync name is never sent, so no rule has to hide it.
+  const open = [...priv.files].filter((rel) => !root.isExcluded(rel));
+  const { now, next } = rulesAbove(
+    root,
+    state,
+    open,
+    (rel, incoming) => priv.files.has(rel) || (incoming === undefined && !isRemoved(rel)),
+  );
+  /** How many private files the rules in `next` would no longer hide. */
+  const countShown = (): number => {
+    const hidden = priv.isSure ? hiddenBy(state, next, open) : undefined;
+    return open.filter((rel) => hidden?.has(rel) !== true).length;
+  };
+  const incoming = new Map([...next].filter(([rel, text]) => text !== now.get(rel)));
+  const ignores = new Map<string, number>();
+  if (incoming.size === 0 || countShown() === 0) return { ...priv, ignores };
+  // Go back to the old rules, then take each incoming file that shows nothing. A rule can move from
+  // one file to another, so taking one can make the next one safe: go round until nothing changes.
+  for (const rel of incoming.keys()) next.set(rel, now.get(rel));
+  let before: number;
+  do {
+    before = incoming.size;
+    for (const [rel, text] of incoming) {
+      next.set(rel, text);
+      const shown = countShown();
+      if (shown === 0) {
+        incoming.delete(rel);
+        ignores.delete(rel);
+      } else {
+        next.set(rel, now.get(rel));
+        ignores.set(rel, shown);
+      }
+    }
+  } while (incoming.size < before);
+  return { ...priv, ignores };
+}
+
+/** `kept` in the form the copy steps take. */
+export function keptPaths(kept: Kept): KeptPaths {
+  const files = new Set([...kept.files, ...kept.ignores.keys()]);
+  return { files, dirs: new Set([...files].flatMap(parentsOf)) };
+}
+
+/** Remember what one folder kept, for `reportPull`. */
+export function noteKept(root: SyncedRoot, state: SyncedState, kept: Kept): void {
+  if (!kept.isSure) {
+    state.unsure.add(root.local);
+    return;
+  }
+  for (const [rel, count] of kept.ignores) state.keptIgnores.set(join(root.local, rel), count);
+}
+
+/**
+ * Plan what a pull keeps in one synced folder, and remember it for `reportPull`. Stops the pull when
+ * a file cannot be read: it could then replace a private file.
+ */
+export function keepPrivate(...args: Parameters<typeof planPrivate>): KeptPaths {
+  try {
+    return planPrivate(...args);
+  } catch (err) {
+    return die(
+      `could not tell which files in ${escapeUnsafe(args[0].local)} are private (${escapeUnsafe(errorText(err))}). Fix that, then pull again.`,
+    );
+  }
+}
+
+/** `keepPrivate` for a caller that handles the errors itself, by skipping the folder. */
+export function planPrivate(
+  root: SyncedRoot,
+  state: SyncedState,
+  isRemoved?: (rel: string) => boolean,
+): KeptPaths {
+  const kept = planKept(root, state, isRemoved);
+  noteKept(root, state, kept);
+  const { files, dirs } = keptPaths(kept);
+  if (files.size === 0) return { files, dirs };
+  // The copy step goes by the sync repo's spelling, which on a disk that ignores case may differ.
+  const respelled = respelledFolders(root, files, treeFiles(root, state));
+  const names = new Map([...respelled].map(([there, here]) => [here, there]));
+  const both = (paths: ReadonlySet<string>): Set<string> =>
+    new Set([...paths, ...[...paths].map((path) => rename(path, names))]);
+  return { files: both(files), dirs: both(dirs) };
+}
+
+/**
+ * `keepPrivate` for a preview or a comparison, which must not fail on a folder it cannot read. The
+ * real pull stops or skips there, so nothing is claimed about it.
+ */
+export function previewPrivate(...args: Parameters<typeof keepPrivate>): KeptPaths {
+  try {
+    return keepPrivate(...args);
+  } catch {
+    return keptPaths({ files: new Set(), ignores: new Map(), isSure: true });
+  }
+}
