@@ -1,5 +1,47 @@
 # Changelog
 
+## [0.70.1](https://github.com/funkadelic/claude-nomad/compare/v0.70.0...v0.70.1) (2026-12-22)
+
+
+### Fixed
+
+* clean up small gaps in init, crash reports and the Windows pull summary ([#797](https://github.com/funkadelic/claude-nomad/issues/797)) ([0fff2ff](https://github.com/funkadelic/claude-nomad/commit/0fff2ffeb090a300e77fe01d5e07c02998de5327))
+* **push:** do not let a secret-looking string in a gsd file block push ([#796](https://github.com/funkadelic/claude-nomad/issues/796)) ([ad56a1f](https://github.com/funkadelic/claude-nomad/commit/ad56a1f02253cfdc1edf6a2dd39c1195c304094b))
+* **push:** keep a session another machine continued ([#812](https://github.com/funkadelic/claude-nomad/issues/812)) ([8d36b81](https://github.com/funkadelic/claude-nomad/commit/8d36b81ccfaa4e7f26a9d269dcfe24fa12a03f79))
+* **push:** keep sessions another machine synced that this one has not pulled ([#799](https://github.com/funkadelic/claude-nomad/issues/799)) ([a288599](https://github.com/funkadelic/claude-nomad/commit/a2885990fab16d25634f5481e7190469d2562883))
+* **push:** leave a skill that is a link to its own synced copy alone ([#810](https://github.com/funkadelic/claude-nomad/issues/810)) ([384f15d](https://github.com/funkadelic/claude-nomad/commit/384f15dbf30a9bf8dae4bf1811f6e87f8aa2a442))
+* **push:** show progress while push removes secrets and scans again ([#794](https://github.com/funkadelic/claude-nomad/issues/794)) ([d4b4280](https://github.com/funkadelic/claude-nomad/commit/d4b42802fa317c60db7c5ff1a4c4387b78c11312))
+* show hidden characters in file names instead of printing them raw ([#795](https://github.com/funkadelic/claude-nomad/issues/795)) ([a985134](https://github.com/funkadelic/claude-nomad/commit/a985134cef502d30ecac294c6730a8243ee33591))
+* stop push from overwriting or deleting files another machine synced ([#802](https://github.com/funkadelic/claude-nomad/issues/802)) ([13180af](https://github.com/funkadelic/claude-nomad/commit/13180afad46a9b2725720fe94c9029a05a8a67b5))
+
+
+### Changed
+
+* give the Windows tests 20 minutes ([#808](https://github.com/funkadelic/claude-nomad/issues/808)) ([98e767f](https://github.com/funkadelic/claude-nomad/commit/98e767f913735764486cfb9c8dfabf74e6bd7eb2))
+* publish to npm from a job that installs no dependencies ([#807](https://github.com/funkadelic/claude-nomad/issues/807)) ([c159d19](https://github.com/funkadelic/claude-nomad/commit/c159d19463b389afc3124231bf22a59afe7ccd54))
+* run the Sonar scan in its own job without a stored token ([#803](https://github.com/funkadelic/claude-nomad/issues/803)) ([a01239d](https://github.com/funkadelic/claude-nomad/commit/a01239d76e19c77babfc31f09ddf474bd87832d0))
+* run the Windows tests in their own job, in three shards ([#813](https://github.com/funkadelic/claude-nomad/issues/813)) ([483a5e0](https://github.com/funkadelic/claude-nomad/commit/483a5e0aedd1ecf5c0882055abb4495375c363c2))
+* scan GitHub Actions workflows with CodeQL ([#801](https://github.com/funkadelic/claude-nomad/issues/801)) ([5fe4626](https://github.com/funkadelic/claude-nomad/commit/5fe46269cb51eaddee20d8428950fa56e85db1b4))
+* use optional chains the next typescript-eslint asks for ([#811](https://github.com/funkadelic/claude-nomad/issues/811)) ([96c6fda](https://github.com/funkadelic/claude-nomad/commit/96c6fdaf8fb2290f8706e3d87d4bbf3f209c6af0))
+
+
+### Documentation
+
+* **recovery:** explain how to push after a commit with a file over 100 MiB ([#798](https://github.com/funkadelic/claude-nomad/issues/798)) ([1b962f5](https://github.com/funkadelic/claude-nomad/commit/1b962f508c5b0f278e75b1bc907f8207ea270a4a))
+* shorten and correct the docs ([#814](https://github.com/funkadelic/claude-nomad/issues/814)) ([3d5c1f2](https://github.com/funkadelic/claude-nomad/commit/3d5c1f26cdeb899847e236c7b93d14d1f2fff052))
+
+
+### Testing
+
+* **init:** cover a sync repo whose .git is a file ([#809](https://github.com/funkadelic/claude-nomad/issues/809)) ([0781ed6](https://github.com/funkadelic/claude-nomad/commit/0781ed6ffc8f2a11dbd7f24f0a95c2924660d7ef))
+
+
+### Dependencies
+
+* bump the actions-patch group with 4 updates ([#806](https://github.com/funkadelic/claude-nomad/issues/806)) ([58c8b9d](https://github.com/funkadelic/claude-nomad/commit/58c8b9d1500e4d8f1cc102900da76d758fabf752))
+* bump the dev-dependencies group with 2 updates ([#805](https://github.com/funkadelic/claude-nomad/issues/805)) ([388b980](https://github.com/funkadelic/claude-nomad/commit/388b98086ce1a6cb33580ab88a86b10c539565df))
+* bump the dev-dependencies-patch group across 1 directory with 2 updates ([#804](https://github.com/funkadelic/claude-nomad/issues/804)) ([4a4f33a](https://github.com/funkadelic/claude-nomad/commit/4a4f33ac0471abbe1a1bfb2b7b8b14935f61f914))
+
 ## [0.70.0](https://github.com/funkadelic/claude-nomad/compare/v0.69.15...v0.70.0) (2026-12-18)
 
 
