@@ -4,9 +4,9 @@ import { join, relative, sep } from 'node:path';
 import { assertSafeLogical } from '../core/config.sharedDirs.guard.ts';
 import { cpSyncGuarded, stripCollidingDstSymlinks } from './extras/core.ts';
 import { assertSafeLocalRoot } from './extras/guards.ts';
-import { claudeHome, repoHome, HOST, type PathMap } from '../core/config.ts';
+import { claudeHome, manifestPath, repoHome, HOST, type PathMap } from '../core/config.ts';
 import { escapeUnsafe } from '../core/escape-unsafe.ts';
-import { type Manifest, type ManifestDiff } from './manifest.ts';
+import { knownFiles, readManifest, type Manifest, type ManifestDiff } from './manifest.ts';
 import { recordPulled, settleManifest, type Look, type Rewrites } from './remap.base.ts';
 import { isGrownEntry, listGrownLocally } from './remap.grown.ts';
 import { headReader } from './remap.head.ts';
@@ -20,7 +20,7 @@ import {
 import { replacedReporter, reportSessions } from './remap.report.ts';
 import { assertPlainProjectsRoot, skipForSelection } from './remap.selective.ts';
 import { skipOversize } from './remap.size.ts';
-import { closeTheirs, openTheirs } from './remap.theirs.ts';
+import { closeTheirs, isSuperseded, openTheirs } from './remap.theirs.ts';
 import { readSynced, type SyncedState } from './synced-state.ts';
 import { die, item, log } from '../core/utils.ts';
 import { backupBeforeWrite, backupRepoWrite, renameAtomicRetry } from '../core/utils.fs.ts';
@@ -76,19 +76,22 @@ function atomicMirror(src: string, dst: string, options: Parameters<typeof cpSyn
  * than crashing `cmdPull` with a raw fs error.
  *
  * A `.jsonl` whose local copy grew since the last push (longer, and starting
- * with the repo bytes) keeps the local copy instead of being truncated.
+ * with the repo bytes) keeps the local copy instead of being truncated. One that is unchanged since
+ * it was last in sync did not grow: another machine cut it.
  *
  * @param src - Repo-side `shared/projects/<logical>/` dir to overlay from.
  * @param dst - Host-side `~/.claude/projects/<encoded>/` dir; local-only
  *   entries survive unchanged after the overlay.
  * @param kept - Collects the absolute local paths of the grown transcripts kept.
  * @param looks - Collects how each copied file looked right after its copy.
+ * @param isGrown - Whether to keep a local transcript, by its repo and local path.
  */
 function overlaySessionDir(
   src: string,
   dst: string,
   kept: string[],
   looks: Map<string, Look>,
+  isGrown: typeof isGrownEntry,
 ): void {
   stripCollidingDstSymlinks(src, dst, () => false);
   let last: string | undefined;
@@ -105,9 +108,9 @@ function overlaySessionDir(
     (srcEntry) => {
       lookAtLast();
       const dstEntry = join(dst, relative(src, srcEntry));
-      const isGrown = isGrownEntry(srcEntry, dstEntry);
-      last = isGrown ? undefined : dstEntry;
-      if (!isGrown) return true;
+      const isKept = isGrown(srcEntry, dstEntry);
+      last = isKept ? undefined : dstEntry;
+      if (!isKept) return true;
       kept.push(dstEntry);
       return false;
     },
@@ -222,6 +225,13 @@ export function remapPull(
 
   const dirs = new Map<string, string>();
   const looks = new Map<string, Look>();
+  const known = knownFiles(readManifest(manifestPath()));
+  const isGrown = (srcEntry: string, dstEntry: string): boolean => {
+    const path = relative(repo, srcEntry).split(sep).join('/');
+    return (
+      isGrownEntry(srcEntry, dstEntry) && !isSuperseded(repo, path, dstEntry, known[dstEntry]?.blob)
+    );
+  };
   let isComplete = false;
   try {
     for (const [logical, hosts] of Object.entries(map.projects)) {
@@ -242,7 +252,7 @@ export function remapPull(
       const dst = join(localProjects, encodePath(localPath));
       if (dryRun) {
         wouldPull.push(logical);
-        grownKept += listGrownLocally(src, dst).size;
+        grownKept += listGrownLocally(src, dst, isGrown).size;
         emitPreview(
           opts.onPreview,
           { kind: 'overwrite', dst, src },
@@ -256,7 +266,7 @@ export function remapPull(
       backupBeforeWrite(dst, ts);
       // Retain-merge overlay (never mirror-replace): local-only transcripts,
       // subagents/ dirs, and memory/ files absent from the repo survive the pull.
-      overlaySessionDir(src, dst, kept, looks);
+      overlaySessionDir(src, dst, kept, looks, isGrown);
       pulled.push(logical);
       dirs.set(logical, dst);
     }

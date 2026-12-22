@@ -146,6 +146,17 @@ function settleProject(
     const path = `shared/projects/${logical}/${rel.split(sep).join('/')}`;
     const entry = next.files[src];
     const [sent, blob] = [join(repoDst, rel), now.get(path)];
+    const wasSent = looked.has(rel) && !judged.keep.has(rel);
+    if (
+      blob === undefined &&
+      (wasSent || sessions.has(path)) &&
+      !existsSync(sent) &&
+      entry.size <= MAX_SESSION_FILE_BYTES
+    ) {
+      // Dropped, also when it was redacted before, so the next push has to look at it again.
+      delete next.files[src];
+      continue;
+    }
     const oldBlob = looked.has(rel) ? judged.keep.get(rel) : (entry.blob ?? '');
     if (
       oldBlob !== undefined &&
@@ -159,14 +170,6 @@ function settleProject(
     } else if (blob !== undefined && looked.has(rel)) {
       // What went out, which can have more lines than when the push first looked.
       next.files[src] = { ...entry, blob };
-    } else if (
-      blob === undefined &&
-      (looked.has(rel) || sessions.has(path)) &&
-      !existsSync(sent) &&
-      entry.size <= MAX_SESSION_FILE_BYTES
-    ) {
-      // Dropped, so the next push has to look at it again.
-      delete next.files[src];
     }
   }
 }

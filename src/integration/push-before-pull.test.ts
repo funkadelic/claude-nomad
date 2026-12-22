@@ -233,7 +233,7 @@ describe.skipIf(!hasBinary('git', '--version') || !hasBinary('gitleaks', 'versio
         push();
         rmSync(manifest);
         writeFileSync(join(local, 'one.jsonl'), OLD);
-        expect(push()).toContain('As far as nomad can tell, the version here has not changed');
+        expect(push()).toContain('If you did change it, change it again after the pull.');
         expect(synced()).toBe(NEW.trim());
       });
 

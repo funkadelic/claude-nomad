@@ -158,6 +158,19 @@ describe('session files another machine changed', () => {
     for (const [rel, body] of Object.entries(files)) here(rel, body);
     push();
   };
+  /** Run `fn` with a stand-in for git on the PATH that first runs `script` for one git command. */
+  const whileGit = (command: string, script: string, fn: () => void): void => {
+    const git = execFileSync('which', ['git']).toString().trim();
+    const bin = join(root, 'bin');
+    // It waits, as file times can be 10 ms apart at best.
+    const edit = `case " $* " in *" ${command} "*) sleep 0.1; ${script};; esac`;
+    put(join(bin, 'git'), `#!/bin/sh\n${edit}\nexec '${git}' "$@"\n`);
+    chmodSync(join(bin, 'git'), 0o755);
+    const path = process.env.PATH!;
+    vi.stubEnv('PATH', `${bin}:${path}`);
+    fn();
+    vi.stubEnv('PATH', path);
+  };
   const quiet = { kept: [], spared: [], replaced: [] };
 
   beforeEach(() => {
@@ -677,6 +690,33 @@ describe('session files another machine changed', () => {
     expect(inRepo('n/a.md')).toBe(mine);
   });
 
+  it('looks again at files that were dropped, also when they were redacted or kept first', () => {
+    sent({ 'n/a.md': 'token old', 'n/b.md': 'old' });
+    sent({ 'n/c.md': 'token old' });
+    there({ 'n/a.md': 'theirs', 'n/c.md': 'theirs' });
+    here('new.jsonl', '1\n');
+    here('n/new.md', 'new');
+    const drop = (rewrites: Rewrites): void => {
+      redact(rewrites, 'n/c.md', '[REDACTED:x] old');
+      rmSync(join(repo, P, 'n'), { recursive: true });
+    };
+    utimesSync(join(local, 'n/a.md'), 1, 1);
+    edit((f) => (f[join(local, 'n/a.md')].hash = ''));
+    expect(push({ recovery: drop })).toMatchObject({ ...quiet, kept: ['n/a.md'] });
+    expect(push()).toMatchObject({ ...quiet, pushed: ['p'] });
+    const files = ['n/a.md', 'n/b.md', 'n/c.md', 'n/new.md'].map(inRepo);
+    expect(files).toEqual(['token old', 'old', '[REDACTED:x] old', 'new']);
+  });
+
+  it('an old file whose folder is a file there stays on record', () => {
+    sent({ 'm/x': 'old' });
+    there({ m: null });
+    there({ m: 'a file' });
+    here('new.jsonl', '1\n');
+    expect(push({ full: true })).toMatchObject({ ...quiet, kept: ['m/x'] });
+    expect(entries()[join(local, 'm/x')].blob).toBeDefined();
+  });
+
   it('does not say that a dropped session replaced another version', () => {
     sent({ 's.jsonl': '1\n', 't.jsonl': '1\n' });
     const both = { 's.jsonl': '1\n2b\n', 't.jsonl': '1\n2b\n' };
@@ -692,6 +732,52 @@ describe('session files another machine changed', () => {
     expect(push({ recovery: () => rmSync(join(repo, P, 't.jsonl')) }).replaced).toEqual([]);
   });
 
+  describe('a pull of a transcript another machine cut', () => {
+    const OLD = '1\n2\n3\n';
+    const pulled = (): string => {
+      const dry = remapPull('20261222-000001', { dryRun: true, onPreview: () => undefined });
+      const real = remapPull('20261222-000001');
+      expect(dry.grownKept).toBe(real.grownKept);
+      return readFileSync(join(local, 's.jsonl'), 'utf8');
+    };
+
+    it('takes the cut when nothing changed here', () => {
+      sent({ 's.jsonl': OLD });
+      there({ 's.jsonl': '1\n' });
+      expect(push({ full: true })).toMatchObject({ kept: ['s.jsonl'] });
+      expect(pulled()).toBe('1\n');
+      here('new.jsonl', '1\n');
+      expect(push()).toMatchObject(quiet);
+      expect(inRepo('s.jsonl')).toBe('1\n');
+    });
+
+    it.skipIf(process.platform === 'win32')('keeps a line that comes in while git reads', () => {
+      sent({ 's.jsonl': OLD });
+      there({ 's.jsonl': '1\n' });
+      whileGit('log', `echo 4 >> '${local}/s.jsonl'`, () => remapPull('20261222-000001'));
+      expect(readFileSync(join(local, 's.jsonl'), 'utf8')).toBe(`${OLD}4\n`);
+    });
+
+    it.each<[string, () => void, string]>([
+      ['with lines added here', () => here('s.jsonl', `${OLD}4\n`), `${OLD}4\n`],
+      ['without a record', () => rmSync(manifestPath()), OLD],
+      [
+        'when upstream never had them, as in a restored backup',
+        () => {
+          g(['checkout', '-q', '--orphan', 'restored'], repo);
+          publish();
+        },
+        OLD,
+      ],
+      ['when git fails', () => rmSync(join(repo, '.git'), { recursive: true, force: true }), OLD],
+    ])('keeps the lines here %s', (_name, prepare, result) => {
+      sent({ 's.jsonl': OLD });
+      there({ 's.jsonl': '1\n' });
+      prepare();
+      expect(pulled()).toBe(result);
+    });
+  });
+
   describe('the record of a pull', () => {
     it('knows each copied file, so the next push need not read them again', () => {
       there({ 's.jsonl': '1\n', 's/a.txt': 'a', 'memory/n.md': 'note' });
@@ -703,20 +789,11 @@ describe('session files another machine changed', () => {
       expect(sizes).toEqual([true, true, true, true]);
     });
 
-    // A stand-in for git on the PATH edits the note while the pull asks git about the sync repo. It
-    // waits first, as file times can be 10 ms apart at best.
     it.skipIf(process.platform === 'win32')('has an edit made right after the copy', () => {
       sent({ 'n/a.md': 'todo [ ] x' });
       there({ 'n/a.md': 'todo [ ] y' });
-      const git = execFileSync('which', ['git']).toString().trim();
-      const bin = join(root, 'bin');
       put(join(root, 'edit'), 'todo [x] y');
-      const edit = `case " $* " in *" rev-list "*) sleep 0.1; cp '${root}/edit' '${local}/n/a.md';; esac`;
-      put(join(bin, 'git'), `#!/bin/sh\n${edit}\nexec '${git}' "$@"\n`);
-      chmodSync(join(bin, 'git'), 0o755);
-      vi.stubEnv('PATH', `${bin}:${process.env.PATH}`);
-      pull();
-      vi.stubEnv('PATH', process.env.PATH!.slice(bin.length + 1));
+      whileGit('rev-list', `cp '${root}/edit' '${local}/n/a.md'`, pull);
       expect(readFileSync(join(local, 'n/a.md'), 'utf8')).toBe('todo [x] y');
       expect(push()).toMatchObject({ ...quiet, pushed: ['p'] });
       expect(inRepo('n/a.md')).toBe('todo [x] y');

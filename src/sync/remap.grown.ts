@@ -62,7 +62,13 @@ function isGrownLocally(repoFile: string, repoSize: number, localFile: string): 
 }
 
 /** Recursive walk behind `listGrownLocally`; both dirs must be real directories to descend. */
-function walk(srcRoot: string, srcDir: string, dstDir: string, out: Set<string>): void {
+function walk(
+  srcRoot: string,
+  srcDir: string,
+  dstDir: string,
+  out: Set<string>,
+  isGrown: typeof isGrownEntry,
+): void {
   if (
     !lstatSync(srcDir, { throwIfNoEntry: false })?.isDirectory() ||
     !lstatSync(dstDir, { throwIfNoEntry: false })?.isDirectory()
@@ -72,8 +78,8 @@ function walk(srcRoot: string, srcDir: string, dstDir: string, out: Set<string>)
   for (const name of readdirSync(srcDir)) {
     const srcPath = join(srcDir, name);
     if (lstatSync(srcPath).isDirectory()) {
-      walk(srcRoot, srcPath, join(dstDir, name), out);
-    } else if (isGrownEntry(srcPath, join(dstDir, name))) {
+      walk(srcRoot, srcPath, join(dstDir, name), out, isGrown);
+    } else if (isGrown(srcPath, join(dstDir, name))) {
       out.add(relative(srcRoot, srcPath));
     }
   }
@@ -93,9 +99,11 @@ export function isGrownEntry(srcPath: string, dstPath: string): boolean {
  * Src-relative paths of repo `.jsonl` files whose local copy grew since the last
  * push (local strictly longer and byte-prefixed by the repo copy). Repo symlinks
  * are never followed.
+ *
+ * @param isGrown - The check for one file, by its repo and local path.
  */
-export function listGrownLocally(src: string, dst: string): Set<string> {
+export function listGrownLocally(src: string, dst: string, isGrown = isGrownEntry): Set<string> {
   const out = new Set<string>();
-  walk(src, src, dst, out);
+  walk(src, src, dst, out, isGrown);
   return out;
 }

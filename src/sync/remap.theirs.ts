@@ -11,6 +11,7 @@ import {
   mkdtempSync,
   readlinkSync,
   rmSync,
+  statSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve, sep } from 'node:path';
@@ -139,6 +140,32 @@ export function blobsHere(repo: string, paths: string[]): Map<string, string> {
   const ids = ask(['--stdin-paths'], files.map(quote).join(''));
   files.forEach((src, i) => blobs.set(src, ids[i]));
   return blobs;
+}
+
+/**
+ * Whether the local transcript `src` is still what was last in sync here, and another version took
+ * its place at `path` since. `false` when git cannot tell, or upstream never had the local one.
+ *
+ * @param base - Git blob that was last in sync here, if known.
+ */
+export function isSuperseded(
+  repo: string,
+  path: string,
+  src: string,
+  base: string | undefined,
+): boolean {
+  if (base === undefined) return false;
+  try {
+    const before = statSync(src);
+    if (blobsHere(repo, [src]).get(src) !== base) return false;
+    const past = blobsEver(repo, '@{u}', [path], 'shared/projects');
+    // Lines can come in while git reads.
+    const { size, mtimeMs } = statSync(src);
+    const isStill = size === before.size && mtimeMs === before.mtimeMs;
+    return isStill && past.some(([, blob]) => blob === base);
+  } catch {
+    return false;
+  }
 }
 
 /** What tells an old copy from a change made here. */

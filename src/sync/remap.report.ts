@@ -41,8 +41,8 @@ export function reportSessions(
   if (older.length > 0) {
     log(
       `${verb} ${files(older.length)} in the sync repo that ${older.length === 1 ? 'is' : 'are'} different here: ${nameList(older)}. ` +
-        `As far as nomad can tell, ${older.length === 1 ? 'the version here has' : 'the versions here have'} not changed since the last sync, so push does not send ${older.length === 1 ? 'it' : 'them'}. ` +
-        `The next pull replaces ${older.length === 1 ? 'it' : 'them'}, after a backup.`,
+        'As far as nomad can tell, what is here has not changed since the last sync, so push does not send it. ' +
+        'The next pull replaces it, after a backup. If you did change it, change it again after the pull.',
     );
   }
   if (tooBig.length > 0) {
