@@ -272,7 +272,7 @@ folder:
 - **To keep a file private without the message,** add a rule for it to a `.gitignore` again.
 
 Nomad does not protect what is in the file. If another machine pushes a file with the same path while
-yours is hidden, the next pull or push replaces yours without saving a copy.
+yours is hidden, the next pull or push replaces yours without saving a copy, also with `--dry-run`.
 
 If you remove the rule on this machine yourself, nomad takes that as your wish to share the file, and
 the next push sends it. The list goes by name, so a file you rename counts as a new one. It also

@@ -272,8 +272,13 @@ describe('held files', () => {
     expect(s.items.join()).toContain('list of files nomad keeps private');
     expect(process.exitCode).toBe(1);
     process.exitCode = undefined;
-    writeFileSync(list(), Buffer.from('shared/a\n', 'utf16le'));
-    expect(() => stageAll(w.repo)).toThrow(/list of files nomad keeps private/);
+    for (const [name, encoding] of [
+      ['shared/a', 'utf16le'],
+      ['shared/\u00fc', 'latin1'],
+    ] as const) {
+      writeFileSync(list(), Buffer.from(`${name}\n`, encoding));
+      expect(() => stageAll(w.repo)).toThrow(/list of files nomad keeps private/);
+    }
     rmSync(list());
     writeFileSync(join(w.repo, '.git', 'HEAD'), 'broken\n');
     const rebaseStep = vi.fn();
@@ -290,6 +295,17 @@ describe('held files', () => {
     rebase();
     expect(() => stageAll(w.repo)).toThrow(/not valid UTF-8/);
     expect(staged()).toEqual([]);
+  });
+
+  it('says in doctor why git cannot find the list', () => {
+    const repo = join(tmp, 'moved');
+    applyFiles(repo, { '.git': 'gitdir: /gone\n' });
+    vi.stubEnv('NOMAD_REPO', repo);
+    const s = section('Repo');
+    reportRebaseClean(s);
+    process.exitCode = undefined;
+    expect(s.items.join()).toContain('are private (fatal: not a git repository');
+    expect(s.items.join()).not.toContain('Command failed');
   });
 
   it('only rebases where there is no git repo', () => {

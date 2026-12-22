@@ -53,8 +53,10 @@ function orStop<T>(repo: string, step: () => T): T {
     return step();
   } catch (err) {
     if (err instanceof NomadFatal) throw err;
+    // Of a failed command, only the last line says why.
+    const why = errorText(err).trim().replace(/^.*\n/s, '');
     return die(
-      `could not check which files in the sync repo are private (${escapeUnsafe(errorText(err))}). Nothing was sent. Check that git works in ${escapeUnsafe(repo)}, then try again.`,
+      `could not check which files in the sync repo are private (${escapeUnsafe(why)}). Nothing was sent. Check that git works in ${escapeUnsafe(repo)}, then try again.`,
     );
   }
 }
@@ -82,13 +84,14 @@ function finder(entries: string[]): (path: string) => string | undefined {
  * cannot be read, as a guess could send one of them.
  */
 export function readList(repo: string): string[] {
-  const path = listPath(repo);
+  const path = orStop(repo, () => listPath(repo));
   if (statSync(path, { throwIfNoEntry: false }) === undefined) return [];
-  // Some editors put a byte order mark in front.
-  const text = readFileSync(path, 'utf8').replace(/^\ufeff/, '');
-  const lines = text.split(/\r?\n/).filter(Boolean);
   try {
+    // An editor can save it in another encoding, which would change the names. This also drops a
+    // byte order mark.
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(readFileSync(path));
     if (text.includes('\0')) throw new Error('UTF-16');
+    const lines = text.split(/\r?\n/).filter(Boolean);
     return lines.map((line) => (line.startsWith('"') ? String(JSON.parse(line)) : line));
   } catch {
     return die(
