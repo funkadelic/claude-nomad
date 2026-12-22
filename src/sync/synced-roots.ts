@@ -89,11 +89,12 @@ export function isOneFile(a: string, b: string): boolean {
 export function isOwnLink(abs: string, own: string): boolean {
   if (!lstatSync(abs, { throwIfNoEntry: false })?.isSymbolicLink()) return false;
   const target = resolve(dirname(abs), readlinkSync(abs));
-  if (looseKey(target) === looseKey(resolve(own))) return true;
+  if (target === resolve(own)) return true;
   try {
     return isOneFile(realpathSync(abs), own);
   } catch {
-    return false;
+    // The copy is gone, so the disk can no longer say whether both spellings are one.
+    return looseKey(target) === looseKey(resolve(own));
   }
 }
 

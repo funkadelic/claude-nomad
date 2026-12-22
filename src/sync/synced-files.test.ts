@@ -1024,6 +1024,18 @@ describe.each(TESTED)('push of $name', ({ name, repo, local, push }) => {
       expect(w.inOrigin(repo)).toEqual({ 'y/a.md': 'y' });
     });
 
+    // Only a disk that respects case can have both folders.
+    it.skipIf(process.platform !== 'linux')(
+      'is not confused with another folder whose name differs only in case',
+      async () => {
+        applyFiles(w.repo, { [`${repo}/X/a.md`]: 'other\n' });
+        rmSync(join(local(), 'x'));
+        symlinkSync(inRepo('X'), join(local(), 'x'));
+        const { isOwnLink } = await import('./synced-roots.ts');
+        expect(isOwnLink(join(local(), 'x'), inRepo('x'))).toBe(false);
+      },
+    );
+
     it('is known as its own link also when the sync repo path is relative', async () => {
       const { isOwnLink } = await import('./synced-roots.ts');
       rmSync(inRepo('x'), { recursive: true });
