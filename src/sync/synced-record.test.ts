@@ -263,7 +263,7 @@ describe('recordSynced', () => {
     w.upstream({ 'path-map.json': renamed });
     await send();
     // On a disk that ignores case both are one folder, and git keeps the old name.
-    const name = process.platform === 'win32' ? 'p' : 'P';
+    const name = process.platform === 'linux' ? 'P' : 'p';
     expect(Object.keys(w.inOrigin(`shared/extras/${name}/.claude`)).sort()).toEqual(
       Object.keys(files),
     );

@@ -73,9 +73,10 @@ function resetFolder(root: SyncedRoot, state: SyncedState, staying: string[]): v
 /**
  * Take files git ignores out of the index. A stopped push can have staged them, and git commits what
  * is staged, ignored or not. They stay in the folder, where the next pull finds them.
+ * `-f`: git otherwise refuses when the staged content is neither the file's nor the last commit's.
  */
 function unstage(repo: string, repoPaths: string[]): void {
-  const remove = ['--literal-pathspecs', 'rm', '-q', '--cached', '--ignore-unmatch', '--'];
+  const remove = ['--literal-pathspecs', 'rm', '-q', '--cached', '-f', '--ignore-unmatch', '--'];
   for (let i = 0; i < repoPaths.length; i += BATCH) {
     gitOrFatal([...remove, ...repoPaths.slice(i, i + BATCH)], 'git rm', repo);
   }

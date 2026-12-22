@@ -267,7 +267,7 @@ describe.each(TESTED)('push of $name', ({ name, repo, local, push }) => {
       expect((await send()).resent).toEqual([]);
     });
 
-    it.skipIf(process.platform === 'win32')(
+    it.runIf(process.platform === 'linux')(
       'goes out whole beside one whose name only changed case there',
       async () => {
         const X = x.slice(0, -1) + 'X';
@@ -516,6 +516,16 @@ describe.each(TESTED)('push of $name', ({ name, repo, local, push }) => {
       theirs(inX({ '.gitignore': '.secret\n' }));
       expect((await send()).hidden).toEqual([`${repo}/${x}/.secret`]);
       expect(after()).toEqual({ '.gitignore': '.secret', 'SKILL.md': 'mine', 'b.md': 'b' });
+    });
+
+    it('goes on when git now ignores a file a stopped push had staged with other content', async () => {
+      mine(inX({ 'n.log': 'old\n', 'SKILL.md': 'mine\n' }));
+      await copy();
+      g(['add', '-A'], w.repo);
+      w.upstream({ '.gitignore': '*.log\n' });
+      mine(inX({ 'n.log': 'new\n' }));
+      await send();
+      expect(after()).toEqual({ 'SKILL.md': 'mine', 'b.md': 'b' });
     });
 
     it('is sent again with a file that only its own .gitignore shows', async () => {
@@ -1152,7 +1162,7 @@ describe.each(TESTED)('push of $name', ({ name, repo, local, push }) => {
     });
   });
 
-  it.skipIf(process.platform === 'win32')(
+  it.runIf(process.platform === 'linux')(
     'takes a name that only changed case for the same file where the disk does',
     async () => {
       mine({ 'x/Note.md': 'base\n' });
@@ -1177,7 +1187,7 @@ describe.each(TESTED)('push of $name', ({ name, repo, local, push }) => {
     },
   );
 
-  it.skipIf(process.platform === 'win32')(
+  it.runIf(process.platform === 'linux')(
     'holds back a hidden file when the sync repo spells its folder in another case',
     async () => {
       theirs({ 'Foo/S.md': 's\n', 'Foo/.gitignore': 'private.json\n' });
@@ -1205,7 +1215,7 @@ describe.each(TESTED)('push of $name', ({ name, repo, local, push }) => {
     },
   );
 
-  it.skipIf(process.platform === 'win32')(
+  it.runIf(process.platform === 'linux')(
     'sends a case-only rename as a rename where the disk has two files',
     async () => {
       mine({ 'x/Note.md': 'base\n' });

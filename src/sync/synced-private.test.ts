@@ -389,7 +389,7 @@ describe.each(TESTED)('a pull of $name', ({ name, repo, local, step }) => {
     expect(here('own/.gitignore')).toBe('a.json\n');
   });
 
-  it.skipIf(process.platform === 'win32')(
+  it.runIf(process.platform === 'linux')(
     'finds a hidden file when the sync repo spells its folder in another case',
     async () => {
       theirs({ 'Foo/.gitignore': 'a.json\n' });
