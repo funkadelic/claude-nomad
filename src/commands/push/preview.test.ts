@@ -19,6 +19,7 @@ import type * as remapModule from '../../sync/remap.ts';
 import type * as configModule from '../../core/config.ts';
 import { EXIT } from '../../core/exit-codes.ts';
 import { encodePath } from '../../core/utils.json.ts';
+import { g, gitInit, makeBareOrigin } from '../../test-support/git.ts';
 
 /**
  * Probe for a usable gitleaks binary once at suite-load time. Real-binary
@@ -244,16 +245,36 @@ describe('previewPushLeaks: nothing staged (no mapped sessions, no extras)', () 
     expect(verdict.verdictRow).toMatch(/nothing to scan, no leaks/i);
   });
 
-  it('does not stage a session another machine continued (nothing to scan)', async () => {
+  it.each([
+    ['does not stage a session another machine continued', true],
+    ['stages a session whose longer copy was never sent', false],
+  ])('%s', async (_name, isSent) => {
     const localPath = join(env.testHome, 'proj');
     const { sid } = plantSession(env, 'p', localPath, '{"a":1}\n');
-    const repoDst = join(env.repoUnderHome, 'shared', 'projects', 'p');
-    mkdirSync(repoDst, { recursive: true });
-    writeFileSync(join(repoDst, `${sid}.jsonl`), '{"a":1}\n{"b":2}\n');
+    const scanMock = vi.fn((): scanModule.Finding[] | null => []);
+    vi.doMock('./gitleaks.ts', async (importOriginal) => {
+      const actual = await importOriginal<typeof scanModule>();
+      return { ...actual, scanStagedTree: scanMock };
+    });
+    const repo = env.repoUnderHome;
+    const origin = makeBareOrigin(env.testHome);
+    gitInit(repo);
+    g(['remote', 'add', 'origin', origin], repo);
+    const file = `shared/projects/p/${sid}.jsonl`;
+    mkdirSync(join(repo, 'shared', 'projects', 'p'), { recursive: true });
+    const commit = (text: string): void => {
+      writeFileSync(join(repo, file), text);
+      g(['add', '-A'], repo);
+      g(['commit', '-q', '-m', 'sync'], repo);
+    };
+    commit('{"a":1}\n');
+    g(['push', '-q', '-u', 'origin', 'main'], repo);
+    commit('{"a":1}\n{"b":2}\n');
+    if (isSent) g(['push', '-q'], repo);
     const { HOST } = await import('../../core/config.ts');
     const { previewPushLeaks } = await import('./preview.ts');
-    const verdict = previewPushLeaks({ projects: { p: { [HOST]: localPath } } });
-    expect(verdict.verdictRow).toMatch(/nothing to scan/);
+    previewPushLeaks({ projects: { p: { [HOST]: localPath } } });
+    expect(scanMock).toHaveBeenCalledTimes(isSent ? 0 : 1);
   });
 
   it('returns a clean no-leaks verdict (not a nothing-to-scan row) when a session scans clean', async () => {

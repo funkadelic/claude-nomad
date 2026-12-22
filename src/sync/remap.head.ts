@@ -32,10 +32,10 @@ const BATCH = 50;
 /** Key that ignores case and accent form, so a name git spells differently is never a leftover. */
 export const looseKey = (path: string): string => path.normalize('NFC').toLowerCase();
 
-/** Run a git listing of `shared/projects`; `undefined` when git fails. */
-function listSessions(repo: string, args: string[]): string[] | undefined {
+/** Run a git listing of `shared/projects` in `ref`; `undefined` when git fails. */
+function listSessions(repo: string, args: string[], ref = 'HEAD'): string[] | undefined {
   try {
-    const out = gitCaptureRaw([...args, '-z', 'HEAD', '--', 'shared/projects'], repo);
+    const out = gitCaptureRaw([...args, '-z', ref, '--', 'shared/projects'], repo);
     return out.split('\0').filter((path) => path !== '');
   } catch {
     return undefined;
@@ -100,6 +100,35 @@ export function headReader(repo: string): CompareWithHead {
       }
     }
     return verdict;
+  };
+}
+
+/** Which of `rels`, files under the repo folder `repoDst`, are the same in the upstream commit. */
+export type MatchesUpstream = (repoDst: string, rels: string[]) => Set<string>;
+
+/**
+ * Compare repo files with the upstream commit, which is read at most once and only when there are
+ * any. A file git cannot confirm does not match.
+ */
+export function upstreamReader(repo: string): MatchesUpstream {
+  let same: Set<string> | undefined;
+  const read = (): Set<string> => {
+    // Without its own .git, git would answer for a repo further up.
+    if (!existsSync(join(repo, '.git'))) return new Set();
+    const paths = listSessions(repo, ['ls-tree', '-r', '--name-only'], '@{u}');
+    // Unlike `diff-index`, `diff` does not list a file of which only the time changed.
+    const diff = ['-c', 'diff.autoRefreshIndex=true', 'diff', '--name-only', '--no-renames'];
+    const changed = listSessions(repo, diff, '@{u}');
+    if (paths === undefined || changed === undefined) return new Set();
+    const isChanged = new Set(changed);
+    return new Set(paths.filter((path) => !isChanged.has(path)));
+  };
+  return (repoDst, rels) => {
+    if (rels.length === 0) return new Set();
+    same ??= read();
+    const known = same;
+    const pathOf = (rel: string): string => relative(repo, join(repoDst, rel)).split(sep).join('/');
+    return new Set(rels.filter((rel) => known.has(pathOf(rel))));
   };
 }
 

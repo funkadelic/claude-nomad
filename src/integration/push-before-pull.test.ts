@@ -216,6 +216,20 @@ describe.skipIf(!hasBinary('git', '--version') || !hasBinary('gitleaks', 'versio
         },
       );
 
+      it.each([[[]], [['--full-scan']]])(
+        'lines cut here after a push that could not reach the remote do not go out (%j)',
+        (args) => {
+          push();
+          writeFileSync(join(local, 'one.jsonl'), `${NEW}{"c":3}\n`);
+          g(['remote', 'set-url', '--push', 'origin', join(tmp, 'nowhere')], a.repo);
+          expect(runNomad(a, ['push']).status).not.toBe(0);
+          g(['remote', 'set-url', '--push', 'origin', origin], a.repo);
+          writeFileSync(join(local, 'one.jsonl'), NEW);
+          push(...args);
+          expect(synced()).toBe(NEW.trim());
+        },
+      );
+
       it('says that lines cut here stay when the record of the last push is gone', () => {
         writeFileSync(join(local, 'one.jsonl'), NEW);
         push();

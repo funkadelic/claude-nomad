@@ -8,7 +8,7 @@ import { claudeHome, repoHome, HOST, type PathMap } from '../core/config.ts';
 import { escapeUnsafe } from '../core/escape-unsafe.ts';
 import { type Manifest, type ManifestDiff } from './manifest.ts';
 import { forgetPushed, isGrownEntry, listGrownLocally } from './remap.grown.ts';
-import { headReader } from './remap.head.ts';
+import { headReader, upstreamReader } from './remap.head.ts';
 import {
   clearStrayCopies,
   planProject,
@@ -384,6 +384,7 @@ export function remapPush(
     selection: opts.selection,
     deleted,
     compareWithHead: headReader(repo),
+    matchesUpstream: upstreamReader(repo),
     record: opts.record,
     copyLocal: copyDirJsonlOnly,
   };

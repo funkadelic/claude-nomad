@@ -6,7 +6,12 @@ import { die, log } from '../core/utils.ts';
 import { renameAtomicRetry } from '../core/utils.fs.ts';
 import { type Manifest, type ManifestDiff } from './manifest.ts';
 import { isGrownEntry } from './remap.grown.ts';
-import { restoreKept, type CompareWithHead, type Restore } from './remap.head.ts';
+import {
+  restoreKept,
+  type CompareWithHead,
+  type MatchesUpstream,
+  type Restore,
+} from './remap.head.ts';
 import {
   applySelective,
   obstruction,
@@ -61,23 +66,22 @@ function assertReachable(localDir: string): void {
 
 /** What tells a session another machine continued from one that was cut here. */
 export type SyncedVersions = {
-  compareWithHead: CompareWithHead;
+  matchesUpstream: MatchesUpstream;
+  /** Files of the last push's manifest, by absolute local path; `undefined` without one. */
   record?: Manifest['files'];
 };
 
 /**
  * Which of the local transcripts `rels` another machine continued: the synced copy starts with the
- * local one and is longer. Only a copy that matches git HEAD counts. Any other is what a stopped
- * push left, and may hold lines that were cut here since. Neither does a local file that is shorter
- * than at the last push: its lines were cut here, and the cut has to go out.
- *
- * @param record - Files of the last push's manifest, by absolute local path.
+ * local one and is longer. Only a copy that matches the upstream commit counts. Any other is what a
+ * stopped push left, and may hold lines that were cut here since. Neither does a local file that is
+ * shorter than at the last push: its lines were cut here, and the cut has to go out.
  */
 export function continuedElsewhere(
   localDir: string,
   repoDst: string,
   rels: string[],
-  { compareWithHead, record }: SyncedVersions,
+  { matchesUpstream, record }: SyncedVersions,
 ): Set<string> {
   const longer = rels.filter((rel) => {
     const src = join(localDir, rel);
@@ -85,9 +89,7 @@ export function continuedElsewhere(
     if (obstruction(repoDst, dst) !== undefined || !isGrownEntry(src, dst)) return false;
     return (record?.[src]?.size ?? 0) <= lstatSync(src).size;
   });
-  const { leftover, restore } = compareWithHead(repoDst, longer);
-  const unsynced = new Set([...leftover, ...restore.map((r) => r.rel)]);
-  return new Set(longer.filter((rel) => !unsynced.has(rel)));
+  return matchesUpstream(repoDst, longer);
 }
 
 /** `sel` without the changed files of `localDir` that another machine continued, and their count. */
@@ -111,7 +113,7 @@ function withoutContinued(
  * git HEAD does not have it. The last cannot come from another machine, as push rebases first.
  *
  * @param deleted - Absolute local paths the old manifest has and this machine no longer has.
- * @param record - Files of the last push's manifest, by absolute local path.
+ * @param versions - Without it, every local file is copied in.
  */
 export function planMirror(
   localDir: string,
@@ -119,7 +121,7 @@ export function planMirror(
   compareWithHead: CompareWithHead,
   deleted: readonly string[] = [],
   cap?: number,
-  record?: Manifest['files'],
+  versions?: SyncedVersions,
 ): MirrorPlan {
   assertPlainLocalDir(localDir);
   const staged = new Set(stageableFiles(localDir, cap));
@@ -150,7 +152,9 @@ export function planMirror(
     const drop = isOverCap(rel) || gone.has(rel) || isDeletedLink(rel);
     (drop ? remove : rest).push(rel);
   }
-  const behind = continuedElsewhere(localDir, repoDst, [...staged], { compareWithHead, record });
+  const behind = versions
+    ? continuedElsewhere(localDir, repoDst, [...staged], versions)
+    : new Set<string>();
   const { leftover, restore } = compareWithHead(repoDst, rest);
   remove.push(...leftover);
   return {
@@ -230,7 +234,7 @@ function assertTempNamesFree(logical: string, map: PathMap): void {
 }
 
 /** What every project of one push shares. */
-export type PushContext = {
+export type PushContext = SyncedVersions & {
   /** Sync repo root. */
   repo: string;
   map: PathMap;
@@ -239,8 +243,6 @@ export type PushContext = {
   /** Paths the old manifest has and this machine no longer has; `undefined` with no manifest. */
   deleted: readonly string[] | undefined;
   compareWithHead: CompareWithHead;
-  /** Files of the last push's manifest, by absolute local path; `undefined` without one. */
-  record?: Manifest['files'];
   /** Copy one local project folder to a path that holds nothing. */
   copyLocal: (localDir: string, dst: string) => void;
 };
@@ -279,14 +281,7 @@ export function planProject(
     };
   }
   assertTempNamesFree(logical, ctx.map);
-  const plan = planMirror(
-    localDir,
-    repoDst,
-    ctx.compareWithHead,
-    ctx.deleted,
-    undefined,
-    ctx.record,
-  );
+  const plan = planMirror(localDir, repoDst, ctx.compareWithHead, ctx.deleted, undefined, ctx);
   const write = (): boolean => {
     applyMirror(plan, ctx.repo, repoDst, (tmp) => ctx.copyLocal(localDir, tmp));
     return plan.staged;

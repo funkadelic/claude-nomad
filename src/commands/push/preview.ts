@@ -30,7 +30,7 @@ import { claudeExtraRoot } from '../../sync/extras/core.ts';
 import { copyExtras } from '../../sync/extras/extras.ts';
 import { type Manifest, type ManifestDiff } from './manifest.ts';
 import { copyDirJsonlOnly } from '../../sync/remap.ts';
-import { headReader } from '../../sync/remap.head.ts';
+import { upstreamReader } from '../../sync/remap.head.ts';
 import { continuedElsewhere, type SyncedVersions } from '../../sync/remap.mirror.ts';
 import { hasAnyFile, listFiles } from '../../sync/remap.size.ts';
 import {
@@ -134,7 +134,7 @@ function stageSessions(
   assertPlainProjectsRoot(repoHome());
   const repoProjects = join(repoHome(), 'shared', 'projects');
 
-  const versions = { compareWithHead: headReader(repoHome()), record };
+  const versions = { matchesUpstream: upstreamReader(repoHome()), record };
   let staged = 0;
   for (const dir of readdirSync(localProjects)) {
     const logical = reverse.get(dir);

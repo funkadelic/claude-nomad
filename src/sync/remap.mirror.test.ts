@@ -19,8 +19,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { findGitlinks } from '../commands/push/checks.ts';
 import { HOST, type PathMap } from '../core/config.ts';
-import { g, gitInit } from '../test-support/git.ts';
-import { headReader } from './remap.head.ts';
+import { g, gitInit, makeCommit } from '../test-support/git.ts';
+import { headReader, upstreamReader } from './remap.head.ts';
 import {
   applyMirror,
   clearStrayCopies,
@@ -456,6 +456,7 @@ describe('full re-copy of one project', () => {
           selection: undefined,
           deleted: undefined,
           compareWithHead: headReader(repo),
+          matchesUpstream: upstreamReader(repo),
           copyLocal: copyDirJsonlOnly,
         };
         expect(() => planProject('p', local, dst, ctx)).toThrow(
@@ -493,5 +494,19 @@ describe('reportBehind', () => {
     log.mockRestore();
     if (text === undefined) expect(said).toBe('');
     else expect(said).toContain(text);
+  });
+});
+
+describe('upstreamReader', () => {
+  it('confirms nothing when git cannot answer', () => {
+    const root = mkdtempSync(join(tmpdir(), 'nomad-upstream-'));
+    const dst = join(root, 'shared', 'projects', 'p');
+    mkdirSync(dst, { recursive: true });
+    writeFileSync(join(dst, 's.jsonl'), 'x\n');
+    expect(upstreamReader(root)(dst, ['s.jsonl'])).toEqual(new Set());
+    gitInit(root);
+    makeCommit(root, 'shared/projects/p/s.jsonl', 'x\n', 'no upstream');
+    expect(upstreamReader(root)(dst, ['s.jsonl'])).toEqual(new Set());
+    rmSync(root, { recursive: true, force: true });
   });
 });
