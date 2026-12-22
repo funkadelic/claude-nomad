@@ -16,6 +16,7 @@ import { previewPushLeaks, type PreviewOpts } from './preview.ts';
 import { readPushStatus, stageAll } from '../held-files.ts';
 import { headResolves } from './first-push.ts';
 import { assertStagedUnderCap } from './size-gate.ts';
+import type { Rewrites } from '../../sync/remap.base.ts';
 import { shQuotePrintable } from '../../sync/resume.ts';
 import { escapeUnsafe } from '../../sync/settings-classify.ts';
 import { withSpinner } from '../../render/spinner.ts';
@@ -123,6 +124,7 @@ export async function commitAndPush(
   st.globalConfig = collectGlobalConfigChanges(repo, HOST, { staged: true, map });
   let verdict = withSpinner('Scanning for secrets', () => scanPushVerdict(repo));
   const hadLeak = verdict.leak;
+  const rewrites: Rewrites = new Map();
   if (verdict.leak) {
     // A composing caller has not printed any push context yet, so name the
     // flow the detached inline trees below belong to.
@@ -130,7 +132,7 @@ export async function commitAndPush(
     // Unconditional regardless of `render`: the interactive recovery menu /
     // recovery body needs the tree already visible before it prints.
     renderPushTree(st, verdict);
-    verdict = await resolveLeakFindings(verdict, ts, map, resolution);
+    verdict = await resolveLeakFindings(verdict, ts, map, { ...resolution, rewrites });
     // Backstop: every recovery path is expected to throw on an unresolved
     // leak, but the value being guarded here is the entire reason the push
     // pipeline exists, so it is re-asserted at the one place that matters,
@@ -153,7 +155,7 @@ export async function commitAndPush(
   // remotely, so a manifest-write failure is best-effort: warn but do not fail
   // the command (the worst case is one redundant full rescan next push).
   try {
-    st.remap.settle?.(newManifest, hadLeak);
+    st.remap.settle?.(newManifest, rewrites);
     writeManifest(manifestPath(), newManifest);
   } catch (err) {
     warn(`could not write push manifest (next push will full-rescan): ${String(err)}`);

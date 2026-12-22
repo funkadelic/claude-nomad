@@ -1,12 +1,14 @@
 import { execFileSync } from 'node:child_process';
 import {
   appendFileSync,
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   rmSync,
+  statSync,
   symlinkSync,
   truncateSync,
   utimesSync,
@@ -22,6 +24,7 @@ import { HOST, manifestPath, MAX_SESSION_FILE_BYTES } from '../core/config.ts';
 import { encodePath } from '../core/utils.json.ts';
 import { g, gitInit, gitOut, makeBareOrigin } from '../test-support/git.ts';
 import { knownFiles, readManifest, writeManifest, type Manifest } from './manifest.ts';
+import { noteRewrite, type Rewrites } from './remap.base.ts';
 import { remapPull, remapPush } from './remap.ts';
 
 describe('session files another machine changed', () => {
@@ -100,12 +103,12 @@ describe('session files another machine changed', () => {
     /** What happens between the check for changes and the copy. */
     meanwhile?: () => void;
     /** What leak recovery does before the commit. */
-    recovery?: () => void;
+    recovery?: (rewrites: Rewrites) => void;
   };
   const namesIn = (all: string, re: RegExp): string[] =>
     (re.exec(all)?.[1] ?? '').replaceAll(`${P}/`, '').split(', ').filter(Boolean).sort();
   const saidIn = (all: string) => ({
-    kept: namesIn(all, /newer than here: (.*?)\. The next/s),
+    kept: namesIn(all, /different here: (.*?)\. As far as/s),
     spared: namesIn(all, /that you deleted here, because .*? too: (.*?)\. The next/s),
     replaced: namesIn(all, /may have changed too: (.*?)\. The other/s),
   });
@@ -123,23 +126,32 @@ describe('session files another machine changed', () => {
     const before = status();
     const dry = listen(() => remapPush('20261222-000000', { ...opts, dryRun: true }));
     expect(status()).toBe(before);
+    const rewrites: Rewrites = new Map();
     const real = listen(() => {
       const result = remapPush('20261222-000000', opts);
       if (status() === '') {
         result.reportReplaced!(false);
         return result;
       }
-      recovery?.();
+      recovery?.(rewrites);
       publish();
-      result.settle!(sel.newManifest, recovery !== undefined);
+      result.settle!(sel.newManifest, rewrites);
       writeManifest(manifestPath(), sel.newManifest);
       result.reportReplaced!(true);
       return result;
     });
-    expect(saidIn(dry.all)).toEqual(saidIn(real.all));
+    // Leak recovery can drop a file, which a dry run cannot know.
+    if (recovery === undefined) expect(saidIn(dry.all)).toEqual(saidIn(real.all));
     expect(dry.result.wouldPush).toEqual(real.result.pushed);
     expect(dry.result.withheld).toEqual(real.result.withheld);
     return { ...saidIn(real.all), all: real.all, dry: dry.all, pushed: real.result.pushed };
+  };
+  /** What Redact does to a local file. */
+  const redact = (rewrites: Rewrites, rel: string, body: string): void => {
+    const file = join(local, rel);
+    const before = statSync(file);
+    writeFileSync(file, body);
+    noteRewrite(rewrites, file, before, statSync(file));
   };
   /** This machine writes and pushes `files`. */
   const sent = (files: Record<string, string>): void => {
@@ -382,7 +394,7 @@ describe('session files another machine changed', () => {
       map({ q: join(root, 'proj') });
       put(join(repo, 'shared/projects/q/n/a.md'), 'theirs');
       publish();
-      expect(push({ full: true }).all).toContain('newer than here: shared/projects/q/n/a.md.');
+      expect(push({ full: true }).all).toContain('different here: shared/projects/q/n/a.md.');
     });
 
     it('an ordinary push keeps it on a machine that only pulled', () => {
@@ -572,7 +584,8 @@ describe('session files another machine changed', () => {
 
   it('after leak recovery the record holds what went out', () => {
     sent({ 'keep.txt/a': 'token old\n', 'same.jsonl': '1\n', 'drop/a': '1\n', 'drop/b': '1\n' });
-    there({ 'keep.txt/a': 'token old\nb\n' });
+    sent({ 'unseen.txt/a': 'token old\n' });
+    there({ 'keep.txt/a': 'token old\nb\n', 'unseen.txt/a': 'token old\nb\n' });
     here('red.jsonl', 'token\n');
     here('drop/a', 'token\n');
     truncateSync(join(local, 'same.jsonl'), 0);
@@ -581,13 +594,19 @@ describe('session files another machine changed', () => {
     truncateSync(tooBig, MAX_SESSION_FILE_BYTES + 1);
     utimesSync(join(local, 'keep.txt/a'), 1, 1);
     edit((f) => (f[join(local, 'keep.txt/a')].hash = ''));
-    const recovery = (): void => {
-      // Redact one session, which gets a new line right after, and the file that is not sent.
+    const recovery = (rewrites: Rewrites): void => {
+      // Redact one session, which gets a new line right after, and two files that are not sent.
       const red = '[REDACTED:x]';
       put(join(repo, P, 'red.jsonl'), `${red}\n`);
-      here('red.jsonl', `${red}\nlater\n`);
-      put(join(repo, P, 'keep.txt/a'), `${red} old\nb\n`);
-      here('keep.txt/a', `${red} old\n`);
+      redact(rewrites, 'red.jsonl', `${red}\n`);
+      appendFileSync(join(local, 'red.jsonl'), 'later\n');
+      for (const rel of ['keep.txt/a', 'unseen.txt/a']) {
+        put(join(repo, P, rel), `${red} old\nb\n`);
+        redact(rewrites, rel, 'token [REDACTED:y]\n');
+        redact(rewrites, rel, `${red} old\n`);
+      }
+      // Redacted first, and then dropped after all.
+      redact(rewrites, 'drop/a', `${red}\n`);
       rmSync(join(repo, P, 'drop'), { recursive: true });
     };
     expect(push({ recovery })).toMatchObject({ ...quiet, kept: ['keep.txt/a'] });
@@ -598,11 +617,16 @@ describe('session files another machine changed', () => {
       'keep.txt/a',
       'red.jsonl',
       'same.jsonl',
+      'unseen.txt/a',
     ]);
     rmSync(tooBig);
-    expect(push({ full: true })).toMatchObject({ ...quiet, kept: ['keep.txt/a'], pushed: ['p'] });
+    // An ordinary push sees no change in them either.
+    expect(push()).toMatchObject({ ...quiet, pushed: ['p'] });
+    expect(push({ full: true }).kept).toEqual(['keep.txt/a', 'unseen.txt/a']);
     expect(inRepo('red.jsonl')).toBe('[REDACTED:x]\nlater\n');
-    expect(inRepo('keep.txt/a')).toBe('[REDACTED:x] old\nb\n');
+    for (const rel of ['keep.txt/a', 'unseen.txt/a']) {
+      expect(inRepo(rel)).toBe('[REDACTED:x] old\nb\n');
+    }
   });
 
   it('a kept file that is deleted or edited during leak recovery counts as changed here', () => {
@@ -611,7 +635,7 @@ describe('session files another machine changed', () => {
     here('new.jsonl', '1\n');
     const recovery = (): void => {
       gone('n/a.md');
-      here('n/b.md', 'edited here');
+      here('n/b.md', 'edited here, [REDACTED:x]');
     };
     expect(push({ full: true, recovery })).toMatchObject({
       kept: ['n/a.md', 'n/b.md', 'n/c.md'],
@@ -619,7 +643,85 @@ describe('session files another machine changed', () => {
     expect(push()).toMatchObject({ kept: [], spared: ['n/a.md'], replaced: ['n/b.md'] });
   });
 
+  it.each<[string, (rewrites: Rewrites) => void]>([
+    [
+      'before Redact',
+      (rewrites) => {
+        here('n/a.md', 'token old, edited');
+        redact(rewrites, 'n/a.md', '[REDACTED:x] old, edited');
+      },
+    ],
+    [
+      'after Redact',
+      (rewrites) => {
+        redact(rewrites, 'n/a.md', '[REDACTED:x] old');
+        here('n/a.md', '[REDACTED:x] old, edited');
+      },
+    ],
+    [
+      'between two rounds of Redact',
+      (rewrites) => {
+        redact(rewrites, 'n/a.md', '[REDACTED:x] old');
+        here('n/a.md', '[REDACTED:x] old, token edited');
+        redact(rewrites, 'n/a.md', '[REDACTED:x] old, [REDACTED:x] edited');
+      },
+    ],
+  ])('an older file edited %s counts as changed here', (_name, recovery) => {
+    sent({ 'n/a.md': 'token old' });
+    there({ 'n/a.md': 'theirs' });
+    here('new.jsonl', '1\n');
+    push({ recovery });
+    expect(inRepo('n/a.md')).toBe('theirs');
+    const mine = readFileSync(join(local, 'n/a.md'), 'utf8');
+    expect(push()).toMatchObject({ ...quiet, replaced: ['n/a.md'] });
+    expect(inRepo('n/a.md')).toBe(mine);
+  });
+
+  it('does not say that a dropped session replaced another version', () => {
+    sent({ 's.jsonl': '1\n', 't.jsonl': '1\n' });
+    const both = { 's.jsonl': '1\n2b\n', 't.jsonl': '1\n2b\n' };
+    there(both);
+    here('s.jsonl', '1\n2a\n');
+    here('t.jsonl', '1\n2a\n');
+    const said = push({ recovery: () => rmSync(join(repo, P, 's.jsonl')) });
+    expect(said.replaced).toEqual(['t.jsonl']);
+    expect(said.all).toContain(`:${P}/t.jsonl' >`);
+    gone('s.jsonl');
+    there(both);
+    here('t.jsonl', '1\n2a\n3a\n');
+    expect(push({ recovery: () => rmSync(join(repo, P, 't.jsonl')) }).replaced).toEqual([]);
+  });
+
   describe('the record of a pull', () => {
+    it('knows each copied file, so the next push need not read them again', () => {
+      there({ 's.jsonl': '1\n', 's/a.txt': 'a', 'memory/n.md': 'note' });
+      pull();
+      const sizes = Object.entries(entries()).map(([abs, { size, mtime }]) => {
+        const st = statSync(abs);
+        return st.size === size && st.mtimeMs === mtime;
+      });
+      expect(sizes).toEqual([true, true, true, true]);
+    });
+
+    // A stand-in for git on the PATH edits the note while the pull asks git about the sync repo. It
+    // waits first, as file times can be 10 ms apart at best.
+    it.skipIf(process.platform === 'win32')('has an edit made right after the copy', () => {
+      sent({ 'n/a.md': 'todo [ ] x' });
+      there({ 'n/a.md': 'todo [ ] y' });
+      const git = execFileSync('which', ['git']).toString().trim();
+      const bin = join(root, 'bin');
+      put(join(root, 'edit'), 'todo [x] y');
+      const edit = `case " $* " in *" rev-list "*) sleep 0.1; cp '${root}/edit' '${local}/n/a.md';; esac`;
+      put(join(bin, 'git'), `#!/bin/sh\n${edit}\nexec '${git}' "$@"\n`);
+      chmodSync(join(bin, 'git'), 0o755);
+      vi.stubEnv('PATH', `${bin}:${process.env.PATH}`);
+      pull();
+      vi.stubEnv('PATH', process.env.PATH!.slice(bin.length + 1));
+      expect(readFileSync(join(local, 'n/a.md'), 'utf8')).toBe('todo [x] y');
+      expect(push()).toMatchObject({ ...quiet, pushed: ['p'] });
+      expect(inRepo('n/a.md')).toBe('todo [x] y');
+    });
+
     it('is left alone when git cannot tell what is upstream', () => {
       sent({ 's.jsonl': '1\n', 't.jsonl': '1\n' });
       const old = entries();

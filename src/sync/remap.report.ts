@@ -1,6 +1,7 @@
 /** What push tells the user about session files that another machine changed too. */
 
-import { extname, sep } from 'node:path';
+import { lstatSync } from 'node:fs';
+import { extname, join, sep } from 'node:path';
 
 import { gitCaptureRaw, log, warn } from '../core/utils.ts';
 import type { ProjectPush } from './remap.mirror.ts';
@@ -39,9 +40,9 @@ export function reportSessions(
   const spared = projects.flatMap((p) => [...p.judged.spared.values()]);
   if (older.length > 0) {
     log(
-      `${verb} ${files(older.length)} in the sync repo that ${older.length === 1 ? 'is' : 'are'} newer than here: ${nameList(older)}. ` +
-        `The next pull brings the newer ${older.length === 1 ? 'version' : 'versions'} to this machine. ` +
-        'If you cut lines from the end of a session here yourself, they are still in the sync repo.',
+      `${verb} ${files(older.length)} in the sync repo that ${older.length === 1 ? 'is' : 'are'} different here: ${nameList(older)}. ` +
+        `As far as nomad can tell, ${older.length === 1 ? 'the version here has' : 'the versions here have'} not changed since the last sync, so push does not send ${older.length === 1 ? 'it' : 'them'}. ` +
+        `The next pull replaces ${older.length === 1 ? 'it' : 'them'}, after a backup.`,
     );
   }
   if (tooBig.length > 0) {
@@ -71,16 +72,22 @@ export function replacedReporter(
   repo: string,
   projects: readonly ProjectPush[],
 ): (isSent: boolean) => void {
-  const replaced = projects.flatMap((p) => [...p.judged.replaced]);
-  if (replaced.length === 0) return () => undefined;
+  const all = projects.flatMap((p) => [...p.judged.replaced]);
+  if (all.length === 0) return () => undefined;
   const commit = gitCaptureRaw(['rev-parse', '@{u}'], repo).trim();
-  const [first] = replaced;
-  const version = shQuotePrintable(`${commit}:${first}`);
-  const file = shQuotePrintable(`other-version${extname(first)}`);
-  return (isSent) =>
+  return (isSent) => {
+    // Drop takes a file out of the push again.
+    const isThere = (path: string): boolean =>
+      lstatSync(join(repo, path), { throwIfNoEntry: false }) !== undefined;
+    const replaced = all.filter(([, by]) => !isSent || isThere(by)).map(([path]) => path);
+    if (replaced.length === 0) return;
+    const [first] = replaced;
+    const version = shQuotePrintable(`${commit}:${first}`);
+    const file = shQuotePrintable(`other-version${extname(first)}`);
     warn(
       `this machine's copy ${isSent ? 'replaced' : 'would replace'} ${files(replaced.length)} that another machine may have changed too: ${nameList(replaced)}. ` +
         `The other ${replaced.length === 1 ? 'version stays' : 'versions stay'} in the sync repo's Git history. ` +
         `To save the other version of the first one to a file, run \`git -C ${shQuotePrintable(repo)} show ${version} > ${file}\``,
     );
+  };
 }

@@ -233,7 +233,7 @@ describe.skipIf(!hasBinary('git', '--version') || !hasBinary('gitleaks', 'versio
         push();
         rmSync(manifest);
         writeFileSync(join(local, 'one.jsonl'), OLD);
-        expect(push()).toContain('If you cut lines from the end of a session here');
+        expect(push()).toContain('As far as nomad can tell, the version here has not changed');
         expect(synced()).toBe(NEW.trim());
       });
 
@@ -300,20 +300,29 @@ describe.skipIf(!hasBinary('git', '--version') || !hasBinary('gitleaks', 'versio
         expect(inOrigin()).toEqual(['gone.jsonl', 'new.jsonl']);
       });
 
-      it('redacting one file of a session leaves the newer transcript in the sync repo', () => {
-        push();
-        changeThere();
+      it('redacting a session leaves its newer files in the sync repo', () => {
         // Built at runtime so no secret sits in this file.
-        const secret = ['gh', 'p_', 'BCcU4rgWmX3aPlSt9bN6yKzD7vH2eF8oG1qZ'].join('');
-        const sub = join(local, 'one', 'sub.jsonl');
-        mkdirSync(join(local, 'one'));
-        writeFileSync(sub, `{"text":"tok=${secret}"}\n`);
+        const token = (tail: string): string => ['gh', 'p_', tail].join('');
+        const [older, newer] = [
+          token('BCcU4rgWmX3aPlSt9bN6yKzD7vH2eF8oG1qZ'),
+          token('Zz9Yy8Xx7Ww6Vv5Uu4Tt3Ss2Rr1Qq0Pp9Oo8'),
+        ];
+        const [sub, notes] = ['sub.jsonl', 'notes.txt'].map((f) => join(local, 'one', f));
+        const [subPath, notesPath] = ['sub.jsonl', 'notes.txt'].map((f) => `${SESSIONS}/one/${f}`);
+        push();
+        // In the sync repo from before gitleaks knew it.
+        pushUpstreamChange(origin, tmp, notesPath, `${older}\n`, 'notes');
+        expect(runNomad(a, ['pull']).status).toBe(0);
+        changeThere();
+        pushUpstreamChange(origin, tmp, notesPath, `${older}\nfrom b\n`, 'more notes');
+        writeFileSync(sub, `{"text":"tok=${newer}"}\n`);
         const before = new Date(Date.now() - 3_600_000);
-        for (const f of [sub, join(local, 'one.jsonl')]) utimesSync(f, before, before);
+        for (const f of [sub, notes, join(local, 'one.jsonl')]) utimesSync(f, before, before);
         push('--redact-all');
         expect(synced()).toBe(THEIRS.trim());
-        expect(synced(`${SESSIONS}/one/sub.jsonl`)).toContain('REDACTED');
-        expect(readFileSync(sub, 'utf8')).not.toContain(secret);
+        expect(synced(subPath)).toContain('REDACTED');
+        expect(synced(notesPath)).toMatch(/^\[REDACTED:.*\]\nfrom b$/);
+        expect(readFileSync(notes, 'utf8')).not.toContain(older);
         // What was recorded is what went out, so nothing is left to send.
         expect(push()).toContain('nothing to commit');
       });

@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { EXIT } from '../../../core/exit-codes.ts';
+import type { Rewrites } from '../../../sync/remap.base.ts';
 import type * as spinnerModule from '../../../render/spinner.ts';
 import type * as utilsFsModule from '../../../core/utils.fs.ts';
 import type * as utilsModule from '../../../core/utils.ts';
@@ -278,14 +279,17 @@ describe('redact progress', () => {
     useAnimatedSpinner();
     const { transcript } = makeSession();
     const { resolveLeakFindings } = await import('./recovery.ts');
+    const rewrites: Rewrites = new Map();
     await resolveLeakFindings(leakVerdict([makeFinding()]), 'ts', map, {
       isTTYCheck: () => true,
       makePrompt: () => () => Promise.resolve('r'),
+      rewrites,
       printLegend: vi.fn(),
       nowMs: farFuture,
       scan: scanHit(transcript),
       scanVerdict: () => CLEAN,
     });
+    expect([...rewrites.keys()]).toEqual([transcript]);
     const counts = workerTexts.filter((t) => t.includes('scanning file'));
     expect(counts.map((t) => t.replace('\x1b[K', ''))).toEqual([
       'Redacting secrets  scanning file 1/3',

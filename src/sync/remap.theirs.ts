@@ -73,8 +73,8 @@ export type Judged = {
   tooBig: Set<string>;
   /** Repo paths of files deleted here that stay in the sync repo, by path in the project folder. */
   spared: Map<string, string>;
-  /** Repo paths of upstream versions that this machine's replace. */
-  replaced: Set<string>;
+  /** Upstream versions that this machine's replace: repo path of each, and of the file that does. */
+  replaced: Map<string, string>;
   /** Repo paths that must hold the upstream version after the push. */
   stay: Set<string>;
 };
@@ -251,7 +251,7 @@ export function judgeProject(
     keep: new Map(),
     tooBig: new Set(),
     spared: new Map(),
-    replaced: new Set(),
+    replaced: new Map(),
     stay: new Set(),
   };
   if (t.sessions.size === 0) return judged;
@@ -274,8 +274,10 @@ export function judgeProject(
     const blob = blobs.get(o.src)!;
     const verdict = decide(t, o, blob, past);
     if (verdict === 'send') continue;
-    if (verdict === 'keep') judged.keep.set(o.rel, blob);
-    for (const p of o.theirs) judged[verdict === 'keep' ? 'stay' : 'replaced'].add(p);
+    if (verdict === 'keep') {
+      judged.keep.set(o.rel, blob);
+      o.theirs.forEach((p) => judged.stay.add(p));
+    } else o.theirs.forEach((p) => judged.replaced.set(p, o.path));
   }
   for (const { rel, path } of deleted.filter((o) => !judged.replaced.has(o.path))) {
     judged.spared.set(rel, path);

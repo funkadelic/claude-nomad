@@ -18,6 +18,7 @@ import { dirname, join, relative, sep } from 'node:path';
 import type { PathMap } from '../../../core/config.ts';
 import { claudeHome, HOST, repoHome } from '../../../core/config.ts';
 import { assertSafeLogical } from '../../../core/config.sharedDirs.guard.ts';
+import { noteRewrite, type Rewrites } from '../../../sync/remap.base.ts';
 import { obstruction } from '../../../sync/remap.selective.ts';
 import { applyRedactions } from '../../redact/core.ts';
 import { resolveLiveTranscript } from '../../redact/redact.ts';
@@ -146,6 +147,7 @@ function redactStaged(dirty: readonly DirtyFile[], localDir: string, stagedDir: 
  * @param map Parsed path-map for staged-tree path resolution.
  * @param nowMs Injectable clock for the live-session mtime check.
  * @param scan Injectable scan function for local re-scan (default: `scanFile`).
+ * @param rewrites Collects the local files that were rewritten.
  * @returns True when the redaction was applied; false when refused or failed.
  */
 export function applyRedact(
@@ -154,6 +156,7 @@ export function applyRedact(
   map: PathMap,
   nowMs: () => number,
   scan: ScanFn = scanFile,
+  rewrites: Rewrites = new Map(),
 ): boolean {
   /** Emit a refusal message and return false. */
   const refuse = (msg: string): false => {
@@ -221,6 +224,7 @@ export function applyRedact(
         dryRun: false,
         stagedDir,
         note: (msg) => later(() => warn(msg)),
+        onRewrite: (path, before, after) => noteRewrite(rewrites, path, before, after),
       });
       if (redacted(result)) redactStaged(result.dirty, dirname(localPath), stagedProjectDir);
       return result;

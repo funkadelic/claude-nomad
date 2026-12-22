@@ -7,7 +7,7 @@ import { assertSafeLocalRoot } from './extras/guards.ts';
 import { claudeHome, repoHome, HOST, type PathMap } from '../core/config.ts';
 import { escapeUnsafe } from '../core/escape-unsafe.ts';
 import { type Manifest, type ManifestDiff } from './manifest.ts';
-import { recordPulled, settleManifest } from './remap.base.ts';
+import { recordPulled, settleManifest, type Look, type Rewrites } from './remap.base.ts';
 import { isGrownEntry, listGrownLocally } from './remap.grown.ts';
 import { headReader } from './remap.head.ts';
 import {
@@ -82,22 +82,38 @@ function atomicMirror(src: string, dst: string, options: Parameters<typeof cpSyn
  * @param dst - Host-side `~/.claude/projects/<encoded>/` dir; local-only
  *   entries survive unchanged after the overlay.
  * @param kept - Collects the absolute local paths of the grown transcripts kept.
+ * @param looks - Collects how each copied file looked right after its copy.
  */
-function overlaySessionDir(src: string, dst: string, kept: string[]): void {
+function overlaySessionDir(
+  src: string,
+  dst: string,
+  kept: string[],
+  looks: Map<string, Look>,
+): void {
   stripCollidingDstSymlinks(src, dst, () => false);
+  let last: string | undefined;
+  // cpSync asks about an entry once it has copied the one before.
+  const lookAtLast = (): void => {
+    const st = last === undefined ? undefined : statSync(last, { throwIfNoEntry: false });
+    if (st?.isFile()) looks.set(last!, { size: st.size, mtimeMs: st.mtimeMs });
+  };
   // Checked per entry as cpSync reaches it, not in an earlier walk, so an append
   // during the copy of earlier files is still seen. Claude Code offers no lock to close the rest.
   cpSyncGuarded(
     src,
     dst,
     (srcEntry) => {
+      lookAtLast();
       const dstEntry = join(dst, relative(src, srcEntry));
-      if (!isGrownEntry(srcEntry, dstEntry)) return true;
+      const isGrown = isGrownEntry(srcEntry, dstEntry);
+      last = isGrown ? undefined : dstEntry;
+      if (!isGrown) return true;
       kept.push(dstEntry);
       return false;
     },
     'overlaySessionDir',
   );
+  lookAtLast();
 }
 
 /**
@@ -205,6 +221,7 @@ export function remapPull(
   if (!dryRun) mkdirSync(localProjects, { recursive: true });
 
   const dirs = new Map<string, string>();
+  const looks = new Map<string, Look>();
   let isComplete = false;
   try {
     for (const [logical, hosts] of Object.entries(map.projects)) {
@@ -239,14 +256,14 @@ export function remapPull(
       backupBeforeWrite(dst, ts);
       // Retain-merge overlay (never mirror-replace): local-only transcripts,
       // subagents/ dirs, and memory/ files absent from the repo survive the pull.
-      overlaySessionDir(src, dst, kept);
+      overlaySessionDir(src, dst, kept, looks);
       pulled.push(logical);
       dirs.set(logical, dst);
     }
     isComplete = true;
   } finally {
     // Also after a failure: the projects before it have their files.
-    if (!dryRun) recordPulled(repo, { dirs, kept, isComplete });
+    if (!dryRun) recordPulled(repo, { dirs, looks, kept, isComplete });
   }
   return { unmapped, pulled, wouldPull, grownKept: grownKept + kept.length };
 }
@@ -317,7 +334,7 @@ type RemapPushResult = {
   /** Absolute local paths that are not sent, as the sync repo has a newer version. */
   withheld?: ReadonlySet<string>;
   /** Make the new manifest say what really went out (`settleManifest`). */
-  settle?: (next: Manifest, hadLeak: boolean) => void;
+  settle?: (next: Manifest, rewrites: Rewrites) => void;
   /** Name the versions this machine's replace (`replacedReporter`). */
   reportReplaced?: (isSent: boolean) => void;
 };
@@ -451,7 +468,7 @@ export function remapPush(
       withheld: new Set(
         projects.flatMap((p) => [...p.judged.keep.keys()].map((rel) => join(p.localDir, rel))),
       ),
-      settle: (next, hadLeak) => settleManifest(next, projects, theirs, hadLeak),
+      settle: (next, rewrites) => settleManifest(next, projects, theirs, rewrites),
       reportReplaced,
     };
   } finally {

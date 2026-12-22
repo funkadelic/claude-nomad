@@ -10,7 +10,15 @@
  * other non-`agent-*.jsonl` files) bypass redaction.
  */
 
-import { existsSync, lstatSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  lstatSync,
+  readFileSync,
+  readdirSync,
+  type Stats,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 
 import { applyRedactions, isRecentlyModified } from './core.ts';
@@ -138,6 +146,8 @@ export type SubtreeRedactOptions = {
   stagedDir?: string;
   /** Receives the no-redaction-applied warning (default: `warn`). */
   note?: (msg: string) => void;
+  /** Receives how each file looked when it was read, and after it was rewritten. */
+  onRewrite?: (path: string, before: Stats, after: Stats) => void;
 };
 
 /**
@@ -213,6 +223,7 @@ export function applySubtreeRedactions(
     for (const { path: filePath, findings } of dirty) {
       backupBeforeWrite(filePath, ts);
       const before = readFileSync(filePath, 'utf8');
+      const look = statSync(filePath);
       const after = applyRedactions(before, findings);
       // applyRedactions locates secrets by their `Match` value, not by column.
       // If a finding's Match cannot be found in the file (e.g. a truncated or
@@ -226,6 +237,7 @@ export function applySubtreeRedactions(
         );
       }
       writeFileSync(filePath, after, 'utf8');
+      opts.onRewrite?.(filePath, look, statSync(filePath));
     }
   }
   return { total, dirty, failed };

@@ -3,7 +3,7 @@
  * the sync repo (`blob`), and how the file looked on this machine.
  */
 
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 
 import { manifestPath, MAX_SESSION_FILE_BYTES } from '../core/config.ts';
@@ -37,10 +37,30 @@ function hasUpstream(repo: string): boolean {
   }
 }
 
+/** How a file looked at one moment. */
+export type Look = { size: number; mtimeMs: number };
+
+/** How Redact found and left each local file it rewrote, by absolute path. */
+export type Rewrites = Map<string, { before: Look; after: Look }>;
+
+const isSameLook = (a: Look | undefined, b: Look): boolean =>
+  a?.size === b.size && a.mtimeMs === b.mtimeMs;
+
+/** Add one rewrite of `src`. A file rewritten twice keeps its first look if nothing came between. */
+export function noteRewrite(rewrites: Rewrites, src: string, before: Look, after: Look): void {
+  const prev = rewrites.get(src);
+  rewrites.set(src, {
+    before: prev !== undefined && isSameLook(prev.after, before) ? prev.before : before,
+    after,
+  });
+}
+
 /** What a pull copied. */
 export type PullCopy = {
   /** Local session folder of each project it copied, by logical name. */
   dirs: ReadonlyMap<string, string>;
+  /** How each local file looked right after its copy, by absolute path. */
+  looks: ReadonlyMap<string, Look>;
   /** Absolute local paths of transcripts it kept, as they grew here. */
   kept: readonly string[];
   /** Whether it got through every project. */
@@ -51,7 +71,7 @@ export type PullCopy = {
 function copiedFiles(
   repo: string,
   known: Manifest['files'],
-  dirs: PullCopy['dirs'],
+  { dirs, looks }: Pick<PullCopy, 'dirs' | 'looks'>,
 ): Manifest['files'] {
   const files: Manifest['files'] = {};
   const blobs = blobsAt(repo, '@{u}');
@@ -61,22 +81,23 @@ function copiedFiles(
     const dir = dirs.get(logical);
     const src = dir === undefined ? undefined : join(dir, ...rest);
     if (src === undefined || !existsSync(src) || !statSync(src).isFile()) continue;
-    const { size, mtimeMs } = statSync(src);
-    const isSynced = same.has(path) && statSync(join(repo, path)).size === size;
+    const look = looks.get(src);
+    const isSynced = same.has(path) && statSync(join(repo, path)).size === look?.size;
     const hash = known[src]?.blob === blob ? known[src].hash : '';
-    files[src] = { size: isSynced ? size : -1, mtime: mtimeMs, hash, blob };
+    files[src] = { size: isSynced ? look.size : -1, mtime: look?.mtimeMs ?? 0, hash, blob };
   }
   return files;
 }
 
 /** Record what a pull brought here. A failure only warns, as the files are already in place. */
-export function recordPulled(repo: string, { dirs, kept, isComplete }: PullCopy): void {
+export function recordPulled(repo: string, copy: PullCopy): void {
+  const { kept, isComplete } = copy;
   try {
     const old = readManifest(manifestPath());
     // Without a scanner version, the first push still scans everything.
     const next = old ?? buildManifest({}, '', '');
     const isCurrent = hasUpstream(repo);
-    const copied = isCurrent ? copiedFiles(repo, knownFiles(old), dirs) : {};
+    const copied = isCurrent ? copiedFiles(repo, knownFiles(old), copy) : {};
     const hadIt = new Set(Object.keys(next.files));
     // Without an entry the next push sends them.
     for (const src of kept) delete next.files[src];
@@ -98,12 +119,14 @@ export function recordPulled(repo: string, { dirs, kept, isComplete }: PullCopy)
 const markSynced = (repo: string, commit: string): string =>
   gitCaptureRaw(['update-ref', SYNCED_REF, commit], repo);
 
-/** Whether Redact rewrote `src` since the push looked at it. */
-const isRedacted = (src: string, size: number, mtime: number): boolean => {
-  const st = statSync(src, { throwIfNoEntry: false });
-  if (st === undefined || (st.size === size && st.mtimeMs === mtime)) return false;
-  return readFileSync(src, 'utf8').includes('[REDACTED:');
-};
+/** Whether Redact alone made `src` what it is now, starting from what the push looked at. */
+function isOnlyRedacted(rewrites: Rewrites, src: string, looked: Look): boolean {
+  const rewrite = rewrites.get(src);
+  const now = statSync(src, { throwIfNoEntry: false });
+  return (
+    rewrite !== undefined && isSameLook(looked, rewrite.before) && isSameLook(now, rewrite.after)
+  );
+}
 
 /** Bring the entries of one project in line with the commit that was pushed. */
 function settleProject(
@@ -111,7 +134,7 @@ function settleProject(
   project: ProjectPush,
   { repo, record, sessions }: Theirs,
   now: ReadonlyMap<string, string>,
-  hadLeak: boolean,
+  rewrites: Rewrites,
 ): void {
   const { localDir, repoDst, logical, judged } = project;
   // Remembered until a pull brings them back, so deleting them again goes out.
@@ -123,12 +146,16 @@ function settleProject(
     const path = `shared/projects/${logical}/${rel.split(sep).join('/')}`;
     const entry = next.files[src];
     const [sent, blob] = [join(repoDst, rel), now.get(path)];
-    if (judged.keep.has(rel)) {
-      next.files[src] = { ...entry, blob: judged.keep.get(rel) ?? record[src]?.blob };
-      if (!hadLeak || !isRedacted(src, entry.size, entry.mtime)) continue;
-      // Still the older copy, only without the secret.
+    const oldBlob = looked.has(rel) ? judged.keep.get(rel) : (entry.blob ?? '');
+    if (
+      oldBlob !== undefined &&
+      isOnlyRedacted(rewrites, src, { size: entry.size, mtimeMs: entry.mtime })
+    ) {
+      // Still an old copy, only without the secret.
       const { size, mtimeMs } = statSync(src);
       next.files[src] = { size, mtime: mtimeMs, hash: '', blob: blobsHere(repo, [src]).get(src) };
+    } else if (judged.keep.has(rel)) {
+      next.files[src] = { ...entry, blob: oldBlob ?? record[src]?.blob };
     } else if (blob !== undefined && looked.has(rel)) {
       // What went out, which can have more lines than when the push first looked.
       next.files[src] = { ...entry, blob };
@@ -148,15 +175,15 @@ function settleProject(
  * Correct the manifest a push is about to save. Call it once the push reached the remote.
  *
  * @param next - The new manifest, changed in place. It describes the local files before the push.
- * @param hadLeak - Whether leak recovery ran, which can drop and rewrite files.
+ * @param rewrites - What Redact rewrote during this push.
  */
 export function settleManifest(
   next: Manifest,
   projects: ProjectPush[],
   theirs: Theirs,
-  hadLeak: boolean,
+  rewrites: Rewrites,
 ): void {
   const now = blobsAt(theirs.repo, 'HEAD');
-  for (const project of projects) settleProject(next, project, theirs, now, hadLeak);
+  for (const project of projects) settleProject(next, project, theirs, now, rewrites);
   markSynced(theirs.repo, 'HEAD');
 }
