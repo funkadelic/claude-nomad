@@ -986,6 +986,58 @@ describe.each(TESTED)('push of $name', ({ name, repo, local, push }) => {
     });
   });
 
+  describe('a folder that is a link to its own copy in the sync repo', () => {
+    beforeEach(async () => {
+      mine({ 'x/a.md': 'a\n', 'x/b.md': 'b\n', 'y/a.md': 'y\n' });
+      await send();
+      rmSync(join(local(), 'x'), { recursive: true });
+      symlinkSync(inRepo('x'), join(local(), 'x'));
+    });
+
+    it('stays as it is in the sync repo', async () => {
+      const synced = await send();
+      expect(w.inOrigin(repo)).toEqual({ 'x/a.md': 'a', 'x/b.md': 'b', 'y/a.md': 'y' });
+      expect(lstatSync(inRepo('x')).isDirectory()).toBe(true);
+      expect(readlinkSync(join(local(), 'x'))).toBe(inRepo('x'));
+      expect([synced.replaced, synced.spared, synced.unsent, synced.kept]).toEqual([[], [], [], 0]);
+    });
+
+    it('sends the edits made through it, also when the rest of the folder is put back', async () => {
+      applyFiles(inRepo('x'), { 'a.md': 'edit\n', 'b.md': null, 'new.md': 'new\n' });
+      applyFiles(inRepo('y'), { 'a.md': 'left by a stopped push\n' });
+      await send();
+      expect(w.inOrigin(repo)).toEqual({ 'x/a.md': 'edit', 'x/new.md': 'new', 'y/a.md': 'y' });
+    });
+
+    it('is not sent as a link after another machine deleted it', async () => {
+      theirs({ 'x/a.md': null, 'x/b.md': null });
+      await send();
+      expect(w.inOrigin(repo)).toEqual({ 'y/a.md': 'y' });
+    });
+
+    it('is left alone when the link reaches it another way, never-sync names too', async () => {
+      const alias = join(tmp, 'alias');
+      symlinkSync(w.repo, alias);
+      rmSync(join(local(), 'x'));
+      symlinkSync(join(alias, repo, 'x'), join(local(), 'x'));
+      theirs({ 'x/settings.local.json': '{}\n' });
+      await send();
+      expect(Object.keys(w.inOrigin(repo)).sort()).toEqual([
+        'x/a.md',
+        'x/b.md',
+        'x/settings.local.json',
+        'y/a.md',
+      ]);
+    });
+
+    it('is deleted there once the link is removed here', async () => {
+      await send();
+      rmSync(join(local(), 'x'));
+      await send();
+      expect(w.inOrigin(repo)).toEqual({ 'y/a.md': 'y' });
+    });
+  });
+
   describe('what a stopped push left in the sync repo', () => {
     beforeEach(async () => {
       mine({ 'x/a.md': 'base\n' });

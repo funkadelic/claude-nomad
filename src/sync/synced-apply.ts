@@ -21,6 +21,7 @@ import { escapeUnsafe } from './settings-classify.ts';
 import { planFiles } from './synced-files.ts';
 import {
   hasRealFolder,
+  isWithin,
   recordKey,
   relOnDisk,
   repoPathOf,
@@ -59,15 +60,26 @@ function changedInRepo(root: SyncedRoot, state: SyncedState, rels: string[]): st
 const leftoversOf = (root: SyncedRoot, state: SyncedState): string[] =>
   listFiles(join(state.repo, root.repo)).filter((rel) => !state.theirs.has(repoPathOf(root, rel)));
 
-/** Remove what a stopped push left in the repo folder, and put back the files that stay. */
-function resetFolder(root: SyncedRoot, state: SyncedState, staying: string[]): void {
-  for (const rel of leftoversOf(root, state)) {
+/**
+ * Remove what a stopped push left in the repo folder, and put back the files that stay.
+ *
+ * @param linked - Paths that local links lead to, and that are left alone.
+ */
+function resetFolder(
+  root: SyncedRoot,
+  state: SyncedState,
+  staying: string[],
+  linked: ReadonlySet<string> = new Set(),
+): void {
+  for (const rel of leftoversOf(root, state).filter((rel) => !isWithin(rel, linked))) {
     rmSync(join(state.repo, root.repo, rel), { force: true });
   }
   if (changedInRepo(root, state, staying).length === 0) return;
   const config = ['-c', 'core.longpaths=true', '-c', 'core.autocrlf=false'];
-  const restore = ['restore', '--source=@{u}', '--worktree', '--', root.repo];
-  gitOrFatal([...config, '--literal-pathspecs', ...restore], 'git restore', state.repo);
+  const except = [...linked].map((rel) => `:(exclude,literal)${repoPathOf(root, rel)}`);
+  const paths = [`:(literal)${root.repo}`, ...except];
+  const restore = ['restore', '--source=@{u}', '--worktree', '--', ...paths];
+  gitOrFatal([...config, ...restore], 'git restore', state.repo);
 }
 
 /**
@@ -118,13 +130,16 @@ export function pushFiles(root: SyncedRoot, state: SyncedState, dryRun = false):
   if (dryRun) return;
   const target = join(state.repo, root.repo);
   const changes = new Set([...plan.copy, ...plan.remove]);
-  const staying = plan.rows.filter((r) => r.theirs !== undefined && !changes.has(r.rel));
+  const staying = plan.rows.filter(
+    (r) => r.theirs !== undefined && !changes.has(r.rel) && !isWithin(r.rel, plan.linked),
+  );
   // In this order: the restore deletes tracked files the upstream commit lacks, and removing
   // before copying keeps a file whose name only changed case.
   resetFolder(
     root,
     state,
     staying.map((r) => r.rel),
+    plan.linked,
   );
   for (const rel of plan.remove) rmSync(join(target, rel), { recursive: true, force: true });
   const copy = new Set(plan.copy);
