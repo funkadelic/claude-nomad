@@ -18,11 +18,12 @@ import { deniedSegmentFor, repoHome } from '../../../core/config.ts';
 import { addItem, type DoctorSection } from '../format.ts';
 import { classifyWedge, orphanedAutostashPresent } from '../../pull/wedge.ts';
 import { escapeUnsafe } from '../../../core/escape-unsafe.ts';
+import { errorText } from '../../../core/error-text.ts';
 import { gitProbe } from '../../../core/git-probe.ts';
 import { findGitlinks } from '../../push/checks.ts';
 import { gitlinkLines } from '../../push/gitlink-lines.ts';
 import { stripUrlUserinfo } from '../../../core/strip-userinfo.ts';
-import { readPushStatus } from '../../held-files.ts';
+import { readList, readPushStatus } from '../../held-files.ts';
 
 /**
  * Git-state reporters for `cmdDoctor`: the gitleaks presence probe, the
@@ -99,8 +100,18 @@ export function reportRemote(section: DoctorSection): void {
   }
 }
 
-/** WARNs when ~/claude-nomad/ has uncommitted changes (autostash territory for push). */
+/**
+ * WARNs when ~/claude-nomad/ has uncommitted changes (autostash territory for push), and FAILs when
+ * the list of private files, which push and pull need, cannot be read.
+ */
 export function reportRebaseClean(section: DoctorSection): void {
+  try {
+    readList(repoHome());
+  } catch (err) {
+    addItem(section, `${red(failGlyph)} ${escapeUnsafe(errorText(err))}`);
+    process.exitCode = 1;
+    return;
+  }
   try {
     // Files push leaves out on purpose are no change to act on.
     const { status } = readPushStatus(repoHome());

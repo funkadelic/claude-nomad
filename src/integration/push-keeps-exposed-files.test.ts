@@ -87,6 +87,8 @@ describe.skipIf(!canRun)('a private file in a folder that is a link into the syn
       'did not send 1 private file or folder that a .gitignore no longer hides: shared/commands/my.local.md.',
     );
     expect(said).toContain(`delete its line in ${listOf(a)}, then push again`);
+    // The list of what was sent has the one file, not the other.
+    expect(said).not.toMatch(/add.*my\.local\.md/);
     expect(readFileSync(join(commands, 'my.local.md'), 'utf8')).toBe('private\n');
   });
 
@@ -112,6 +114,23 @@ describe.skipIf(!canRun)('a private file in a folder that is a link into the syn
     applyFiles(commands, { '.gitignore': null });
     expect(nomad(a, 'push')).not.toContain('private file');
     expect(inOrigin()).toContain('shared/commands/my.local.md');
+  });
+
+  it.each(['push', 'pull'])('%s holds no copy whose rule was removed on this machine', (cmd) => {
+    const skill = 'shared/skills/tool';
+    const files = { 'SKILL.md': 'x\n', key: 'mine\n' };
+    pushUpstreamChange(origin, tmp, `${skill}/SKILL.md`, 'x\n', 'skill');
+    pushUpstreamChange(origin, tmp, `${skill}/.gitignore`, 'key\n', 'rule');
+    nomad(a, 'pull');
+    // As an older nomad left it: a copy in the sync repo that the rule there hides.
+    applyFiles(join(a.repo, skill), { key: 'mine\n' });
+    applyFiles(join(a.claudeHome, 'skills', 'tool'), { ...files, '.gitignore': null });
+    pushUpstreamChange(origin, tmp, `${skill}/.gitignore`, 'other\n', 'no rule');
+
+    expect(nomad(a, cmd, '--dry-run')).not.toContain('private file or folder');
+
+    expect(existsSync(join(a.repo, skill, 'key'))).toBe(true);
+    expect(existsSync(listOf(a))).toBe(false);
   });
 
   it('stays here in a skill that is a link to its own synced copy', () => {

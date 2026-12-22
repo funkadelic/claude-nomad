@@ -271,6 +271,9 @@ folder:
   that ends with `/` stands for a whole folder.
 - **To keep a file private without the message,** add a rule for it to a `.gitignore` again.
 
+Nomad does not protect what is in the file. If another machine pushes a file with the same path while
+yours is hidden, the next pull or push replaces yours without saving a copy.
+
 If you remove the rule on this machine yourself, nomad takes that as your wish to share the file, and
 the next push sends it. The list goes by name, so a file you rename counts as a new one. It also
 covers only what nomad itself brings in: after a `git pull` by hand in the sync repo, check
@@ -520,6 +523,7 @@ every check, the mapped projects, and local projects that are not in `path-map.j
 | `path-map.json` is not valid, or two paths in it get the same session folder | Fix the entry doctor names. |
 | A folder under `shared/` is its own Git repo | Remove the nested `.git`. |
 | gitleaks is installed but does not run | Reinstall it. |
+| The list of [private files in shared folders](#private-files-in-shared-folders) cannot be read | Save it as UTF-8 text, and complete any line that starts with a quote. Until then push and pull stop. |
 
 ### What doctor warns about
 

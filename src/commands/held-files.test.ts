@@ -83,7 +83,7 @@ describe('held files', () => {
     expose();
     rebase();
     // As an editor on Windows saves it.
-    writeFileSync(list(), `${DIR}/b.key\r\n`);
+    writeFileSync(list(), `\ufeff${DIR}/b.key\r\n`);
     rebase();
     stageAll(w.repo);
     expect(staged()).toEqual([`${DIR}/a.key`]);
@@ -111,7 +111,25 @@ describe('held files', () => {
     stageAll(w.repo);
 
     expect(staged()).toEqual([]);
-    expect(held()).toContain(`${DIR}/priv/`);
+    expect(held()).toEqual([`${DIR}/priv/`]);
+    // A file of that folder in git still goes out.
+    g(['add', '-f', `${DIR}/priv/a`], w.repo);
+    g(['commit', '-q', '-m', 'share'], w.repo);
+    applyFiles(join(w.repo, DIR), { 'priv/a': 'new\n' });
+    stageAll(w.repo);
+    expect(staged()).toEqual([`${DIR}/priv/a`]);
+  });
+
+  it('shares a folder with one deleted line, also after its files were listed first', () => {
+    hide('priv/\n', ['priv/a', 'priv/b']);
+    expose('priv/*\n!priv/a\n');
+    rebase();
+    expose();
+    rebase();
+    expect(readFileSync(list(), 'utf8')).toBe(`${DIR}/priv/\n`);
+    writeFileSync(list(), '');
+    stageAll(w.repo);
+    expect(staged()).toEqual([`${DIR}/priv/a`, `${DIR}/priv/b`]);
   });
 
   it.each([null, '*.key\n!a.key\n'])('does not hold what the user exposes here (%j)', (rules) => {
@@ -159,7 +177,8 @@ describe('held files', () => {
     hide('*.key\n', ['a.key', 'b.key']);
     expose();
     rebase();
-    g(['add', '-A'], w.repo);
+    g(['add', `${DIR}/a.key`], w.repo);
+    g(['add', '-N', `${DIR}/b.key`], w.repo);
     stageForScan({ cwd: w.repo });
     expect(staged()).toEqual([]);
 
@@ -197,6 +216,21 @@ describe('held files', () => {
     expect(s.items).toEqual([]);
   });
 
+  it('re-stages without held files after leak recovery', async () => {
+    hide('*.key\n', ['a.key']);
+    expose();
+    rebase();
+    const { resolveLeakFindings } = await import('./push/recovery/recovery.ts');
+    const verdict = { leak: true, verdictRow: '', recovery: null, findings: [] };
+    const scanVerdict = (): typeof verdict => {
+      expect(staged()).toEqual([]);
+      return { ...verdict, leak: false };
+    };
+    const map = { projects: {} };
+    await resolveLeakFindings(verdict, 'ts', map, { redactAll: true, scanVerdict });
+    expect.assertions(1);
+  });
+
   it('names held files and escapes them', () => {
     const said = vi.spyOn(console, 'error').mockReturnValue(undefined);
     const entries = ['a\u001b.key', 'priv/'];
@@ -232,6 +266,15 @@ describe('held files', () => {
     writeFileSync(list(), '"broken\n');
     expect(() => stageAll(w.repo)).toThrow(/list of files nomad keeps private/);
     expect(readFileSync(list(), 'utf8')).toBe('"broken\n');
+    vi.stubEnv('NOMAD_REPO', w.repo);
+    const s = section('Repo');
+    reportRebaseClean(s);
+    expect(s.items.join()).toContain('list of files nomad keeps private');
+    expect(process.exitCode).toBe(1);
+    process.exitCode = undefined;
+    writeFileSync(list(), Buffer.from('shared/a\n', 'utf16le'));
+    expect(() => stageAll(w.repo)).toThrow(/list of files nomad keeps private/);
+    rmSync(list());
     writeFileSync(join(w.repo, '.git', 'HEAD'), 'broken\n');
     const rebaseStep = vi.fn();
     expect(() => rebaseHolding(w.repo, [], rebaseStep)).toThrow(/Nothing was sent/);

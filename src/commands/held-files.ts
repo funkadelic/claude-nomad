@@ -1,7 +1,9 @@
 /**
  * Keeps private files out of every push after another machine removes the `.gitignore` rule that
- * hid them. Shared folders are links into the sync repo, so the file there is the only copy: it is
- * never moved or deleted, only left out. A list in the repo's git folder remembers which files.
+ * hid them. Shared folders are links into the sync repo, so the file there is the only copy: this
+ * module leaves it out of the commit and does not move or delete it. A list in the repo's git folder
+ * remembers which files. It does not guard their content: git replaces an ignored file when a rebase
+ * brings one at the same path.
  */
 
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -62,37 +64,52 @@ const toLine = (path: string): string =>
   // eslint-disable-next-line no-control-regex
   /[\x00-\x1f]|^["\s]|\s$/.test(path) ? JSON.stringify(path) : path;
 
-/** The list: repo paths, a whole folder with a slash at the end. */
-function readList(repo: string): string[] {
+/** A repo path without the slash git puts after a folder. */
+const bare = (path: string): string => path.replace(/\/$/, '');
+
+/** A function that finds which of `entries` a repo path is, or is inside. The outermost one wins. */
+function finder(entries: string[]): (path: string) => string | undefined {
+  const byPath = new Map(entries.map((entry) => [bare(entry), entry]));
+  return (path) => {
+    const parts = bare(path).split('/');
+    const at = parts.findIndex((_, i) => byPath.has(parts.slice(0, i + 1).join('/')));
+    return at < 0 ? undefined : byPath.get(parts.slice(0, at + 1).join('/'));
+  };
+}
+
+/**
+ * The list of private files: repo paths, a whole folder with a slash at the end. Stops when it
+ * cannot be read, as a guess could send one of them.
+ */
+export function readList(repo: string): string[] {
   const path = listPath(repo);
   if (statSync(path, { throwIfNoEntry: false }) === undefined) return [];
-  const lines = readFileSync(path, 'utf8').split(/\r?\n/).filter(Boolean);
+  // Some editors put a byte order mark in front.
+  const text = readFileSync(path, 'utf8').replace(/^\ufeff/, '');
+  const lines = text.split(/\r?\n/).filter(Boolean);
   try {
+    if (text.includes('\0')) throw new Error('UTF-16');
     return lines.map((line) => (line.startsWith('"') ? String(JSON.parse(line)) : line));
   } catch {
     return die(
-      `could not read ${escapeUnsafe(path)}, the list of files nomad keeps private. Nothing was sent. Repair the line that starts with a quote, or delete it to share that file, then try again.`,
+      `could not read ${escapeUnsafe(path)}, the list of files nomad keeps private. nomad sends nothing until it can. Save it as UTF-8 text, and make sure that a line that starts with a quote is complete. To share the file on a line, delete the line.`,
     );
   }
 }
 
-/** Replace the list in one step, so a stopped run leaves the old or the new one. */
+/**
+ * Replace the list in one step, so a stopped run leaves the old or the new one. An entry inside
+ * another is left out: deleting the line of one would not share the file.
+ */
 function writeList(repo: string, entries: string[]): void {
   const path = listPath(repo);
   if (entries.length === 0) return rmSync(path, { force: true });
   mkdirSync(dirname(path), { recursive: true });
   const tmp = `${path}.tmp.${process.pid}`;
-  writeFileSync(tmp, entries.map((entry) => `${toLine(entry)}\n`).join(''));
+  const find = finder(entries);
+  const outer = entries.filter((entry) => find(entry) === entry);
+  writeFileSync(tmp, outer.map((entry) => `${toLine(entry)}\n`).join(''));
   renameAtomicRetry(tmp, path);
-}
-
-/** Whether a repo path is one of `entries` or inside one. */
-function coveredBy(entries: string[]): (path: string) => boolean {
-  const bare = new Set(entries.map((entry) => entry.replace(/\/$/, '')));
-  return (path) => {
-    const parts = path.replace(/\/$/, '').split('/');
-    return parts.some((_, i) => bare.has(parts.slice(0, i + 1).join('/')));
-  };
 }
 
 /** What git ignores, a folder as one path with a slash at the end if a rule hides all of it. */
@@ -140,10 +157,10 @@ export function rebaseHolding(repo: string, shared: string[], rebase: () => void
     // Stopped halfway, the rules are not final: keep the whole list for the next run.
     if (classifyWedge(repo) === null) {
       orStop(repo, () => {
-        const isHidden = coveredBy(hiddenIn(repo));
+        const isHidden = finder(hiddenIn(repo));
         writeList(
           repo,
-          readList(repo).filter((entry) => !isHidden(entry)),
+          readList(repo).filter((entry) => isHidden(entry) === undefined),
         );
       });
     }
@@ -158,15 +175,18 @@ export function readPushStatus(repo: string): PushStatus {
       return { status: gitStatusPorcelainZ(repo, { untrackedAll: true }), paths: [], entries: [] };
     }
     const status = gitStatusPorcelainZ(repo, { untrackedAll: true, noRenames: true });
-    const isHeld = coveredBy(list);
-    const isOut = (record: string): boolean => /^(\?\?|A)/.test(record) && isHeld(record.slice(3));
-    const records = status.split('\0');
-    const paths = records.filter(isOut).map((record) => record.slice(3));
-    return {
-      status: records.filter((record) => !isOut(record)).join('\0'),
-      paths,
-      entries: list.filter((entry) => paths.some(coveredBy([entry]))),
-    };
+    const find = finder(list);
+    const paths: string[] = [];
+    const entries = new Set<string>();
+    const others = status.split('\0').filter((record) => {
+      // ` A` is what `git add -N` leaves.
+      const entry = /^(\?\?|A| A)/.test(record) ? find(record.slice(3)) : undefined;
+      if (entry === undefined) return true;
+      paths.push(record.slice(3));
+      entries.add(entry);
+      return false;
+    });
+    return { status: others.join('\0'), paths, entries: [...entries] };
   });
 }
 
@@ -177,7 +197,7 @@ export function stageAll(
 ): void {
   // Most repos have no list, and then need no extra status.
   const isEmpty = orStop(repo, () => readList(repo)).length === 0;
-  const paths = isEmpty ? [] : readPushStatus(repo).paths;
+  const { paths, entries } = isEmpty ? { paths: [], entries: [] } : readPushStatus(repo);
   if (paths.length === 0) return run(['add', '-A']);
   // A name that is not UTF-8 reads back changed, so git would not find the file to leave it out.
   const garbled = paths.filter((path) => path.includes('\ufffd'));
@@ -187,11 +207,27 @@ export function stageAll(
     );
   }
   const fromStdin = ['--pathspec-from-file=-', '--pathspec-file-nul'];
-  // `--ignore-unmatch`: most of them are not staged.
-  const unstage = ['rm', '--cached', '-q', '-f', '--ignore-unmatch', ...fromStdin];
-  run(['--literal-pathspecs', ...unstage], paths.map((path) => path.replace(/\/$/, '')).join('\0'));
-  const others = paths.map((path) => `:(top,exclude,literal)${path.replace(/\/$/, '')}`);
+  const tracked = orStop(repo, () => gitCaptureRaw(['ls-files', '-z'], repo)).split('\0');
+  const held = new Set(paths.map(bare));
+  const staged = tracked.filter((path) => held.has(path));
+  if (staged.length > 0) {
+    run(['--literal-pathspecs', 'rm', '--cached', '-q', '-f', ...fromStdin], staged.join('\0'));
+  }
+  const others = foldHeld(entries, held, tracked).map((path) => `:(top,exclude,literal)${path}`);
   run(['add', '-A', ...fromStdin], ['.', ...others].join('\0'));
+}
+
+/**
+ * What to leave out of `git add`: a list entry as a whole, as git is slow with thousands of paths,
+ * or its held files one by one if it also has files in git, whose changes must go out.
+ */
+function foldHeld(entries: string[], held: Set<string>, tracked: string[]): string[] {
+  const find = finder(entries);
+  const mixed = new Set(tracked.filter((path) => !held.has(path)).map(find));
+  return [
+    ...entries.filter((entry) => !mixed.has(entry)).map(bare),
+    ...[...held].filter((path) => mixed.has(find(path))),
+  ];
 }
 
 /** Name the held files and say how to share them. */
