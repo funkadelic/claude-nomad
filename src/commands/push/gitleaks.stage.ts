@@ -89,14 +89,15 @@ export function forceTextDiff(opts: ExecFileSyncOptions): () => void {
  * of files would overflow the 1 MB default. In the sync repo, held files stay out.
  */
 export function stageForScan(opts: ExecFileSyncOptions): void {
-  stageAll(String(opts.cwd), (args, input) => {
+  const run = (args: string[], input?: string): void => {
     execFileSync('git', args, {
       ...opts,
       input,
       stdio: [input === undefined ? 'ignore' : 'pipe', 'ignore', 'pipe'],
       maxBuffer: 64 * 1024 * 1024,
     });
-  });
+  };
+  stageAll(String(opts.cwd), run, opts.env);
 }
 
 /**

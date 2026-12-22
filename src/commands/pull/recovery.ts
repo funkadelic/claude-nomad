@@ -137,7 +137,8 @@ export function recoverForceRemote(mode: NonNullable<WedgeMode>, repo: string): 
     gitOrFatal(['rebase', '--abort'], 'git rebase --abort', repo);
   }
 
-  // The reset below can bring another machine's .gitignore, like a rebase.
+  // The reset below can bring another machine's .gitignore, like a rebase. Also before a refusal, as
+  // its message has the user do that reset by hand.
   noteHidden(repo);
 
   // Step 2: fetch origin/main so the ref is current, then verify it exists.

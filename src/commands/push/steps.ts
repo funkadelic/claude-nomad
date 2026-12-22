@@ -62,7 +62,7 @@ function unstageGsdDropped(repo: string, opts: { report?: boolean } = {}): boole
 }
 
 /**
- * Staged-tree leak gate + commit/push. Stages with `git add -A`, scans, and
+ * Staged-tree leak gate + commit/push. Stages everything but held files, scans, and
  * on a leak renders the ✗ tree row then delegates to `resolveLeakFindings`
  * (TTY interactive menu or non-TTY FATAL throw). On a clean
  * scan commits, pushes, and renders the `✓ no leaks` row.
@@ -118,7 +118,7 @@ export async function commitAndPush(
     }
     return { outcome: 'nothing', sections };
   }
-  // Collect staged shared-config changes AFTER git add -A so the index reflects
+  // Collect staged shared-config changes AFTER staging so the index reflects
   // the full staged tree. Assigned onto st so renderPushTree sees the section.
   st.globalConfig = collectGlobalConfigChanges(repo, HOST, { staged: true, map });
   let verdict = withSpinner('Scanning for secrets', () => scanPushVerdict(repo));
@@ -138,7 +138,7 @@ export async function commitAndPush(
     // of that expectation alone.
     if (verdict.leak) throw leakBlockedFatal(verdict.recovery);
   }
-  // The scan and recovery both re-run `git add -A`, which stages gsd files again.
+  // The scan and recovery both stage again, held files left out, and that takes in gsd files.
   // Recovery can also drop the only session there was to push.
   if (unstageGsdDropped(repo)) {
     if (render) log('nothing to commit');

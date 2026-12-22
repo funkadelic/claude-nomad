@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -8,9 +8,9 @@ import { g, gitInit, gitOut, makeCommit } from '../test-support/git.ts';
 import { applyFiles, makeSyncedWorld, type SyncedWorld } from '../test-support/synced.ts';
 import { section } from '../render/output-tree.ts';
 import { reportRebaseClean } from './doctor/checks/git-state.ts';
-import { readPushStatus, rebaseHolding, reportHeld, stageAll } from './held-files.ts';
+import { readPushStatus, rebaseHolding, reportHeld, stageAll, wouldHold } from './held-files.ts';
 import { recoverForceRemote } from './pull/recovery.ts';
-import { stageForScan } from './push/gitleaks.stage.ts';
+import { repoExecOpts, stageForScan } from './push/gitleaks.stage.ts';
 import type { PreviewOpts } from './push/preview.ts';
 import type { PushState } from './push/sections.ts';
 import { runDryRunPreview } from './push/steps.ts';
@@ -50,7 +50,7 @@ describe('held files', () => {
     rmSync(tmp, { recursive: true, force: true });
   });
 
-  const plain = ['a b.md', '#x', '!x', '[a].md', 'ü.md'];
+  const plain = ['a b.md', '#x', '!x', '[a].md', 'ü.md', '\ufffd.md'];
   const posixOnly = [
     ':(top)x',
     '*',
@@ -118,6 +118,8 @@ describe('held files', () => {
     applyFiles(join(w.repo, DIR), { 'priv/a': 'new\n' });
     stageAll(w.repo);
     expect(staged()).toEqual([`${DIR}/priv/a`]);
+    const asked = ['priv/a', 'priv/b', 'open'].map((name) => `${DIR}/${name}`);
+    expect(wouldHold(w.repo, asked)).toEqual([`${DIR}/priv/b`]);
   });
 
   it('shares a folder with one deleted line, also after its files were listed first', () => {
@@ -204,6 +206,43 @@ describe('held files', () => {
     recoverForceRemote('rebase', w.repo);
 
     expect(held()).toEqual([`${extra}/a.key`]);
+  });
+
+  it('notes private files also when a forced pull refuses, as the user then resets by hand', () => {
+    hide('*.key\n', ['a.key']);
+    applyFiles(join(w.repo, DIR), { f: 'mine\n' });
+    w.commit();
+    w.upstream({ [`${DIR}/f`]: 'theirs\n', [`${DIR}/.gitignore`]: null });
+    vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+    expect(() => w.rebase()).toThrow();
+    expect(() => recoverForceRemote('rebase', w.repo)).toThrow(/force-remote refused/);
+    g(['reset', '-q', '--hard', 'origin/main'], w.repo);
+    expect(held()).toEqual([`${DIR}/a.key`]);
+  });
+
+  it('leaves held files out of the index the scan uses, whatever a hook sets for git', () => {
+    hide('*.key\n', ['a.key']);
+    expose();
+    rebase();
+    g(['add', '-A'], w.repo);
+    vi.stubEnv('GIT_INDEX_FILE', join(tmp, 'other-index'));
+    stageForScan(repoExecOpts(w.repo));
+    vi.stubEnv('GIT_INDEX_FILE', undefined);
+    expect(staged()).toEqual([]);
+  });
+
+  it('leaves held files out of the scan of a dry run', async () => {
+    const extra = 'shared/extras/p/.planning';
+    const map = { projects: { p: { 'test-host': w.proj } }, extras: { p: ['.planning'] } };
+    w.upstream({ [`${extra}/.gitignore`]: '*.key\n' });
+    w.rebase();
+    applyFiles(join(w.repo, extra), { 'a.key': 'x\n' });
+    w.upstream({ [`${extra}/.gitignore`]: null });
+    rebase();
+    applyFiles(join(w.proj, '.planning'), { 'a.key': 'x\n' });
+    // Loaded now, as it reads the host name once.
+    const { previewPushLeaks } = await import('./push/preview.ts');
+    expect(previewPushLeaks(map).verdictRow).toContain('nothing to scan');
   });
 
   it('keeps doctor from calling a held file an uncommitted change', () => {
@@ -295,6 +334,11 @@ describe('held files', () => {
     rebase();
     expect(() => stageAll(w.repo)).toThrow(/not valid UTF-8/);
     expect(staged()).toEqual([]);
+  });
+
+  it.skipIf(process.platform === 'win32')('stops when the list is a link to nothing', () => {
+    symlinkSync(join(tmp, 'gone'), list());
+    expect(() => stageAll(w.repo)).toThrow(/list of files nomad keeps private/);
   });
 
   it('says in doctor why git cannot find the list', () => {

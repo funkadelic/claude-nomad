@@ -169,12 +169,17 @@ export const die = (
  * @param cwd - Working directory for the git invocation; defaults to the process cwd.
  * @param opts - Reader options. `untrackedAll` expands collapsed untracked directory records into per-file paths.
  *   `noRenames` gives a delete and an add instead of a rename pair. `ignored` adds a `!!` record for
- *   each ignored file, or for a folder when a rule ignores all of it.
+ *   each ignored file, or for a folder when a rule ignores all of it. `env` replaces the environment.
  * @returns The raw NUL-delimited porcelain v1 output as a string.
  */
 export const gitStatusPorcelainZ = (
   cwd?: string,
-  opts: { untrackedAll?: boolean; noRenames?: boolean; ignored?: boolean } = {},
+  opts: {
+    untrackedAll?: boolean;
+    noRenames?: boolean;
+    ignored?: boolean;
+    env?: NodeJS.ProcessEnv;
+  } = {},
 ): string => {
   const args = ['status', '--porcelain=v1', '-z'];
   if (opts.untrackedAll === true) args.push('--untracked-files=all');
@@ -182,6 +187,7 @@ export const gitStatusPorcelainZ = (
   if (opts.ignored === true) args.push('--ignored=matching');
   return execFileSync('git', args, {
     cwd,
+    env: opts.env,
     stdio: ['ignore', 'pipe', 'pipe'],
     maxBuffer: 64 * 1024 * 1024,
   }).toString();
@@ -197,11 +203,17 @@ export const gitStatusPorcelainZ = (
  *
  * @param args - Git arguments (excludes the 'git' binary name itself).
  * @param cwd - Working directory for the git invocation; defaults to the process cwd.
+ * @param env - Environment for the git invocation; defaults to the process environment.
  * @returns The raw, untrimmed stdout string from the git invocation.
  */
-export function gitCaptureRaw(args: readonly string[], cwd?: string): string {
+export function gitCaptureRaw(
+  args: readonly string[],
+  cwd?: string,
+  env?: NodeJS.ProcessEnv,
+): string {
   return execFileSync('git', args as string[], {
     cwd,
+    env,
     stdio: ['ignore', 'pipe', 'pipe'],
     maxBuffer: 64 * 1024 * 1024,
   }).toString();
@@ -215,11 +227,17 @@ export function gitCaptureRaw(args: readonly string[], cwd?: string): string {
  *
  * @param args - Git arguments (excludes the 'git' binary name itself).
  * @param cwd - Working directory for the git invocation; defaults to the process cwd.
+ * @param env - Environment for the git invocation; defaults to the process environment.
  * @returns The raw stdout as a `Buffer`.
  */
-export function gitCaptureBuffer(args: readonly string[], cwd?: string): Buffer {
+export function gitCaptureBuffer(
+  args: readonly string[],
+  cwd?: string,
+  env?: NodeJS.ProcessEnv,
+): Buffer {
   return execFileSync('git', args as string[], {
     cwd,
+    env,
     stdio: ['ignore', 'pipe', 'pipe'],
     maxBuffer: 64 * 1024 * 1024,
   });

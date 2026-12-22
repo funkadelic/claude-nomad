@@ -192,7 +192,7 @@ function toPushCoreResult(
  *   5. `findGitlinks` walk of `shared/` (refuse to push nested .git entries)
  *   6. allow-list enforcement on the resulting `git status` (runtime
  *      `shared/extras/<logical>/` prefix per declared logical added)
- *   7. `git add -A` -> `scanPushVerdict` on staged tree -> `git commit` -> `git push`
+ *   7. `stageAll` (all but held files) -> `scanPushVerdict` on staged tree -> `git commit` -> `git push`
  *
  * Assumes the caller already holds the process-wide lock: this function never
  * acquires or releases the lock itself, so it can run standalone (wrapped by
@@ -225,7 +225,8 @@ function toPushCoreResult(
  * `opts.dryRun` (default `false`): when `true`, the network round-trip
  * (`rebaseBeforePush`) still runs so users see what a real push would see,
  * and `remapPush` / `remapExtrasPush` run with `dryRun: true` (no copies
- * into `shared/`). The `git add` / `git commit` / `git push` steps are
+ * into `shared/`). The rebase also updates the list of held private files in the repo's git folder,
+ * which later pushes use. The `git add` / `git commit` / `git push` steps are
  * skipped. Instead, `previewPushLeaks` runs a READ-ONLY gitleaks leak
  * preview against a temp copy of the would-be-staged sessions, extras, AND
  * user skills (no `REPO_HOME/shared` mutation), returning a structured verdict

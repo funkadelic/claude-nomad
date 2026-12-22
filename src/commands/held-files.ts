@@ -6,13 +6,22 @@
  * brings one at the same path.
  */
 
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 
 import { errorText } from '../core/error-text.ts';
 import { renameAtomicRetry } from '../core/utils.fs.ts';
 import {
   die,
+  gitCaptureBuffer,
   gitCaptureRaw,
   gitOrFatal,
   gitStatusPorcelainZ,
@@ -26,6 +35,9 @@ import { classifyWedge } from './pull/wedge.ts';
 /** Run a git command that stages files, with `input` on its stdin. */
 type RunGit = (args: string[], input?: string) => void;
 
+/** Environment for git, the process environment when not set. */
+type Env = NodeJS.ProcessEnv | undefined;
+
 /** What a push sees of the sync repo. */
 export type PushStatus = {
   /** `git status --porcelain=v1 -z` without the held files. */
@@ -37,13 +49,13 @@ export type PushStatus = {
 };
 
 /** Where the list is. Git's own folder is never pushed. */
-const listPath = (repo: string): string => {
+const listPath = (repo: string, env?: Env): string => {
   const git = join(repo, '.git');
   // Only in a linked work tree is `.git` a file.
   if (statSync(git, { throwIfNoEntry: false })?.isFile() !== true) {
     return join(git, 'info', 'nomad-private');
   }
-  const path = gitCaptureRaw(['rev-parse', '--git-path', 'info/nomad-private'], repo);
+  const path = gitCaptureRaw(['rev-parse', '--git-path', 'info/nomad-private'], repo, env);
   return resolve(repo, path.replace(/\n$/, ''));
 };
 
@@ -83,8 +95,8 @@ function finder(entries: string[]): (path: string) => string | undefined {
  * The list of private files: repo paths, a whole folder with a slash at the end. Stops when it
  * cannot be read, as a guess could send one of them.
  */
-export function readList(repo: string): string[] {
-  const path = orStop(repo, () => listPath(repo));
+export function readList(repo: string, env?: Env): string[] {
+  const path = orStop(repo, () => listPath(repo, env));
   try {
     // An editor can save it in another encoding, which would change the names. This also drops a
     // byte order mark.
@@ -93,7 +105,9 @@ export function readList(repo: string): string[] {
     const lines = text.split(/\r?\n/).filter(Boolean);
     return lines.map((line) => (line.startsWith('"') ? String(JSON.parse(line)) : line));
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    // Looked at only now, so there is no check before the read. A link whose target is gone is there.
+    const isMissing = (err as NodeJS.ErrnoException).code === 'ENOENT';
+    if (isMissing && lstatSync(path, { throwIfNoEntry: false }) === undefined) return [];
     return die(
       `could not read ${escapeUnsafe(path)}, the list of files nomad keeps private. nomad sends nothing until it can. Save it as UTF-8 text, and make sure that a line that starts with a quote is complete. To share the file on a line, delete the line.`,
     );
@@ -171,13 +185,14 @@ export function rebaseHolding(repo: string, shared: string[], rebase: () => void
 }
 
 /** Read the sync repo's status, with the held files set apart. A file in a commit is not held. */
-export function readPushStatus(repo: string): PushStatus {
+export function readPushStatus(repo: string, env?: Env): PushStatus {
   return orStop(repo, () => {
-    const list = readList(repo);
+    const list = readList(repo, env);
     if (list.length === 0) {
-      return { status: gitStatusPorcelainZ(repo, { untrackedAll: true }), paths: [], entries: [] };
+      const status = gitStatusPorcelainZ(repo, { untrackedAll: true, env });
+      return { status, paths: [], entries: [] };
     }
-    const status = gitStatusPorcelainZ(repo, { untrackedAll: true, noRenames: true });
+    const status = gitStatusPorcelainZ(repo, { untrackedAll: true, noRenames: true, env });
     const find = finder(list);
     const paths: string[] = [];
     const entries = new Set<string>();
@@ -193,24 +208,44 @@ export function readPushStatus(repo: string): PushStatus {
   });
 }
 
-/** `git add -A` without the held files, also when an earlier run or the user staged them. */
+/**
+ * Whether git lists only names that are UTF-8. Asked for a name with U+FFFD, which is either that
+ * character or what a bad byte reads back as.
+ */
+function isAllUtf8(repo: string, env: Env): boolean {
+  const list = ['ls-files', '-z', '--cached', '--others', '--exclude-standard'];
+  const names = orStop(repo, () => gitCaptureBuffer(list, repo, env));
+  try {
+    new TextDecoder('utf-8', { fatal: true }).decode(names);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * `git add -A` without the held files, also when an earlier run or the user staged them.
+ *
+ * @param env - Environment `run` gives git, so that every step here looks at the same index.
+ */
 export function stageAll(
   repo: string,
   run: RunGit = (args, input) => gitOrFatal(args, 'git add', repo, input),
+  env?: Env,
 ): void {
   // Most repos have no list, and then need no extra status.
-  const isEmpty = orStop(repo, () => readList(repo)).length === 0;
-  const { paths, entries } = isEmpty ? { paths: [], entries: [] } : readPushStatus(repo);
+  const isEmpty = orStop(repo, () => readList(repo, env)).length === 0;
+  const { paths, entries } = isEmpty ? { paths: [], entries: [] } : readPushStatus(repo, env);
   if (paths.length === 0) return run(['add', '-A']);
-  // A name that is not UTF-8 reads back changed, so git would not find the file to leave it out.
+  // Git would not find a name that reads back changed, and so would not leave the file out.
   const garbled = paths.filter((path) => path.includes('\ufffd'));
-  if (garbled.length > 0) {
+  if (garbled.length > 0 && !isAllUtf8(repo, env)) {
     die(
       `cannot keep ${nameList(garbled)} private, because the name is not valid UTF-8. Nothing was sent. Rename or move it in ${escapeUnsafe(repo)}, then push again.`,
     );
   }
   const fromStdin = ['--pathspec-from-file=-', '--pathspec-file-nul'];
-  const tracked = orStop(repo, () => gitCaptureRaw(['ls-files', '-z'], repo)).split('\0');
+  const tracked = orStop(repo, () => gitCaptureRaw(['ls-files', '-z'], repo, env)).split('\0');
   const held = new Set(paths.map(bare));
   const staged = tracked.filter((path) => held.has(path));
   if (staged.length > 0) {
@@ -231,6 +266,15 @@ function foldHeld(entries: string[], held: Set<string>, tracked: string[]): stri
     ...entries.filter((entry) => !mixed.has(entry)).map(bare),
     ...[...held].filter((path) => mixed.has(find(path))),
   ];
+}
+
+/** Those of `paths` that a push would hold if they were in the sync repo. */
+export function wouldHold(repo: string, paths: string[]): string[] {
+  const list = readList(repo);
+  if (list.length === 0) return [];
+  const find = finder(list);
+  const tracked = orStop(repo, () => new Set(gitCaptureRaw(['ls-files', '-z'], repo).split('\0')));
+  return paths.filter((path) => find(path) !== undefined && !tracked.has(path));
 }
 
 /** Name the held files and say how to share them. */

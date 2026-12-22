@@ -222,7 +222,8 @@ export type PullCoreResult =
  *
  * `opts.dryRun` (default `false`): when `true`, `git pull --rebase` still
  * runs (so concurrent invocations cannot race and the user sees the same
- * network round-trip as a real pull). `divergenceCheckExtras` still fires
+ * network round-trip as a real pull), and updates the list of held private
+ * files in the repo's git folder, which later pushes use. `divergenceCheckExtras` still fires
  * (read-only by design). Then `computePreview` runs in place of the four
  * mutating steps and renders the full preview tree via `renderTree` directly
  * (the dry-run path is not deferred to the caller; only the wet path returns
