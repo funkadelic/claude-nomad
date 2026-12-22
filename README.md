@@ -26,9 +26,8 @@ session history survives different file paths and your secrets never ride along.
 ## Features
 
 - **Sessions follow you across machines.** Start a conversation on your desktop, run
-  `claude --resume` on your laptop, and it is there. claude-nomad rewrites the machine-specific file
-  paths Claude Code embeds in every transcript, so history survives projects living at different
-  paths on different hosts.
+  `claude --resume` on your laptop, and it is there. claude-nomad puts each session where Claude
+  Code looks for it on that machine, even if the project is in a different folder there.
 - **One shared setup, per-machine exceptions.** Your own skills, slash commands, rules, and your
   `CLAUDE.md` live in one place and follow you everywhere. `hooks/` and `agents/` are installed
   per-host by `@opengsd/gsd-core` via npm and are not synced (syncing them caused version-skew
@@ -106,15 +105,15 @@ back into the repo (see [Changing settings](#changing-settings)).
 # 1. Install the CLI.
 $ npm i -g claude-nomad
 
-# 2. Create your private sync repo and scaffold it. If you already have a
-#    ~/.claude/ worth keeping, init offers to seed the repo from it.
+# 2. Add a stable host label to ~/.zshrc or ~/.bashrc, then reload.
+export NOMAD_HOST=<your-host-label>
+
+# 3. Create your private sync repo and scaffold it. If you already have a
+#    ~/.claude/ worth keeping, init offers to seed the repo from it. Run ONE of these:
 $ nomad init                   # creates a private repo named claude-nomad-config
 $ nomad init --repo my-config  # use a different repo name
 $ nomad init --snapshot        # seed from existing ~/.claude/ without being asked
 $ nomad init --remote <url>    # use your own empty, private repo on any Git host (no gh needed)
-
-# 3. Add a stable host label to ~/.zshrc or ~/.bashrc, then reload.
-export NOMAD_HOST=<your-host-label>
 
 # 4. Publish the scaffold to your private repo.
 $ nomad push
@@ -175,15 +174,15 @@ at its permissions in the sync repo rather than to restore anything.
 > winget install gitleaks.gitleaks
 > npm i -g claude-nomad
 
-# 2. Create your private sync repo and scaffold it.
-> nomad init
-
-# 3. Add a stable host label. PowerShell has no ~/.bashrc equivalent, so set it
+# 2. Add a stable host label. PowerShell has no ~/.bashrc equivalent, so set it
 #    as a persistent user environment variable instead, then restart your
 #    terminal so the new value is picked up.
 > [System.Environment]::SetEnvironmentVariable('NOMAD_HOST', '<your-host-label>', 'User')
 #    Using cmd instead of PowerShell? The equivalent one-liner is:
 #    setx NOMAD_HOST <your-host-label>
+
+# 3. Create your private sync repo and scaffold it.
+> nomad init
 
 # 4. Publish the scaffold to your private repo.
 > nomad push
