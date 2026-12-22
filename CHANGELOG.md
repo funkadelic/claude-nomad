@@ -2,6 +2,13 @@
 
 ## [0.70.1](https://github.com/funkadelic/claude-nomad/compare/v0.70.0...v0.70.1) (2026-12-22)
 
+### What's new
+
+**Update all your machines before you push from any of them.** Run `nomad update` on each one. A machine on an older version can still overwrite what the others synced, without a warning.
+
+* `nomad push` now keeps skills, project `.claude` folders and sessions that another machine changed and this one didn't. If both changed the same file or session, push sends this machine's copy.
+* After updating, run `nomad pull` on each machine before you push. If you skip it, your first push can still replace newer files in a project's `.claude` folder with older ones. Pull overwrites any skill and `.claude` edits you haven't pushed, but backs them up first.
+
 
 ### Fixed
 
