@@ -183,9 +183,9 @@ export function noteKept(root: SyncedRoot, state: SyncedState, kept: Kept): void
  * Plan what a pull keeps in one synced folder, and remember it for `reportPull`. Stops the pull when
  * a file cannot be read: it could then replace a private file.
  */
-export function keepPrivate(...args: Parameters<typeof keepIn>): KeptPaths {
+export function keepPrivate(...args: Parameters<typeof planPrivate>): KeptPaths {
   try {
-    return keepIn(...args);
+    return planPrivate(...args);
   } catch (err) {
     return die(
       `could not tell which files in ${escapeUnsafe(args[0].local)} are private (${escapeUnsafe(errorText(err))}). Fix that, then pull again.`,
@@ -193,8 +193,8 @@ export function keepPrivate(...args: Parameters<typeof keepIn>): KeptPaths {
   }
 }
 
-/** `keepPrivate`, but for the errors. */
-function keepIn(
+/** `keepPrivate` for a caller that handles the errors itself, by skipping the folder. */
+export function planPrivate(
   root: SyncedRoot,
   state: SyncedState,
   isRemoved?: (rel: string) => boolean,

@@ -262,7 +262,7 @@ own copy on every push, so upgrade all of your machines.
 
 If GitHub refuses a push, change or undo the files on this machine and run `nomad push` again; it
 sends what you have now. If push finds nothing new to commit, it tells you to review the waiting
-commits with `git log @{u}..` and then send them with `git push`. Do review them: nomad has not
+commits with `git log "@{u}.."` and then send them with `git push`. Do review them: nomad has not
 scanned commits you made by hand for secrets. Run `nomad push` once more after that, so nomad
 records what was sent.
 

@@ -121,14 +121,36 @@ describe('recordSynced', () => {
     expect(w.inOrigin(SKILLS)).toEqual({ 'x/a.md': '3' });
   });
 
-  it.each([undefined, 'pull'])('stays as it is while path-map.json is missing', async (ts) => {
+  /** The record's entries as they are, in no order. */
+  const entries = (): unknown =>
+    (JSON.parse(readFileSync(recordPath(), 'utf8')) as { files: unknown }).files;
+
+  it.each([undefined, 'pull'])('loses nothing while path-map.json is missing', async (ts) => {
     applyFiles(skills(), { 'x/a.md': '1\n' });
     applyFiles(join(w.proj, '.claude'), { 'a.md': '1\n' });
     await send();
-    const before = readFileSync(recordPath(), 'utf8');
+    const before = entries();
     rmSync(join(w.repo, 'path-map.json'));
     await record(ts);
-    expect(readFileSync(recordPath(), 'utf8')).toBe(before);
+    expect(entries()).toEqual(before);
+  });
+
+  it('records the skills a pull copied while path-map.json was missing', async () => {
+    applyFiles(join(w.proj, '.claude'), { 'a.md': '1\n' });
+    await send();
+    w.upstream({ [`${SKILLS}/z/a.md`]: '1\n' });
+    w.rebase();
+    applyFiles(skills(), { 'z/a.md': '1\n' });
+    rmSync(join(w.repo, 'path-map.json'));
+    await record('pull');
+    expect(recorded()).toEqual({
+      [`${SKILLS}/z/a.md`]: blobOf('1\n'),
+      'shared/extras/p/.claude/a.md': blobOf('1\n'),
+    });
+    g(['checkout', '-q', '--', 'path-map.json'], w.repo);
+    w.upstream({ [`${SKILLS}/z/a.md`]: null });
+    await send();
+    expect(w.inOrigin(SKILLS)).toEqual({});
   });
 
   it('records one folder only, and keeps the rest', async () => {

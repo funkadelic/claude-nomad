@@ -586,7 +586,7 @@ describe('runPushCore compose mode', () => {
       expect(result.tag).toBe('nothing');
       expect(errOutput(env)).toContain('commits an earlier push did not send');
       expect(errOutput(env)).toMatch(
-        /`git -C '[^']+' log @\{u\}\.\.`, then send them with `git -C '[^']+' push` and run `nomad push` again/,
+        /`git -C '[^']+' log "@\{u\}\.\."`, then send them with `git -C '[^']+' push` and run `nomad push` again/,
       );
     },
   );

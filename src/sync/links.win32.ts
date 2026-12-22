@@ -11,7 +11,7 @@ import { ALWAYS_NEVER_SYNC, isDeniedName, type ValidatedSharedNames } from '../c
 import { type KeptPaths } from './extras/collision.ts';
 import { copyExtrasFilteredPreservingBy } from './extras/core.ts';
 import { sharedNameRoot } from './links.mirror.ts';
-import { keepPrivate, previewPrivate } from './synced-private.ts';
+import { planPrivate, previewPrivate } from './synced-private.ts';
 import { readForPull, type SyncedState } from './synced-state.ts';
 import { log, warn, NomadFatal } from '../core/utils.ts';
 import { backupBeforeWrite } from '../core/utils.fs.ts';
@@ -21,7 +21,7 @@ import { backupBeforeWrite } from '../core/utils.fs.ts';
  * filtered by `ALWAYS_NEVER_SYNC` (not the full `NEVER_SYNC`: this is the
  * read half, see `links.mirror.ts`'s wider filter for the write half).
  *
- * @param keep - Files in dst to neither remove nor write (`keepPrivate`).
+ * @param keep - Files in dst to neither remove nor write (`planPrivate`).
  */
 export function copySharedLinkPull(src: string, dst: string, keep?: KeptPaths): void {
   const isPreserved = (name: string): boolean => isDeniedName(ALWAYS_NEVER_SYNC, name);
@@ -116,7 +116,7 @@ function applyOneSharedLinkWin32(
         rmSync(linkPath, { recursive: true, force: true });
       }
     }
-    copySharedLinkPull(target, linkPath, keepPrivate(sharedNameRoot(name), synced));
+    copySharedLinkPull(target, linkPath, planPrivate(sharedNameRoot(name), synced));
   } catch (err) {
     if (err instanceof NomadFatal) throw err;
     warnWin32ApplyFailed(linkPath, ts, err, snapshotted);

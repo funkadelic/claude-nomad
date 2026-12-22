@@ -134,14 +134,19 @@ function isAway(root: SyncedRoot): boolean {
   return st === undefined || st.isSymbolicLink();
 }
 
-/** Entries to keep as they are: of folders that are away, or that are not recorded this time. */
+/**
+ * Entries to keep as they are: of folders that are away, or that are not recorded this time.
+ *
+ * @param only - The folders recorded this time, when others may have entries too.
+ */
 function oldEntries(
   state: SyncedState,
   away: Recorded[],
-  only?: SyncedRoot,
+  only?: Recorded[],
 ): Record<string, ManifestEntry> {
   const isKept = (key: string): boolean =>
-    away.some(({ root }) => isIn(root, key)) || (only !== undefined && !isIn(only, key));
+    away.some(({ root }) => isIn(root, key)) ||
+    (only !== undefined && !only.some(({ root }) => isIn(root, key)));
   // Entries come from a file anybody can edit; `planFiles` skips those of the wrong type. Read anew,
   // as a pull records one folder after the other with the same state.
   return Object.fromEntries(
@@ -155,8 +160,9 @@ function oldEntries(
  * Record what each file was here and in the upstream commit at this sync. A file that differs keeps
  * its old entry, and one gone from both sides loses it. A folder that is missing here, or a link,
  * keeps all of its entries, as it may come back. Call it only after a push reached the remote, after
- * a push with nothing to send, or after a pull was applied. Without a path-map.json the record stays
- * as it is. A failure warns and never throws.
+ * a push with nothing to send, or after a pull was applied. Without a path-map.json only the
+ * folders known without it are recorded, and the rest of the record stays. A failure warns and never
+ * throws.
  *
  * @param map - Parsed `path-map.json`, for the shared names native Windows copies.
  */
@@ -164,8 +170,7 @@ export function recordSynced(map: PathMap | null, { ts, synced, only }: After = 
   try {
     const isPull = ts !== undefined || only !== undefined;
     const state = isPull && synced !== undefined ? synced : readSynced(repoHome());
-    // Without a map the other folders are unknown, and their entries would be lost.
-    if (state.firstCommit === '' || !existsSync(join(state.repo, 'path-map.json'))) return;
+    if (state.firstCommit === '') return;
     const [away, folders] = [true, false].map((is) =>
       recordedRoots(map).filter(
         ({ root }) => isAway(root) === is && (only === undefined || only.repo === root.repo),
@@ -190,7 +195,9 @@ export function recordSynced(map: PathMap | null, { ts, synced, only }: After = 
       rows = rowsOf();
     }
     const after = { sent: synced?.sent ?? new Set<string>(), isPull };
-    const files = oldEntries(state, away, only);
+    // Without a map the project folders are unknown, and their entries would be lost.
+    const isPartial = only !== undefined || !existsSync(join(state.repo, 'path-map.json'));
+    const files = oldEntries(state, away, isPartial ? folders : undefined);
     folders.forEach(({ root }, i) => {
       const hasRecord = state.record?.[folderKey(root)] !== undefined;
       files[folderKey(root)] = { size: 0, mtime: 0, hash: ABSENT };

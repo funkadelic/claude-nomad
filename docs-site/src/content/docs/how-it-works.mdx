@@ -276,8 +276,9 @@ How the copy treats files that exist on only one side depends on the extra:
   project's `.planning` is itself a symlink, so the files behind the link stay in place.
 - **`.claude`** mirrors the synced config on pull but preserves any host-local files already on disk
   (most importantly a project's own `settings.local.json`), as described above. Push sends what you
-  changed or deleted on this machine since it last synced, and leaves other machines' changes as they
-  are. Files that a `.gitignore` in the folder hides stay on this machine.
+  changed or deleted on this machine since it last synced, and leaves the files you did not change as
+  they are in the sync repo. If another machine changed the same file, yours replaces it. Files
+  that a `.gitignore` in the folder hides stay on this machine.
   [`push`](/claude-nomad/commands/#push) has the details.
 - **Other extras** (such as a root `CLAUDE.md`): push replaces the repo copy with your local file. On
   pull, an existing local copy that differs from the repo is kept, and you get a warning.

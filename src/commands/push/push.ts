@@ -105,7 +105,7 @@ function warnIfUnsent(repo: string): void {
   if (!aheadOfUpstream(repo)) return;
   const git = `git -C ${shQuotePrintable(repo)}`;
   warn(
-    `the sync repo has commits an earlier push did not send; review them with \`${git} log @{u}..\`, then send them with \`${git} push\` and run \`nomad push\` again so nomad records what was sent`,
+    `the sync repo has commits an earlier push did not send; review them with \`${git} log "@{u}.."\`, then send them with \`${git} push\` and run \`nomad push\` again so nomad records what was sent`,
   );
 }
 

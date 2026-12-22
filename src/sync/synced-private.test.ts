@@ -16,6 +16,7 @@ import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import type { ValidatedSharedNames } from '../core/config.ts';
 import type * as remapSize from './remap.size.ts';
 import type * as syncedIgnore from './synced-ignore.ts';
 import type { SyncedState } from './synced-state.ts';
@@ -564,6 +565,30 @@ it('reads no rules through a link, also where the system cannot refuse one', asy
   expect(rulesOnDisk(join(tmp, 'rules'))?.toString()).toBe('a.json\n');
   expect(rulesOnDisk(join(tmp, 'link'))).toBeUndefined();
 });
+
+it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+  'skips only the Windows shared folder whose .gitignore cannot be read',
+  async () => {
+    const claude = join(w.home, '.claude');
+    w.upstream({
+      'shared/commands/.gitignore': 'a.json\n',
+      'shared/commands/x.md': '1\n',
+      'shared/rules/r.md': '1\n',
+    });
+    w.rebase();
+    applyFiles(join(claude, 'commands'), { '.gitignore': 'a.json\n', 'a.json': 'mine\n' });
+    const { applySharedLinksWin32 } = await import('./links.win32.ts');
+    const { readForPull } = await import('./synced-state.ts');
+    const names = ['commands', 'rules'] as unknown as ValidatedSharedNames;
+    const synced = readForPull(w.repo);
+    chmodSync(join(w.repo, 'shared/commands/.gitignore'), 0);
+    applySharedLinksWin32(names, claude, w.repo, 'pull-x', false, undefined, synced);
+    expect(out.join('\n')).toMatch(/commands could not be updated \(EACCES/);
+    expect(readFileSync(join(claude, 'commands/a.json'), 'utf8')).toBe('mine\n');
+    expect(isThere(join(claude, 'commands/x.md'))).toBe(false);
+    expect(readFileSync(join(claude, 'rules/r.md'), 'utf8')).toBe('1\n');
+  },
+);
 
 describe('a link in place of the whole folder', () => {
   it('has no private files of its own', async () => {

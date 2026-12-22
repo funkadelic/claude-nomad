@@ -238,18 +238,19 @@ function untracked(repo: string, paths: string[]): string[] {
 export function dropUnmappedCopies(repo: string, left: string[], ts: string): void {
   if (left.length === 0) return;
   const localOf = localFolders(repo);
-  const copies = orStop(repo, () => {
+  const { folders, copies } = orStop(repo, () => {
     const folders = copyFolders(repo).filter((folder) => localOf(folder) === '');
     const gone = left.filter((path) => folders.some((folder) => path.startsWith(`${folder}/`)));
     const old = untracked(repo, gone);
     for (const path of old) backUp(join(repo, path), ts, repo);
     for (const path of old) rmSync(join(repo, path), { force: true });
-    if (old.length > 0) for (const folder of folders) pruneEmptyDirs(join(repo, folder));
-    return old;
+    return { folders, copies: old };
   });
   if (copies.length === 0) return;
   log(
     `removed ${fileCount(copies.length)} from the sync repo folder that this machine no longer syncs: ${nameList(copies)}. ` +
       `Copies are in ${escapeUnsafe(join(backupBase(), ts, 'repo'))}`,
   );
+  // After the message, which a failure here would otherwise hide.
+  orStop(repo, () => folders.forEach((folder) => pruneEmptyDirs(join(repo, folder))));
 }

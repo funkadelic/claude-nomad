@@ -72,6 +72,15 @@ describe.skipIf(!hasBinary('git', '--version') || !hasBinary('gitleaks', 'versio
       });
     const both = (content: string | undefined): (string | undefined)[] => [content, content];
 
+    /** Run nomad as on native Windows. Only the platform value is faked, not the file system. */
+    const asWindows = (h: Host, ...args: string[]): string => {
+      const script = "Object.defineProperty(process, 'platform', { value: 'win32' });";
+      const preload = ['--import', `data:text/javascript,${encodeURIComponent(script)}`];
+      const r = runNomad({ ...h, env: { ...h.env, USERPROFILE: h.home } }, args, preload);
+      expect(r.status, r.stdout + r.stderr).toBe(0);
+      return r.stdout + r.stderr;
+    };
+
     /** Run nomad and expect `status`; returns everything it printed. */
     const nomad = (h: Host, args: string[], status = 0): string => {
       const r = runNomad(h, args);
@@ -353,15 +362,6 @@ describe.skipIf(!hasBinary('git', '--version') || !hasBinary('gitleaks', 'versio
     });
 
     it('works the same for shared names on a native Windows path', () => {
-      // Only the platform value is faked, so this says nothing about a real Windows file system.
-      const script = "Object.defineProperty(process, 'platform', { value: 'win32' });";
-      const preload = ['--import', `data:text/javascript,${encodeURIComponent(script)}`];
-      const asWindows = (h: Host, ...args: string[]): string => {
-        const host = { ...h, env: { ...h.env, USERPROFILE: h.home } };
-        const r = runNomad(host, args, preload);
-        expect(r.status, r.stdout + r.stderr).toBe(0);
-        return r.stdout + r.stderr;
-      };
       const theirs = (files: Record<string, string>): void =>
         Object.entries(files).forEach(([path, text]) =>
           pushUpstreamChange(origin, tmp, `shared/${path}`, text, 'theirs'),
@@ -383,6 +383,21 @@ describe.skipIf(!hasBinary('git', '--version') || !hasBinary('gitleaks', 'versio
         expect(inMain(path)).toBe('2');
       }
       expect(gitOut(['status', '--porcelain'], a.repo)).toBe('');
+    });
+
+    it('leaves a newer Windows shared file alone after a pull without path-map.json', () => {
+      const theirs = (text: string): void =>
+        pushUpstreamChange(origin, tmp, 'shared/commands/x.md', text, 'theirs');
+      theirs('1\n');
+      asWindows(a, 'pull');
+      rmSync(join(a.repo, 'path-map.json'));
+      theirs('2\n');
+      asWindows(a, 'pull');
+      expect(readFileSync(join(a.claudeHome, 'commands/x.md'), 'utf8')).toBe('2\n');
+      g(['checkout', '-q', '--', 'path-map.json'], a.repo);
+      theirs('3\n');
+      asWindows(a, 'push');
+      expect(gitOut(['show', 'main:shared/commands/x.md'], origin)).toBe('3');
     });
 
     it('a pull after such a push removes the unchanged files another machine deleted', () => {

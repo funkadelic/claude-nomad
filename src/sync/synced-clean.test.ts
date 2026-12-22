@@ -319,6 +319,20 @@ describe('a copy of a file that only the .gitignore of another machine hides', (
     expect(readFileSync(join(w.proj, '.claude', '.secret'), 'utf8')).toBe('private\n');
   });
 
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'says where the saved copy is, also when an empty folder cannot be removed',
+    async () => {
+      const locked = inRepo('locked', CLAUDE);
+      mkdirSync(join(locked, 'empty'), { recursive: true });
+      chmodSync(locked, 0o500);
+      const gone = rebaseOnto({ ...NO_MAP, [`${CLAUDE}/.gitignore`]: null });
+      await expect(gone).rejects.toThrow('could not remove old copies');
+      chmodSync(locked, 0o700);
+      expect(isThere(join(w.repo, secret))).toBe(false);
+      expect(out.join('\n')).toContain(`no longer syncs: ${secret}. Copies are in`);
+    },
+  );
+
   it('stays while the project is synced here, as the next pull needs it', async () => {
     await rebaseOnto({ [`${CLAUDE}/.gitignore`]: null });
     expect(isThere(join(w.repo, secret))).toBe(true);
