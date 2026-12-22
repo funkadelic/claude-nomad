@@ -84,9 +84,9 @@ More detail:
   `worktrees/`. Files named like a credential are blocked too, and files that a `.gitignore` in the
   folder hides stay on this machine. Everything else in the folder is synced. Push checks this a
   second time before it commits.
-- **A pull keeps each machine's own files in a project's `.claude/`**, such as its
-  `settings.local.json`. A synced file you edited but have not pushed is replaced, after a warning
-  and a backup. Push before you pull to keep the edit.
+- **A pull keeps per-host and git-ignored files in a project's `.claude/`**, such as
+  `settings.local.json`. Any other file the sync repo does not have is removed, even a new one, and
+  an edited file is replaced. Pull backs them up first. Push before you pull to keep your changes.
 - **`nomad doctor` lists synced skills you edited here**, before a pull replaces them.
 
 :::note[Which `.claude/`?]
@@ -156,14 +156,15 @@ minute), it leaves that folder alone and says so.
 What happens to files that exist on only one side depends on the extra:
 
 - **`.planning`** adds and updates files in both directions, and does not delete files that only one
-  side has. If another machine deleted a file and pushed that, the next pull deletes it here too,
-  unless you edited it. Deletions are skipped with `--dry-run`, on a fresh clone, and when
-  `.planning` is a symlink.
-- **`.claude`** takes the synced version on pull but keeps this machine's own files, as described
-  above. Push sends only what you changed or deleted here. The first push without a record of that
-  sends every file that differs, and deletes nothing. If another machine changed the same file,
-  yours replaces it, except in `.claude/skills`, where push decides for a skill as a whole. See
-  [`push`](/claude-nomad/commands/#push).
+  side has. Deleting a file in your project does not delete it from the sync repo, and the next pull
+  brings it back. To delete it everywhere, also delete it under `shared/extras/<logical>/.planning/`
+  in the sync repo and push. Other machines then delete it on their next pull, unless they edited
+  it. Deletions are skipped with `--dry-run`, on a fresh clone, and when `.planning` is a symlink.
+- **`.claude`** takes the synced version on pull but keeps per-host and git-ignored files, as
+  described above. Push sends only what you changed or deleted here. The first push without a record
+  of that sends every file that differs, and deletes nothing unless one copy of a skill replaces
+  another. If another machine changed the same file, yours replaces it, except in `.claude/skills`,
+  where push decides for a skill as a whole. See [`push`](/claude-nomad/commands/#push).
 - **A root `CLAUDE.md`** is replaced in the repo on push. On pull, a local copy that differs is
   kept, with a warning.
 
@@ -246,7 +247,7 @@ array.
 
 :::danger
 Never edit `~/.claude/settings.json` by hand on a synced host. Every `nomad pull` rebuilds it, so
-your edits are lost. Edit the base or host file in the sync repo instead.
+values you change there are lost. Edit the base or host file in the sync repo instead.
 :::
 
 ### Hook entries in settings
@@ -273,7 +274,7 @@ schema and docs.
 - **OAuth does not sync.** You log in once per host.
 - **Only sessions in `path-map.json` sync.** Sessions in other projects are left alone.
 - **Extras are opt-in.** Only `.planning`, `CLAUDE.md` and `.claude` are supported. An unsafe path
-  in `path-map.json` stops the run before any file is touched.
+  in `path-map.json` stops the run with an error.
 - **Resuming on another OS needs a helper.** A session stores the directory it was started in, so
   the `cd ... && claude --resume <id>` line from Claude Code's picker fails on another host. Use
   `nomad doctor --resume-cmd <id>` instead (see [Usage](/claude-nomad/usage/#cross-os-resume)).

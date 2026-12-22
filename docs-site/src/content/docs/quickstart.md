@@ -116,6 +116,8 @@ Good to know on native Windows (WSL2 behaves like Linux):
 
 - **Installing gh:** `winget install GitHub.cli` (or `scoop install gh`), then `gh auth login`. You
   need it before `nomad init` on the first host.
+- **Cloning on another machine:** write the folder as `$HOME\claude-nomad` in PowerShell or
+  `%USERPROFILE%\claude-nomad` in cmd, because `~` may not work there.
 - **Installing gitleaks:** `winget install gitleaks.gitleaks` (or `scoop install gitleaks`).
 - **Shared config is copied, not symlinked.** `nomad pull` and `nomad sync` copy your edits and
   deletions into the sync repo before they fetch. If nomad cannot read a file, it warns you and
@@ -123,9 +125,9 @@ Good to know on native Windows (WSL2 behaves like Linux):
   delete it again. See
   [Shared config on native Windows](/claude-nomad/commands/#shared-config-on-native-windows) for the
   details.
-- **Your Claude secrets and history are never copied.** Nomad skips your Claude login and credential
-  files, per-host settings, local history and stats cache, and files named like a credential, such
-  as `.env` or a private key.
+- **This copy step skips your secrets:** your Claude login and credential files, per-host settings,
+  prompt history, stats cache, and files named like a credential, such as `.env` or a private key.
+  Session transcripts are synced separately.
 - **Allowed findings may not carry over.** gitleaks records the file path with backslashes on native
   Windows and forward slashes elsewhere. A finding you allowed on native Windows can come up again
   on macOS, Linux or WSL2, and the reverse. Allow it again there.

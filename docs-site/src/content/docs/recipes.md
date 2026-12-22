@@ -45,7 +45,7 @@ Start here on the first machine, with nothing synced yet.
 # 1. Install the CLI.
 npm i -g claude-nomad
 
-# 2. Give this machine a stable label, then reload your shell.
+# 2. Give this machine a stable label, then reload your shell (~/.bashrc for bash).
 echo 'export NOMAD_HOST=macbook' >> ~/.zshrc && source ~/.zshrc
 
 # 3. Create your private sync repo and scaffold it.
@@ -177,6 +177,12 @@ extras you want per project. `.planning`, `CLAUDE.md` and `.claude` are supporte
 
 ```json
 {
+  "projects": {
+    "app": {
+      "macbook": "/Users/you/app",
+      "linux-box": "/home/you/app"
+    }
+  },
   "extras": {
     "app": [".planning", ".claude"]
   }

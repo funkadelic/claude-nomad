@@ -19,7 +19,8 @@ Git host. `init` never overwrites an existing scaffold.
 
 If `~/.claude/` already holds config, an interactive `init` offers to seed the repo from it. Decline
 to keep the empty scaffold. A non-interactive shell skips the question; share your files later with
-`nomad adopt`. See [Quickstart](/claude-nomad/quickstart/) for privacy details.
+`nomad adopt` (on native Windows, `nomad push` shares them). See
+[Quickstart](/claude-nomad/quickstart/) for privacy details.
 
 | Flag | Description |
 | ---- | ----------- |
@@ -62,7 +63,7 @@ it concerns. To take the new version, move or delete those files and pull again.
 | Flag | Description |
 | ---- | ----------- |
 | `--dry-run` | Preview symlinks, the `settings.json` diff, sessions that would be overwritten or kept, extras and warnings. Takes the lock and updates the sync repo first, so the preview matches the remote. Writes nothing to `~/.claude/`. Exits 0 even when a real pull would stop because of your settings. |
-| `--force-remote` | Recover a stuck sync repo, then pull. **Stuck mid-rebase or mid-merge:** aborts it, parks your unsent commits on a `nomad/stranded-<ts>` branch and resets to `origin/main`. Refuses if those commits or uncommitted changes touch `shared/`, `hosts/` or `path-map.json`. **Unmerged files with nothing in progress:** clears the index and keeps your files. If any of them still hold conflict content, it stops with exit code 4 and names them; resolve them, then pull again. If the repo is not stuck, or nomad cannot tell, it says so and pulls normally. Cannot be combined with `--dry-run`. See the [FAQ](/claude-nomad/faq/#state-1-stuck-mid-rebase-or-mid-merge). |
+| `--force-remote` | Recover a stuck sync repo, then pull. **Stuck mid-rebase or mid-merge:** aborts it, parks your unsent commits on a `nomad/stranded-<ts>` branch and resets to `origin/main`. The reset throws away uncommitted changes, including edits in your own `sharedDirs` folders, so copy those out first. Refuses if most other shared config differs from the remote. **Unmerged files with nothing in progress:** clears the index and keeps your files. If any of them still hold conflict content, it stops with exit code 4 and names them; resolve them, then pull again. If the repo is not stuck, or nomad cannot tell, it says so and pulls normally. Cannot be combined with `--dry-run`. See the [FAQ](/claude-nomad/faq/#state-1-stuck-mid-rebase-or-mid-merge). |
 
 ### Shared config on native Windows
 
@@ -117,7 +118,8 @@ a short hash, such as `permissions.allow[item 4, a48bcc82]` or `(key 1f3a9c2e)`.
 **Credential settings are the exception.** Pull never prints keys that can hold a secret (`env`,
 `apiKeyHelper`, `awsAuthRefresh`, `awsCredentialExport`, `otelHeadersHelper`) and does not stop for
 them. If the repo does not track one, pull replaces `settings.json` as usual and tells you how many
-it replaced. Keep such values in `~/.claude/settings.local.json`, which nomad never touches.
+it replaced. A variable you add inside an `env` the repo already has is replaced without a message.
+Keep such values in `~/.claude/settings.local.json`, which nomad never touches.
 
 **Settings another machine removed** are removed here too, if nomad wrote them and you have not
 changed them since. Pull names each one, and so does `--dry-run`. The previous file stays in the
@@ -172,7 +174,8 @@ secret too. [`nomad redact`](#redact) only finds secrets that gitleaks detects.
 
 If another machine continued a session that is unchanged here and pushed it, push keeps that longer
 copy, and your next pull brings it here. If a session was continued on both machines, push replaces
-the synced copy with this machine's.
+the synced copy with this machine's. A pull or sync does the reverse and replaces yours, after a
+backup, so push first.
 
 If you cut lines from the end of a session yourself, push sends the shorter version when the file is
 now smaller than at this machine's last push. Otherwise push cannot tell a cut from lines another
@@ -232,7 +235,8 @@ sent, and keeps your version only in the backup folder.
 **The first push without a record** happens after you install or upgrade nomad, switch to another
 sync repo, or map a project to another folder:
 
-- Push deletes nothing. Files you deleted yourself come back on the next pull; delete them again.
+- Push deletes nothing, except where one copy of a skill replaces another as a whole. Files you
+  deleted yourself come back on the next pull; delete them again.
 - Push sends every file that differs, even if yours is the older copy, and names up to ten of those.
   For skills it recognizes old copies and leaves the newer ones alone, but a copy that replaces
   another as a whole can still remove files.
@@ -264,7 +268,8 @@ name and warns you. If a file inside a shared folder here cannot be read, push s
 - **A file is over 100 MiB:** GitHub rejects those. Push leaves such a session out, removes any
   synced copy, warns you and sends the rest. The session stays on this machine. For any other file,
   push stops before committing and names it. For a file under `shared/extras/`, shrink or remove the
-  original in your project. For anything else, shrink or remove it in the sync repo (or run
+  original in your project. For a skill, or shared config on native Windows, do that under
+  `~/.claude/`. For anything else, shrink or remove it in the sync repo (or run
   `nomad drop-session <id>` for a session). If GitHub still rejects the push, an earlier commit
   holds the file: see
   [Recovery flows](/claude-nomad/recovery/#recovery-flow-an-unpushed-commit-holds-a-file-over-100-mib).
@@ -278,7 +283,8 @@ The everyday command: pull, then push, under one lock.
 The pull half keeps your local-only sessions and your copies of `.planning/` files and root
 `CLAUDE.md` files, and the push half then sends them. **It replaces unpushed edits to your own
 skills, a project's `.claude` and project memory files** with the synced version, after backing them
-up. If you edited one of those, run `nomad push` first.
+up. The same goes for a session that you and another machine both continued. In those cases, run
+`nomad push` first.
 
 - If GitHub says the sync repo is not private, sync stops before it changes anything.
 - If the pull half fails, nothing is pushed. For a stuck repo, run `nomad pull --force-remote`, then
@@ -345,7 +351,8 @@ Both lists are in `src/core/config.never-sync.ts`.
 
 If `~/.claude/<name>` is already a link into the sync repo, there is nothing to move. Adopt warns if
 that link is broken or cannot be checked, and exits 0. If the sync repo does not have the name at
-all, remove the link and run adopt again, or run `nomad pull` if another machine shares it.
+all, remove the link, put the real directory back if you have it and run adopt again, or run
+`nomad pull` if another machine shares the name.
 
 ### If adopt fails partway
 

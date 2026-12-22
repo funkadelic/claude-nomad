@@ -20,14 +20,15 @@ general, see [How it works](/claude-nomad/how-it-works/).
 ## .planning overlay sync
 
 When a project opts in `.planning/` through the `extras` field in `path-map.json`, nomad adds and
-updates files in both directions. It does not delete a file that only one side has, unless another
-machine deleted it.
+updates files in both directions. It does not delete a file that only one side has, unless it was
+deleted from the sync repo.
 
 - **On push,** your `.planning/` is copied to `shared/extras/<logical>/.planning/`. Credential files
   are left out; `todos/` and `plans/` are included.
 - **On pull,** new and updated files are added. A file here that differs from the synced copy is
   kept, and nomad warns you to push.
-- **Deletions:** if another machine deleted a file and pushed that, the pull deletes it here too,
+- **Deletions:** deleting a file in your project does not delete it from the sync repo, and the next
+  pull brings it back. If it was deleted from the sync repo itself, the pull deletes it here too,
   unless you edited it. This is skipped with `--dry-run`, on a fresh clone, and when `.planning` is
   a symlink.
 
@@ -53,7 +54,7 @@ start. Nomad treats a hook as GSD's when its script name starts with `gsd-`:
 - **In previews,** `nomad diff` and `--dry-run` leave them out too.
 
 **Your own hooks still sync.** Run `nomad capture-settings` to save one. If the repo does not have
-it yet, `nomad pull` stops until you do. See
+it yet, `nomad pull` leaves `settings.json` as it is and exits with code 6 until you do. See
 [pull](/claude-nomad/commands/#settings-the-sync-repo-does-not-have) and
 [capture-settings](/claude-nomad/commands/#capture-settings).
 
@@ -61,7 +62,8 @@ it yet, `nomad pull` stops until you do. See
 
 Skills whose folder name starts with `gsd-` belong to GSD, which installs them on each machine. Pull
 never touches them, and push removes any that an older nomad put in the sync repo, as long as
-`~/.claude/skills/` is a real folder. All your other skills sync as usual; see
+`~/.claude/skills/` is a real folder. Claude Code's own `synced/`, `.trash/` and `.staging/` folders
+do not sync either. All your other skills do; see
 [`push`](/claude-nomad/commands/#skills-project-claude-and-shared-config).
 
 ## Same version everywhere

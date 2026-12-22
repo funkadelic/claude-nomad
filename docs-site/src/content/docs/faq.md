@@ -6,7 +6,8 @@ description: Common questions about day-to-day claude-nomad workflows.
 ## I edited ~/.claude/settings.json and my change vanished after a pull. Why?
 
 Every `nomad pull` rebuilds that file from `shared/settings.base.json` and `hosts/<NOMAD_HOST>.json`
-in your sync repo, so anything you type into `~/.claude/settings.json` by hand is overwritten.
+in your sync repo, so a value you change in `~/.claude/settings.json` by hand is overwritten. If you
+add a new setting, pull leaves the file as it is and tells you how to save it.
 
 Make the edit in the sync repo instead:
 
@@ -102,17 +103,24 @@ An earlier pull hit a conflict that was never resolved, so Git is still in the m
 merge. To check:
 
 ```bash
-$ ls ~/claude-nomad/.git/rebase-merge 2>/dev/null && echo "mid-rebase" || \
-  ls ~/claude-nomad/.git/MERGE_HEAD  2>/dev/null && echo "mid-merge"
+$ ls -d ~/claude-nomad/.git/{rebase-merge,rebase-apply,MERGE_HEAD} 2>/dev/null
 ```
+
+If this lists anything, you are in State 1.
+
+**Copy out uncommitted work first.** Both ways below throw away uncommitted changes to tracked
+files. That includes your own `sharedDirs` folders: on macOS, Linux and WSL2, an edit in
+`~/.claude/my-tool/` is an uncommitted change in the sync repo.
 
 **Automatic recovery (recommended):** `nomad pull --force-remote`. It aborts the rebase or merge,
 moves your unsent commits to a `nomad/stranded-<ts>` branch, resets to `origin/main` and pulls
-again. Uncommitted changes to tracked files elsewhere in the repo, such as a README, are lost, so
-copy those out first. If `shared/`, `hosts/` or `path-map.json` differ between your repo and
-`origin/main`, it refuses and lists the paths. That can also happen when only the remote is ahead.
-By then it has already aborted the rebase or merge, but it has not saved anything for you, so use
-the manual steps below.
+again.
+
+It refuses, and lists the paths, only if one of these differs between your repo and `origin/main`:
+`shared/CLAUDE.md`, `shared/settings.base.json`, `shared/my-statusline.cjs`, `shared/skills/`,
+`shared/commands/`, `shared/rules/`, `hosts/`, `path-map.json`, or nomad's Git and gitleaks files.
+That can also happen when only the remote is ahead. By then it has already aborted the rebase or
+merge, but it has not saved anything for you, so use the manual steps below.
 
 On native Windows, the reset also replaces your shared config with the repo's version. The pull
 warns you and says where your previous copies are.
@@ -132,10 +140,11 @@ $ git status --short                      # uncommitted work only
 # Not optional: this keeps every local commit on a branch you can return to.
 # If git says the branch already exists, use another name; do not skip this step.
 $ git branch nomad-rescue HEAD
+```
 
-# Copy any uncommitted work out of the repo first; it exists nowhere else.
+Check that you have copied out any uncommitted work you need. Then:
 
-# Then discard local state and pull:
+```bash
 $ git reset --hard origin/main
 $ nomad pull
 ```
@@ -180,9 +189,9 @@ $ git status --short        # modified and untracked files can both still carry 
 # If git stash list shows an autostash entry, run ONE of these by hand:
 #   git stash pop     restores those changes (can conflict again; review first)
 #   git stash drop    deletes them for good
-
-$ nomad pull
 ```
+
+When no conflict markers are left, run `nomad pull`.
 
 Do not use `git reset --hard` here. It throws away uncommitted edits.
 
@@ -277,11 +286,12 @@ it stops before changing anything; run `nomad pull` to restore it, then try agai
 Run `nomad sync`. It pulls first, keeps your local sessions, `.planning/` files and root
 `CLAUDE.md`, and then pushes them.
 
-**Run `nomad push` first if you edited a skill, a project's `.claude` or a project memory file.**
-The pull half of `sync` replaces those with the synced version, after a backup.
+**Run `nomad push` first if you edited a skill, a project's `.claude` or a project memory file, or
+continued a session that another machine continued too.** The pull half of `sync` replaces those
+with the synced version. Your copy is then only in the backup folder.
 
-**If the same file changed on two machines, the last push wins.** The other version stays in the
-sync repo's Git history. Skills are decided as a whole; see
+**If the same file changed on two machines, the last push wins.** The version it replaces stays in
+the sync repo's Git history. Skills are decided as a whole; see
 [push](/claude-nomad/commands/#skills-project-claude-and-shared-config).
 
 **Watch out for older copies.** For `.planning/` files and a root `CLAUDE.md`, nomad cannot tell
@@ -314,7 +324,8 @@ If an older nomad synced them, `shared/hooks/` and `shared/agents/` are still in
 can leave them there. If you delete GSD's files there yourself, `nomad push` leaves the deletion out
 and prints the `git` commands that publish it.
 
-GSD's own skills (`gsd-*`) are not synced either. Your other skills are. See
+GSD's own skills (`gsd-*`) are not synced either. Your other skills are, except Claude Code's own
+`synced/`, `.trash/` and `.staging/` folders in `~/.claude/skills/`. See
 [GSD-aware sync](/claude-nomad/gsd-aware-sync/).
 
 ## I upgraded nomad and now nomad doctor shows a migration hint for hooks or agents

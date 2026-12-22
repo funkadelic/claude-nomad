@@ -17,8 +17,9 @@ $ nomad pull              # materializes the symlinks
 ```
 
 Pull moves each real file that the sync repo also has into `~/.cache/claude-nomad/backup/<ts>/`,
-then creates the symlink (a real copy on native Windows). It leaves alone existing symlinks and
-files the sync repo does not have.
+then creates the symlink (a real copy on native Windows). It leaves alone existing symlinks and any
+name the sync repo does not have. A shared folder such as `commands/` is replaced as a whole, so a
+file that only this machine had in it ends up in the backup.
 
 If you ran `nomad init` without `--snapshot`, the sync repo starts with an empty `CLAUDE.md` and
 empty folders. Pull and sync never replace your own files with those: they keep yours and print a
@@ -126,7 +127,9 @@ the error. Warnings and failures go to stderr.
 
 - **Settings are missing here:** `nomad pull` restores them.
 - **Settings exist only here** (Claude Code or GSD added them, say): run `nomad capture-settings` to
-  save them, with `--host` for this machine only. `nomad pull` stops until you save or delete them.
+  save them, with `--host` for this machine only. `nomad pull` leaves `settings.json` as it is and
+  exits with code 6 until you save or delete them. Credential settings such as `env` are different:
+  capture never saves them and pull replaces them, so keep those in `~/.claude/settings.local.json`.
 - **A setting has different values here and in the repo:** `nomad doctor` cannot tell which is
   newer. Run `nomad diff` to compare. `nomad pull` takes the repo's value. (If you added a field or
   list item inside a setting, pull stops as above.) To keep yours, put it in the base or host file.

@@ -31,9 +31,10 @@ is rebuilt.
 ## What syncs, and what never does
 
 Only paths on an allow-list are ever pushed. Credentials, OAuth and MCP state, shell history and
-per-host settings never sync, however deep they are in a folder you share. The full list is
-`NEVER_SYNC` in `src/core/config.never-sync.ts`. Projects that are not in `path-map.json` are left
-alone.
+per-host settings never sync, however deep they are in a folder you share. Runtime folders such as
+`sessions/` and `cache/` directly under `~/.claude/` do not sync either. See
+[How it works](/claude-nomad/how-it-works/#what-gets-synced-vs-not). Projects that are not in
+`path-map.json` are left alone.
 
 ## Opt-in per-project extras
 

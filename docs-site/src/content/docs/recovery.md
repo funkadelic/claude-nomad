@@ -112,8 +112,9 @@ What to do:
 
 1. **A real secret.** Revoke it at its provider and create a new one. Then run
    `nomad redact <sid-aaaa>`, or delete the local transcript
-   `~/.claude/projects/<encoded>/<sid-aaaa>.jsonl` and the `<sid-aaaa>/` folder next to it.
-   `nomad drop-session` alone is not enough, because the next push copies the local file again.
+   `~/.claude/projects/<encoded>/<sid-aaaa>.jsonl` and the `<sid-aaaa>/` folder next to it and run
+   `nomad drop-session <sid-aaaa>`. `nomad drop-session` alone is not enough, because the next push
+   copies the local file again.
 2. **A false positive.** Allow it with `nomad allow <fingerprint>` or `nomad push --allow <rule>`.
    For a pattern that keeps coming back, add it to an
    [overlay](#customizing-the-allowlist-with-an-overlay).
@@ -218,7 +219,9 @@ cd "${NOMAD_REPO:-$HOME/claude-nomad}" &&
 
 - `git branch before-reset` keeps your old commits under another name, in case you need them.
 - `nomad pull` gets what your other machines pushed. If it stops on a conflict, fix the named files,
-  `git add` them, run `git rebase --continue`, then start again from `nomad pull`.
+  `git add` them, run `git rebase --continue`. If it stops because of your settings (exit code 6),
+  save them as it says. Either way, then run the lines above again from `nomad pull` on, without the
+  `git branch` line.
 - `git reset --soft` undoes the unpushed commits and keeps every file as it is.
 - `nomad push` makes one new commit from all those changes, without any oversized session file. That
   session stays on this machine under `~/.claude/projects/`.
