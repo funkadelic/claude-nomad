@@ -277,7 +277,8 @@ How the copy treats files that exist on only one side depends on the extra:
 - **`.claude`** mirrors the synced config on pull but preserves any host-local files already on disk
   (most importantly a project's own `settings.local.json`), as described above. Push sends what you
   changed or deleted on this machine since it last synced, and leaves the files you did not change as
-  they are in the sync repo. If another machine changed the same file, yours replaces it. Files
+  they are in the sync repo. If another machine changed the same file, yours replaces it,
+  except in `.claude/skills`, where push decides for a skill as a whole and may keep theirs. Files
   that a `.gitignore` in the folder hides stay on this machine.
   [`push`](/claude-nomad/commands/#push) has the details.
 - **Other extras** (such as a root `CLAUDE.md`): push replaces the repo copy with your local file. On

@@ -233,7 +233,8 @@ When you and another machine both changed the same skill:
 
 - If neither of you removed a file, both changes are kept.
 - If one of you removed files, one copy replaces the other as a whole: theirs if only
-  their `SKILL.md` is new or was moved, otherwise yours. A copy without a `SKILL.md` never replaces one that has it.
+  their `SKILL.md` is new or was moved, otherwise yours. A folder without a `SKILL.md` never
+  replaces a copy that has one. A link or a single file in place of the folder can.
 - If you only deleted files, or put back versions that were synced before, their copy stays. Push
   names your changes that were not sent, and the next pull replaces them, after saving a copy.
 - If one of you deleted the skill and the other changed or added a file in it, the skill stays, and
