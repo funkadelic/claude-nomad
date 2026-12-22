@@ -21,6 +21,7 @@ import { g, gitOut } from '../test-support/git.ts';
 import {
   applyFiles,
   asOneFolder,
+  isThere,
   makeSyncedWorld,
   type SyncedWorld,
 } from '../test-support/synced.ts';
@@ -263,7 +264,7 @@ describe('recordSynced', () => {
     w.upstream({ 'path-map.json': renamed });
     await send();
     // On a disk that ignores case both are one folder, and git keeps the old name.
-    const name = process.platform === 'linux' ? 'P' : 'p';
+    const name = isThere(join(w.repo, 'SHARED')) ? 'p' : 'P';
     expect(Object.keys(w.inOrigin(`shared/extras/${name}/.claude`)).sort()).toEqual(
       Object.keys(files),
     );
