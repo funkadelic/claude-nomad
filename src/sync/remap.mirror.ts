@@ -75,7 +75,8 @@ export type SyncedVersions = {
  * Which of the local transcripts `rels` another machine continued: the synced copy starts with the
  * local one and is longer. Only a copy that matches the upstream commit counts. Any other is what a
  * stopped push left, and may hold lines that were cut here since. Neither does a local file that is
- * shorter than at the last push: its lines were cut here, and the cut has to go out.
+ * shorter than `record` says it was at the last push: its lines were cut here, and the cut has to
+ * go out. Without a record, a cut cannot be told apart.
  */
 export function continuedElsewhere(
   localDir: string,
