@@ -56,7 +56,7 @@ session history survives different file paths and your secrets never ride along.
   `--dry-run` on pull and push prints the plan. It still fetches and rebases the sync repo, and
   removes untracked copies of private files from it, saving any that this machine has no identical
   file for. If another machine synced a file with the same name as a private one in a linked shared
-  folder, it replaces yours, after saving a copy.
+  folder, but with other content, it replaces yours, after saving a copy.
 - **One command tells you what is wrong.** `nomad doctor` is a read-only health check: wedged sync
   repo, broken hook references, hooks that would crash on session start because of a missing
   `--preserve-symlinks-main` flag, version drift, oversized backup cache, missing git committer
