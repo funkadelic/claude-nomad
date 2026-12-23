@@ -17,6 +17,7 @@ import {
   cpSyncGuarded,
   isRootExcludedEntry,
   stripCollidingDstSymlinks,
+  type IsKept,
   type KeptPaths,
 } from './collision.ts';
 import { assertSafeLocalRoot, assertSafeLogical } from './guards.ts';
@@ -205,14 +206,14 @@ export function copyExtrasOverlayFiltered(
  * @param dst - Destination path; dst-only and diverged files survive unchanged.
  * @param blockSet - Basenames to exclude from the copy (see `extrasDenySet`).
  * @param divergedSet - Relative paths to skip (keep the local copy on conflict).
- * @param isKept - Whether to keep a local file where src has a link or a folder.
+ * @param isKept - Whether to keep a local file where src has a link or a folder; see `IsKept`.
  */
 export function copyExtrasOverlaySkipDiverged(
   src: string,
   dst: string,
   blockSet: Set<string>,
   divergedSet: Set<string>,
-  isKept?: (dstEntry: string) => boolean,
+  isKept: IsKept = () => false,
 ): void {
   stripCollidingDstSymlinks(src, dst, (name) => isDeniedName(blockSet, name));
   cpSyncGuarded(

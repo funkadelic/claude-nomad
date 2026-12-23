@@ -1082,6 +1082,17 @@ describe('copyExtrasOverlaySkipDiverged divergence-skip overlay copy', () => {
     rmSync(external, { recursive: true, force: true });
   });
 
+  it('replaces a local file with a repo folder of that name', async () => {
+    writeFileSync(join(tmpDst, 'notes'), 'a file\n');
+    mkdirSync(join(tmpSrc, 'notes'));
+    writeFileSync(join(tmpSrc, 'notes', 'new.md'), 'new\n');
+
+    const { copyExtrasOverlaySkipDiverged } = await import('./core.ts');
+    copyExtrasOverlaySkipDiverged(tmpSrc, tmpDst, new Set(), new Set());
+
+    expect(readFileSync(join(tmpDst, 'notes', 'new.md'), 'utf8')).toBe('new\n');
+  });
+
   it('crafted repo file cannot bypass the guard: divergedSet skip is not overridable', async () => {
     // Even if the repo file is crafted to differ, its presence in
     // divergedSet forces a skip; the local file is preserved.

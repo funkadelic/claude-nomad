@@ -1,4 +1,5 @@
 import {
+  appendFileSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -17,6 +18,7 @@ import { dirname, join, relative } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { encodePath } from '../../core/utils.json.ts';
+import { type Manifest } from '../../sync/manifest.ts';
 import { g } from '../../test-support/git.ts';
 import { applyFiles, makeSyncedWorld, type SyncedWorld } from '../../test-support/synced.ts';
 
@@ -32,6 +34,7 @@ const FOLDERS = [
   'shared/projects/p/memory',
 ];
 const PLANNING = FOLDERS[2];
+const SESSIONS = FOLDERS[3];
 /** Git on native Windows may check links out as plain files. */
 const onPosix = it.skipIf(process.platform === 'win32');
 
@@ -54,6 +57,12 @@ const pull = async (opts: { dryRun?: boolean } = {}): Promise<void> => {
   const { runPullCore } = await import('./pull.ts');
   runPullCore(opts);
 };
+
+/** What nomad has on record as last in sync here. */
+const record = (): Manifest =>
+  JSON.parse(
+    readFileSync(join(w.home, '.cache', 'claude-nomad', 'push-manifest-test-host.json'), 'utf8'),
+  ) as Manifest;
 
 /** On the other machine, put a link to `target` at `rel` in each of `folders`, and push. */
 const linkUpstream = (rel: string, target: string, folders = FOLDERS): void =>
@@ -160,48 +169,88 @@ describe('pull when a file became a link', () => {
     expect(existsSync(join(localOf(PLANNING), 'other.md'))).toBe(false);
   });
 
-  onPosix('keeps the file and says so when the link cannot be made', async () => {
-    linkUpstream('a.md', 'other.md');
-    const isIn = (path: string): boolean => FOLDERS.some((f) => dirname(path) === localOf(f));
-    vi.doMock('node:fs', async (importOriginal) => {
-      const actual = await importOriginal<typeof nodeFs>();
-      const refuse: typeof symlinkSync = (target, path, type) => {
-        if (isIn(String(path))) throw new Error('EPERM: links are not allowed');
-        actual.symlinkSync(target, path, type);
-      };
-      return { ...actual, symlinkSync: refuse };
-    });
+  onPosix.each(['symlinkSync', 'renameSync'] as const)(
+    'keeps the file and says so when the link cannot be made: %s fails',
+    async (broken) => {
+      linkUpstream('a.md', 'other.md');
+      const isIn = (path: unknown): boolean =>
+        FOLDERS.some((f) => dirname(String(path)) === localOf(f));
+      vi.doMock('node:fs', async (importOriginal) => {
+        const actual = await importOriginal<typeof nodeFs>();
+        const refuse = (from: string, to: string): void => {
+          if (isIn(to)) throw new Error('EPERM: links are not allowed');
+          actual[broken](from, to);
+        };
+        return { ...actual, [broken]: refuse };
+      });
 
-    await pull();
+      await pull();
 
-    for (const folder of FOLDERS) {
-      const file = join(localOf(folder), 'a.md');
-      expect(readFileSync(file, 'utf8')).toBe('a\n');
-      expect(lstatSync(file).isFile()).toBe(true);
-      expect(said.join('\n')).toContain(`kept the file ${file}: the synced version is a link`);
-      expect(readdirSync(localOf(folder)).sort()).toEqual(['a.md', 'other.md', 'sub']);
-    }
-    vi.doUnmock('node:fs');
-    await pull();
-    for (const folder of FOLDERS) {
-      expect(readlinkSync(join(localOf(folder), 'a.md'))).toBe('other.md');
-    }
-  });
+      for (const folder of FOLDERS) {
+        const file = join(localOf(folder), 'a.md');
+        expect(lstatSync(file).isFile()).toBe(true);
+        expect(readFileSync(file, 'utf8')).toBe('a\n');
+        expect(said.join('\n')).toContain(`kept the file ${file}: the synced version is a link`);
+        expect(readdirSync(localOf(folder)).sort()).toEqual(['a.md', 'other.md', 'sub']);
+      }
+      vi.doUnmock('node:fs');
+      vi.resetModules();
+      const { remapPush } = await import('../../sync/remap.ts');
+      expect(remapPush('20260101-000000', { dryRun: true, old: record() }).withheld).toEqual(
+        new Set([join(localOf(SESSIONS), 'a.md')]),
+      );
+      await pull();
+      for (const folder of FOLDERS) {
+        expect(readlinkSync(join(localOf(folder), 'a.md'))).toBe('other.md');
+      }
+    },
+  );
 
-  onPosix.each([
-    ['has changes that were never synced', (): void => undefined],
-    ['cannot be looked up in git', (): void => g(['branch', '--unset-upstream'], w.repo)],
-  ])('keeps a .planning file that %s', async (_why, prepare) => {
+  onPosix('keeps a .planning file when git cannot look it up', async () => {
     linkUpstream('a.md', 'other.md', [PLANNING]);
     w.rebase();
-    const mine = join(localOf(PLANNING), 'a.md');
-    writeFileSync(mine, 'mine\n');
-    prepare();
+    g(['branch', '--unset-upstream'], w.repo);
     vi.resetModules();
     const { remapExtrasPull } = await import('../../sync/extras/extras.ts');
     remapExtrasPull('20260101-000000');
-    expect(readFileSync(mine, 'utf8')).toBe('mine\n');
-    expect(said.join('\n')).toContain(`kept ${mine}: it has changes that were never synced`);
+    expect(readFileSync(join(localOf(PLANNING), 'a.md'), 'utf8')).toBe('a\n');
+  });
+});
+
+describe('pull when a file with changes never sent became a link or a folder', () => {
+  const replaces = (kind: string): string => `your next push replaces the ${kind} with this file`;
+
+  it.each([
+    [PLANNING, 'link', replaces('link')],
+    [PLANNING, 'folder', '`nomad push` stops until you do'],
+    [SESSIONS, 'link', replaces('link')],
+    [SESSIONS, 'folder', replaces('folder')],
+  ])('keeps the file in %s and warns: %s', async (folder, kind, next) => {
+    if (kind === 'link' && process.platform === 'win32') return;
+    // A transcript and another file.
+    const names = ['a.md', 's.jsonl'];
+    w.upstream({ [`${folder}/s.jsonl`]: '1\n' });
+    await pull();
+    for (const name of names) appendFileSync(join(localOf(folder), name), 'mine\n');
+    const before = names.map((name) => readFileSync(join(localOf(folder), name), 'utf8'));
+    for (const name of names) {
+      if (kind === 'link') linkUpstream(name, 'other.md', [folder]);
+      else
+        w.upstreamEdit((clone) =>
+          applyFiles(join(clone, folder), { [name]: null, [`${name}/n`]: 'n\n' }),
+        );
+    }
+
+    await pull();
+    await pull();
+
+    expect(names.map((name) => readFileSync(join(localOf(folder), name), 'utf8'))).toEqual(before);
+    for (const name of names) {
+      const file = join(localOf(folder), name);
+      const about = said.filter((line) => line.includes(`kept ${file}: it has changes`));
+      expect(about).toHaveLength(2);
+      expect(about[0]).toContain(next);
+    }
   });
 });
 
@@ -221,7 +270,7 @@ describe('pull when a file became a folder, or a folder something else', () => {
     expect(said.join('\n')).not.toContain('keeping locally-edited');
   });
 
-  onPosix.each([PLANNING, FOLDERS[3]])(
+  onPosix.each([PLANNING, SESSIONS])(
     'stops with advice when a link takes the place of a folder in %s, and keeps the folder',
     async (folder) => {
       const local = join(localOf(folder), 'sub');
@@ -229,7 +278,7 @@ describe('pull when a file became a folder, or a folder something else', () => {
       writeFileSync(join(local, 'only-here.md'), 'mine\n');
       linkUpstream('sub', 'a.md', [folder]);
       await expect(pull()).rejects.toThrow(
-        `move "${local}" aside, then run the same command again`,
+        `(${local}): a file/directory type changed upstream; move the local one aside`,
       );
       expect(readFileSync(join(local, 'only-here.md'), 'utf8')).toBe('mine\n');
     },

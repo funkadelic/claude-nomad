@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import {
   cpSync,
   existsSync,
@@ -81,29 +82,35 @@ export function stripCollidingDstSymlinks(
 
 /** Put the link `src` in place of the file `dst`. If that fails, the file stays, with a warning. */
 function replaceWithLink(src: string, dst: string): void {
-  const tmp = join(dirname(dst), `.nomad-link.tmp.${process.pid}`);
+  const tmp = join(dirname(dst), `.nomad-link.${randomUUID()}`);
   try {
     symlinkSync(readlinkSync(src), tmp);
-    renameAtomicRetry(tmp, dst);
+    try {
+      renameAtomicRetry(tmp, dst);
+    } catch (err) {
+      rmSync(tmp, { force: true });
+      throw err;
+    }
   } catch (err) {
-    rmSync(tmp, { force: true });
     warn(
       `kept the file ${escapeUnsafe(dst)}: the synced version is a link, and it could not be put there (${escapeUnsafe(errorText(err))}). Check the folder's permissions; native Windows needs Developer Mode or admin rights for links`,
     );
   }
 }
 
+/** Whether to keep the local file `dst` where the sync repo has the link or folder `src`. */
+export type IsKept = (src: string, dst: string) => boolean;
+
 /**
  * `cpSync` cannot replace a file with a link or a folder. Called from its filter, so just before it
  * copies `src`: puts a link in place of the file `dst` itself, or removes the file for a folder.
  *
- * @param isKept - Whether to keep the file `dst` instead.
  * @returns Whether `cpSync` still has to copy `src`.
  */
-function replaceFile(src: string, dst: string, isKept: (dst: string) => boolean): boolean {
+function replaceFile(src: string, dst: string, isKept: IsKept): boolean {
   const srcStat = lstatSync(src);
   if (srcStat.isFile() || !lstatSync(dst, { throwIfNoEntry: false })?.isFile()) return true;
-  if (isKept(dst)) return false;
+  if (isKept(src, dst)) return false;
   if (srcStat.isDirectory()) {
     rmSync(dst);
     return true;
@@ -115,12 +122,13 @@ function replaceFile(src: string, dst: string, isKept: (dst: string) => boolean)
 /**
  * Recursive overlay `cpSync` (`recursive`, `force`, `verbatimSymlinks`) with a
  * shared file/directory type-collision guard. When a path changes type upstream
- * from a directory (`foo/` becomes a file or a link `foo`), `cpSync` throws
- * `EINVAL` / `ENOTEMPTY` / `EEXIST` or one of the documented `ERR_FS_CP_*`
+ * (a directory `foo/` becomes a file `foo`, or a `.jsonl` becomes a directory),
+ * `cpSync` throws `EINVAL` / `ENOTEMPTY` or one of the documented `ERR_FS_CP_*`
  * codes; this converts any of them into a `NomadFatal` that names the colliding
- * path and how to clear it, so callers surface an actionable message instead of
- * a raw stack trace. The directory stays, as it may hold files only this machine
- * has. A file in the way is replaced (`replaceFile`). Any other I/O error
+ * path, so callers surface an actionable message instead of a raw stack trace.
+ * With `isKept`, for pulls, a file in the way of a link or a directory is
+ * replaced (`replaceFile`), and a directory in the way of a link is a collision
+ * too: it may hold files only this machine has. Any other I/O error
  * propagates unchanged. The single source of truth for that guard, shared by the
  * `.planning` extras overlays and the pull-side session overlay so they cannot
  * drift.
@@ -129,21 +137,22 @@ function replaceFile(src: string, dst: string, isKept: (dst: string) => boolean)
  * @param dst - Destination path.
  * @param filter - `cpSync` entry filter.
  * @param label - Function name to prefix the collision message with.
- * @param isKept - Whether to keep a file in dst where src has a link or a folder.
+ * @param isKept - Only for a pull. In the sync repo, the file in the way is another machine's.
  */
 export function cpSyncGuarded(
   src: string,
   dst: string,
   filter: (srcEntry: string) => boolean,
   label: string,
-  isKept: (dstEntry: string) => boolean = () => false,
+  isKept?: IsKept,
 ): void {
   try {
     cpSync(src, dst, {
       recursive: true,
       force: true,
       verbatimSymlinks: true,
-      filter: (srcEntry, dstEntry) => filter(srcEntry) && replaceFile(srcEntry, dstEntry, isKept),
+      filter: (srcEntry, dstEntry) =>
+        filter(srcEntry) && (isKept === undefined || replaceFile(srcEntry, dstEntry, isKept)),
     });
   } catch (err) {
     const e = err as NodeJS.ErrnoException & { dest?: string };
@@ -159,15 +168,18 @@ export function cpSyncGuarded(
     if (
       e.code === 'EINVAL' ||
       e.code === 'ENOTEMPTY' ||
-      e.code === 'EEXIST' ||
+      (isKept !== undefined && e.code === 'EEXIST') ||
       e.code === 'ERR_FS_CP_NON_DIR_TO_DIR' ||
       e.code === 'ERR_FS_CP_DIR_TO_NON_DIR' ||
       (process.platform === 'win32' && e.errno === 145)
     ) {
       throw new NomadFatal(
         `${label}: type collision copying ${quoted(src)} -> ` +
-          `${quoted(dst)}: a file, folder or link changed to another kind; ` +
-          `move ${quoted(e.dest ?? e.path ?? dst)} aside, then run the same command again`,
+          `${quoted(dst)} (${e.dest ?? e.path ?? 'unknown path'}): a file/directory type ` +
+          `changed upstream; ` +
+          (isKept === undefined
+            ? 'run nomad pull --force-remote to recover'
+            : 'move the local one aside, then run nomad pull again'),
       );
     }
     throw err; // other I/O error; propagate as-is

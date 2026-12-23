@@ -3,7 +3,8 @@ import { join } from 'node:path';
 
 import { describe, expect, it, vi } from 'vitest';
 
-import { gitOut, pushUpstreamChange } from '../test-support/git.ts';
+import { g, gitOut, pushUpstreamChange } from '../test-support/git.ts';
+import { applyFiles } from '../test-support/synced.ts';
 import {
   a,
   asWindows,
@@ -67,6 +68,35 @@ describe.skipIf(!canPush || process.platform === 'win32')(
       asWindows(b, 'pull');
       expect(lstatSync(local[0]).isSymbolicLink()).toBe(true);
       expect(readFileSync(join(b.claudeHome, 'commands', 'x', 'g.md'), 'utf8')).toBe('g\n');
+    });
+
+    it.each([
+      ['a folder', 'dir'],
+      ['a link', 'link'],
+    ])("never puts %s from here over another machine's new .planning file", (_kind, name) => {
+      const inRepo = 'shared/extras/p/.planning';
+      const there = (edit: (planning: string) => void): void => {
+        g(['pull', '-q', '--rebase'], a.repo);
+        edit(join(a.repo, inRepo));
+        g(['add', '-A'], a.repo);
+        g(['commit', '-q', '-m', 'edit'], a.repo);
+        g(['push', '-q'], a.repo);
+      };
+      const map = JSON.stringify({
+        projects: { p: { 'host-a': projOf(a), 'host-b': projOf(b) } },
+        extras: { p: ['.planning'] },
+      });
+      there((planning) => {
+        applyFiles(a.repo, { 'path-map.json': map });
+        applyFiles(planning, { 'dir/x.md': 'x\n', 'y.md': 'y\n' });
+        symlinkSync('y.md', join(planning, 'link'));
+      });
+      nomad(b, ['pull']);
+      there((planning) => applyFiles(planning, { [name]: 'new\n' }));
+
+      nomad(b, ['push'], 1);
+
+      expect(gitOut(['show', `main:${inRepo}/${name}`], origin)).toBe('new');
     });
   },
 );
