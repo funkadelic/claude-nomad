@@ -10,6 +10,7 @@ import {
   readlinkSync,
   rmSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -111,6 +112,23 @@ describe.each(TESTED)('push of $name', ({ name, repo, local, push }) => {
     return synced;
   };
   const dropRecord = (): void => rmSync(recordPath());
+
+  it('sends an edit with the size and time of the synced copy', async () => {
+    mine({ 'x/a.md': 'base\n' });
+    await send();
+    const old = new Date(Date.now() - 60_000);
+    utimesSync(inRepo('x/a.md'), old, old);
+    // Git remembers that time, and only reads the file again if size or time differ.
+    g(['update-index', '--refresh'], w.repo);
+    mine({ 'x/a.md': 'mine\n' });
+    utimesSync(join(local(), 'x/a.md'), old, old);
+
+    await send();
+
+    expect(w.inOrigin(repo)['x/a.md']).toBe('mine');
+    // Linux and macOS never keep the time in a copy, so there only this shows what Windows needs.
+    expect(lstatSync(inRepo('x/a.md')).mtimeMs).toBeGreaterThan(old.getTime());
+  });
 
   describe('the rules, file by file', () => {
     const EDIT = { 'x/a.md': 'theirs\n' };

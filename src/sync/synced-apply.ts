@@ -1,13 +1,14 @@
 /** Carries out the plans of `synced-files.ts` in the sync repo. */
 
 import {
-  copyFileSync,
   lstatSync,
   mkdirSync,
+  readFileSync,
   readlinkSync,
   realpathSync,
   rmSync,
   symlinkSync,
+  writeFileSync,
 } from 'node:fs';
 import { dirname, join } from 'node:path';
 
@@ -36,8 +37,11 @@ import { BATCH, idsOnDisk, type SyncedState } from './synced-state.ts';
 function copyEntry(src: string, base: string, dst: string): void {
   rmSync(obstruction(base, dst) ?? dst, { recursive: true, force: true });
   mkdirSync(dirname(dst), { recursive: true });
-  if (lstatSync(src).isSymbolicLink()) symlinkSync(readlinkSync(src), dst);
-  else copyFileSync(src, dst);
+  const st = lstatSync(src);
+  // Not copyFileSync, which keeps the old time on Windows. Git skips a file whose size and time, in
+  // whole seconds, are those it remembers.
+  if (st.isSymbolicLink()) symlinkSync(readlinkSync(src), dst);
+  else writeFileSync(dst, readFileSync(src), { mode: st.mode });
 }
 
 /** Of `rels`, the upstream files whose copy in the sync repo is missing or differs. */
