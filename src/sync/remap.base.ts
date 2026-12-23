@@ -8,6 +8,7 @@ import { join, relative, sep } from 'node:path';
 
 import { manifestPath, MAX_SESSION_FILE_BYTES } from '../core/config.ts';
 import { errorText } from '../core/error-text.ts';
+import { lexists } from '../core/fs-presence.ts';
 import { gitCaptureRaw, warn } from '../core/utils.ts';
 import {
   buildManifest,
@@ -101,7 +102,7 @@ export function recordPulled(repo: string, copy: PullCopy): void {
     const hadIt = new Set(Object.keys(next.files));
     // Without an entry the next push sends them.
     for (const src of kept) delete next.files[src];
-    next.pulled ??= {};
+    next.pulled = { ...next.pulled };
     for (const [src, entry] of Object.entries(copied)) {
       (hadIt.has(src) ? next.files : next.pulled)[src] = entry;
     }
@@ -150,7 +151,7 @@ function settleProject(
     if (
       blob === undefined &&
       (wasSent || sessions.has(path)) &&
-      !existsSync(sent) &&
+      !lexists(sent) &&
       entry.size <= MAX_SESSION_FILE_BYTES
     ) {
       // Dropped, also when it was redacted before, so the next push has to look at it again.

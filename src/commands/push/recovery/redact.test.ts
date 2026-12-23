@@ -1,4 +1,6 @@
+import { execFileSync } from 'node:child_process';
 import {
+  chmodSync,
   cpSync,
   existsSync,
   mkdirSync,
@@ -718,6 +720,91 @@ describe('applyRedact: secret in tool-results/*.txt is staged as scrubbed', () =
     expect(stagedContent).not.toContain('real-secret-value');
     void projectsDir;
   });
+
+  /** A session with one secret here, and `staged` as its copy in the sync repo. */
+  const plantStaged = (staged: string) => {
+    const { projectsDir, transcriptPath, farFuture, map } = makeSubtreeFixture(testHome);
+    const file = join(testHome, 'shared', 'projects', 'myproject', 'sid123.jsonl');
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, staged);
+    const hit = (Match: string): Finding => ({
+      RuleID: 'r',
+      File: 'shared/projects/myproject/sid123.jsonl',
+      StartLine: 1,
+      StartColumn: 1,
+      EndColumn: 9,
+      Match,
+      Fingerprint: 'fp',
+    });
+    const run = async (scan: (p: string) => Finding[] | null): Promise<boolean> => {
+      const { applyRedact } = await import('./redact.ts');
+      return applyRedact(hit('x'), 'ts-x', map, () => farFuture, scan);
+    };
+    return { projectsDir, transcriptPath, file, hit, run };
+  };
+
+  it("also redacts a secret that only another machine's newer copy has", async () => {
+    const { transcriptPath, file, hit, run } = plantStaged('real-secret-value\nother-secret\nb\n');
+    const scan = (p: string): Finding[] => [hit(p === file ? 'other-secret' : 'real-secret-value')];
+    expect(await run(scan)).toBe(true);
+    expect(readFileSync(file, 'utf8')).toBe('[REDACTED:r]\n[REDACTED:r]\nb\n');
+    expect(readFileSync(transcriptPath, 'utf8')).toBe('{"text":"[REDACTED:r]"}\n');
+  });
+
+  it('refuses when that copy cannot be scanned, and leaves it as it is', async () => {
+    const { file, hit, run } = plantStaged('real-secret-value\nb\n');
+    expect(await run((p) => (p === file ? null : [hit('real-secret-value')]))).toBe(false);
+    expect(readFileSync(file, 'utf8')).toBe('real-secret-value\nb\n');
+  });
+
+  it('stops before it changes anything when the staged folder is a file', async () => {
+    const { transcriptPath, hit, run } = plantStaged('x');
+    rmSync(join(testHome, 'shared'), { recursive: true });
+    writeFileSync(join(testHome, 'shared'), 'a file');
+    await expect(run(() => [hit('real-secret-value')])).rejects.toThrow('is not a real directory');
+    expect(readFileSync(transcriptPath, 'utf8')).toContain('real-secret-value');
+  });
+
+  it('refuses when a file changed meanwhile, but redacts the others', async () => {
+    const { projectsDir, transcriptPath, file, hit, run } = plantStaged('real-secret-value\n');
+    const other = join(projectsDir, 'sid123', 'a.txt');
+    writeFileSync(other, 'real-secret-value\n');
+    const live = {
+      ...hit('x'),
+      get Match() {
+        writeFileSync(other, 'real-secret-value\nnew line\n');
+        return 'real-secret-value';
+      },
+    };
+    expect(await run((p) => (p === other ? [live] : [hit('real-secret-value')]))).toBe(false);
+    expect(readFileSync(other, 'utf8')).toBe('real-secret-value\nnew line\n');
+    for (const p of [transcriptPath, file]) {
+      expect(readFileSync(p, 'utf8')).toContain('[REDACTED:r]');
+    }
+  });
+
+  // Creating a file link needs extra rights on Windows, which has no FIFO and no such mode either.
+  it.skipIf(process.platform === 'win32').each<[string, (file: string, outside: string) => void]>([
+    ['a link', (file, outside) => symlinkSync(outside, file)],
+    ['a pipe', (file) => execFileSync('mkfifo', [file])],
+  ])('leaves %s in place of the staged file alone', async (_name, make) => {
+    const { file, hit, run } = plantStaged('');
+    const outside = join(testHome, 'outside.txt');
+    writeFileSync(outside, 'real-secret-value\n');
+    rmSync(file);
+    make(file, outside);
+    expect(await run(() => [hit('real-secret-value')])).toBe(true);
+    expect(readFileSync(outside, 'utf8')).toBe('real-secret-value\n');
+  });
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'fails when the staged file cannot be opened',
+    async () => {
+      const { file, hit, run } = plantStaged('real-secret-value\n');
+      chmodSync(file, 0o400);
+      await expect(run(() => [hit('real-secret-value')])).rejects.toThrow('EACCES');
+    },
+  );
 
   // A folder link needs no extra rights on Windows as a junction.
   it('does not write through a link in the staged tree', async () => {

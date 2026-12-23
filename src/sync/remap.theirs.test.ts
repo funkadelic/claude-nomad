@@ -3,6 +3,7 @@ import {
   appendFileSync,
   chmodSync,
   existsSync,
+  linkSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -260,15 +261,26 @@ describe('session files another machine changed', () => {
       expect(readFileSync(join(out, 'other-version.md;touch PWNED'), 'utf8')).toBe('theirs');
     });
 
-    it('a file spelled differently there is the same file on a disk that ignores case', () => {
+    it('a name spelled differently there is the same file only on a disk that ignores case', () => {
       sent({ 'memory/n.md': 'mine' });
-      there({ 'memory/n.md': null, 'memory/N.md': 'theirs' });
-      expect(push({ full: true })).toMatchObject(quiet);
       there({ 'memory/n.md': null });
-      here('memory/n.md', 'mine, changed');
-      // Stands in for such a disk, where the synced file answers to this name too.
-      put(join(repo, P, 'memory/n.md'), 'theirs');
-      expect(push()).toMatchObject({ replaced: ['memory/N.md'] });
+      there({ 'memory/N.md': 'theirs' });
+      const [synced, spelled] = ['N.md', 'n.md'].map((name) => join(repo, P, 'memory', name));
+      if (existsSync(spelled)) {
+        expect(push({ full: true })).toMatchObject({ ...quiet, kept: ['memory/n.md'] });
+        here('memory/n.md', 'mine, changed');
+      } else {
+        // Two files here, also when a stopped push left its copy behind.
+        put(spelled, 'left over');
+        here('memory/n.md', 'mine, changed');
+        expect(push()).toMatchObject({ ...quiet, pushed: ['p'] });
+        expect([inRepo('memory/N.md'), inRepo('memory/n.md')]).toEqual(['theirs', 'mine, changed']);
+        there({ 'memory/n.md': null });
+        // A hard link stands in for a disk that ignores case.
+        linkSync(synced, spelled);
+        here('memory/n.md', 'mine, changed again');
+      }
+      expect(push()).toMatchObject({ ...quiet, replaced: ['memory/N.md'] });
     });
   });
 
@@ -464,6 +476,31 @@ describe('session files another machine changed', () => {
     push({ full: true });
     gone('s.jsonl');
     expect(push()).toMatchObject({ ...quiet, spared: ['s.jsonl'] });
+  });
+
+  it.each([false, true])(
+    'an over-cap version removes only a synced one of ours (%s)',
+    (isKnown) => {
+      sent({ 's.jsonl': '1\n' });
+      if (!isKnown) rmSync(manifestPath());
+      truncateSync(join(local, 's.jsonl'), MAX_SESSION_FILE_BYTES + 1);
+      push();
+      expect(inRepo('s.jsonl')).toBe(isKnown ? undefined : '1\n');
+    },
+  );
+
+  // Git on Windows skips a file whose size and time, in whole seconds, are those it remembers.
+  it.each([false, true])('gives what it copies the time of the copy (full scan: %s)', (full) => {
+    sent({ 's.jsonl': '1\n', 't.jsonl': '1\n' });
+    there({ 't.jsonl': '1\n2b\n' });
+    here('s.jsonl', '2\n');
+    utimesSync(join(local, 's.jsonl'), 1, 1);
+    put(join(repo, P, 't.jsonl'), 'left over');
+    push({ full });
+    expect(inRepo('s.jsonl')).toBe('2\n');
+    for (const rel of full ? ['s.jsonl', 't.jsonl'] : ['s.jsonl']) {
+      expect(statSync(join(repo, P, rel)).mtimeMs).toBeGreaterThan(Date.now() - 60_000);
+    }
   });
 
   describe('only changed here', () => {
@@ -824,6 +861,27 @@ describe('session files another machine changed', () => {
       pull();
       expect(entries()).toEqual(old);
     });
+
+    it.each([null, 'abc', 7, [null], { 'x.jsonl': null, 'y.jsonl': 3 }])(
+      'damaged as %j, it stops neither a push nor a pull',
+      (pulledPart) => {
+        sent({ 's.jsonl': '1\n' });
+        const isPlain = typeof pulledPart === 'object' && !Array.isArray(pulledPart);
+        const damaged = Object.entries(isPlain ? { ...pulledPart } : {}).map(([rel, entry]) => {
+          here(rel, '1\n');
+          return [join(local, rel), entry];
+        });
+        const pulled = damaged.length > 0 ? (Object.fromEntries(damaged) as unknown) : pulledPart;
+        const manifest = { ...readManifest(manifestPath())!, pulled: pulled as never };
+        writeManifest(manifestPath(), manifest);
+        here('s.jsonl', '1\n2\n');
+        expect(push()).toMatchObject({ ...quiet, pushed: ['p'] });
+        writeManifest(manifestPath(), manifest);
+        there({ 'n/a.md': 'theirs' });
+        expect(pull()).not.toContain('could not record');
+        expect(entries()[join(local, 'n/a.md')].blob).toBeDefined();
+      },
+    );
 
     it('a failure to write it does not stop the pull', () => {
       there({ 'n/a.md': 'theirs' });

@@ -1423,6 +1423,53 @@ describe('cmdRedact: subagent-only secret is redacted', () => {
     expect(errSpy.mock.calls.flat().join('\n')).toMatch(/scan failed for 1 file/);
   });
 
+  it('fails when the transcript changes while it is redacted', async () => {
+    const projectsDir = join(testHome, '.claude', 'projects', '-home-norm-git-myproject');
+    const agentPath = join(projectsDir, 'sess-fail', 'subagents', 'agent-1.jsonl');
+    mkdirSync(dirname(agentPath), { recursive: true });
+    const transcriptPath = join(projectsDir, 'sess-fail.jsonl');
+    writeFileSync(transcriptPath, '{"text":"main-secret"}\n');
+    writeFileSync(agentPath, '{"text":"agent"}\n');
+    writeFileSync(
+      join(testHome, 'path-map.json'),
+      JSON.stringify({ projects: { myproject: { 'test-host': '/home/norm/git/myproject' } } }),
+    );
+    const { cmdRedact } = await import('./redact.ts');
+    const mainFinding: Finding = {
+      RuleID: 'r1',
+      StartLine: 1,
+      Match: 'main-secret',
+      StartColumn: 10,
+      EndColumn: 20,
+      File: transcriptPath,
+      Fingerprint: 'fp-main',
+    };
+    const live = {
+      ...mainFinding,
+      get Match() {
+        writeFileSync(transcriptPath, 'main-secret, and more');
+        return 'main-secret';
+      },
+    };
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const prevExit = process.exitCode;
+    try {
+      cmdRedact(
+        { id: 'sess-fail' },
+        () => Date.now() + 10 * 60 * 1000,
+        (p) => (p === agentPath ? [] : [live]),
+      );
+      expect(process.exitCode).toBe(1);
+    } finally {
+      process.exitCode = prevExit;
+    }
+    const { readFileSync: realRead } = await import('node:fs');
+    expect(realRead(transcriptPath, 'utf8')).toBe('main-secret, and more');
+    const said = errSpy.mock.calls.flat().join('\n');
+    expect(said).toMatch(/changed while nomad was redacting it/);
+    expect(said).toMatch(/1 file\(s\) in session sess-fail still hold a secret/);
+  });
+
   it('refuses a path-map logical key that could escape the staged tree', async () => {
     const projectsDir = join(testHome, '.claude', 'projects', '-home-norm-git-myproject');
     mkdirSync(projectsDir, { recursive: true });

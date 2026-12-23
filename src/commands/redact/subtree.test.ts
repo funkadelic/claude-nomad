@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -242,6 +242,39 @@ describe('applySubtreeRedactions', () => {
     const { readFileSync } = await import('node:fs');
     expect(readFileSync(mainPath, 'utf8')).toContain('[REDACTED:r1]');
     expect(readFileSync(mainPath, 'utf8')).not.toContain('real-secret');
+  });
+
+  it('tells which files it changed, and leaves one that changed meanwhile alone', async () => {
+    const { applySubtreeRedactions } = await import('./subtree.ts');
+    const [main, same, live] = ['sid.jsonl', 'same.txt', 'live.txt'].map((n) => join(tmpDir, n));
+    for (const p of [main, same, live]) writeFileSync(p, 'real-secret\n');
+    const finding = (Match: string) => ({ StartLine: 1, Match, RuleID: 'r1' });
+    const growing = {
+      ...finding('x'),
+      get Match() {
+        writeFileSync(live, 'real-secret\nnew line\n');
+        return 'real-secret';
+      },
+    };
+    const notes: string[] = [];
+    const rewritten: string[] = [];
+    const { dirty, changed } = applySubtreeRedactions(
+      main,
+      [finding('real-secret')],
+      [same, live],
+      {
+        ts: 'ts-x',
+        scan: (p) => [p === live ? growing : finding('not-there')] as never,
+        dryRun: false,
+        note: (msg) => notes.push(msg),
+        onRewrite: (p) => rewritten.push(p),
+      },
+    );
+    expect(rewritten).toEqual([main]);
+    expect(changed).toEqual([live]);
+    expect(dirty.map((e) => e.path)).toEqual([main, same]);
+    expect(readFileSync(live, 'utf8')).toBe('real-secret\nnew line\n');
+    expect(notes[1]).toContain('live.txt changed while nomad was redacting it');
   });
 
   it('warns and leaves the file unchanged when a finding match is not located', async () => {

@@ -146,7 +146,7 @@ export type SubtreeRedactOptions = {
   stagedDir?: string;
   /** Receives the no-redaction-applied warning (default: `warn`). */
   note?: (msg: string) => void;
-  /** Receives how each file looked when it was read, and after it was rewritten. */
+  /** Receives how each file looked when it was read, and after its content was changed. */
   onRewrite?: (path: string, before: Stats, after: Stats) => void;
 };
 
@@ -204,26 +204,28 @@ function scanSubtreeFiles(
  *   (from `listSubtreeFiles`). These are scanned individually; the main file
  *   must NOT be included here.
  * @param opts Rule filter, backup timestamp, scan seam, dry-run flag and staged dir.
- * @returns `{ total, dirty, failed }`: the finding count across all files, every
- *   file that has (or would have) findings, and every file whose scan failed.
+ * @returns `{ total, dirty, failed, changed }`: the finding count across all files, every
+ *   file that has (or would have) findings, every file whose scan failed, and every
+ *   file left as it is because it changed meanwhile (not in `dirty`).
  */
 export function applySubtreeRedactions(
   mainPath: string,
   mainFindings: readonly { StartLine: number; Match: string; RuleID: string }[],
   subtreeFiles: string[],
   opts: SubtreeRedactOptions,
-): { total: number; dirty: DirtyFile[]; failed: string[] } {
+): { total: number; dirty: DirtyFile[]; failed: string[]; changed: string[] } {
   const { ts, dryRun, note = warn } = opts;
   const dirty: DirtyFile[] = [];
   if (mainFindings.length > 0) dirty.push({ path: mainPath, findings: mainFindings });
   const failed = scanSubtreeFiles(mainPath, subtreeFiles, opts, dirty);
   const total = dirty.reduce((n, e) => n + e.findings.length, 0);
+  const changed: string[] = [];
   // A failed scan may hide a secret, so rewrite nothing and let the caller abort.
   if (!dryRun && total > 0 && failed.length === 0) {
     for (const { path: filePath, findings } of dirty) {
       backupBeforeWrite(filePath, ts);
-      const before = readFileSync(filePath, 'utf8');
       const look = statSync(filePath);
+      const before = readFileSync(filePath, 'utf8');
       const after = applyRedactions(before, findings);
       // applyRedactions locates secrets by their `Match` value, not by column.
       // If a finding's Match cannot be found in the file (e.g. a truncated or
@@ -235,10 +237,20 @@ export function applySubtreeRedactions(
           `no redaction applied to ${escapeUnsafe(filePath)}: finding match values were not located ` +
             `in the file. Inspect it manually; the push re-scan still blocks a real leak.`,
         );
+        continue;
+      }
+      const now = statSync(filePath);
+      if (now.size !== look.size || now.mtimeMs !== look.mtimeMs) {
+        note(
+          `${escapeUnsafe(filePath)} changed while nomad was redacting it, so it was left as it is. ` +
+            `End the session, then redact it again.`,
+        );
+        changed.push(filePath);
+        continue;
       }
       writeFileSync(filePath, after, 'utf8');
       opts.onRewrite?.(filePath, look, statSync(filePath));
     }
   }
-  return { total, dirty, failed };
+  return { total, dirty: dirty.filter((e) => !changed.includes(e.path)), failed, changed };
 }

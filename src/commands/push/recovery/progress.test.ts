@@ -5,7 +5,7 @@
 
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -264,6 +264,17 @@ describe('redact progress', () => {
     return { transcript };
   }
 
+  /** Plant a staged copy with other content, and make `scan` throw on it. */
+  function failingOnStaged(scan: (p: string) => Finding[]): (p: string) => Finding[] {
+    const staged = join(testHome, 'shared', 'projects', 'myproject', 'sid123.jsonl');
+    mkdirSync(dirname(staged), { recursive: true });
+    writeFileSync(staged, 'theirs');
+    return (p) => {
+      if (p === staged) throw new Error('disk full');
+      return scan(p);
+    };
+  }
+
   /** A scan seam that reports `match` in `target` and nothing elsewhere. */
   function scanHit(target: string, match = SECRET): (p: string) => Finding[] {
     return (p) =>
@@ -380,9 +391,9 @@ describe('redact progress', () => {
   it('shows no check mark when redacting the staged copy fails', async () => {
     useAnimatedSpinner();
     const { transcript } = makeSession();
-    writeFileSync(join(testHome, 'shared'), 'a file, not a folder');
     const { applyRedact } = await import('./redact.ts');
-    expect(() => applyRedact(makeFinding(), 'ts', map, farFuture, scanHit(transcript))).toThrow();
+    const scan = failingOnStaged(scanHit(transcript));
+    expect(() => applyRedact(makeFinding(), 'ts', map, farFuture, scan)).toThrow('disk full');
     expect(doneIdx('Redacting secrets')).toBe(-1);
     expect(idx((e) => e === `out:${ERASE_LINE}`)).toBeGreaterThan(-1);
   });
@@ -390,11 +401,9 @@ describe('redact progress', () => {
   it('still prints a held warning when a later write fails', async () => {
     useAnimatedSpinner();
     const { transcript } = makeSession();
-    writeFileSync(join(testHome, 'shared'), 'a file, not a folder');
     const { applyRedact } = await import('./redact.ts');
-    expect(() =>
-      applyRedact(makeFinding(), 'ts', map, farFuture, scanHit(transcript, 'not-in-file')),
-    ).toThrow();
+    const scan = failingOnStaged(scanHit(transcript, 'not-in-file'));
+    expect(() => applyRedact(makeFinding(), 'ts', map, farFuture, scan)).toThrow('disk full');
     expect(idx((e) => e.includes('no redaction applied'))).toBeGreaterThan(-1);
     expect(doneIdx('Redacting secrets')).toBe(-1);
   });

@@ -57,11 +57,13 @@ export type Manifest = {
   pulled?: Record<string, ManifestEntry>;
 };
 
-/** Every file of the manifest, by absolute local path. */
-export const knownFiles = (manifest: Manifest | null): Manifest['files'] => ({
-  ...manifest?.pulled,
-  ...manifest?.files,
-});
+/** Every file of the manifest, by absolute local path, without entries that are damaged. */
+export const knownFiles = (manifest: Manifest | null): Manifest['files'] =>
+  Object.fromEntries(
+    Object.entries({ ...manifest?.pulled, ...manifest?.files }).filter(
+      ([, entry]: [string, unknown]) => typeof entry === 'object' && entry !== null,
+    ),
+  );
 
 /**
  * Result of `diffManifest`: the set of source paths that changed or are new

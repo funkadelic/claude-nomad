@@ -1,3 +1,6 @@
+import { rmSync } from 'node:fs';
+
+import { errorText } from '../../core/error-text.ts';
 import { HOST, manifestPath, type PathMap } from '../../core/config.ts';
 import { type Manifest, writeManifest } from './manifest.ts';
 import { deletedPathsZ, isGsdDropped, parsePorcelainZ } from './allowlist.ts';
@@ -60,6 +63,21 @@ function unstageGsdDropped(repo: string, opts: { report?: boolean } = {}): boole
     gitOrFatal(unstage, `git ${unstage.slice(0, 2).join(' ')}`, repo);
   }
   return staged.length === toDrop.length;
+}
+
+/** Remove the manifest after a push that could not be recorded, and say what that means. */
+function forgetManifest(err: unknown): void {
+  const path = manifestPath();
+  let next =
+    'The next push checks every session again, and may keep or name more files than it needs to.';
+  try {
+    rmSync(path, { force: true });
+  } catch {
+    next = `Delete ${escapeUnsafe(path)} before you push again, or that push may not see every change.`;
+  }
+  warn(
+    `the push went out, but nomad could not record it: ${escapeUnsafe(errorText(err))}. ${next}`,
+  );
 }
 
 /**
@@ -152,13 +170,13 @@ export async function commitAndPush(
   withSpinner('Pushing', () => gitOrFatal(['push'], 'git push', repo));
   // Persist the manifest only after the push succeeds so a failed or aborted
   // push never marks unscanned files as scanned. The push has already landed
-  // remotely, so a manifest-write failure is best-effort: warn but do not fail
-  // the command (the worst case is one redundant full rescan next push).
+  // remotely, so a failure here only warns. The old manifest goes: it would take a file put back to
+  // its earlier version for unchanged. Without one, the next push scans, names and keeps more.
   try {
     st.remap.settle?.(newManifest, rewrites);
     writeManifest(manifestPath(), newManifest);
   } catch (err) {
-    warn(`could not write push manifest (next push will full-rescan): ${String(err)}`);
+    forgetManifest(err);
   }
   if (hadLeak) {
     // Already rendered the leak tree inline above; render the resolved

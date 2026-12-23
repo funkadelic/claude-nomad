@@ -3,24 +3,21 @@
  * changed in the sync repo since this machine last had them.
  */
 
-import {
-  cpSync,
-  existsSync,
-  lstatSync,
-  mkdirSync,
-  mkdtempSync,
-  readlinkSync,
-  rmSync,
-  statSync,
-} from 'node:fs';
+import { cpSync, lstatSync, mkdirSync, mkdtempSync, readlinkSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve, sep } from 'node:path';
 
 import { gitCaptureRaw } from '../core/utils.ts';
 import { hashFile, knownFiles, type Manifest } from './manifest.ts';
 import { isGrownEntry } from './remap.grown.ts';
-import { checkoutTo, looseKey, upstreamReader, type MatchesUpstream } from './remap.head.ts';
-import { obstruction } from './remap.selective.ts';
+import {
+  checkoutTo,
+  isOneFile,
+  looseKey,
+  upstreamReader,
+  type MatchesUpstream,
+} from './remap.head.ts';
+import { obstruction, refreshTime } from './remap.selective.ts';
 import { isOversize } from './remap.size.ts';
 import { blobsEver } from './synced-history.ts';
 import { orStop, type SyncedState } from './synced-state.ts';
@@ -91,7 +88,7 @@ function theirsAt({ repo, sessions, folders, loose }: Theirs, path: string): str
   if (above.length > 0) return above;
   // On a disk that ignores case, one file answers to both spellings.
   const other = loose.get(looseKey(path));
-  return other !== undefined && existsSync(join(repo, path)) ? [other] : [];
+  return other !== undefined && isOneFile(join(repo, path), join(repo, other)) ? [other] : [];
 }
 
 /** Copy to the temp folder the upstream version of each path whose repo file is not that version. */
@@ -177,13 +174,13 @@ type Past = {
 };
 
 /** Look up the past of `paths`, each part on first use. */
-function pastOf(repo: string, paths: string[]): Past {
+function pastOf(repo: string, logical: string, paths: string[]): Past {
   const lookup = (range: () => string | undefined): Past['isRecent'] => {
     let known: Set<string> | undefined;
     return (path, blob) => {
       if (known === undefined) {
         const commits = range();
-        const pairs = commits ? blobsEver(repo, commits, paths, 'shared/projects') : [];
+        const pairs = commits ? blobsEver(repo, commits, paths, `shared/projects/${logical}`) : [];
         known = new Set(pairs.map((pair) => pair.join(' ')));
       }
       return known.has(`${path} ${blob}`);
@@ -295,6 +292,7 @@ export function judgeProject(
   );
   const past = pastOf(
     t.repo,
+    logical,
     rest.map((o) => o.path),
   );
   for (const o of rest) {
@@ -320,5 +318,6 @@ export function putBack(t: Theirs, repoDst: string, { stay }: Judged): void {
     rmSync(obstruction(repoDst, dst) ?? dst, { recursive: true, force: true });
     mkdirSync(dirname(dst), { recursive: true });
     cpSync(theirFile(t, path), dst, { verbatimSymlinks: true });
+    refreshTime(dst);
   }
 }

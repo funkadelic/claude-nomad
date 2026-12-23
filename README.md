@@ -297,10 +297,10 @@ a recovery hint (non-TTY/CI). These non-interactive recovery paths are available
   rewrite the manifest on success. Use this after upgrading gitleaks, after editing a gitleaks
   config file, whenever you want to be certain nothing slipped through an incremental scan, or after
   a push that stopped partway, since it copies the sessions on this machine into the sync repo again
-  (but not over newer ones from another machine) and drops what the stopped push left there
-  uncommitted for sessions that are gone here, as long as the project is still mapped on this
-  machine and its folder under `~/.claude/projects/` is still there and is not a link. Sessions that
-  were never on this machine stay in the sync repo. Composes freely with `--dry-run` and all
+  (a file that only another machine changed keeps its newer version) and drops what the stopped push
+  left there uncommitted for sessions that are gone here, as long as the project is still mapped on
+  this machine and its folder under `~/.claude/projects/` is still there and is not a link. Sessions
+  that were never on this machine stay in the sync repo. Composes freely with `--dry-run` and all
   resolution modes.
 - `nomad push --redact-all`: scrub every finding from the local transcript in place, then push.
   All-or-nothing: if any finding cannot be redacted (an active session, or one that does not map to

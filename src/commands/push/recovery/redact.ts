@@ -12,14 +12,23 @@
  * actions/redact-all -> redact.
  */
 
-import { lstatSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  ftruncateSync,
+  lstatSync,
+  openSync,
+  readFileSync,
+  writeSync,
+} from 'node:fs';
 import { dirname, join, relative, sep } from 'node:path';
 
 import type { PathMap } from '../../../core/config.ts';
 import { claudeHome, HOST, repoHome } from '../../../core/config.ts';
 import { assertSafeLogical } from '../../../core/config.sharedDirs.guard.ts';
 import { noteRewrite, type Rewrites } from '../../../sync/remap.base.ts';
-import { obstruction } from '../../../sync/remap.selective.ts';
+import { assertPlainProjectsRoot, obstruction } from '../../../sync/remap.selective.ts';
 import { applyRedactions } from '../../redact/core.ts';
 import { resolveLiveTranscript } from '../../redact/redact.ts';
 import {
@@ -101,23 +110,71 @@ export function preflightRedactable(f: Finding, map: PathMap, nowMs: () => numbe
   return null;
 }
 
-/** Whether every file was scanned and at least one secret was found to rewrite. */
-function redacted(r: { total: number; failed: string[] } | null): boolean {
-  return r?.failed.length === 0 && r.total > 0;
+/** Whether every file was scanned and rewritten, and at least one secret was found. */
+function redacted(r: Outcome | null): boolean {
+  return r !== null && r.total > 0 && r.failed.length + r.changed.length === 0;
+}
+
+/** What redacting one session came to. */
+type Outcome = { total: number; failed: string[]; changed: string[] };
+
+/**
+ * Edit a regular file in place through one descriptor, so nothing swapped in meanwhile is written
+ * to. Leaves anything else, a link too, alone. `edit` returns `null` to change nothing.
+ *
+ * @returns `false` when `edit` returned `null`.
+ */
+function editRegular(path: string, edit: (text: string) => string | null): boolean {
+  let fd: number;
+  try {
+    // Windows has no flag for links, so they are checked again below.
+    fd = openSync(path, constants.O_RDWR | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  } catch (err) {
+    if (['ENOENT', 'ELOOP'].includes(String((err as NodeJS.ErrnoException).code))) return true;
+    throw err;
+  }
+  try {
+    const st = fstatSync(fd);
+    const link = lstatSync(path, { throwIfNoEntry: false });
+    if (!st.isFile() || link?.ino !== st.ino || link.isSymbolicLink()) return true;
+    const text = edit(readFileSync(fd, 'utf8'));
+    if (text === null) return false;
+    const bytes = Buffer.from(text);
+    for (let at = 0; at < bytes.length;) at += writeSync(fd, bytes, at, bytes.length - at, at);
+    ftruncateSync(fd, bytes.length);
+    return true;
+  } finally {
+    closeSync(fd);
+  }
 }
 
 /**
  * Make the same redactions in the staged copies. They are edited, not replaced by the local files:
  * push keeps another machine's newer version of a file in place, and leaves out files that are too
- * large or were dropped.
+ * large or were dropped. Such a version can hold secrets of its own, so it is scanned too.
+ *
+ * @param scanStaged - Scans a staged copy; `null` when that fails.
+ * @returns `false` when a staged copy could not be scanned, and so was not changed.
  */
-function redactStaged(dirty: readonly DirtyFile[], localDir: string, stagedDir: string): void {
+function redactStaged(
+  dirty: readonly DirtyFile[],
+  localDir: string,
+  stagedDir: string,
+  scanStaged: (path: string) => DirtyFile['findings'] | null,
+): boolean {
+  let isDone = true;
   for (const { path, findings } of dirty) {
     const staged = join(stagedDir, relative(localDir, path));
     if (obstruction(stagedDir, staged) !== undefined) continue;
-    if (!lstatSync(staged, { throwIfNoEntry: false })?.isFile()) continue;
-    writeFileSync(staged, applyRedactions(readFileSync(staged, 'utf8'), findings), 'utf8');
+    const isEdited = editRegular(staged, (text) => {
+      const same = applyRedactions(text, findings);
+      if (same === readFileSync(path, 'utf8')) return same;
+      const own = scanStaged(staged);
+      return own && applyRedactions(text, [...findings, ...own]);
+    });
+    isDone &&= isEdited;
   }
+  return isDone;
 }
 
 /**
@@ -132,7 +189,7 @@ function redactStaged(dirty: readonly DirtyFile[], localDir: string, stagedDir: 
  * stages every file under `<sid>/` (no extension filter on subdirectories),
  * and `applyRedact` scans and redacts that same set via `listSubtreeFiles`.
  * A secret in `tool-results/*.txt` (or any other subtree file) is therefore
- * caught and scrubbed in both copies.
+ * caught and scrubbed here, and in the staged copy if there is one that is a regular file.
  *
  * The trigger finding `f` provides session-id extraction, but its `Match`
  * field comes from a `--redact` scan and is masked. The local re-scan (via
@@ -208,6 +265,9 @@ export function applyRedact(
     );
   }
 
+  // A file in place of these folders reads as "no staged copy" on Windows, so check it here.
+  assertPlainProjectsRoot(repo);
+
   // Scan and redact main + the whole subtree behind one progress line. mainFindings
   // comes from the first counted scan (null means it failed); subtree files are
   // scanned inside the shared helper. No rule filter in the recovery path.
@@ -215,7 +275,7 @@ export function applyRedact(
   const outcome = withRedactProgress(
     scan,
     subtreeFiles.length + 1,
-    (counted, later) => {
+    (counted, later): Outcome | null => {
       const mainFindings = counted(localPath, { stagedRel: join(stagedDir, `${sid}.jsonl`) });
       if (mainFindings === null) return null;
       const result = applySubtreeRedactions(localPath, mainFindings, subtreeFiles, {
@@ -226,8 +286,11 @@ export function applyRedact(
         note: (msg) => later(() => warn(msg)),
         onRewrite: (path, before, after) => noteRewrite(rewrites, path, before, after),
       });
-      if (redacted(result)) redactStaged(result.dirty, dirname(localPath), stagedProjectDir);
-      return result;
+      if (result.failed.length > 0) return result;
+      const scanStaged = (path: string): Finding[] | null =>
+        scan(path, { stagedRel: relative(repo, path) });
+      const isStaged = redactStaged(result.dirty, dirname(localPath), stagedProjectDir, scanStaged);
+      return isStaged ? result : { ...result, failed: [stagedProjectDir] };
     },
     redacted,
   );
@@ -237,6 +300,8 @@ export function applyRedact(
   if (outcome.failed.length > 0) {
     return refuse(`re-scan of the session failed; choose Skip or Drop session.`);
   }
+  // The note already says which file, and what to do.
+  if (outcome.changed.length > 0) return false;
   if (outcome.total === 0) {
     return refuse(
       `nothing to redact in the local transcript for session ${sid}; choose Skip or Drop session.`,

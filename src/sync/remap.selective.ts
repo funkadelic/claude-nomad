@@ -1,4 +1,4 @@
-import { cpSync, lstatSync, mkdirSync, rmSync } from 'node:fs';
+import { cpSync, lstatSync, lutimesSync, mkdirSync, rmSync } from 'node:fs';
 import { dirname, join, relative, sep } from 'node:path';
 
 import { die } from '../core/utils.ts';
@@ -80,6 +80,15 @@ function removeIfPresent(dst: string): number {
 }
 
 /**
+ * Give a fresh copy the current time. On Windows it keeps the old one, and git skips a file whose
+ * size and time, in whole seconds, are those it remembers.
+ */
+export function refreshTime(path: string): void {
+  const now = new Date();
+  lutimesSync(path, now, now);
+}
+
+/**
  * Per-file atomic copy. Creates the destination parent directory, copies `src`
  * to a sibling temp file (`<dst>.tmp.<pid>`), then renames over `dst`. The
  * rename is atomic on the same filesystem (no EXDEV), so an interrupt leaves
@@ -94,6 +103,7 @@ export function copyFileAtomic(src: string, dst: string): void {
   mkdirSync(dirname(dst), { recursive: true });
   const tmp = `${dst}.tmp.${process.pid}`;
   cpSync(src, tmp, { force: true, preserveTimestamps: true });
+  refreshTime(tmp);
   renameAtomicRetry(tmp, dst);
 }
 

@@ -185,7 +185,8 @@ synced. The dry run tells you the same as the real push.
   good, delete it again after that pull and push.
 
 A pull or sync does the reverse: it replaces your version of a file that both machines changed,
-after a backup. Push first to send yours.
+after a backup. Only a transcript that is the synced one with lines added here stays. Push first to
+send yours.
 
 Cutting lines from a session, or putting back an earlier version of a file, is a change like any
 other, and push sends it. nomad can only tell that from an old copy with its record of the last push
@@ -304,10 +305,9 @@ first ran here is not on the list, so it is sent like any other file.
 - **`path-map.json` is damaged:** run `nomad pull`, in case another machine pushed a repair. If that
   stops too, follow its message, or fix the file by hand.
 - **A file is over 100 MiB:** GitHub rejects those. Push leaves such a session out, warns you and
-  sends the rest. The session stays on this machine. Push also removes the synced copy, unless
-  another machine changed it. For any other file,
-  push stops before committing and names it. For a file under `shared/extras/`, shrink or remove the
-  original in your project. For a skill, or shared config on native Windows, do that under
+  sends the rest. The session stays on this machine. Push also removes the synced copy
+  if it is the one last synced here. For any other file, push stops before committing and names it.
+  For a file under `shared/extras/`, shrink or remove the original in your project. For a skill, or shared config on native Windows, do that under
   `~/.claude/`. For anything else, shrink or remove it in the sync repo (or run
   `nomad drop-session <id>` for a session). If GitHub still rejects the push, an earlier commit
   holds the file: see

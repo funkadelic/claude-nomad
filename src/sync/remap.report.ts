@@ -1,8 +1,8 @@
 /** What push tells the user about session files that another machine changed too. */
 
-import { lstatSync } from 'node:fs';
 import { extname, join, sep } from 'node:path';
 
+import { lexists } from '../core/fs-presence.ts';
 import { gitCaptureRaw, log, warn } from '../core/utils.ts';
 import type { ProjectPush } from './remap.mirror.ts';
 import { shQuotePrintable } from './resume.ts';
@@ -77,9 +77,7 @@ export function replacedReporter(
   const commit = gitCaptureRaw(['rev-parse', '@{u}'], repo).trim();
   return (isSent) => {
     // Drop takes a file out of the push again.
-    const isThere = (path: string): boolean =>
-      lstatSync(join(repo, path), { throwIfNoEntry: false }) !== undefined;
-    const replaced = all.filter(([, by]) => !isSent || isThere(by)).map(([path]) => path);
+    const replaced = all.filter(([, by]) => !isSent || lexists(join(repo, by))).map(([p]) => p);
     if (replaced.length === 0) return;
     const [first] = replaced;
     const version = shQuotePrintable(`${commit}:${first}`);

@@ -9,6 +9,7 @@ import { restoreKept, type CompareWithHead, type Restore } from './remap.head.ts
 import {
   applySelective,
   obstruction,
+  refreshTime,
   repoPath,
   selectionNeedsMirror,
   selectiveWouldChange,
@@ -143,6 +144,7 @@ export function applyMirror(
     const blocker = obstruction(repoDst, dst);
     if (blocker !== undefined) rmSync(blocker, { recursive: true, force: true });
     mkdirSync(dirname(dst), { recursive: true });
+    refreshTime(join(tmp, rel));
     renameAtomicRetry(join(tmp, rel), dst);
   }
   rmSync(tmp, { recursive: true, force: true });

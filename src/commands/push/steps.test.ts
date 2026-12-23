@@ -1,5 +1,5 @@
-import { cpSync } from 'node:fs';
-import { join } from 'node:path';
+import { cpSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -176,6 +176,34 @@ describe('commitAndPush render flag', () => {
     expect(logOutput(env)).not.toContain('nothing to commit');
     expect(env.logSpy).not.toHaveBeenCalled();
   });
+
+  it.each([true, false])(
+    'forgets the old manifest when a finished push cannot be recorded (removable: %s)',
+    async (isRemovable) => {
+      const settle = vi.fn(() => {
+        throw new Error('no ref');
+      });
+      const writeManifestSpy = vi.fn();
+      mockCommitDeps({ statusLine: 'M  shared/CLAUDE.md\0', writeManifestSpy });
+      const { manifestPath } = await import('../../core/config.ts');
+      mkdirSync(isRemovable ? dirname(manifestPath()) : manifestPath(), { recursive: true });
+      if (isRemovable) writeFileSync(manifestPath(), '{}');
+      const { commitAndPush } = await import('./steps.ts');
+      const state = makeState();
+      state.remap.settle = settle;
+      const args = [NO_RESOLUTION, env.repoUnderHome, EMPTY_MANIFEST, true] as const;
+      const { outcome } = await commitAndPush(state, 'ts', { projects: {} }, ...args);
+      expect(outcome).toBe('pushed');
+      expect(writeManifestSpy).not.toHaveBeenCalled();
+      expect(existsSync(manifestPath())).toBe(!isRemovable);
+      expect(errOutput(env)).toContain('the push went out, but nomad could not record it: no ref.');
+      expect(errOutput(env)).toContain(
+        isRemovable
+          ? 'The next push checks every session again'
+          : `Delete ${manifestPath()} before`,
+      );
+    },
+  );
 
   it('names a deleted gsd file that stays in the repo, with the commands to remove it', async () => {
     mockCommitDeps({ statusLine: 'D  shared/hooks/gsd-old.js\0A  shared/hooks/gsd-new.js\0' });

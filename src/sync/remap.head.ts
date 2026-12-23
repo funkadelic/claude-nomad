@@ -70,6 +70,12 @@ function readHead(repo: string): Head | undefined {
   };
 }
 
+/** Whether both spellings name one file, as on a disk that ignores case. */
+export function isOneFile(a: string, b: string): boolean {
+  const [one, other] = [a, b].map((p) => lstatSync(p, { bigint: true, throwIfNoEntry: false }));
+  return one !== undefined && one.ino === other?.ino;
+}
+
 /** Whether both paths are on disk as separate files, not one file under two spellings. */
 const areTwoFiles = (a: string, b: string): boolean =>
   existsSync(a) && lstatSync(a, { bigint: true }).ino !== lstatSync(b, { bigint: true }).ino;

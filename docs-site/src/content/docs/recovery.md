@@ -151,8 +151,9 @@ redacted or dropped too. If one is left, the push stays blocked.
 
 What the choices do:
 
-- **Redact** replaces the secret in your local file, after a backup, and in the pending push. The
-  session's other files stay as they are, so a newer version from another machine is kept.
+- **Redact** replaces the secret in your local file, after a backup, and in the pending push. Files
+  of the session without a secret stay as they are, and a newer version from another machine is
+  redacted, not replaced.
   It works for sessions, memory notes and skills. It cannot change a project's extras (`.planning/`,
   `.claude/` or `CLAUDE.md`): remove the secret from that file in your project yourself. It refuses
   a session that changed in the last 5 minutes or that cannot be scanned; choose Drop or Skip.
