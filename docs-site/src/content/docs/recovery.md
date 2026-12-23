@@ -162,8 +162,12 @@ What the choices do:
   does not work on macOS, Linux or WSL2, or the reverse; allow it again there.
 - **Drop session** takes this machine's changes to the session out of this push. If the session was
   synced before, the synced copy stays as it was, with any lines other machines added. Your local
-  file stays too, so the next push finds the secret again unless you redact or delete it. Drop does
-  not remove a secret that an earlier push already sent. Not offered for memory notes and skills.
+  file stays too, so the next push finds the secret again unless you redact or delete it. A later
+  `nomad pull` or `nomad sync` keeps lines you added at the end of a transcript, unless another
+  machine changed that transcript too. Then the other machine's version replaces yours. Other
+  changed files in the session's folder go back to the synced version as well. Your versions are in
+  `~/.cache/claude-nomad/backup/<timestamp>/`. Drop does not remove a secret that an earlier push
+  already sent. Not offered for memory notes and skills.
 - **Skip** (press Enter) leaves the finding for now.
 
 **If you skip any finding, the push stops and none of your choices are applied, including Redact.**
