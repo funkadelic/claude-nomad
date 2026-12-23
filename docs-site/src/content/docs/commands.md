@@ -307,6 +307,10 @@ first ran here is not on the list, so it is sent like any other file.
 - **Nothing new to commit, but commits are waiting:** review them with `git log "@{u}.."` in the
   sync repo, send them with `git push`, then run `nomad push` once more so nomad records what was
   sent. Do review them: nomad has not scanned commits you made by hand.
+- **Git does not keep track of the remote branch:** push and sync stop before they change anything.
+  Run the commands in the message, then push again. The
+  [FAQ](/claude-nomad/faq/#push-says-git-does-not-keep-track-of-the-remote-branch-what-do-i-do)
+  explains why this happens.
 - **`path-map.json` is damaged:** run `nomad pull`, in case another machine pushed a repair. If that
   stops too, follow its message, or fix the file by hand.
 - **A file is over 100 MiB:** GitHub rejects those. Push leaves such a session out, warns you and
@@ -331,6 +335,8 @@ up. The same goes for a session that you and another machine both continued. In 
 `nomad push` first.
 
 - If GitHub says the sync repo is not private, sync stops before it changes anything.
+- If Git does not keep track of the remote branch, sync stops the same way. See
+  [When a push stops or is refused](#when-a-push-stops-or-is-refused).
 - If the pull half fails, nothing is pushed. For a stuck repo, run `nomad pull --force-remote`, then
   sync again.
 - If the push half fails, sync reports `pull: applied, push: failed (<reason>)` and exits non-zero.

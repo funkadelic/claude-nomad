@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 
 import { shQuotePrintable } from '../../sync/resume.ts';
+import { remoteIsEmpty } from '../../sync/synced-state.ts';
 import { NomadFatal } from '../../core/utils.ts';
 import { assertFirstPushPrivate } from './privacy-gate.ts';
 
@@ -36,27 +37,6 @@ function startUnborn(repo: string, target: string): void {
   git(['symbolic-ref', 'HEAD', `refs/heads/${target}`], repo);
   git(['config', `branch.${target}.remote`, 'origin'], repo);
   git(['config', `branch.${target}.merge`, `refs/heads/${target}`], repo);
-}
-
-/**
- * Whether `origin` answers with no branches, so nothing has been pushed yet.
- * `false` when `@{u}` resolves (no network call then) or `origin` is missing or
- * unreachable, which leaves the caller's own git command to report it.
- *
- * @param repo - Sync repo root.
- */
-export function remoteIsEmpty(repo: string): boolean {
-  try {
-    git(['rev-parse', '--verify', '-q', '@{u}'], repo);
-    return false;
-  } catch {
-    // No upstream resolves; ask the remote.
-  }
-  try {
-    return git(['ls-remote', '--heads', 'origin'], repo).trim() === '';
-  } catch {
-    return false;
-  }
 }
 
 /**

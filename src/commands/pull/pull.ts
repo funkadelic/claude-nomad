@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { assertNoAutostashConflict } from '../autostash-guard.ts';
 import { backupBase, HOST, repoHome, type PathMap } from '../../core/config.ts';
 import { dropHiddenCopies, dropUnmappedCopies } from '../../sync/synced-clean.ts';
-import { readForPull } from '../../sync/synced-state.ts';
+import { readForPull, remoteIsEmpty } from '../../sync/synced-state.ts';
 import { divergenceCheckExtras } from '../../sync/extras/extras.ts';
 import {
   buildMirrorSection,
@@ -16,7 +16,6 @@ import {
 } from './win32.ts';
 import { rebaseHolding } from '../held-files.ts';
 import { pullWithCollisionRunbook } from './collision.ts';
-import { remoteIsEmpty } from '../push/first-push.ts';
 import { buildWetPullSections } from './wet-sections.ts';
 import { renderTree, type DoctorSection } from '../../render/output-tree.ts';
 import { computePreview } from '../../render/preview.ts';

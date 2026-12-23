@@ -17,7 +17,7 @@ import { remapExtrasPush } from '../../sync/extras/extras.ts';
 import { syncSharedLinksPush } from '../../sync/links.mirror.ts';
 import { syncSkillsPush } from '../../sync/skills-sync.ts';
 import { reportPush } from '../../sync/synced-report.ts';
-import { readSynced } from '../../sync/synced-state.ts';
+import { assertTracked, readSynced } from '../../sync/synced-state.ts';
 import { dropHiddenCopies, dropUnmappedCopies } from '../../sync/synced-clean.ts';
 import { recordSynced } from '../../sync/synced-record.ts';
 import { assertNotWedged, probeGitleaks, rebaseBeforePush } from './checks.ts';
@@ -310,6 +310,7 @@ export async function runPushCore(
   if (opts.privacyChecked !== true) assertPushPrivate(repo, dryRun);
   // Before anything reads the map or a .gitignore: they may hold conflict markers.
   assertNotWedged(repo);
+  assertTracked(repo);
   // Compute the config identity hash and read the prior manifest. A missing or
   // malformed manifest is treated as a cold start (full rescan). Load the
   // path-map now so the same instance drives both selection and allow-list

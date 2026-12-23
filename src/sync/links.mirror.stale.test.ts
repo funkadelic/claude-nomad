@@ -129,7 +129,7 @@ describe('push of a native Windows shared name', () => {
     g(['branch', '--unset-upstream'], w.repo);
     const { syncSharedLinksPush } = await import('./links.mirror.ts');
     expect(() => syncSharedLinksPush(MAP, 'ts')).toThrow(
-      'could not read what the other machines synced',
+      'nomad cannot tell what your other machines synced',
     );
   });
 });
@@ -306,8 +306,8 @@ describe('the pre-pull mirror', () => {
   });
 
   it.each([
-    [false, 'shared config was not captured into shared/ this run: could not read what'],
-    [true, 'shared config would not be captured into shared/: could not read what'],
+    [false, 'shared config was not captured into shared/ this run: git does not keep track'],
+    [true, 'shared config would not be captured into shared/: git does not keep track'],
   ])('skips the whole step when git fails (dry run %s)', async (dry, message) => {
     applyFiles(claude(), { 'CLAUDE.md': 'mine\n' });
     execFileSync('git', ['branch', '--unset-upstream'], { cwd: w.repo });

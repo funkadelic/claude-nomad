@@ -76,6 +76,10 @@ export function orStop<T>(repo: string, read: () => T): T {
 const ask = (repo: string, args: readonly string[]): string =>
   orStop(repo, () => gitCaptureRaw(args, repo));
 
+/** A git setting, empty when it is not set. */
+const configValue = (repo: string, key: string): string =>
+  ask(repo, ['config', '--default', '', '--get', key]).trim();
+
 /** Whether the branch's upstream commit is known here. */
 function hasUpstream(repo: string): boolean {
   try {
@@ -86,11 +90,71 @@ function hasUpstream(repo: string): boolean {
   }
 }
 
-/** Whether the remote this branch tracks has no branches yet, so no file is another machine's. */
+/**
+ * Whether `origin` answers with no branches, so nothing has been pushed yet.
+ * `false` when `@{u}` resolves (no network call then) or `origin` is missing or
+ * unreachable, which leaves the caller's own git command to report it.
+ *
+ * @param repo - Sync repo root.
+ */
+export function remoteIsEmpty(repo: string): boolean {
+  if (hasUpstream(repo)) return false;
+  try {
+    return gitCaptureRaw(['ls-remote', '--heads', 'origin'], repo).trim() === '';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * How to make `branch` follow `name`, or a new `origin`. `own` is what it follows now, and is never
+ * printed, as an address can hold a password.
+ */
+function trackingFix(repo: string, branch: string, own: string, name: string | undefined): string {
+  const q = `git -C ${shQuotePrintable(repo)}`;
+  const remote = name ?? 'origin';
+  const steps: string[] = [];
+  const set = (key: string, value: string): unknown =>
+    steps.push(`\`${q} config --replace-all ${shQuotePrintable(key)} ${shQuotePrintable(value)}\``);
+  const hasMerge = configValue(repo, `branch.${branch}.merge`) !== '';
+  if (name === undefined) steps.push(`\`${q} remote add origin <address of your sync repo>\``);
+  else if ((name === own && hasMerge) || configValue(repo, `remote.${remote}.fetch`) === '')
+    set(`remote.${remote}.fetch`, `+refs/heads/*:refs/remotes/${remote}/*`);
+  if (name !== own) set(`branch.${branch}.remote`, remote);
+  if (!hasMerge) set(`branch.${branch}.merge`, `refs/heads/${branch}`);
+  const run = `run ${steps.join(', then ')}`;
+  if (name === undefined || name === own) return run;
+  return `check that \`${q} remote get-url ${name}\` shows the address of your sync repo, then ${run}`;
+}
+
+/**
+ * Stop when git keeps no copy of the remote branch, as when the branch follows an address instead
+ * of a remote name: the remote would look empty, and push would delete what is there. Passes when a
+ * fetch brings the copy back, when `origin` is empty, and when there is no remote.
+ *
+ * @param repo - Sync repo root.
+ */
+export function assertTracked(repo: string): void {
+  // Without its own .git, git would answer for a repo further up.
+  if (!existsSync(join(repo, '.git')) || hasUpstream(repo)) return;
+  const status = ask(repo, ['status', '--porcelain=v2', '--branch', '-uno']);
+  const branch = /^# branch\.head (.+)$/m.exec(status)![1];
+  // Without a branch, git's own pull stops with the reason.
+  if (branch === '(detached)' || /^# branch\.upstream /m.test(status)) return;
+  const own = configValue(repo, `branch.${branch}.remote`);
+  const name = [own, 'origin'].find(
+    (n) => /^[\w./-]+$/.test(n) && configValue(repo, `remote.${n}.url`) !== '',
+  );
+  if ((own === '' && name === undefined) || remoteIsEmpty(repo)) return;
+  die(
+    `git does not keep track of the remote branch your sync repo uses, so nomad cannot tell what your other machines synced. To fix that, ${trackingFix(repo, branch, own, name)}. After that, try again.`,
+  );
+}
+
+/** Whether git fetched no branch of the remote, so no file is another machine's. */
 function isRemoteEmpty(repo: string): boolean {
   const branch = ask(repo, ['symbolic-ref', '--short', 'HEAD']).trim();
-  const remoteOf = ['config', '--default', 'origin', '--get', `branch.${branch}.remote`];
-  const remote = ask(repo, remoteOf).trim();
+  const remote = configValue(repo, `branch.${branch}.remote`) || 'origin';
   return ask(repo, ['for-each-ref', '--count=1', `refs/remotes/${remote}`]) === '';
 }
 
@@ -168,6 +232,7 @@ export function readSynced(repo: string): SyncedState {
   const state = emptyState(repo);
   // Without its own .git, git would answer for a repo further up.
   if (!existsSync(join(repo, '.git'))) return state;
+  assertTracked(repo);
   if (!hasUpstream(repo) && isRemoteEmpty(repo)) return state;
   const config = (key: string, fallback: string, ...type: string[]): string =>
     ask(repo, ['config', ...type, '--default', fallback, '--get', key]).trim();
