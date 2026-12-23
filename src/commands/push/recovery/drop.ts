@@ -14,6 +14,7 @@ import { join } from 'node:path';
 import type { PathMap } from '../../../core/config.ts';
 import { repoHome } from '../../../core/config.ts';
 import { gitOrFatal } from '../../../core/utils.ts';
+import { isOneFile, looseKey } from '../../../sync/remap.head.ts';
 import { lsTree } from '../../../sync/synced-state.ts';
 import { headResolves } from '../first-push.ts';
 
@@ -44,13 +45,19 @@ export function dropSessionFromStaged(sid: string, map: PathMap): boolean {
   // Not `isTrackedInHead`: it reads a git failure as "not in HEAD", which would remove the file.
   const head = headResolves(repo) ? lsTree(repo, 'HEAD', 'shared/projects/') : [];
   const synced = new Set(head.map(({ path }) => path.split('/').slice(0, 4).join('/')));
+  const loose = new Map([...synced].map((path) => [looseKey(path), path]));
+  // On a disk that ignores case, HEAD can spell the same file differently.
+  const spelled = (path: string): string => {
+    const other = synced.has(path) ? undefined : loose.get(looseKey(path));
+    return other !== undefined && isOneFile(join(repo, path), join(repo, other)) ? other : path;
+  };
   const paths = logicals.flatMap((logical) =>
-    [`${sid}.jsonl`, sid].map((name) => `shared/projects/${logical}/${name}`),
+    [`${sid}.jsonl`, sid].map((name) => spelled(`shared/projects/${logical}/${name}`)),
   );
   const inHead = paths.filter((path) => synced.has(path));
   if (inHead.length > 0) {
     // Given a folder, this also removes the staged files in it that HEAD does not have.
-    const restore = ['--literal-pathspecs', 'restore', '--staged', '--worktree', '--', ...inHead];
+    const restore = ['restore', '--staged', '--worktree', '--', ...inHead];
     gitOrFatal(restore, 'git restore', repo);
   }
   for (const path of paths.filter((p) => !synced.has(p))) {

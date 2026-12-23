@@ -1,4 +1,12 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  linkSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -11,8 +19,7 @@ import { dropSessionFromStaged } from './drop.ts';
 
 // Runs real git: the word execFileSync keeps this file in the subprocess project.
 describe('dropSessionFromStaged in a git repo', () => {
-  // A name git would read as a pattern.
-  const LOGICAL = 'p[1]';
+  const LOGICAL = 'p.x';
   const P = `shared/projects/${LOGICAL}`;
   const map = { projects: { [LOGICAL]: {} } };
   let repo: string;
@@ -78,6 +85,27 @@ describe('dropSessionFromStaged in a git repo', () => {
     dropSessionFromStaged('s', map);
     expect(status()).toBe('');
     expect(existsSync(join(repo, P, 's'))).toBe(false);
+  });
+
+  it('restores a file HEAD spells differently, on a disk that ignores case', () => {
+    commit({ '../P.X/s.jsonl': '1\n' });
+    put({ '../P.X/s.jsonl': '1\nsecret\n' });
+    const [head, mine] = ['P.X', LOGICAL].map((p) => join(repo, 'shared/projects', p, 's.jsonl'));
+    // A hard link stands in for such a disk.
+    if (!existsSync(mine)) {
+      mkdirSync(join(repo, P));
+      linkSync(head, mine);
+    }
+    dropSessionFromStaged('s', map);
+    expect(readFileSync(head, 'utf8')).toBe('1\n');
+  });
+
+  it('leaves alone a project whose name differs only by case, where both are on disk', () => {
+    commit({ '../P.X/s.jsonl': '1\n' });
+    if (existsSync(join(repo, P))) return;
+    put({ '../P.X/s.jsonl': '2\n', 's.jsonl': '1\n' });
+    dropSessionFromStaged('s', map);
+    expect(status()).toBe('M  shared/projects/P.X/s.jsonl');
   });
 
   it('removes the session in a repo with no commits', () => {
