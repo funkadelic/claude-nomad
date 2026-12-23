@@ -186,8 +186,9 @@ again.
 Without a terminal there is no menu, and the push stops. These flags work without one:
 
 - `nomad push --redact-all` redacts every finding, after a backup. If it cannot redact one of them
-  (a secret in a settings file, or a session in use), it stops before changing anything. If
-  redacting fails later on, some files can already be redacted; their backups have the originals.
+  (for example a secret in a settings file, or a session in use), it stops before changing
+  anything. If redacting fails later on, some files can already be redacted; their backups have the
+  originals.
 - `nomad push --allow <rule>` allows every finding of one gitleaks rule, such as `generic-api-key`.
 - `nomad push --allow-all` allows every current finding.
 
@@ -221,8 +222,9 @@ then choose **Redact** in the push menu or run `nomad push --redact-all`.
 
 If you sync a project's `.planning/`, `.claude/` or `CLAUDE.md`, a secret in one of those files stops
 the push too. Revoke the secret, then choose **Redact** in the push menu or run
-`nomad push --redact-all`. Both change the file in your project, after a backup to
-`~/.cache/claude-nomad/backup/<timestamp>/extras/`.
+`nomad push --redact-all`. Both redact the file in your project and its copy in the sync repo, after a
+backup to `~/.cache/claude-nomad/backup/<timestamp>/extras/`. If the two differ, nomad changes only a
+copy that has a secret, and the backup of the sync repo's copy is in `<timestamp>/repo/`.
 
 If the project has its own Git repo and the secret is committed there, it stays in that repo's
 history. Nomad does not change that.
