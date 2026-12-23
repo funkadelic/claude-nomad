@@ -34,7 +34,7 @@ import { isGsdOwned } from '../../../sync/skills-sync.ts';
 import type { Finding, ScanFn } from '../gitleaks.scan.ts';
 import { scanFile } from '../gitleaks.scan.ts';
 import { isSafeRelPath } from '../../../core/rel-path-guard.ts';
-import { redactLocalFile } from './redact-file.ts';
+import { redactBoth, writeBlocker } from './redact-file.ts';
 import { log } from '../../../core/utils.ts';
 
 /**
@@ -147,7 +147,7 @@ export function resolveSkillLocalPath(name: string, relPath: string): string | n
  * No-scan, no-mutation redactability preflight for one finding, parallel to
  * `preflightMemoryRedactable`. Returns a human-readable refusal reason when
  * the finding is not a skill file or the local file cannot be resolved
- * (unsafe name/path, gsd-owned, missing), else null. Consumed by
+ * (unsafe name/path, gsd-owned, missing) or changed, else null. Consumed by
  * `--redact-all`'s all-or-nothing preflight gate in
  * `commands/push/recovery/redact-all.ts`.
  *
@@ -161,7 +161,8 @@ export function preflightSkillRedactable(f: Finding): string | null {
   if (localPath === null) {
     return `skill file ${parsed.name}/${parsed.relPath}: local file not found or unresolvable`;
   }
-  return null;
+  const blocker = writeBlocker(localPath, f.File);
+  return blocker && `skill file ${parsed.name}/${parsed.relPath}: ${blocker}`;
 }
 
 /**
@@ -169,12 +170,10 @@ export function preflightSkillRedactable(f: Finding): string | null {
  * re-scans it via `scan` (default `scanFile`, no `--redact`, so
  * `Finding.Match` carries the real secret value), and on a non-empty scan:
  * backs up the local file (`backupBeforeWrite`), rewrites it in place via
- * the shared `applyRedactions`, then copies the scrubbed file to the staged
- * `shared/skills/<name>/<relPath>` (creating intermediate directories so a
- * nested `relPath` is preserved). Returns false (with a logged refusal,
- * never the raw secret) when the finding cannot be resolved, the scan
- * itself fails (gitleaks error, `scan` returns null), or the scan finds
- * nothing to redact; no local write occurs in those cases.
+ * the shared `applyRedactions`, and cleans the staged
+ * `shared/skills/<name>/<relPath>` too (see `redactBoth`). Returns false (with a logged reason,
+ * never the raw secret) when the finding cannot be resolved, or when
+ * `redactLocalFile` cannot remove every secret.
  *
  * When `applyRedactions` produces byte-identical output (the finding's `Match`
  * value could not be located in the file, e.g. a truncated/normalized span),
@@ -190,7 +189,7 @@ export function preflightSkillRedactable(f: Finding): string | null {
  * @param f Trigger finding (used for name/relPath extraction).
  * @param ts Backup timestamp for `backupBeforeWrite`.
  * @param scan Injectable scan function for the local re-scan (default `scanFile`).
- * @returns True when the redaction was applied; false when refused or failed.
+ * @returns True when every secret that was to go is gone.
  */
 export function applySkillRedact(f: Finding, ts: string, scan: ScanFn = scanFile): boolean {
   const refuse = (msg: string): false => {
@@ -210,13 +209,6 @@ export function applySkillRedact(f: Finding, ts: string, scan: ScanFn = scanFile
   }
 
   const stagedRel = join('shared', 'skills', name, ...relPath.split('/'));
-  const findings = redactLocalFile(localPath, stagedRel, `${name}/${relPath}`, ts, scan);
-  if (findings === null) {
-    return refuse(`re-scan of ${name}/${relPath} failed; choose Skip.`);
-  }
-  if (findings.length === 0) {
-    return refuse(`nothing to redact in ${name}/${relPath}; choose Skip.`);
-  }
-
-  return true;
+  const target = { path: localPath, stagedRel, label: `${name}/${relPath}`, ts };
+  return redactBoth(target, scan);
 }

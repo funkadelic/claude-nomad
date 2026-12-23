@@ -92,8 +92,12 @@ export function mergeIntervals(intervals: MatchInterval[]): MatchInterval[] {
  * skipped. Returns `content` unchanged when there are no findings or no
  * occurrences are found.
  *
- * The replacement token `[REDACTED:<ruleId>]` is byte-identical to the previous
- * format. Right-to-left replacement guarantees that overlapping matches (e.g.
+ * The replacement token is `[REDACTED:<ruleId>]`. The line breaks of what it
+ * replaces stay, so no later line moves: `.gitleaksignore` entries are tied to
+ * line numbers. In a transcript they go to the end of the record, which stays
+ * whole. Elsewhere they follow the token, so text after a secret keeps its line
+ * and an old entry for the first line cannot hide it.
+ * Right-to-left replacement guarantees that overlapping matches (e.g.
  * two findings whose `Match` values share a middle span) are replaced by a
  * single token covering the full union, leaving no fragment. Pure, no I/O.
  *
@@ -108,7 +112,17 @@ export function applyRedactions(content: string, findings: readonly RedactFindin
   let result = content;
   for (let i = merged.length - 1; i >= 0; i--) {
     const { start, end, ruleId } = merged[i];
-    result = result.slice(0, start) + `[REDACTED:${ruleId}]` + result.slice(end);
+    const breaks = result.slice(start, end).replace(/[^\r\n]/g, '');
+    const isRecord = result.charAt(result.slice(0, start).lastIndexOf('\n') + 1) === '{';
+    // A match that ends with a line break has nothing left on its last line.
+    const isRestMoved = isRecord && breaks !== '' && result[end - 1] !== '\n';
+    const at = isRestMoved ? end + result.slice(end).search(/\r?\n|$/) : end;
+    result =
+      result.slice(0, start) +
+      `[REDACTED:${ruleId}]` +
+      result.slice(end, at) +
+      breaks +
+      result.slice(at);
   }
   return result;
 }

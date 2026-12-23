@@ -80,6 +80,8 @@ Good to know:
   writing to it. Wait, or use `nomad drop-session`.
 - If nomad cannot pinpoint the secret inside the text gitleaks flagged, it replaces all of that
   text. That can break the line's JSON. The backup has the original.
+- A secret of several lines, such as a private key, leaves empty lines behind. The lines after it
+  keep their numbers, so your allow entries for them still work.
 - If the flagged text is not in the file as reported, nothing is changed and you see
   `no redaction applied`. Check the file by hand. Push still blocks a real leak.
 - If any file in the session cannot be scanned, nothing is changed and redact exits with an error.
@@ -147,8 +149,9 @@ see a warning:
   warn:  Allow also suppresses 1 other distinct secret on this line
 ```
 
-If you chose Allow for one of them, nomad writes the entry only when the others are allowed,
-redacted or dropped too. If one is left, the push stays blocked.
+If you chose Allow for one of them, nomad writes the entry only when you allow the others too. It
+also writes none when the file in the sync repo changed after the scan, for example because you
+chose Redact for another secret in it. It then scans again and asks about what is left.
 
 What the choices do:
 
@@ -156,9 +159,13 @@ What the choices do:
   of the session without a secret stay as they are, and a newer version from another machine is
   redacted, not replaced.
   It works for sessions, memory notes, skills and a project's extras (`.planning/`, `.claude/` or
-  `CLAUDE.md`), and cleans every secret gitleaks finds in the file, not only the one you were asked
-  about. It refuses a session that changed in the last 5 minutes or that cannot be scanned; choose
-  Drop or Skip.
+  `CLAUDE.md`). It replaces every secret gitleaks finds in the file or session, also ones you were
+  not asked about or that you allow in the same round. The menu says so when there is more than one.
+  For a file, nomad then says how many secrets it replaced and where the original is. If it cannot
+  remove one, such as an encoded secret, it says so and the push stays blocked. It refuses a session
+  that changed in the last 5 minutes or that cannot be scanned; choose Drop or Skip.
+  If you edit the file while the menu is open, your new version is not sent. Nomad says so; run
+  `nomad push` again before the next pull or sync, which can replace it.
 - **Allow** adds the finding to `.gitleaksignore`. Use it for false positives only. The entry is
   tied to the line number, so you are asked again if the text moves. An entry made on native Windows
   does not work on macOS, Linux or WSL2, or the reverse; allow it again there.

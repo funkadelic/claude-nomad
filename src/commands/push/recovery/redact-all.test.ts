@@ -448,4 +448,12 @@ describe('redactAllFindings - skill-aware batch redaction', () => {
       redactAllFindings([genuineFinding], 'ts-x', { projects: {} }, () => Date.now()),
     ).toThrow(NomadFatal);
   });
+
+  it('the session check refuses a finding outside a session', async () => {
+    const { preflightRedactable } = await import('./redact.ts');
+    const finding = makeFinding({ File: 'shared/other/not-a-session.txt' });
+    expect(preflightRedactable(finding, { projects: {} }, Date.now)).toContain(
+      'not a session transcript',
+    );
+  });
 });

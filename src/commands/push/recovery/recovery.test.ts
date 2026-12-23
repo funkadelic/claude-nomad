@@ -418,7 +418,7 @@ describe('resolveLeakFindings - while loop exits when leak=false regardless of f
     });
     vi.doMock('../../../core/utils.ts', async (importOriginal) => {
       const actual = await importOriginal<typeof utilsModule>();
-      return { ...actual, gitOrFatal: vi.fn() };
+      return { ...actual, gitOrFatal: vi.fn(), gitCaptureRaw: () => '' };
     });
 
     const { resolveLeakFindings } = await import('./recovery.ts');
@@ -469,7 +469,7 @@ describe('resolveLeakFindings - while loop exits when leak=false regardless of f
     });
     vi.doMock('../../../core/utils.ts', async (importOriginal) => {
       const actual = await importOriginal<typeof utilsModule>();
-      return { ...actual, gitOrFatal: vi.fn() };
+      return { ...actual, gitOrFatal: vi.fn(), gitCaptureRaw: () => '' };
     });
 
     const { resolveLeakFindings } = await import('./recovery.ts');
@@ -522,7 +522,7 @@ describe('resolveLeakFindings - TTY Allow action -> re-scan clean -> returns', (
     });
     vi.doMock('../../../core/utils.ts', async (importOriginal) => {
       const actual = await importOriginal<typeof utilsModule>();
-      return { ...actual, gitOrFatal: vi.fn() };
+      return { ...actual, gitOrFatal: vi.fn(), gitCaptureRaw: () => '' };
     });
 
     const { resolveLeakFindings } = await import('./recovery.ts');
@@ -577,7 +577,7 @@ describe('resolveLeakFindings - TTY Redact action -> re-scan clean -> returns fi
     });
     vi.doMock('../../../core/utils.ts', async (importOriginal) => {
       const actual = await importOriginal<typeof utilsModule>();
-      return { ...actual, gitOrFatal: vi.fn() };
+      return { ...actual, gitOrFatal: vi.fn(), gitCaptureRaw: () => '' };
     });
 
     const { resolveLeakFindings } = await import('./recovery.ts');
@@ -626,7 +626,7 @@ describe('resolveLeakFindings - --redact-all non-interactive batch redact', () =
     });
     vi.doMock('../../../core/utils.ts', async (importOriginal) => {
       const actual = await importOriginal<typeof utilsModule>();
-      return { ...actual, gitOrFatal: vi.fn() };
+      return { ...actual, gitOrFatal: vi.fn(), gitCaptureRaw: () => '' };
     });
 
     const { resolveLeakFindings } = await import('./recovery.ts');
@@ -660,7 +660,7 @@ describe('resolveLeakFindings - --redact-all non-interactive batch redact', () =
     });
     vi.doMock('../../../core/utils.ts', async (importOriginal) => {
       const actual = await importOriginal<typeof utilsModule>();
-      return { ...actual, gitOrFatal: vi.fn() };
+      return { ...actual, gitOrFatal: vi.fn(), gitCaptureRaw: () => '' };
     });
 
     const { resolveLeakFindings } = await import('./recovery.ts');
@@ -1187,7 +1187,7 @@ describe('resolveLeakFindings - live session + Redact then Skip aborts with Noma
     const logSpy = vi.fn();
     vi.doMock('../../../core/utils.ts', async (importOriginal) => {
       const actual = await importOriginal<typeof utilsModule>();
-      return { ...actual, log: logSpy, gitOrFatal: vi.fn() };
+      return { ...actual, log: logSpy, gitOrFatal: vi.fn(), gitCaptureRaw: () => '' };
     });
 
     // scanVerdict: always returns the same live finding (re-scan still leaks).
@@ -1279,7 +1279,7 @@ describe('resolveLeakFindings - legend emission', () => {
   it('calls printLegend exactly once on the TTY interactive path', async () => {
     vi.doMock('../../../core/utils.ts', async (importOriginal) => {
       const actual = await importOriginal<typeof utilsModule>();
-      return { ...actual, gitOrFatal: vi.fn() };
+      return { ...actual, gitOrFatal: vi.fn(), gitCaptureRaw: () => '' };
     });
     const { resolveLeakFindings } = await import('./recovery.ts');
     const finding = makeFinding();
@@ -1329,7 +1329,7 @@ describe('resolveLeakFindings - legend emission', () => {
   it('does NOT call printLegend on the --redact-all path', async () => {
     vi.doMock('../../../core/utils.ts', async (importOriginal) => {
       const actual = await importOriginal<typeof utilsModule>();
-      return { ...actual, gitOrFatal: vi.fn() };
+      return { ...actual, gitOrFatal: vi.fn(), gitCaptureRaw: () => '' };
     });
 
     const redactAllMock = vi.fn();
@@ -1513,6 +1513,7 @@ describe('dispatchActions - drop wins at session level', () => {
       repo: testHome,
       scan: scanSpy,
       drop: dropMock,
+      changedFiles: () => new Set(),
     });
 
     expect(dropMock).toHaveBeenCalledOnce();
@@ -1558,6 +1559,7 @@ describe('dispatchActions - drop wins at session level', () => {
       nowMs: Date.now,
       repo: testHome,
       drop: dropMock,
+      changedFiles: () => new Set(),
     });
 
     expect(dropMock).toHaveBeenCalledOnce();
@@ -1604,6 +1606,7 @@ describe('dispatchActions - drop wins at session level', () => {
       nowMs: Date.now,
       repo: testHome,
       drop: dropMock,
+      changedFiles: () => new Set(),
     });
 
     expect(dropMock).toHaveBeenCalledWith('abc123', map);
@@ -1736,6 +1739,7 @@ describe('dispatchActions - Drop action uses dropSessionFromStaged', () => {
       nowMs: Date.now,
       repo: '/repo',
       drop: dropMock,
+      changedFiles: () => new Set(),
     });
 
     expect(dropMock).toHaveBeenCalledOnce();
@@ -1761,6 +1765,7 @@ describe('dispatchActions - Drop action uses dropSessionFromStaged', () => {
       nowMs: Date.now,
       repo: '/repo',
       drop: dropMock,
+      changedFiles: () => new Set(),
     });
 
     expect(dropMock).toHaveBeenCalledOnce();
@@ -1798,7 +1803,7 @@ describe('resolveLeakFindings - Drop action -> clean re-scan -> returns', () => 
     });
     vi.doMock('../../../core/utils.ts', async (importOriginal) => {
       const actual = await importOriginal<typeof utilsModule>();
-      return { ...actual, gitOrFatal: vi.fn() };
+      return { ...actual, gitOrFatal: vi.fn(), gitCaptureRaw: () => '' };
     });
 
     const { resolveLeakFindings } = await import('./recovery.ts');
@@ -2328,7 +2333,7 @@ describe('dispatchActions - remaining dispatchOne branches', () => {
     expect(readFileSync(transcriptPath, 'utf8')).toContain('[REDACTED:test-rule]');
   });
 
-  it('leaves the session unmarked when applyRedact fails (scan null), retrying the next finding', async () => {
+  it('tries a session once per round, also when applyRedact fails (scan null)', async () => {
     const { transcriptPath, farFuture, map } = makeApplyRedactFixture(testHome);
     vi.doMock('../../../core/utils.fs.ts', async (importOriginal) => {
       const actual = await importOriginal<typeof utilsFsModule>();
@@ -2352,9 +2357,7 @@ describe('dispatchActions - remaining dispatchOne branches', () => {
       scan: scanSpy,
     });
 
-    // applyRedact returned false both times, so the session was never marked
-    // redacted and the second finding retried.
-    expect(scanSpy).toHaveBeenCalledTimes(2);
+    expect(scanSpy).toHaveBeenCalledTimes(1);
     expect(readFileSync(transcriptPath, 'utf8')).toBe(original);
   });
 });

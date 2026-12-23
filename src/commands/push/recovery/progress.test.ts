@@ -3,7 +3,7 @@
  * recovery choices: the re-scan after every resolution mode, and the Redact step.
  */
 
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -72,6 +72,7 @@ describe('recovery re-scan progress', () => {
       const actual = await importOriginal<typeof utilsModule>();
       return {
         ...actual,
+        gitCaptureRaw: () => '',
         gitOrFatal: vi.fn((args: readonly string[]) => {
           events.push(`git ${args.join(' ')}`);
         }),
@@ -203,7 +204,7 @@ describe('redact progress', () => {
     vi.resetModules();
     vi.doMock('../../../core/utils.ts', async (importOriginal) => {
       const actual = await importOriginal<typeof utilsModule>();
-      return { ...actual, gitOrFatal: vi.fn() };
+      return { ...actual, gitOrFatal: vi.fn(), gitCaptureRaw: () => '' };
     });
     vi.doMock('../../../core/utils.fs.ts', async (importOriginal) => {
       const actual = await importOriginal<typeof utilsFsModule>();
@@ -367,23 +368,26 @@ describe('redact progress', () => {
     expect(clear).toBeLessThan(refusal);
   });
 
-  it('warns about an unlocated finding only after the finished spinner line', async () => {
+  it('warns about an unlocated finding after the spinner line, which has no check mark', async () => {
     useAnimatedSpinner();
     const { transcript } = makeSession();
     const { applyRedact } = await import('./redact.ts');
     const ok = applyRedact(makeFinding(), 'ts', map, farFuture, scanHit(transcript, 'not-in-file'));
-    expect(ok).toBe(true);
+    expect(ok).toBe(false);
     const warning = idx((e) => e.includes('no redaction applied'));
     expect(warning).toBeGreaterThan(-1);
-    expect(doneIdx('Redacting secrets')).toBeGreaterThan(-1);
-    expect(doneIdx('Redacting secrets')).toBeLessThan(warning);
+    expect(doneIdx('Redacting secrets')).toBe(-1);
+    expect(idx((e) => e === `out:${ERASE_LINE}`)).toBeLessThan(warning);
   });
 
   it('escapes a newline in the file name of the no-redaction warning', async () => {
     const { transcript } = makeSession();
     const { redactLocalFile } = await import('./redact-file.ts');
     const scan = scanHit(transcript, 'not-in-file');
-    redactLocalFile(transcript, 'shared/x.md', 'a\nb.md', 'ts', scan);
+    redactLocalFile(
+      { path: transcript, stagedRel: 'shared/x.md', label: 'a\nb.md', ts: 'ts' },
+      scan,
+    );
     const warning = String.raw`no redaction applied to a\u000ab.md:`;
     expect(idx((e) => e.includes(warning))).toBeGreaterThan(-1);
   });
@@ -447,7 +451,8 @@ describe('redact progress', () => {
       useAnimatedSpinner();
       const { local, call } = await setup();
       writeFileSync(join(testHome, 'shared'), 'a file, not a folder');
-      expect(() => call(scanHit(local))).toThrow();
+      expect(call(scanHit(local))).toBe(false);
+      expect(readFileSync(local, 'utf8')).toContain(SECRET);
       expect(doneIdx('Redacting secrets')).toBe(-1);
     });
 

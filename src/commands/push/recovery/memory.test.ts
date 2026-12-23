@@ -506,7 +506,7 @@ describe('applyMemoryRedact', () => {
 
     const result = applyMemoryRedact(trigger, 'ts-x', map, fakeScan);
 
-    expect(result).toBe(true);
+    expect(result).toBe(false);
     const warned = warnSpy.mock.calls.some((c) =>
       String(c[0]).includes('no redaction applied to myproject/memory/notes.md'),
     );

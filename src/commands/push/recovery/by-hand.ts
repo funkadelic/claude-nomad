@@ -1,10 +1,10 @@
 /** Which findings outside a session Redact can clean, and which file to edit for the others. */
 
-import { lstatSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { allSharedLinks, claudeHome, HOST, type PathMap, repoHome } from '../../../core/config.ts';
 import { escapeUnsafe } from '../../../core/escape-unsafe.ts';
+import { classifyPresence } from '../../../core/fs-presence.ts';
 import { encodePath } from '../../../core/utils.json.ts';
 import type { Finding } from '../gitleaks.scan.ts';
 import { extraFileOf, isExtraFindingPath, preflightExtraRedactable } from './extras.ts';
@@ -48,7 +48,7 @@ export function redactBlocker(f: Finding, map: PathMap): string | null {
   const reason = blockerOf(f, map);
   if (reason === null) return null;
   const source = sourceOf(f, map);
-  const isThere = source !== undefined && lstatSync(source, { throwIfNoEntry: false });
+  const isThere = source !== undefined && classifyPresence(source) !== 'absent';
   const path = isThere ? source : join(repoHome(), f.File);
   return escapeUnsafe(`${reason}. Remove the secret from ${path} yourself, then push again`);
 }

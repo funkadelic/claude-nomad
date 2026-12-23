@@ -3,21 +3,19 @@
  * project and cleans both copies.
  */
 
-import { accessSync, constants, lstatSync, readFileSync, realpathSync, statSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { realpathSync, statSync } from 'node:fs';
+import { join, relative, sep } from 'node:path';
 
-import { backupBase, type PathMap, repoHome } from '../../../core/config.ts';
+import { backupBase, type PathMap } from '../../../core/config.ts';
 import { assertSafeLogical } from '../../../core/config.sharedDirs.guard.ts';
 import { escapeUnsafe } from '../../../core/escape-unsafe.ts';
-import { isSafeRelPath } from '../../../core/rel-path-guard.ts';
-import { backupExtrasWrite, backupRepoWrite } from '../../../core/utils.fs.ts';
+import { backupExtrasWrite } from '../../../core/utils.fs.ts';
 import { log } from '../../../core/utils.ts';
 import { eachExtrasTarget } from '../../../sync/extras/core.ts';
 import { assertSafeLocalRoot } from '../../../sync/extras/guards.ts';
-import { obstruction } from '../../../sync/remap.selective.ts';
 import type { Finding, ScanFn } from '../gitleaks.scan.ts';
 import { scanFile } from '../gitleaks.scan.ts';
-import { redactLocalFile } from './redact-file.ts';
+import { redactBoth, writeBlocker } from './redact-file.ts';
 
 /** A project file and the project folder it is in. */
 type ExtraFile = { local: string; localRoot: string };
@@ -36,28 +34,29 @@ export function extraFileOf(f: Finding, map: PathMap): ExtraFile | null {
     { map, extrasMap: map.extras ?? {} },
     { unmapped: 0, skipped: 0 },
   );
-  for (const { logical, localRoot, dirname } of targets) {
+  for (const { logical, localRoot, dirname: name } of targets) {
     const prefix = `shared/extras/${logical}/`;
     const rel = f.File.slice(prefix.length);
-    const names = rel.split('/');
-    if (!f.File.startsWith(prefix) || names[0] !== dirname || !isSafeRelPath(rel)) continue;
+    if (!f.File.startsWith(prefix) || rel.split('/')[0] !== name) continue;
     assertSafeLogical(logical);
     assertSafeLocalRoot(localRoot, logical);
-    return { local: join(localRoot, ...names), localRoot };
+    const local = join(localRoot, rel);
+    // Differs when `rel` has `..` in it, or a backslash where that separates folders.
+    if (relative(localRoot, local).split(sep).join('/') !== rel) continue;
+    return { local, localRoot };
   }
   return null;
 }
 
-/** Why the project file cannot be changed in place, or `null` when it can. */
-function localBlocker({ local, localRoot }: ExtraFile): string | null {
+/** Why the project file is not one Redact may change, or `null` when it is. */
+function placeBlocker({ local, localRoot }: ExtraFile): string | null {
   try {
     const plain = join(realpathSync(localRoot), relative(localRoot, local));
     if (realpathSync(local) !== plain) return 'it is reached through a link';
     if (!statSync(local).isFile()) return 'it is not a regular file';
-    accessSync(local, constants.R_OK | constants.W_OK);
     return null;
   } catch {
-    return 'the file in your project is missing or cannot be changed';
+    return 'the file in your project is missing or cannot be opened';
   }
 }
 
@@ -70,13 +69,7 @@ function localBlocker({ local, localRoot }: ExtraFile): string | null {
 export function preflightExtraRedactable(f: Finding, map: PathMap): string | null {
   const found = extraFileOf(f, map);
   if (found === null) return 'this machine does not sync that project file';
-  const repo = repoHome();
-  const staged = join(repo, f.File);
-  const isPlain =
-    obstruction(join(repo, 'shared'), staged) === undefined &&
-    lstatSync(staged, { throwIfNoEntry: false })?.isFile() === true;
-  if (!isPlain) return 'the copy in the sync repo is not a regular file';
-  return localBlocker(found);
+  return placeBlocker(found) ?? writeBlocker(found.local, f.File);
 }
 
 /**
@@ -87,7 +80,7 @@ export function preflightExtraRedactable(f: Finding, map: PathMap): string | nul
  * @param ts - Backup timestamp.
  * @param map - Parsed `path-map.json`.
  * @param scan - Scan function that reports real values.
- * @returns `true` only when a new scan finds no secret in either copy.
+ * @returns `true` only when every secret that was to go is gone from both copies.
  */
 export function applyExtraRedact(
   f: Finding,
@@ -95,34 +88,16 @@ export function applyExtraRedact(
   map: PathMap,
   scan: ScanFn = scanFile,
 ): boolean {
-  const name = escapeUnsafe(f.File);
   const blocker = preflightExtraRedactable(f, map);
   const found = extraFileOf(f, map);
   if (blocker !== null || found === null) {
-    log(`did not redact ${name}: ${blocker}; choose Skip.`);
+    log(`did not redact ${escapeUnsafe(f.File)}: ${blocker}; choose Skip.`);
     return false;
   }
   const { local, localRoot } = found;
-  const repo = repoHome();
-  const staged = join(repo, f.File);
-  const isSame = readFileSync(local).equals(readFileSync(staged));
-  const own = redactLocalFile(local, f.File, f.File, ts, scan, {
+  const target = { path: local, stagedRel: f.File, label: f.File, ts };
+  return redactBoth(target, scan, {
     backup: () => backupExtrasWrite(local, ts, localRoot),
-    copy: isSame,
+    saved: join(backupBase(), ts, 'extras'),
   });
-  const backup = (): void => backupRepoWrite(staged, ts, repo);
-  const theirs = isSame
-    ? own
-    : redactLocalFile(staged, f.File, f.File, ts, scan, { backup, copy: false });
-  const isClean = (path: string): boolean => scan(path, { stagedRel: f.File })?.length === 0;
-  // Nothing found is a failure too: push did find a secret, so an Allow must not cover it.
-  if (theirs === null || theirs.length === 0 || ![local, staged].every(isClean)) {
-    log(`could not remove every secret from ${name}; edit ${escapeUnsafe(local)} yourself.`);
-    return false;
-  }
-  if (own !== null && own.length > 0) {
-    const saved = join(backupBase(), ts, 'extras');
-    log(`redacted ${escapeUnsafe(local)}; the original is in ${escapeUnsafe(saved)}`);
-  }
-  return true;
 }

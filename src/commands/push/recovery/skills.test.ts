@@ -477,7 +477,7 @@ describe('applySkillRedact', () => {
 
     const result = applySkillRedact(trigger, 'ts-x', fakeScan);
 
-    expect(result).toBe(true);
+    expect(result).toBe(false);
     const warned = warnSpy.mock.calls.some((c) =>
       String(c[0]).includes('no redaction applied to foo/SKILL.md'),
     );

@@ -963,7 +963,7 @@ describe('dispatchActions - memory finding dispatch', () => {
     expect(applyMemoryRedactMock).toHaveBeenCalledTimes(2);
   });
 
-  it('does not mark a memory file redacted when applyMemoryRedact fails, retrying the next finding', async () => {
+  it('tries a memory file once per round, also when applyMemoryRedact fails', async () => {
     const applyMemoryRedactMock = vi.fn().mockReturnValue(false);
     vi.doMock('./memory.ts', async (importOriginal) => {
       const actual = await importOriginal<typeof memoryModule>();
@@ -986,12 +986,10 @@ describe('dispatchActions - memory finding dispatch', () => {
       repo: '/repo',
     });
 
-    // applyMemoryRedact returned false both times, so the file was never
-    // marked redacted and the second finding retried.
-    expect(applyMemoryRedactMock).toHaveBeenCalledTimes(2);
+    expect(applyMemoryRedactMock).toHaveBeenCalledTimes(1);
   });
 
-  it('memory Drop logs a refusal containing "cannot be dropped" and does not call ctx.drop', async () => {
+  it('memory Drop is reported as not possible and does not call ctx.drop', async () => {
     const logMock = vi.fn();
     vi.doMock('../../../core/utils.ts', async (importOriginal) => {
       const actual = await importOriginal<typeof utilsModule>();
@@ -1014,7 +1012,7 @@ describe('dispatchActions - memory finding dispatch', () => {
 
     expect(dropSpy).not.toHaveBeenCalled();
     const msgs = logMock.mock.calls.map((c) => c[0] as string);
-    expect(msgs.some((m) => m.includes('cannot be dropped'))).toBe(true);
+    expect(msgs.some((m) => m.includes('nomad cannot drop'))).toBe(true);
   });
 
   it('memory Allow still appends the fingerprint via applyAllow (unchanged, no sid dependency)', async () => {
@@ -1035,6 +1033,7 @@ describe('dispatchActions - memory finding dispatch', () => {
     dispatchActions([f], actions, {
       ts: 'ts-x',
       map,
+      changedFiles: () => new Set(),
       nowMs: Date.now,
       repo: '/repo',
     });
@@ -1218,7 +1217,7 @@ describe('dispatchActions - skill finding dispatch', () => {
     expect(applySkillRedactMock).toHaveBeenCalledTimes(2);
   });
 
-  it('does not mark a skill file redacted when applySkillRedact fails, retrying the next finding', async () => {
+  it('tries a skill file once per round, also when applySkillRedact fails', async () => {
     const applySkillRedactMock = vi.fn().mockReturnValue(false);
     vi.doMock('./skills.ts', async (importOriginal) => {
       const actual = await importOriginal<typeof skillsModule>();
@@ -1241,12 +1240,10 @@ describe('dispatchActions - skill finding dispatch', () => {
       repo: '/repo',
     });
 
-    // applySkillRedact returned false both times, so the file was never
-    // marked redacted and the second finding retried.
-    expect(applySkillRedactMock).toHaveBeenCalledTimes(2);
+    expect(applySkillRedactMock).toHaveBeenCalledTimes(1);
   });
 
-  it('skill Drop logs a refusal containing "cannot be dropped" and does not call ctx.drop', async () => {
+  it('skill Drop is reported as not possible and does not call ctx.drop', async () => {
     const logMock = vi.fn();
     vi.doMock('../../../core/utils.ts', async (importOriginal) => {
       const actual = await importOriginal<typeof utilsModule>();
@@ -1269,7 +1266,7 @@ describe('dispatchActions - skill finding dispatch', () => {
 
     expect(dropSpy).not.toHaveBeenCalled();
     const msgs = logMock.mock.calls.map((c) => c[0] as string);
-    expect(msgs.some((m) => m.includes('cannot be dropped'))).toBe(true);
+    expect(msgs.some((m) => m.includes('nomad cannot drop'))).toBe(true);
   });
 
   it('skill Allow still appends the fingerprint via applyAllow (unchanged, no sid dependency)', async () => {
@@ -1290,6 +1287,7 @@ describe('dispatchActions - skill finding dispatch', () => {
     dispatchActions([f], actions, {
       ts: 'ts-x',
       map,
+      changedFiles: () => new Set(),
       nowMs: Date.now,
       repo: '/repo',
     });
@@ -1321,28 +1319,25 @@ describe('dispatchActions - skill finding dispatch', () => {
     expect(applySkillRedactMock).not.toHaveBeenCalled();
   });
 
-  it('a skill directory path with an empty relPath (dispatchSkill reached, parse fails) is a no-op', async () => {
-    const applySkillRedactMock = vi.fn();
-    vi.doMock('./skills.ts', async (importOriginal) => {
-      const actual = await importOriginal<typeof skillsModule>();
-      return { ...actual, applySkillRedact: applySkillRedactMock };
+  it('a skill directory path with no file in it is refused with a message', async () => {
+    const logMock = vi.fn();
+    vi.doMock('../../../core/utils.ts', async (importOriginal) => {
+      const actual = await importOriginal<typeof utilsModule>();
+      return { ...actual, log: logMock };
     });
-
     const { dispatchActions, findingKey } = await import('./actions.ts');
-    // isSkillFindingPath matches (trailing separator present), but
-    // skillFileFromFinding's relPath capture requires at least one char, so
-    // dispatchSkill is reached and its own null-parse guard fires.
     const f = makeFinding({ File: 'shared/skills/my-skill/' });
     const actions = new Map([[findingKey(f), 'redact' as const]]);
-    const map: PathMap = { projects: {} };
 
     dispatchActions([f], actions, {
       ts: 'ts-x',
-      map,
+      map: { projects: {} },
       nowMs: Date.now,
       repo: '/repo',
     });
 
-    expect(applySkillRedactMock).not.toHaveBeenCalled();
+    expect(logMock).toHaveBeenCalledWith(
+      'could not parse this finding as a skill file; choose Skip.',
+    );
   });
 });

@@ -179,3 +179,29 @@ describe('appendGitleaksIgnore', () => {
     expect(readFileSync(ignPath, 'utf8')).toBe('a:b:1\r\nc:d:2\r\n');
   });
 });
+
+describe('applyRedactions: a match of several lines', () => {
+  const redact = async (content: string, ...matches: string[]): Promise<string> => {
+    const { applyRedactions } = await import('./core.ts');
+    return applyRedactions(
+      content,
+      matches.map((Match) => ({ StartLine: 1, Match, RuleID: 'k' })),
+    );
+  };
+
+  it.each(['\n', '\r\n'])('keeps a transcript valid and later lines in place (%j)', async (eol) => {
+    const lines = ['{"t":"BEGIN"}', '{"t":"x"}', '{"t":"END"}', '{"t":"z"}', ''];
+    const result = await redact(lines.join(eol), ['BEGIN"}', '{"t":"x"}', '{"t":"END'].join(eol));
+    expect(result).toBe(['{"t":"[REDACTED:k]"}', '', '', '{"t":"z"}', ''].join(eol));
+  });
+
+  it('keeps the next line on its own when the match ends with a line break', async () => {
+    expect(await redact('BEGIN\nEND\nnext\n', 'BEGIN\nEND\n')).toBe('[REDACTED:k]\n\nnext\n');
+  });
+
+  it('works at the end of a file, and for two matches that share a line', async () => {
+    expect(await redact('A\nB tail', 'A\nB')).toBe('[REDACTED:k]\n tail');
+    const both = await redact('A\nB C\nD\nlast', 'A\nB', 'C\nD');
+    expect(both).toBe('[REDACTED:k]\n [REDACTED:k]\n\nlast');
+  });
+});

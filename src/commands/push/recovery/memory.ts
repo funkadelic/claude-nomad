@@ -33,7 +33,7 @@ import { assertSafeLogical } from '../../../core/config.sharedDirs.guard.ts';
 import type { Finding, ScanFn } from '../gitleaks.scan.ts';
 import { scanFile } from '../gitleaks.scan.ts';
 import { isSafeRelPath } from '../../../core/rel-path-guard.ts';
-import { redactLocalFile } from './redact-file.ts';
+import { redactBoth, writeBlocker } from './redact-file.ts';
 import { encodePath } from '../../../core/utils.json.ts';
 import { log } from '../../../core/utils.ts';
 
@@ -148,7 +148,7 @@ export function resolveMemoryLocalPath(
  * No-scan, no-mutation redactability preflight for one finding, parallel to
  * `preflightRedactable` in `commands/push/recovery/redact.ts`. Returns a
  * human-readable refusal reason when the finding is not a memory file or the
- * local file cannot be resolved (unmapped host, missing file), else null.
+ * local file cannot be resolved (unmapped host, missing file) or changed, else null.
  * Consumed by `--redact-all`'s all-or-nothing preflight gate in
  * `commands/push/recovery/redact-all.ts`.
  *
@@ -163,7 +163,8 @@ export function preflightMemoryRedactable(f: Finding, map: PathMap): string | nu
   if (localPath === null) {
     return `memory file ${parsed.logical}/memory/${parsed.relPath}: local file not found or unmapped`;
   }
-  return null;
+  const blocker = writeBlocker(localPath, f.File);
+  return blocker && `memory file ${parsed.logical}/memory/${parsed.relPath}: ${blocker}`;
 }
 
 /**
@@ -171,12 +172,10 @@ export function preflightMemoryRedactable(f: Finding, map: PathMap): string | nu
  * local file, re-scans it via `scan` (default `scanFile`, no `--redact`, so
  * `Finding.Match` carries the real secret value), and on a non-empty scan:
  * backs up the local file (`backupBeforeWrite`), rewrites it in place via the
- * shared `applyRedactions`, then copies the scrubbed file to the staged
- * `shared/projects/<logical>/memory/<relPath>` (creating intermediate
- * directories so a nested `relPath` is preserved). Returns false (with a
- * logged refusal, never the raw secret) when the finding cannot be resolved,
- * the scan itself fails (gitleaks error, `scan` returns null), or the scan
- * finds nothing to redact.
+ * shared `applyRedactions`, and cleans the staged
+ * `shared/projects/<logical>/memory/<relPath>` too (see `redactBoth`). Returns false (with a
+ * logged reason, never the raw secret) when the finding cannot be resolved, or
+ * when `redactLocalFile` cannot remove every secret.
  *
  * When `applyRedactions` produces byte-identical output (the finding's `Match`
  * value could not be located in the file, e.g. a truncated/normalized span),
@@ -192,7 +191,7 @@ export function preflightMemoryRedactable(f: Finding, map: PathMap): string | nu
  * @param ts Backup timestamp for `backupBeforeWrite`.
  * @param map Parsed path-map for the host-mapping lookup.
  * @param scan Injectable scan function for the local re-scan (default `scanFile`).
- * @returns True when the redaction was applied; false when refused or failed.
+ * @returns True when every secret that was to go is gone.
  */
 export function applyMemoryRedact(
   f: Finding,
@@ -219,13 +218,6 @@ export function applyMemoryRedact(
   }
 
   const stagedRel = join('shared', 'projects', logical, 'memory', ...relPath.split('/'));
-  const findings = redactLocalFile(localPath, stagedRel, `${logical}/memory/${relPath}`, ts, scan);
-  if (findings === null) {
-    return refuse(`re-scan of ${logical}/memory/${relPath} failed; choose Skip.`);
-  }
-  if (findings.length === 0) {
-    return refuse(`nothing to redact in ${logical}/memory/${relPath}; choose Skip.`);
-  }
-
-  return true;
+  const target = { path: localPath, stagedRel, label: `${logical}/memory/${relPath}`, ts };
+  return redactBoth(target, scan);
 }
