@@ -134,6 +134,17 @@ describe('files that git replaces and that are not in git', () => {
     expect(said()).toContain('replaced or removed 2 files');
   });
 
+  it('do not include a changed file in git, which an ordinary pull keeps', () => {
+    theirs({ f: '1\n2\n3\n4\n5\n' });
+    w.rebase();
+    mine({ f: '1\n2\n3\n4\nmine\n' });
+    theirs({ f: 'theirs\n2\n3\n4\n5\n' });
+    pull();
+    expect(readFileSync(join(w.repo, DIR, 'f'), 'utf8')).toBe('theirs\n2\n3\n4\nmine\n');
+    expect(copies()).toEqual([]);
+    expect(said()).toBe('');
+  });
+
   it('are saved when a local commit is applied again that has one with its name', () => {
     mine({ 'a.local': 'once shared\n' });
     g(['add', '-f', '-A'], w.repo);
@@ -256,7 +267,10 @@ describe('files that git replaces and that are not in git', () => {
       recoverForceRemote('rebase', w.repo, TS);
 
       for (const name of ['before.key', 'after.key']) {
-        const saved = join(backups(), TS, 'repo', extra, name);
+        // The abort and the reset each have a backup folder of their own.
+        const places = readdirSync(backups()).map((ts) => join(backups(), ts, 'repo', extra, name));
+        const [saved, ...more] = places.filter((path) => existsSync(path));
+        expect(more).toEqual([]);
         expect(lstatSync(saved).isFile()).toBe(true);
         expect(readFileSync(saved, 'utf8')).toBe('mine\n');
         expect(said()).toContain(`${extra}/${name}`);

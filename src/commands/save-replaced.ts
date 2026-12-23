@@ -2,23 +2,24 @@
  * Saves files that are not in git before git replaces them. Git overwrites an ignored file without
  * a word when another machine's commit has something at that path, and clears any file out of the way
  * when it sets uncommitted changes aside. A shared folder is a link into the sync repo, so that file
- * can be the only copy.
+ * can be the only copy. `nomad pull --force-remote` also saves uncommitted changes to files in git.
  */
 
 import { isUtf8 } from 'node:buffer';
-import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
 import { backupBase } from '../core/config.ts';
 import { errorText } from '../core/error-text.ts';
 import { gitProbe } from '../core/git-probe.ts';
-import { discardEmptyBackupDir } from '../core/utils.fs.ts';
+import { discardEmptyBackupDir, freshBackupTs } from '../core/utils.fs.ts';
 import { die, gitCaptureBuffer, gitCaptureRaw, warn } from '../core/utils.ts';
 import { looseKey } from '../sync/remap.head.ts';
 import { pruneEmptyDirs } from '../sync/remap.mirror.ts';
 import { escapeUnsafe } from '../sync/settings-classify.ts';
 import { backUp, isSameContent } from '../sync/synced-clean.ts';
 import { fileCount, nameList } from '../sync/synced-report.ts';
+import { unmergedIndexPresent } from './pull/wedge.ts';
 
 /**
  * Commits that `ref` stands for, none if it does not exist. `FETCH_HEAD` stands for each commit the
@@ -46,12 +47,16 @@ const listBytes = (repo: string, args: string[]): string[] =>
 /** The bytes of a name from {@link listBytes}. */
 const bytes = (name: string): Buffer => Buffer.from(name, 'latin1');
 
+/** Where a name from {@link listBytes} is on disk. */
+const diskPath = (repo: string, name: string): Buffer =>
+  Buffer.concat([Buffer.from(`${repo}/`), bytes(name)]);
+
 /**
  * The files in a folder of the sync repo, one by one, also as one character per byte. A link counts
  * as a file.
  */
 const filesIn = (repo: string, folder: string): string[] =>
-  readdirSync(Buffer.concat([Buffer.from(`${repo}/`), bytes(folder)]), {
+  readdirSync(diskPath(repo, folder), {
     withFileTypes: true,
     encoding: 'latin1',
   }).flatMap((entry) => {
@@ -116,12 +121,41 @@ function inTheWay(repo: string, refs: string[]): string[] {
     .map(textOf);
 }
 
-/** Save what is in the way. Any failure stops the command before git replaces something. */
-function save(repo: string, ts: string, refs: string[]): string[] {
+/** Files in git, or staged, whose version on disk is in no commit. */
+function editsIn(repo: string): string[] {
+  // At a conflict, git notes in AUTO_MERGE what it wrote itself, conflict markers included. Without
+  // a conflict that note can be an old one, with the user's changes in it.
+  const written = unmergedIndexPresent(repo)
+    ? gitProbe(['rev-parse', '--verify', '-q', 'AUTO_MERGE^{tree}'], repo)
+    : null;
+  const flags = ['--name-only', '-z', '--no-renames', '--diff-filter=d'];
+  const changed = listBytes(repo, ['diff', ...flags, written?.trim() ?? 'HEAD', '--']);
+  return [...new Set(changed)]
+    .filter((path) => {
+      const found = lstatSync(diskPath(repo, path), { throwIfNoEntry: false });
+      return found?.isFile() === true || found?.isSymbolicLink() === true;
+    })
+    .map(textOf);
+}
+
+/** What was saved: files not in git, uncommitted changes to files in git, and the backup folder. */
+type Saved = { root: string; copies: string; own: string[]; edits: string[] };
+
+/**
+ * Save what git would replace. Any failure stops the command before git replaces something.
+ *
+ * @param withEdits - Also save uncommitted changes to files in git.
+ */
+export function saveFirst(repo: string, ts: string, refs: string[], withEdits: boolean): Saved {
+  // A backup never overwrites an earlier one, so a later version gets a folder of its own.
+  const isUsed = existsSync(join(backupBase(), ts, 'repo'));
+  const stamp = isUsed ? freshBackupTs(backupBase()) : ts;
+  const root = join(backupBase(), stamp);
   try {
-    const paths = inTheWay(repo, refs);
-    for (const path of paths) backUp(join(repo, path), ts, repo);
-    return paths;
+    const own = inTheWay(repo, refs);
+    const edits = withEdits ? editsIn(repo) : [];
+    for (const path of [...own, ...edits]) backUp(join(repo, path), stamp, repo);
+    return { root, copies: join(root, 'repo'), own, edits };
   } catch (err) {
     // Of a failed command, only the last line says why.
     const why = errorText(err).trim().replace(/^.*\n/s, '');
@@ -159,29 +193,42 @@ function drop(copy: string): false {
  * @param ts - Backup timestamp of this run.
  * @param refs - Commits whose files git may write, first the one whose own commits a rebase applies
  *   again. One that does not exist is left out.
+ * @param withEdits - See {@link saveFirst}. For a command that throws those changes away.
  * @throws {NomadFatal} When a copy cannot be saved. `step` has not run then.
  */
-export function savingReplaced(repo: string, ts: string, refs: string[], step: () => void): void {
+export function savingReplaced(
+  repo: string,
+  ts: string,
+  refs: string[],
+  step: () => void,
+  withEdits = false,
+): void {
   if (!existsSync(join(repo, '.git'))) return step();
-  const saved = save(repo, ts, refs);
+  const saved = saveFirst(repo, ts, refs, withEdits);
   try {
     step();
   } finally {
-    if (saved.length > 0) report(repo, ts, saved);
+    if (saved.own.length + saved.edits.length > 0) report(repo, saved);
   }
 }
 
 /** Drop the copies nobody needs, and name the files git replaced. */
-function report(repo: string, ts: string, saved: string[]): void {
-  const root = join(backupBase(), ts);
-  const copies = join(root, 'repo');
-  const replaced = saved.filter((path) => {
+function report(repo: string, { root, copies, own, edits }: Saved): void {
+  const isGone = (path: string): boolean => {
     const copy = join(copies, path);
     return isReplaced(join(repo, path), copy) || drop(copy);
-  });
-  if (replaced.length < saved.length) {
+  };
+  const [replaced, undone] = [own.filter(isGone), edits.filter(isGone)];
+  if (replaced.length + undone.length < own.length + edits.length) {
     pruneEmptyDirs(copies);
     discardEmptyBackupDir(root);
+  }
+  if (undone.length > 0) {
+    warn(
+      `git undid uncommitted changes to ${fileCount(undone.length)}: ${nameList(undone)}. ` +
+        `Your version is in ${escapeUnsafe(copies)}. After the pull, compare it with the file that is there now and put back what you still need. ` +
+        'For a file in shared/extras or shared/projects, change the original in your project or in ~/.claude, as a push copies it from there',
+    );
   }
   if (replaced.length === 0) return;
   warn(
