@@ -143,6 +143,7 @@ export async function commitAndPush(
   let verdict = withSpinner('Scanning for secrets', () => scanPushVerdict(repo));
   const hadLeak = verdict.leak;
   const rewrites: Rewrites = new Map();
+  const dropped = new Set<string>();
   if (verdict.leak) {
     // A composing caller has not printed any push context yet, so name the
     // flow the detached inline trees below belong to.
@@ -150,7 +151,7 @@ export async function commitAndPush(
     // Unconditional regardless of `render`: the interactive recovery menu /
     // recovery body needs the tree already visible before it prints.
     renderPushTree(st, verdict);
-    verdict = await resolveLeakFindings(verdict, ts, map, { ...resolution, rewrites });
+    verdict = await resolveLeakFindings(verdict, ts, map, { ...resolution, rewrites, dropped });
     // Backstop: every recovery path is expected to throw on an unresolved
     // leak, but the value being guarded here is the entire reason the push
     // pipeline exists, so it is re-asserted at the one place that matters,
@@ -173,7 +174,7 @@ export async function commitAndPush(
   // remotely, so a failure here only warns. The old manifest goes: it would take a file put back to
   // its earlier version for unchanged. Without one, the next push scans, names and keeps more.
   try {
-    st.remap.settle?.(newManifest, rewrites);
+    st.remap.settle?.(newManifest, rewrites, dropped);
     writeManifest(manifestPath(), newManifest);
   } catch (err) {
     forgetManifest(err);

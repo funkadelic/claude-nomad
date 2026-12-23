@@ -317,8 +317,9 @@ function dispatchOne(f: Finding, ctx: DispatchCtx): void {
  * @param opts.nowMs Injectable clock.
  * @param opts.repo Repo root resolved once by the calling command.
  * @param opts.scan Injectable scan function for `applyRedact` (default: `scanFile`).
- * @param opts.drop Injectable staged-copy remover for the Drop action (default: `dropSessionFromStaged`).
+ * @param opts.drop Injectable Drop action, which puts the staged copies back to HEAD (default: `dropSessionFromStaged`).
  * @param opts.rewrites Collects the local session files Redact rewrites.
+ * @param opts.dropped Collects the ids of the dropped sessions.
  */
 export function dispatchActions(
   findings: Finding[],
@@ -331,6 +332,7 @@ export function dispatchActions(
     scan?: ScanFn;
     drop?: (sid: string, map: PathMap) => boolean;
     rewrites?: Rewrites;
+    dropped?: Set<string>;
   },
 ): void {
   const { ts, map, nowMs, repo, scan = scanFile, drop = dropSessionFromStaged, rewrites } = opts;
@@ -351,5 +353,6 @@ export function dispatchActions(
   for (const f of findings) {
     dispatchOne(f, ctx);
   }
+  for (const sid of ctx.droppedSids) opts.dropped?.add(sid);
   applyDeferredAllows(findings, ctx, repo);
 }

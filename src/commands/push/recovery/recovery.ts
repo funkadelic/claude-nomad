@@ -72,6 +72,8 @@ export type RecoveryDeps = {
   scan?: ScanFn;
   /** Collects the local session files Redact rewrites. */
   rewrites?: Rewrites;
+  /** Collects the ids of the sessions Drop took out of the push. */
+  dropped?: Set<string>;
   /** Injectable legend printer for tests (default: `printRecoveryLegend`). */
   printLegend?: () => void;
 };
@@ -250,6 +252,7 @@ export async function resolveLeakFindings(
     makePrompt: makePromptFn = makeRealPrompt,
     scan = scanFile,
     rewrites,
+    dropped,
     printLegend = printRecoveryLegend,
   } = deps;
 
@@ -310,7 +313,7 @@ export async function resolveLeakFindings(
       throw new NomadFatal(buildSessionAwareFatal(bySession, other), { code: EXIT.LEAK_BLOCKED });
     }
 
-    dispatchActions(current.findings, actions, { ts, map, nowMs, repo, scan, rewrites });
+    dispatchActions(current.findings, actions, { ts, map, nowMs, repo, scan, rewrites, dropped });
     current = restageAndScan(scanVerdict, repo);
   }
   // The post-action re-scan above can itself crash, yielding another leak

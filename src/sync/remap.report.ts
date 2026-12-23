@@ -1,12 +1,12 @@
 /** What push tells the user about session files that another machine changed too. */
 
-import { extname, join, sep } from 'node:path';
+import { extname, sep } from 'node:path';
 
-import { lexists } from '../core/fs-presence.ts';
 import { gitCaptureRaw, log, warn } from '../core/utils.ts';
 import type { ProjectPush } from './remap.mirror.ts';
 import { shQuotePrintable } from './resume.ts';
 import { nameList } from './synced-report.ts';
+import { orStop } from './synced-state.ts';
 
 const files = (n: number): string => `${n} session ${n === 1 ? 'file' : 'files'}`;
 
@@ -76,8 +76,13 @@ export function replacedReporter(
   if (all.length === 0) return () => undefined;
   const commit = gitCaptureRaw(['rev-parse', '@{u}'], repo).trim();
   return (isSent) => {
-    // Drop takes a file out of the push again.
-    const replaced = all.filter(([, by]) => !isSent || lexists(join(repo, by))).map(([p]) => p);
+    // Drop puts the other version back, and then neither path is in the commit.
+    const diff = ['diff', '--name-only', '--no-renames', '-z', commit, 'HEAD', '--'];
+    const changed = (): string => gitCaptureRaw([...diff, 'shared/projects'], repo);
+    const sent = isSent ? orStop(repo, changed).split('\0') : [];
+    const replaced = all
+      .filter((paths) => !isSent || paths.some((path) => sent.includes(path)))
+      .map(([p]) => p);
     if (replaced.length === 0) return;
     const [first] = replaced;
     const version = shQuotePrintable(`${commit}:${first}`);

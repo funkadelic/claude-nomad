@@ -1,8 +1,8 @@
 /**
  * Lock-free session drop helper for the push-time recovery menu.
- * `dropSessionFromStaged` removes a session's generated copies from the
- * `REPO_HOME/shared/projects/` tree so the recovery loop's subsequent
- * `git add -A` stages the deletion rather than re-staging the file.
+ * `dropSessionFromStaged` puts a session's files under
+ * `REPO_HOME/shared/projects/` back to the last commit, so the recovery loop's
+ * next `git add -A` leaves the copy that was already synced as it is.
  *
  * Kept separate from `commands/push/recovery/actions.ts` and
  * `commands/push/recovery/redact-all.ts` to respect the ~220-line module cap.
@@ -13,16 +13,15 @@ import { join } from 'node:path';
 
 import type { PathMap } from '../../../core/config.ts';
 import { repoHome } from '../../../core/config.ts';
+import { gitOrFatal } from '../../../core/utils.ts';
+import { lsTree } from '../../../sync/synced-state.ts';
+import { headResolves } from '../first-push.ts';
 
 /**
- * Remove the session's generated copies from the staged tree under
- * `REPO_HOME/shared/projects/<logical>/` so the subsequent `git add -A` in
- * the recovery loop stages the deletion rather than re-staging the file.
- *
- * Removes both the flat `<sid>.jsonl` transcript and the sibling subagent
- * directory `<sid>/` (if present) for every logical project in `map`. These
- * are generated copies produced by `remapPush`; the originals under
- * `~/.claude/projects/` are never touched.
+ * Take this machine's version of a session out of the push. For every logical
+ * project in `map`, the flat `<sid>.jsonl` and the subagent directory `<sid>/`
+ * go back to HEAD's version. What HEAD does not have is removed. The originals
+ * under `~/.claude/projects/` are never touched.
  *
  * Lock-free by design: the caller (`dispatchActions`) runs inside a `push`
  * that already holds the global nomad lock. Calling `cmdDropSession` here
@@ -30,9 +29,10 @@ import { repoHome } from '../../../core/config.ts';
  *
  * @param sid Session id to drop from the staged tree.
  * @param map Parsed path-map; provides the logical project names.
- * @returns True when `map.projects` has at least one logical entry (the
- *   session copies were targeted for removal), false when the map is empty
- *   and no paths were evaluated.
+ * @returns True when `map.projects` has at least one logical entry, false when
+ *   the map is empty and no paths were evaluated.
+ * @throws NomadFatal when git cannot list or restore HEAD's files. Nothing HEAD
+ *   has is removed then.
  */
 export function dropSessionFromStaged(sid: string, map: PathMap): boolean {
   const logicals = Object.keys(map.projects);
@@ -41,11 +41,20 @@ export function dropSessionFromStaged(sid: string, map: PathMap): boolean {
   // below observe the same filesystem state: resolving twice could see a
   // different state between the check and the use.
   const repo = repoHome();
-  for (const logical of logicals) {
-    const jsonl = join(repo, 'shared', 'projects', logical, `${sid}.jsonl`);
-    const dir = join(repo, 'shared', 'projects', logical, sid);
-    rmSync(jsonl, { force: true });
-    rmSync(dir, { recursive: true, force: true });
+  // Not `isTrackedInHead`: it reads a git failure as "not in HEAD", which would remove the file.
+  const head = headResolves(repo) ? lsTree(repo, 'HEAD', 'shared/projects/') : [];
+  const synced = new Set(head.map(({ path }) => path.split('/').slice(0, 4).join('/')));
+  const paths = logicals.flatMap((logical) =>
+    [`${sid}.jsonl`, sid].map((name) => `shared/projects/${logical}/${name}`),
+  );
+  const inHead = paths.filter((path) => synced.has(path));
+  if (inHead.length > 0) {
+    // Given a folder, this also removes the staged files in it that HEAD does not have.
+    const restore = ['--literal-pathspecs', 'restore', '--staged', '--worktree', '--', ...inHead];
+    gitOrFatal(restore, 'git restore', repo);
+  }
+  for (const path of paths.filter((p) => !synced.has(p))) {
+    rmSync(join(repo, path), { recursive: true, force: true });
   }
   return true;
 }

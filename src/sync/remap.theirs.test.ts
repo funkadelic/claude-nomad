@@ -20,6 +20,7 @@ import { dirname, join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { dropSessionFromStaged } from '../commands/push/recovery/drop.ts';
 import { loadSelectionForPush } from '../commands/push/selection.ts';
 import { HOST, manifestPath, MAX_SESSION_FILE_BYTES } from '../core/config.ts';
 import { encodePath } from '../core/utils.json.ts';
@@ -104,7 +105,7 @@ describe('session files another machine changed', () => {
     /** What happens between the check for changes and the copy. */
     meanwhile?: () => void;
     /** What leak recovery does before the commit. */
-    recovery?: (rewrites: Rewrites) => void;
+    recovery?: (rewrites: Rewrites, dropped: Set<string>) => void;
   };
   const namesIn = (all: string, re: RegExp): string[] =>
     (re.exec(all)?.[1] ?? '').replaceAll(`${P}/`, '').split(', ').filter(Boolean).sort();
@@ -128,15 +129,16 @@ describe('session files another machine changed', () => {
     const dry = listen(() => remapPush('20261222-000000', { ...opts, dryRun: true }));
     expect(status()).toBe(before);
     const rewrites: Rewrites = new Map();
+    const dropped = new Set<string>();
     const real = listen(() => {
       const result = remapPush('20261222-000000', opts);
       if (status() === '') {
         result.reportReplaced!(false);
         return result;
       }
-      recovery?.(rewrites);
+      recovery?.(rewrites, dropped);
       publish();
-      result.settle!(sel.newManifest, rewrites);
+      result.settle!(sel.newManifest, rewrites, dropped);
       writeManifest(manifestPath(), sel.newManifest);
       result.reportReplaced!(true);
       return result;
@@ -153,6 +155,12 @@ describe('session files another machine changed', () => {
     const before = statSync(file);
     writeFileSync(file, body);
     noteRewrite(rewrites, file, before, statSync(file));
+  };
+  /** What Drop does to a session. */
+  const drop = (sid: string, dropped: Set<string>): void => {
+    g(['add', '-A'], repo);
+    dropSessionFromStaged(sid, { projects: { p: {} } });
+    dropped.add(sid);
   };
   /** This machine writes and pushes `files`. */
   const sent = (files: Record<string, string>): void => {
@@ -728,21 +736,26 @@ describe('session files another machine changed', () => {
   });
 
   it('looks again at files that were dropped, also when they were redacted or kept first', () => {
-    sent({ 'n/a.md': 'token old', 'n/b.md': 'old' });
+    sent({ 'n/a.md': 'token old', 'n/b.md': 'old', 'n/gone.md': 'old' });
     sent({ 'n/c.md': 'token old' });
-    there({ 'n/a.md': 'theirs', 'n/c.md': 'theirs' });
+    there({ 'n/a.md': 'theirs', 'n/c.md': 'theirs', 'n/both.md': 'theirs' });
     here('new.jsonl', '1\n');
+    here('n/b.md', 'token new');
+    here('n/both.md', 'new');
     here('n/new.md', 'new');
-    const drop = (rewrites: Rewrites): void => {
+    gone('n/gone.md');
+    const recovery = (rewrites: Rewrites, dropped: Set<string>): void => {
       redact(rewrites, 'n/c.md', '[REDACTED:x] old');
-      rmSync(join(repo, P, 'n'), { recursive: true });
+      drop('n', dropped);
     };
     utimesSync(join(local, 'n/a.md'), 1, 1);
     edit((f) => (f[join(local, 'n/a.md')].hash = ''));
-    expect(push({ recovery: drop })).toMatchObject({ ...quiet, kept: ['n/a.md'] });
-    expect(push()).toMatchObject({ ...quiet, pushed: ['p'] });
-    const files = ['n/a.md', 'n/b.md', 'n/c.md', 'n/new.md'].map(inRepo);
-    expect(files).toEqual(['token old', 'old', '[REDACTED:x] old', 'new']);
+    const files = ['n/a.md', 'n/b.md', 'n/both.md', 'n/c.md', 'n/gone.md', 'n/new.md'];
+    expect(push({ recovery })).toMatchObject({ ...quiet, kept: ['n/a.md'] });
+    expect(files.map(inRepo)).toEqual(['theirs', 'old', 'theirs', 'theirs', 'old', undefined]);
+    expect(push()).toMatchObject({ ...quiet, replaced: ['n/both.md', 'n/c.md'] });
+    const mine = ['theirs', 'token new', 'new', '[REDACTED:x] old', undefined, 'new'];
+    expect(files.map(inRepo)).toEqual(mine);
   });
 
   it('an old file whose folder is a file there stays on record', () => {
@@ -760,13 +773,14 @@ describe('session files another machine changed', () => {
     there(both);
     here('s.jsonl', '1\n2a\n');
     here('t.jsonl', '1\n2a\n');
-    const said = push({ recovery: () => rmSync(join(repo, P, 's.jsonl')) });
+    const said = push({ recovery: (_, dropped) => drop('s', dropped) });
     expect(said.replaced).toEqual(['t.jsonl']);
     expect(said.all).toContain(`:${P}/t.jsonl' >`);
-    gone('s.jsonl');
-    there(both);
-    here('t.jsonl', '1\n2a\n3a\n');
-    expect(push({ recovery: () => rmSync(join(repo, P, 't.jsonl')) }).replaced).toEqual([]);
+    expect(inRepo('s.jsonl')).toBe('1\n2b\n');
+    here('new.jsonl', '1\n');
+    expect(push({ recovery: (_, dropped) => drop('s', dropped) }).replaced).toEqual([]);
+    // A push that does send it says so.
+    expect(push().replaced).toEqual(['s.jsonl']);
   });
 
   describe('a pull of a transcript another machine cut', () => {

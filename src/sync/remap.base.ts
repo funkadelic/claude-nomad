@@ -176,18 +176,43 @@ function settleProject(
 }
 
 /**
+ * Give the files of dropped sessions the entries they had before the push, as nothing of them went
+ * out. The next push then looks at them again, and sends again what was deleted here.
+ */
+function settleDropped(
+  next: Manifest,
+  { localDir, gone, judged }: ProjectPush,
+  record: Theirs['record'],
+  dropped: ReadonlySet<string>,
+): void {
+  const here = Object.keys(next.files).filter((abs) => abs.startsWith(`${localDir}${sep}`));
+  for (const rel of [...here.map((abs) => relative(localDir, abs)), ...gone]) {
+    const sid = rel.split(sep)[0].replace(/\.jsonl$/, '');
+    if (!dropped.has(sid) || judged.keep.has(rel)) continue;
+    const src = join(localDir, rel);
+    if (record[src] === undefined) delete next.files[src];
+    else next.files[src] = record[src];
+  }
+}
+
+/**
  * Correct the manifest a push is about to save. Call it once the push reached the remote.
  *
  * @param next - The new manifest, changed in place. It describes the local files before the push.
  * @param rewrites - What Redact rewrote during this push.
+ * @param dropped - Ids of the sessions Drop took out of this push.
  */
 export function settleManifest(
   next: Manifest,
   projects: ProjectPush[],
   theirs: Theirs,
   rewrites: Rewrites,
+  dropped: ReadonlySet<string>,
 ): void {
   const now = blobsAt(theirs.repo, 'HEAD');
-  for (const project of projects) settleProject(next, project, theirs, now, rewrites);
+  for (const project of projects) {
+    settleProject(next, project, theirs, now, rewrites);
+    settleDropped(next, project, theirs.record, dropped);
+  }
   markSynced(theirs.repo, 'HEAD');
 }

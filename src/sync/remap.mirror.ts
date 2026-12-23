@@ -209,6 +209,8 @@ export type ProjectPush = {
   localDir: string;
   /** Local files push looked at, relative to `localDir`. */
   rels: string[];
+  /** Files deleted here since the last push, relative to `localDir`. */
+  gone: string[];
   judged: Judged;
   /** Whether `write` would stage anything. */
   wouldStage: () => boolean;
@@ -238,7 +240,7 @@ export function planProject(
   }
   const rels = isSelective ? under(selection.changed) : stageableFiles(localDir, Infinity);
   const judged = judgeProject(theirs, logical, localDir, { rels, gone });
-  const project = { logical, repoDst, localDir, rels, judged };
+  const project = { logical, repoDst, localDir, rels, gone, judged };
   const abs = (paths: string[]): string[] => paths.map((rel) => join(localDir, rel));
   const deleted = abs(gone.filter((rel) => !judged.spared.has(rel)));
   if (isSelective) {

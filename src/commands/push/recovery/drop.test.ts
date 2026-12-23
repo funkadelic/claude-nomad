@@ -1,0 +1,106 @@
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { NomadFatal } from '../../../core/utils.ts';
+import { g, gitInit, gitOut } from '../../../test-support/git.ts';
+import { applyFiles } from '../../../test-support/synced.ts';
+import { dropSessionFromStaged } from './drop.ts';
+
+// Runs real git: the word execFileSync keeps this file in the subprocess project.
+describe('dropSessionFromStaged in a git repo', () => {
+  // A name git would read as a pattern.
+  const LOGICAL = 'p[1]';
+  const P = `shared/projects/${LOGICAL}`;
+  const map = { projects: { [LOGICAL]: {} } };
+  let repo: string;
+
+  const put = (files: Record<string, string | null>): void => {
+    applyFiles(join(repo, P), files);
+    g(['add', '-A'], repo);
+  };
+  const commit = (files: Record<string, string>): void => {
+    put(files);
+    g(['commit', '-q', '-m', 'synced'], repo);
+  };
+  const status = (): string => {
+    g(['add', '-A'], repo);
+    return gitOut(['status', '--porcelain'], repo);
+  };
+
+  beforeEach(() => {
+    repo = mkdtempSync(join(tmpdir(), 'nomad-drop-'));
+    gitInit(repo);
+    vi.stubEnv('NOMAD_REPO', repo);
+    vi.stubEnv('GIT_CONFIG_GLOBAL', '/dev/null');
+    vi.stubEnv('GIT_CONFIG_SYSTEM', '/dev/null');
+    vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+    rmSync(repo, { recursive: true, force: true });
+  });
+
+  it('puts the session back to the last commit and leaves other sessions staged', () => {
+    const odd = { "s/ü 'x' [a].txt": 'odd\n', 's/-n.txt': 'dash\n' };
+    commit({ 's.jsonl': '1\n', 's/sub/a.jsonl': 'a\n', 's/gone.txt': 'g\n', ...odd });
+    put({ 's.jsonl': '1\nsecret\n', 's/sub/a.jsonl': 'mine\n', 's/gone.txt': null });
+    put({ "s/ü 'x' [a].txt": 'mine\n', 's/-n.txt': null, 's/new/n.txt': 'new\n' });
+    put({ 'other.jsonl': 'o\n', 's2.jsonl': 'o\n' });
+    rmSync(join(repo, P, 's/sub'), { recursive: true });
+
+    expect(dropSessionFromStaged('s', map)).toBe(true);
+
+    expect(status().split('\n')).toEqual([`A  ${P}/other.jsonl`, `A  ${P}/s2.jsonl`]);
+    expect(readFileSync(join(repo, P, 's.jsonl'), 'utf8')).toBe('1\n');
+    expect(existsSync(join(repo, P, 's/new'))).toBe(false);
+  });
+
+  it.each<[string, Record<string, string>, Record<string, string | null>]>([
+    ['a file in the session folder', { 's/k': 'file\n' }, { 's/k': null, 's/k/deep': 'x\n' }],
+    ['a folder in the session folder', { 's/k/deep': 'x\n' }, { 's/k': 'file\n' }],
+    ['the transcript', { 's.jsonl': '1\n' }, { 's.jsonl': null, 's.jsonl/deep': 'x\n' }],
+    ['the session folder', { 's/a': '1\n' }, { s: 'file\n' }],
+  ])('restores %s that changed between file and folder', (_name, before, after) => {
+    commit(before);
+    put(after);
+    dropSessionFromStaged('s', map);
+    expect(status()).toBe('');
+  });
+
+  it('removes only what the last commit does not have', () => {
+    commit({ 's.jsonl': '1\n' });
+    put({ 's.jsonl': '2\n', 's/new.txt': 'new\n' });
+    dropSessionFromStaged('s', map);
+    expect(status()).toBe('');
+    expect(existsSync(join(repo, P, 's'))).toBe(false);
+  });
+
+  it('removes the session in a repo with no commits', () => {
+    put({ 's.jsonl': '1\n', 's/a.txt': 'a\n', 'other.jsonl': 'o\n' });
+    dropSessionFromStaged('s', map);
+    expect(status()).toBe(`A  ${P}/other.jsonl`);
+  });
+
+  it.each<[string, () => void]>([
+    ['restore', () => writeFileSync(join(repo, '.git', 'index.lock'), '')],
+    [
+      'list',
+      () => {
+        const tree = gitOut(['rev-parse', 'HEAD:shared/projects'], repo);
+        rmSync(join(repo, '.git', 'objects', tree.slice(0, 2), tree.slice(2)), { force: true });
+      },
+    ],
+  ])('stops, and removes nothing, when git cannot %s the files', (_name, breakGit) => {
+    commit({ 's.jsonl': '1\n' });
+    put({ 's.jsonl': '1\nsecret\n', 's/new.txt': 'new\n' });
+    breakGit();
+    expect(() => dropSessionFromStaged('s', map)).toThrow(NomadFatal);
+    expect(readFileSync(join(repo, P, 's.jsonl'), 'utf8')).toBe('1\nsecret\n');
+    expect(existsSync(join(repo, P, 's/new.txt'))).toBe(true);
+  });
+});
