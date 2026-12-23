@@ -16,6 +16,7 @@ import { basename, dirname, join, relative, sep } from 'node:path';
 
 import { backupBase, claudeHome } from './config.ts';
 import { errorText } from './error-text.ts';
+import { escapeUnsafe } from './escape-unsafe.ts';
 import { lexists } from './fs-presence.ts';
 import { encodePath } from './utils.json.ts';
 import { die, log, NomadFatal } from './utils.ts';
@@ -243,7 +244,7 @@ export function ensureClaudeHome(dryRun: boolean): void {
     if (!dryRun || lexists(claude)) mkdirSync(claude, { recursive: true });
   } catch (err) {
     die(
-      `cannot use ${claude} as a folder (${errorText(err)}). If it is a file or a broken link, move it aside, then try again.`,
+      `cannot use ${escapeUnsafe(claude)} as a folder (${escapeUnsafe(errorText(err))}). If it is a file or a broken link, move it aside, then try again.`,
     );
   }
 }

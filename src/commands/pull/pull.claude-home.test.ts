@@ -113,4 +113,16 @@ describe('pull when ~/.claude is missing or is not a folder', () => {
     await expectEachStops();
     expect(readdirSync(tmp)).toEqual(before);
   });
+
+  // Native Windows refuses such a name.
+  it.skipIf(process.platform === 'win32')('shows control characters in the path', async () => {
+    const home = join(tmp, 'a\nb');
+    mkdirSync(home);
+    writeFileSync(join(home, '.claude'), 'keep');
+    vi.stubEnv('HOME', home);
+    const { ensureClaudeHome } = await import('../../core/utils.fs.ts');
+    expect(() => ensureClaudeHome(true)).toThrow(
+      /^cannot use \S+a\\u000ab\/\.claude as a folder \(.+\)\./,
+    );
+  });
 });
