@@ -13,6 +13,7 @@
 
 import { appendGitleaksIgnore } from '../../redact/core.ts';
 import type { Finding } from '../gitleaks.scan.ts';
+import { escapeUnsafe } from '../../../core/escape-unsafe.ts';
 import { gitCaptureRaw, warn } from '../../../core/utils.ts';
 import { type FindingAction, findingKey, sessionIdFromFinding } from './seams.ts';
 
@@ -22,19 +23,28 @@ export type ClearedState = {
   droppedSids: Set<string>;
 };
 
+/** Lists the repo paths whose file is not what the push scanned; `null` when git cannot tell. */
+export type ChangedFiles = () => Set<string> | null;
+
 /**
- * Repo paths whose file is not what git has staged, which is what the push scanned.
+ * Note what git has staged. Call it right after a scan, before any prompt: a file can be changed and
+ * staged again while the menu is open.
  *
  * @param repo - Sync repo root.
- * @returns `null` when git cannot tell.
  */
-export function changedSinceScan(repo: string): Set<string> | null {
-  try {
-    const names = gitCaptureRaw(['diff', '--name-only', '-z'], repo);
-    return new Set(names.split('\0').filter(Boolean));
-  } catch {
-    return null;
-  }
+export function noteScanned(repo: string): ChangedFiles {
+  const ask = (...args: string[]): string | null => {
+    try {
+      return gitCaptureRaw(args, repo);
+    } catch {
+      return null;
+    }
+  };
+  const tree = ask('write-tree');
+  return () => {
+    const names = tree && ask('diff', '--no-renames', '--name-only', '-z', tree.trim());
+    return names === null ? null : new Set(names.split('\0').filter(Boolean));
+  };
 }
 
 /**
@@ -75,22 +85,23 @@ export function applyDeferredAllows(
   findings: Finding[],
   state: ClearedState,
   repo: string,
-  changedFiles: typeof changedSinceScan,
+  changedFiles: ChangedFiles,
 ): void {
   const isAllowed = (f: Finding): boolean => state.actions.get(findingKey(f)) === 'allow';
   if (!findings.some(isAllowed)) return;
-  const changed = changedFiles(repo);
+  const changed = changedFiles();
   for (const [fingerprint, peers] of byFingerprint(findings)) {
     // Drop leaves the session out of the push, so an entry would be for nothing.
     const sid = sessionIdFromFinding(peers[0]);
     if ((sid !== null && state.droppedSids.has(sid)) || !peers.some(isAllowed)) continue;
+    const name = escapeUnsafe(fingerprint);
     if (!peers.every(isAllowed)) {
       warn(
-        `not allowing ${fingerprint} yet: you did not allow every secret on that line, and the entry would cover them all. The next scan asks about what is left`,
+        `not allowing ${name} yet: you did not allow every secret on that line, and the entry would cover them all. The next scan asks about what is left`,
       );
     } else if (changed === null || changed.has(peers[0].File)) {
       warn(
-        `not allowing ${fingerprint} yet: the file ${changed === null ? 'may have' : 'has'} changed since nomad scanned it. The next scan asks about what is left`,
+        `not allowing ${name} yet: the file ${changed === null ? 'may have' : 'has'} changed since nomad scanned it. The next scan asks about what is left`,
       );
     } else {
       appendGitleaksIgnore(fingerprint, repo);

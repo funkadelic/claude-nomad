@@ -34,6 +34,7 @@ import {
   dispatchActions,
   findingKey,
 } from './actions.ts';
+import { noteScanned } from './allow-gate.ts';
 import { redactBlocker } from './by-hand.ts';
 import { stageAll } from '../../held-files.ts';
 import { redactAllFindings } from './redact-all.ts';
@@ -301,6 +302,7 @@ export async function resolveLeakFindings(
   printLegend();
 
   while (current.leak && current.findings.length > 0) {
+    const changedFiles = noteScanned(repo);
     const actions = await collectActions(current.findings, prompt, undefined, (f) =>
       redactBlocker(f, map),
     );
@@ -313,7 +315,8 @@ export async function resolveLeakFindings(
       throw new NomadFatal(buildSessionAwareFatal(bySession, other), { code: EXIT.LEAK_BLOCKED });
     }
 
-    dispatchActions(current.findings, actions, { ts, map, nowMs, repo, scan, rewrites });
+    const opts = { ts, map, nowMs, repo, scan, rewrites, changedFiles };
+    dispatchActions(current.findings, actions, opts);
     current = restageAndScan(scanVerdict, repo);
   }
   // The post-action re-scan above can itself crash, yielding another leak

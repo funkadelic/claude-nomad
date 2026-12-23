@@ -20,7 +20,7 @@ import { backupBeforeWrite, backupRepoWrite } from '../../../core/utils.fs.ts';
 import { log, warn } from '../../../core/utils.ts';
 import { obstruction } from '../../../sync/remap.selective.ts';
 import { escapeUnsafe } from '../../../sync/settings-classify.ts';
-import { applyRedactions } from '../../redact/core.ts';
+import { applyRedactions, isEachLocated } from '../../redact/core.ts';
 import { isSystemError } from '../copy-step.ts';
 import type { Finding, ScanFn } from '../gitleaks.scan.ts';
 import { withRedactProgress } from './progress.ts';
@@ -154,7 +154,7 @@ export function redactLocalFile(
     writeFileSync(path, after, 'latin1');
     out.isChanged = true;
     if (copy) writeFileSync(dest, after, 'latin1');
-    return findings.every((f) => f.Match !== '' && before.includes(f.Match));
+    return isEachLocated(before, findings);
   };
   return withRedactProgress(
     scan,
@@ -241,7 +241,14 @@ export function redactBoth(
     log(`did not redact ${escapeUnsafe(target.label)}: ${blocker}; choose Skip.`);
     return false;
   }
-  const isSame = (): boolean => readFileSync(path).equals(readFileSync(staged));
+  /** A copy that cannot be read counts as different, and redacting it says why. */
+  const isSame = (): boolean => {
+    try {
+      return readFileSync(path).equals(readFileSync(staged));
+    } catch {
+      return false;
+    }
+  };
   if (!existsSync(staged) || isSame()) {
     return reportRedact(target, redactLocalFile(target, scan, { backup }), saved);
   }

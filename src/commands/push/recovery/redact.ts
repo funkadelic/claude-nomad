@@ -20,7 +20,7 @@ import { backupBase, claudeHome, HOST, repoHome } from '../../../core/config.ts'
 import { assertSafeLogical } from '../../../core/config.sharedDirs.guard.ts';
 import { noteRewrite, type Rewrites } from '../../../sync/remap.base.ts';
 import { assertPlainProjectsRoot, obstruction } from '../../../sync/remap.selective.ts';
-import { applyRedactions } from '../../redact/core.ts';
+import { applyRedactions, isEachLocated } from '../../redact/core.ts';
 import { resolveLiveTranscript } from '../../redact/redact.ts';
 import {
   applySubtreeRedactions,
@@ -146,27 +146,32 @@ function editRegular(path: string, edit: (text: string) => string | null): boole
  * large or were dropped. Such a version can hold secrets of its own, so it is scanned too.
  *
  * @param scanStaged - Scans a staged copy; `null` when that fails.
- * @returns `false` when a staged copy could not be scanned, and so was not changed.
+ * @returns `isDone` is `false` when a staged copy could not be scanned, and so was not changed.
+ *   `unlocated` has the copies that can still hold a secret, as one was not in them as reported.
  */
 function redactStaged(
   dirty: readonly DirtyFile[],
   localDir: string,
   stagedDir: string,
   scanStaged: (path: string) => DirtyFile['findings'] | null,
-): boolean {
+): { isDone: boolean; unlocated: DirtyFile[] } {
   let isDone = true;
+  const unlocated: DirtyFile[] = [];
   for (const { path, findings } of dirty) {
     const staged = join(stagedDir, relative(localDir, path));
     if (obstruction(stagedDir, staged) !== undefined) continue;
+    const isTranscript = staged.endsWith('.jsonl');
     const isEdited = editRegular(staged, (text) => {
-      const same = applyRedactions(text, findings);
+      const same = applyRedactions(text, findings, isTranscript);
       if (same === readFileSync(path, 'utf8')) return same;
       const own = scanStaged(staged);
-      return own && applyRedactions(text, [...findings, ...own]);
+      if (own === null) return null;
+      if (!isEachLocated(text, own)) unlocated.push({ path: staged, findings: own });
+      return applyRedactions(text, [...findings, ...own], isTranscript);
     });
     isDone &&= isEdited;
   }
-  return isDone;
+  return { isDone, unlocated };
 }
 
 /**
@@ -281,14 +286,19 @@ export function applyRedact(
       if (result.failed.length > 0) return { ...result, left: [] };
       const scanStaged = (path: string): Finding[] | null =>
         scan(path, { stagedRel: relative(repo, path) });
-      const isStaged = redactStaged(result.dirty, dirname(localPath), stagedProjectDir, scanStaged);
-      const left = result.unlocated
-        .filter(({ path, findings }) => {
-          const stagedRel = join(stagedDir, relative(dirname(localPath), path));
-          return isAnyLeft(path, stagedRel, findings, scan);
-        })
-        .map(({ path }) => path);
-      return { ...result, left, failed: isStaged ? [] : [stagedProjectDir] };
+      const localDir = dirname(localPath);
+      const staged = redactStaged(result.dirty, localDir, stagedProjectDir, scanStaged);
+      const leftIn = (dir: string, files: DirtyFile[]): string[] =>
+        files
+          .filter(({ path, findings }) =>
+            isAnyLeft(path, join(stagedDir, relative(dir, path)), findings, scan),
+          )
+          .map(({ path }) => path);
+      const left = [
+        ...leftIn(localDir, result.unlocated),
+        ...leftIn(stagedProjectDir, staged.unlocated),
+      ];
+      return { ...result, left, failed: staged.isDone ? [] : [stagedProjectDir] };
     },
     redacted,
   );

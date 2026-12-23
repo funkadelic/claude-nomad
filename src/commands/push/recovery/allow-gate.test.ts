@@ -142,6 +142,24 @@ describe('applyDeferredAllows', () => {
   });
 });
 
+it.each([
+  ['did not allow every secret', ['allow', 'redact'], true],
+  ['may have changed', ['allow', 'allow'], false],
+] as const)('escapes the file name in the notice that says %s', (part, answers, isKnown) => {
+  const file = 'shared/skills/s/a\nfake line.md';
+  const found = [sessionFinding(1, file), sessionFinding(51, file)];
+  const warned = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  try {
+    const s = state(found.map((f, i) => [f, answers[i]]));
+    applyDeferredAllows(found, s, 'unused', () => (isKnown ? new Set() : null));
+    const [message] = warned.mock.calls.map((c) => String(c[0]));
+    expect(message).toContain(part);
+    expect(message).toContain(String.raw`a\u000afake line.md`);
+  } finally {
+    warned.mockRestore();
+  }
+});
+
 describe('empty fingerprints', () => {
   it('writes nothing and reports no blank id for an empty fingerprint', () => {
     const f = { ...sessionFinding(1), Fingerprint: '' };

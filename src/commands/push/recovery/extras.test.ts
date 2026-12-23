@@ -99,6 +99,16 @@ describe('Redact for files outside a session', () => {
     return [put(join(root, '.claude', local), text), put(join(repo, 'shared', staged), text)];
   }
 
+  /** Put a tool output of a session on this machine, and its copy in the sync repo. */
+  function putOutput(text: string): [string, string] {
+    putKind('session', 'clean\n');
+    const rel = 'sid1/tool-results/o.txt';
+    return [
+      put(join(root, '.claude/projects', encodePath(proj), rel), text),
+      put(join(repo, 'shared/projects/p', rel), text),
+    ];
+  }
+
   /** What a push would report for the sync repo as it is now. */
   function scanVerdict(): LeakVerdict {
     const names = readdirSync(repo, { recursive: true, encoding: 'utf8' });
@@ -311,6 +321,9 @@ describe('Redact for files outside a session', () => {
     vi.spyOn(process, 'platform', 'get').mockReturnValue(platform as NodeJS.Platform);
     const note = redactBlocker(scanText(SECRET, 'shared/CLAUDE.md')[0], map);
     expect(note).toContain(`Remove the secret from ${isLocal ? local : shared} yourself`);
+    const settings = 'shared/settings.base.json';
+    const own = redactBlocker(scanText(SECRET, settings)[0], map);
+    expect(own).toContain(`Remove the secret from ${join(repo, settings)} yourself`);
   });
 
   it('names the local file for a session with a name nomad cannot use, and for a loose skill', async () => {
@@ -694,6 +707,9 @@ describe('Redact for files outside a session', () => {
     const shown = String.raw`hosts/a\u001bb.json: nomad does not`;
     expect(redactBlocker(finding, map)).not.toContain('\u001b');
     expect(() => redactAllFindings([finding], 'ts-1', map, Date.now, scan)).toThrow(shown);
+    const [note] = scanText(SECRET, 'shared/projects/p/memory/\u001b[31mx.md');
+    const red = String.raw`p/memory/\u001b[31mx.md: local file not found`;
+    expect(() => redactAllFindings([note], 'ts-1', map, Date.now, scan)).toThrow(red);
   });
 
   /** Answer for a file with an allowed secret on line 1, which `edit` changes before the answer. */
@@ -840,7 +856,81 @@ describe('Redact for files outside a session', () => {
   });
 
   it('writes no allow entry when git cannot say what changed', async () => {
-    const { changedSinceScan } = await import('./allow-gate.ts');
-    expect(changedSinceScan(join(root, 'not-a-repo'))).toBeNull();
+    const { noteScanned } = await import('./allow-gate.ts');
+    expect(noteScanned(join(root, 'not-a-repo'))()).toBeNull();
+  });
+
+  it('writes no allow entry when the staged copy was changed and staged again at the menu', async () => {
+    const [, staged] = putBoth('.planning/n.md', `ok ${SECRET}\n`);
+    git('add', '-A');
+    const editAndStage = (): string => {
+      writeFileSync(staged, 'ok SECRET-new\n');
+      git('add', '-A');
+      return 'ok SECRET-new\n';
+    };
+    await editWhileAsked(staged, editAndStage);
+    expect(ignored()).toEqual([]);
+  });
+
+  it.each(['session', 'project file'])(
+    'says that a %s still has an encoded copy of a secret it redacted',
+    async (kind) => {
+      const [local] = putKind(kind, `${SECRET}\n${encoded(SECRET)}\n`);
+      await expect(recover(['r', 'r', 's'])).rejects.toMatchObject({ code: EXIT.LEAK_BLOCKED });
+      expect(readFileSync(local, 'utf8')).toBe(`[REDACTED:fake-rule]\n${encoded(SECRET)}\n`);
+      expect(printed.join('\n')).toContain('could not remove every secret');
+    },
+  );
+
+  it.each(['project file', 'session output'])(
+    'keeps what follows a key in a %s on its line, away from an old allow entry',
+    async (kind) => {
+      const text = `{ BEGIN\nEND ${encoded('SECRET-two')}\n`;
+      const [local, staged] = kind === 'session output' ? putOutput(text) : putKind(kind, text);
+      const file = staged.slice(repo.length + 1).replaceAll('\\', '/');
+      put(join(repo, '.gitleaksignore'), `${file}:fake-rule:1\n`);
+      await expect(recover(['r', 'r', 's'])).rejects.toMatchObject({ code: EXIT.LEAK_BLOCKED });
+      for (const path of [local, staged]) {
+        expect(readFileSync(path, 'utf8')).toBe(
+          `{ [REDACTED:fake-key]\n ${encoded('SECRET-two')}\n`,
+        );
+      }
+    },
+  );
+
+  it('keeps each record of a session on one line, also in a copy that differs', async () => {
+    const [local, staged] = putKind('session', '{"t":"BEGIN"}\n{"t":"END"}\n');
+    writeFileSync(staged, '{"t":"BEGIN"}\n{"t":"END"}\n{"t":"more"}\n');
+    await recover(['r']);
+    expect(readFileSync(local, 'utf8')).toBe('{"t":"[REDACTED:fake-key]"}\n\n');
+    expect(readFileSync(staged, 'utf8')).toBe('{"t":"[REDACTED:fake-key]"}\n\n{"t":"more"}\n');
+  });
+
+  it('goes on when the project file is gone after its scan', async () => {
+    const [local, staged] = putBoth('.planning/n.md', 'clean', SECRET);
+    const { applyExtraRedact } = await import('./extras.ts');
+    const [finding] = scanText(SECRET, 'shared/extras/p/.planning/n.md');
+    const scanThenRemove = (path: string): Finding[] => {
+      const found = scan(path);
+      if (path === local) rmSync(local);
+      return found;
+    };
+    expect(applyExtraRedact(finding, 'ts-1', map, scanThenRemove)).toBe(true);
+    expect(readFileSync(staged, 'utf8')).toBe('[REDACTED:fake-rule]');
+    expect(printed.join('\n')).toContain(`your version of ${local} differs`);
+  });
+
+  it('tells a memory note of a project named shared from a project file', async () => {
+    const rel = '.planning/n.md';
+    const [plan] = putBoth(rel, SECRET);
+    map.projects.shared = { 'test-host': join(root, 'work', 'other') };
+    const memory = join('memory', 'extras', 'p', rel);
+    const dir = encodePath(join(root, 'work', 'other'));
+    const note = put(join(root, '.claude', 'projects', dir, memory), SECRET);
+    put(join(repo, 'shared/projects/shared', memory), SECRET);
+    await recover([], true);
+    for (const path of [plan, note]) {
+      expect(readFileSync(path, 'utf8')).toBe('[REDACTED:fake-rule]');
+    }
   });
 });

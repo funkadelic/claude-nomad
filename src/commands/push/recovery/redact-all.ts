@@ -8,7 +8,7 @@
 import type { PathMap } from '../../../core/config.ts';
 import { escapeUnsafe } from '../../../core/escape-unsafe.ts';
 import { redactBlocker } from './by-hand.ts';
-import { applyExtraRedact, isExtraFindingPath } from './extras.ts';
+import { applyExtraRedact } from './extras.ts';
 import { applyRedact, preflightRedactable } from './redact.ts';
 import { applyMemoryRedact, memoryFileFromFinding, preflightMemoryRedactable } from './memory.ts';
 import { applySkillRedact, preflightSkillRedactable, skillFileFromFinding } from './skills.ts';
@@ -16,28 +16,17 @@ import type { Finding, ScanFn } from '../gitleaks.scan.ts';
 import { scanFile } from '../gitleaks.scan.ts';
 import type { Rewrites } from '../../../sync/remap.base.ts';
 import { NomadFatal } from '../../../core/utils.ts';
-import { findingKey, sessionIdFromFinding } from './seams.ts';
+import { sessionIdFromFinding } from './seams.ts';
 
 /**
- * Deterministic dedupe key for one finding in the `--redact-all` preflight
- * and redact loops: the session id when resolvable, else the memory file's
- * `logical/filename` when the finding is a project-level `memory/*.md`
- * finding, else the skill's `skill:name/relPath` when the finding is a
- * `shared/skills/<name>/<relPath>` finding, else the path of a project file,
- * else the finding's own `findingKey` (any other file, refused individually by
- * `redactBlocker`).
+ * Dedupe key for one finding in the `--redact-all` preflight and redact loops:
+ * the session id when resolvable, else the file's repo path.
  *
  * @param f The finding to key.
  * @returns The dedupe key.
  */
 function redactAllDedupeKey(f: Finding): string {
-  const sid = sessionIdFromFinding(f);
-  if (sid !== null) return sid;
-  const memParsed = memoryFileFromFinding(f);
-  if (memParsed !== null) return `${memParsed.logical}/${memParsed.relPath}`;
-  const skillParsed = skillFileFromFinding(f);
-  if (skillParsed !== null) return `skill:${skillParsed.name}/${skillParsed.relPath}`;
-  return isExtraFindingPath(f) ? f.File : findingKey(f);
+  return sessionIdFromFinding(f) ?? f.File;
 }
 
 /**
@@ -58,7 +47,7 @@ function redactAllPreflightOne(f: Finding, map: PathMap, nowMs: () => number): s
     if (memoryFileFromFinding(f) !== null) return preflightMemoryRedactable(f, map);
     if (skillFileFromFinding(f) !== null) return preflightSkillRedactable(f);
     const blocker = redactBlocker(f, map);
-    return blocker && `${escapeUnsafe(f.File)}: ${blocker}`;
+    return blocker && `${f.File}: ${blocker}`;
   }
   return preflightRedactable(f, map, nowMs);
 }
@@ -134,7 +123,7 @@ export function redactAllFindings(
   if (refusals.length > 0) {
     throw new NomadFatal(
       `--redact-all cannot redact every finding, so no changes were made:\n` +
-        refusals.map((r) => `  - ${r}`).join('\n') +
+        refusals.map((r) => `  - ${escapeUnsafe(r)}`).join('\n') +
         `\n  Re-run without --redact-all to triage these interactively (Drop session / Skip),` +
         ` or end any active session and retry.`,
     );

@@ -19,10 +19,10 @@ type MatchInterval = {
 
 /**
  * Locate every occurrence of each finding's `Match` value in `content` using
- * `indexOf`. Findings with an empty `Match` are skipped. Multiple
- * non-overlapping occurrences of the same value are each recorded as a
- * separate interval. Offsets are value-derived, not column-derived, so they
- * are always correct regardless of gitleaks column alignment. When a finding's
+ * `indexOf`. Findings with an empty `Match` are skipped. Each occurrence is
+ * recorded as a separate interval, also one that overlaps another. Offsets are
+ * value-derived, not column-derived, so they are always correct regardless of
+ * gitleaks column alignment. When a finding's
  * `Secret` occurs exactly once inside its `Match`, the interval covers only that
  * secret.
  *
@@ -46,15 +46,30 @@ export function collectMatchIntervals(
     const unique = inner !== -1 && !match.includes(secret, inner + 1);
     const off = unique ? inner : 0;
     const len = unique ? secret.length : match.length;
-    let from = 0;
-    let pos = content.indexOf(match, from);
+    let pos = content.indexOf(match);
     while (pos !== -1) {
       intervals.push({ start: pos + off, end: pos + off + len, ruleId: f.RuleID });
-      from = pos + match.length;
-      pos = content.indexOf(match, from);
+      pos = content.indexOf(match, pos + 1);
     }
   }
   return intervals;
+}
+
+/**
+ * Whether `content` has every finding as reported, so that `applyRedactions` replaces them all. An
+ * encoded secret is reported decoded: it is not there, or fewer times than it was found.
+ *
+ * @param content Full file content as a single string.
+ * @param findings Array of finding descriptors.
+ */
+export function isEachLocated(content: string, findings: readonly RedactFinding[]): boolean {
+  const times = new Map<string, number>();
+  for (const { Match, Secret = '' } of findings) {
+    if (Match === '' || !content.includes(Match)) return false;
+    const secret = Secret === '' ? Match : Secret;
+    times.set(secret, (times.get(secret) ?? 0) + 1);
+  }
+  return [...times].every(([secret, n]) => content.split(secret).length > n);
 }
 
 /**
@@ -94,18 +109,23 @@ export function mergeIntervals(intervals: MatchInterval[]): MatchInterval[] {
  *
  * The replacement token is `[REDACTED:<ruleId>]`. The line breaks of what it
  * replaces stay, so no later line moves: `.gitleaksignore` entries are tied to
- * line numbers. In a transcript they go to the end of the record, which stays
- * whole. Elsewhere they follow the token, so text after a secret keeps its line
- * and an old entry for the first line cannot hide it.
+ * line numbers. They follow the token, so text after a secret keeps its line and
+ * an old entry for the first line cannot hide it. Only in a transcript does that
+ * text move up to the token, as a record must stay on one line.
  * Right-to-left replacement guarantees that overlapping matches (e.g.
  * two findings whose `Match` values share a middle span) are replaced by a
  * single token covering the full union, leaving no fragment. Pure, no I/O.
  *
  * @param content Full file content as a single string.
  * @param findings Array of finding descriptors.
+ * @param isTranscript Whether `content` has one JSON record per line.
  * @returns Redacted file content.
  */
-export function applyRedactions(content: string, findings: readonly RedactFinding[]): string {
+export function applyRedactions(
+  content: string,
+  findings: readonly RedactFinding[],
+  isTranscript = false,
+): string {
   const raw = collectMatchIntervals(content, findings);
   if (raw.length === 0) return content;
   const merged = mergeIntervals(raw);
@@ -113,7 +133,8 @@ export function applyRedactions(content: string, findings: readonly RedactFindin
   for (let i = merged.length - 1; i >= 0; i--) {
     const { start, end, ruleId } = merged[i];
     const breaks = result.slice(start, end).replace(/[^\r\n]/g, '');
-    const isRecord = result.charAt(result.slice(0, start).lastIndexOf('\n') + 1) === '{';
+    const isRecord =
+      isTranscript && result.charAt(result.slice(0, start).lastIndexOf('\n') + 1) === '{';
     // A match that ends with a line break has nothing left on its last line.
     const isRestMoved = isRecord && breaks !== '' && result[end - 1] !== '\n';
     const at = isRestMoved ? end + result.slice(end).search(/\r?\n|$/) : end;

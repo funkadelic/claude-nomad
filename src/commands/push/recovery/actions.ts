@@ -13,7 +13,7 @@ import { isAbsolute, resolve, sep } from 'node:path';
 import type { PathMap } from '../../../core/config.ts';
 import { repoHome } from '../../../core/config.ts';
 import { appendGitleaksIgnore } from '../../redact/core.ts';
-import { applyDeferredAllows, changedSinceScan } from './allow-gate.ts';
+import { applyDeferredAllows, type ChangedFiles, noteScanned } from './allow-gate.ts';
 import type { Rewrites } from '../../../sync/remap.base.ts';
 import { applyRedact } from './redact.ts';
 import { dropSessionFromStaged } from './drop.ts';
@@ -312,7 +312,7 @@ function dispatchOne(f: Finding, ctx: DispatchCtx): void {
  * @param opts.scan Injectable scan function for `applyRedact` (default: `scanFile`).
  * @param opts.drop Injectable Drop action, which puts the staged copies back to HEAD (default: `dropSessionFromStaged`).
  * @param opts.rewrites Collects the local session files Redact rewrites.
- * @param opts.changedFiles See `applyDeferredAllows` (default: asks git).
+ * @param opts.changedFiles From `noteScanned`, called right after the scan (default: called now).
  */
 export function dispatchActions(
   findings: Finding[],
@@ -325,11 +325,11 @@ export function dispatchActions(
     scan?: ScanFn;
     drop?: (sid: string, map: PathMap) => boolean;
     rewrites?: Rewrites;
-    changedFiles?: typeof changedSinceScan;
+    changedFiles?: ChangedFiles;
   },
 ): void {
   const { ts, map, nowMs, repo, scan = scanFile, drop = dropSessionFromStaged, rewrites } = opts;
-  const { changedFiles = changedSinceScan } = opts;
+  const { changedFiles = noteScanned(repo) } = opts;
   const ctx: DispatchCtx = {
     actions,
     ts,

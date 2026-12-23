@@ -25,7 +25,7 @@ import {
 } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 
-import { applyRedactions, isRecentlyModified, type RedactFinding } from './core.ts';
+import { applyRedactions, isEachLocated, isRecentlyModified, type RedactFinding } from './core.ts';
 import type { ScanFn } from '../push/gitleaks.scan.ts';
 import { backupBeforeWrite } from '../../core/utils.fs.ts';
 import { warn } from '../../core/utils.ts';
@@ -214,13 +214,13 @@ function redactInPlace(
   try {
     const look = fstatSync(fd);
     const before = readFileSync(fd, 'utf8');
-    const after = applyRedactions(before, findings);
+    const after = applyRedactions(before, findings, path.endsWith('.jsonl'));
     if (after === before) return 'same';
     const now = fstatSync(fd);
     if (now.size !== look.size || now.mtimeMs !== look.mtimeMs) return 'changed';
     overwrite(fd, after);
     onRewrite?.(path, look, fstatSync(fd));
-    return findings.every((f) => before.includes(f.Match)) ? 'done' : 'partly';
+    return isEachLocated(before, findings) ? 'done' : 'partly';
   } finally {
     closeSync(fd);
   }

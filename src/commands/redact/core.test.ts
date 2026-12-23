@@ -181,27 +181,55 @@ describe('appendGitleaksIgnore', () => {
 });
 
 describe('applyRedactions: a match of several lines', () => {
-  const redact = async (content: string, ...matches: string[]): Promise<string> => {
+  const redact = async (
+    content: string,
+    matches: string[],
+    isTranscript?: boolean,
+  ): Promise<string> => {
     const { applyRedactions } = await import('./core.ts');
-    return applyRedactions(
-      content,
-      matches.map((Match) => ({ StartLine: 1, Match, RuleID: 'k' })),
-    );
+    const findings = matches.map((Match) => ({ StartLine: 1, Match, RuleID: 'k' }));
+    return applyRedactions(content, findings, isTranscript);
   };
 
   it.each(['\n', '\r\n'])('keeps a transcript valid and later lines in place (%j)', async (eol) => {
     const lines = ['{"t":"BEGIN"}', '{"t":"x"}', '{"t":"END"}', '{"t":"z"}', ''];
-    const result = await redact(lines.join(eol), ['BEGIN"}', '{"t":"x"}', '{"t":"END'].join(eol));
+    const key = ['BEGIN"}', '{"t":"x"}', '{"t":"END'].join(eol);
+    const result = await redact(lines.join(eol), [key], true);
     expect(result).toBe(['{"t":"[REDACTED:k]"}', '', '', '{"t":"z"}', ''].join(eol));
   });
 
+  it('keeps text after a secret on its line, unless it is part of a transcript record', async () => {
+    expect(await redact('{ A\nB tail\n', ['A\nB'])).toBe('{ [REDACTED:k]\n tail\n');
+    expect(await redact('A\nB tail\n', ['A\nB'], true)).toBe('[REDACTED:k]\n tail\n');
+  });
+
   it('keeps the next line on its own when the match ends with a line break', async () => {
-    expect(await redact('BEGIN\nEND\nnext\n', 'BEGIN\nEND\n')).toBe('[REDACTED:k]\n\nnext\n');
+    expect(await redact('BEGIN\nEND\nnext\n', ['BEGIN\nEND\n'])).toBe('[REDACTED:k]\n\nnext\n');
   });
 
   it('works at the end of a file, and for two matches that share a line', async () => {
-    expect(await redact('A\nB tail', 'A\nB')).toBe('[REDACTED:k]\n tail');
-    const both = await redact('A\nB C\nD\nlast', 'A\nB', 'C\nD');
+    expect(await redact('A\nB tail', ['A\nB'])).toBe('[REDACTED:k]\n tail');
+    const both = await redact('A\nB C\nD\nlast', ['A\nB', 'C\nD']);
     expect(both).toBe('[REDACTED:k]\n [REDACTED:k]\n\nlast');
+  });
+});
+
+it('replaces a secret again where two matches share a character', async () => {
+  const { applyRedactions } = await import('./core.ts');
+  const finding = { StartLine: 1, Match: ',key,', Secret: 'key', RuleID: 'k' };
+  expect(applyRedactions('a,key,key,b', [finding])).toBe('a,[REDACTED:k],[REDACTED:k],b');
+});
+
+describe('isEachLocated', () => {
+  const found = (Match: string, Secret?: string) => ({ StartLine: 1, Match, Secret, RuleID: 'k' });
+
+  it.each([
+    ['as often as reported', 'x key x key', [found('key'), found('x key', 'key')], true],
+    ['once, though a second one was decoded', 'key a2V5', [found('key'), found('key')], false],
+    ['not at all', 'a2V5', [found('key')], false],
+    ['with no reported text', 'key', [found('')], false],
+  ])('tells whether a secret is there %s', async (_name, content, findings, expected) => {
+    const { isEachLocated } = await import('./core.ts');
+    expect(isEachLocated(content, findings)).toBe(expected);
   });
 });
