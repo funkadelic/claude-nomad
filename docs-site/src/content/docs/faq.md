@@ -70,18 +70,17 @@ It depends on what it found:
 
 See [Recovery flows](/claude-nomad/recovery/) for all options, including without a terminal.
 
-## Push says Git does not keep track of the remote branch. What do I do?
+## Nomad says Git does not keep track of the remote branch. What do I do?
 
-Run the commands in the message, then run `nomad push` again. Nothing was changed or deleted.
+Run the commands in the message one at a time, then try again. The command that stopped changed none
+of your files.
 
-Git gives the place your sync repo is stored online a short name, usually `origin`. Your sync repo
-is set to use the web address itself, or Git was told not to fetch your branch. Git then keeps no
-list of what your other machines sent, and a push could delete their files.
+Your sync repo has a copy online, which Git usually calls `origin`. Here Git is set to use its web
+address instead of that name, or not to fetch your branch. It then has no list of what your other
+machines sent, and nomad could delete their files or replace your edits.
 
-If the message asks you to check an address first, make sure it is your own private sync repo. If it
-is not, correct it with `git remote set-url origin <address>` in the sync repo before you go on.
-
-`nomad pull` still works in this state, with a warning.
+The first command usually shows an address. If that is not your own private sync repo, stop and run
+`git remote set-url origin <address>` in the sync repo with the right one, then go on.
 
 ## What is the difference between nomad diff and nomad pull --dry-run?
 

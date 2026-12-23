@@ -27,7 +27,6 @@ import { assertPushPrivate } from './push/privacy-gate.ts';
 import { runPushCore, type PushCoreResult } from './push/push.ts';
 import { HOST, repoHome } from '../core/config.ts';
 import { keyList } from '../sync/settings-classify.ts';
-import { assertTracked } from '../sync/synced-state.ts';
 import { dim, infoGlyph, warnGlyph, yellow } from '../render/color.ts';
 import { addItem, renderTree, section, type DoctorSection } from '../render/output-tree.ts';
 import { die, fail, log, ok, NomadFatal } from '../core/utils.ts';
@@ -430,7 +429,6 @@ export async function cmdSync(opts: { dryRun?: boolean; verbose?: boolean } = {}
   try {
     // Before the pull half, so a refused sync changes nothing. A dry run carries on.
     assertPushPrivate(repo, dryRun);
-    assertTracked(repo);
     if (dryRun) {
       await runSyncDryRun();
     } else {

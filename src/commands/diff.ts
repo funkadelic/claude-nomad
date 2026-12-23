@@ -3,7 +3,7 @@ import { join } from 'node:path';
 
 import { backupBase, repoHome, type PathMap } from '../core/config.ts';
 import { divergenceCheckExtras } from '../sync/extras/extras.ts';
-import { readForPull } from '../sync/synced-state.ts';
+import { assertTracked, readForPull } from '../sync/synced-state.ts';
 import { computePreview } from '../render/preview.ts';
 import { die, fail, NomadFatal } from '../core/utils.ts';
 import { freshBackupTs } from '../core/utils.fs.ts';
@@ -36,6 +36,8 @@ export function cmdDiff(): void {
   try {
     const repo = repoHome();
     if (!existsSync(repo)) die(`repo not cloned at ${repo}`);
+    // The pull this previews would stop too.
+    assertTracked(repo);
     const ts = freshBackupTs(backupBase());
     // Preview log lines reference `ts` so output stays consistent with
     // pull --dry-run; the backup root itself is intentionally NOT created.

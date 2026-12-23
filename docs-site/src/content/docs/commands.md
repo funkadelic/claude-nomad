@@ -307,9 +307,9 @@ first ran here is not on the list, so it is sent like any other file.
 - **Nothing new to commit, but commits are waiting:** review them with `git log "@{u}.."` in the
   sync repo, send them with `git push`, then run `nomad push` once more so nomad records what was
   sent. Do review them: nomad has not scanned commits you made by hand.
-- **Git does not keep track of the remote branch:** push and sync stop before they change anything.
-  Run the commands in the message, then push again. The
-  [FAQ](/claude-nomad/faq/#push-says-git-does-not-keep-track-of-the-remote-branch-what-do-i-do)
+- **Git does not keep track of the remote branch:** push, pull, sync and diff stop before they
+  change any of your files. Run the commands in the message, then try again. The
+  [FAQ](/claude-nomad/faq/#nomad-says-git-does-not-keep-track-of-the-remote-branch-what-do-i-do)
   explains why this happens.
 - **`path-map.json` is damaged:** run `nomad pull`, in case another machine pushed a repair. If that
   stops too, follow its message, or fix the file by hand.

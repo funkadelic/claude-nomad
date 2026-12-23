@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -35,7 +35,7 @@ describe.skipIf(!hasGitleaks())('a sync repo that follows an address', () => {
     rmSync(tmp, { recursive: true, force: true });
   });
 
-  it('push and sync change nothing, pull still works, and push keeps the files once fixed', () => {
+  it('push, pull and sync change nothing, and push keeps the files once fixed', () => {
     const claudeHome = join(w.home, '.claude');
     const nomad = (...args: string[]) =>
       runNomad(
@@ -63,13 +63,21 @@ describe.skipIf(!hasGitleaks())('a sync repo that follows an address', () => {
     ];
     const before = heads();
 
-    for (const args of [['push'], ['push', '--dry-run'], ['sync'], ['sync', '--dry-run']]) {
+    for (const args of [
+      ['push'],
+      ['push', '--dry-run'],
+      ['pull'],
+      ['pull', '--dry-run'],
+      ['sync'],
+      ['diff'],
+    ]) {
       const run = nomad(...args);
       expect(run.status, args.join(' ')).toBe(1);
       expect(run.stderr).toContain('git does not keep track of the remote branch');
       expect(run.stdout + run.stderr).not.toContain('s3cr3t');
       expect(heads()).toEqual(before);
       expect(gitOut(['status', '--porcelain'], w.repo)).toBe('');
+      expect(existsSync(join(claudeHome, 'skills/theirs'))).toBe(false);
     }
 
     g(['config', 'branch.main.remote', 'origin'], w.repo);
@@ -80,11 +88,5 @@ describe.skipIf(!hasGitleaks())('a sync repo that follows an address', () => {
       'theirs/SKILL.md': 'theirs',
     });
     expect(w.inOrigin('shared/extras/p/.claude')).toEqual({ 'theirs.md': 'theirs' });
-
-    g(['config', 'branch.main.remote', address], w.repo);
-    const pull = nomad('pull');
-    expect(pull.status, pull.stderr).toBe(0);
-    expect(pull.stdout + pull.stderr).not.toContain('s3cr3t');
-    expect(readFileSync(join(claudeHome, 'skills/theirs/SKILL.md'), 'utf8')).toBe('theirs\n');
   });
 });

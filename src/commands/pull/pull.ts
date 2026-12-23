@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { assertNoAutostashConflict } from '../autostash-guard.ts';
 import { backupBase, HOST, repoHome, type PathMap } from '../../core/config.ts';
 import { dropHiddenCopies, dropUnmappedCopies } from '../../sync/synced-clean.ts';
-import { readForPull, remoteIsEmpty } from '../../sync/synced-state.ts';
+import { assertTracked, readForPull, remoteIsEmpty } from '../../sync/synced-state.ts';
 import { divergenceCheckExtras } from '../../sync/extras/extras.ts';
 import {
   buildMirrorSection,
@@ -309,6 +309,7 @@ function runPullWithBackupTs(
   // edit.
   const recovered = handleWedge(repo, forceRemote, ts);
   assertSomethingToPull(repo);
+  assertTracked(repo);
   if (!dryRun) {
     // Fail-fast: create backup root BEFORE any mutation. If mkdir fails
     // (out of disk, permission denied), die() throws fatally, which

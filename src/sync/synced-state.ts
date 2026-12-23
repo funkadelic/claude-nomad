@@ -2,13 +2,13 @@
 
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, readFileSync, readlinkSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 
 import { syncedRecordPath } from '../core/config.ts';
 import { errorText } from '../core/error-text.ts';
 import { die, gitCaptureRaw, warn } from '../core/utils.ts';
 import { readManifest, type ManifestEntry } from './manifest.ts';
-import { shQuotePrintable } from './resume.ts';
+import { quoteForWindows, shQuotePrintable } from './resume.ts';
 import { escapeUnsafe } from './settings-classify.ts';
 
 /** Producer tag of the record; a file written by anything else counts as no record. */
@@ -107,30 +107,9 @@ export function remoteIsEmpty(repo: string): boolean {
 }
 
 /**
- * How to make `branch` follow `name`, or a new `origin`. `own` is what it follows now, and is never
- * printed, as an address can hold a password.
- */
-function trackingFix(repo: string, branch: string, own: string, name: string | undefined): string {
-  const q = `git -C ${shQuotePrintable(repo)}`;
-  const remote = name ?? 'origin';
-  const steps: string[] = [];
-  const set = (key: string, value: string): unknown =>
-    steps.push(`\`${q} config --replace-all ${shQuotePrintable(key)} ${shQuotePrintable(value)}\``);
-  const hasMerge = configValue(repo, `branch.${branch}.merge`) !== '';
-  if (name === undefined) steps.push(`\`${q} remote add origin <address of your sync repo>\``);
-  else if ((name === own && hasMerge) || configValue(repo, `remote.${remote}.fetch`) === '')
-    set(`remote.${remote}.fetch`, `+refs/heads/*:refs/remotes/${remote}/*`);
-  if (name !== own) set(`branch.${branch}.remote`, remote);
-  if (!hasMerge) set(`branch.${branch}.merge`, `refs/heads/${branch}`);
-  const run = `run ${steps.join(', then ')}`;
-  if (name === undefined || name === own) return run;
-  return `check that \`${q} remote get-url ${name}\` shows the address of your sync repo, then ${run}`;
-}
-
-/**
  * Stop when git keeps no copy of the remote branch, as when the branch follows an address instead
  * of a remote name: the remote would look empty, and push would delete what is there. Passes when a
- * fetch brings the copy back, when `origin` is empty, and when there is no remote.
+ * fetch brings the copy back, when `origin` is empty, and when git's own pull will stop.
  *
  * @param repo - Sync repo root.
  */
@@ -139,15 +118,28 @@ export function assertTracked(repo: string): void {
   if (!existsSync(join(repo, '.git')) || hasUpstream(repo)) return;
   const status = ask(repo, ['status', '--porcelain=v2', '--branch', '-uno']);
   const branch = /^# branch\.head (.+)$/m.exec(status)![1];
-  // Without a branch, git's own pull stops with the reason.
   if (branch === '(detached)' || /^# branch\.upstream /m.test(status)) return;
+  const isRemote = (n: string): boolean =>
+    /^[\w./-]+$/.test(n) && configValue(repo, `remote.${n}.url`) !== '';
   const own = configValue(repo, `branch.${branch}.remote`);
-  const name = [own, 'origin'].find(
-    (n) => /^[\w./-]+$/.test(n) && configValue(repo, `remote.${n}.url`) !== '',
-  );
-  if ((own === '' && name === undefined) || remoteIsEmpty(repo)) return;
+  // With nothing to follow, git pull stops, unless origin has no fetch setting: it then takes HEAD.
+  if (own === '' && (!isRemote('origin') || configValue(repo, 'remote.origin.fetch') !== ''))
+    return;
+  if (remoteIsEmpty(repo)) return;
+  // `own` is not printed unless it is a name: an address can hold a password.
+  const name = isRemote(own) ? own : 'origin';
+  const merge = configValue(repo, `branch.${branch}.merge`).replace(/^refs\/heads\//, '') || branch;
+  const git = `\n  git -C ${quoteForWindows(repo.replaceAll(sep, '/'))}`;
+  const set = (key: string, value: string): string =>
+    `${git} config --replace-all ${quoteForWindows(key)} ${quoteForWindows(value)}`;
+  const start = isRemote(name)
+    ? `. Stop if the first does not show the address of your sync repo:${git} remote get-url ${name}`
+    : `:${git} remote add origin "<address of your sync repo>"`;
   die(
-    `git does not keep track of the remote branch your sync repo uses, so nomad cannot tell what your other machines synced. To fix that, ${trackingFix(repo, branch, own, name)}. After that, try again.`,
+    `git does not keep track of the remote branch your sync repo uses, so nomad cannot tell what your other machines synced. Run these commands one at a time, then try again${start}` +
+      set(`remote.${name}.fetch`, `+refs/heads/*:refs/remotes/${name}/*`) +
+      set(`branch.${branch}.remote`, name) +
+      set(`branch.${branch}.merge`, `refs/heads/${merge}`),
   );
 }
 
