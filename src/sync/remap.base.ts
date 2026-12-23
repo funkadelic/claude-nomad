@@ -132,7 +132,12 @@ function isOnlyRedacted(rewrites: Rewrites, src: string, looked: Look): boolean 
 
 /** Whether the file at `path` still has the content that `entry` was made from. */
 const isSameFile = (path: string, { size, hash }: ManifestEntry): boolean =>
-  statSync(path).size === size && hashFile(path) === hash;
+  existsSync(path) && statSync(path).size === size && hashFile(path) === hash;
+
+/** Whether the sync repo still has the version `entry` says was last in sync here. */
+const isStillSynced = (sent: string, blob: string | undefined, entry: ManifestEntry): boolean =>
+  // An older nomad recorded no blob.
+  entry.blob === undefined ? isSameFile(sent, entry) : entry.blob === blob;
 
 /** Whether no file or link is at `path`; a folder may be. */
 const isNoFile = (path: string): boolean =>
@@ -205,8 +210,8 @@ function settleProject(
     const oldBlob = looked.has(rel) ? judged.keep.get(rel) : (entry.blob ?? '');
     if (
       oldBlob !== undefined &&
-      blob !== oldBlob &&
-      isOnlyRedacted(rewrites, src, { size: entry.size, mtimeMs: entry.mtime })
+      isOnlyRedacted(rewrites, src, { size: entry.size, mtimeMs: entry.mtime }) &&
+      !isStillSynced(sent, blob, entry)
     ) {
       // Still an old copy, only without the secret.
       const { size, mtimeMs } = statSync(src);

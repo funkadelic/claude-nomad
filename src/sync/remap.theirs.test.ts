@@ -762,9 +762,13 @@ describe('session files another machine changed', () => {
     expect(files.map(inRepo)).toEqual(mine);
   });
 
-  it('sends a redaction later when Drop came after it', () => {
+  it.each([
+    ['this nomad', false],
+    ['an older nomad', true],
+  ])('sends a redaction later when Drop came after it, with a record of %s', (_name, isOld) => {
     sent({ 's/x.jsonl': 'token\n' });
     sent({ 'o.jsonl': '1\n' });
+    if (isOld) makeOld();
     here('o.jsonl', '2\n');
     const recovery = (rewrites: Rewrites): void => {
       redact(rewrites, 's/x.jsonl', '[REDACTED:x]\n');
@@ -791,6 +795,19 @@ describe('session files another machine changed', () => {
     gone('s.jsonl');
     expect(push()).toMatchObject(quiet);
     expect([inRepo('s.jsonl'), inRepo('s/gone.md')]).toEqual([undefined, undefined]);
+  });
+
+  it('records a push in which Drop put back a link that leads nowhere here', () => {
+    sent({ 's/l.md': '1\n' });
+    rmSync(join(repo, P, 's/l.md'));
+    symlinkSync(join(root, 'nowhere'), join(repo, P, 's/l.md'));
+    publish();
+    here('s/l.md', 'token');
+    here('o.jsonl', '1\n');
+    expect(push({ recovery: () => drop('s') }).replaced).toEqual([]);
+    const [file, other] = ['s/l.md', 'o.jsonl'].map((rel) => entries()[join(local, rel)]);
+    // Still the version sent before, so the next push looks at the file again.
+    expect([file.size, other.size]).toEqual([2, 2]);
   });
 
   it('looks again at a dropped file where the sync repo has a folder', () => {
