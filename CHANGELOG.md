@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.70.3](https://github.com/funkadelic/claude-nomad/compare/v0.70.2...v0.70.3) (2026-12-23)
+
+### What's new
+
+This release fixes three more ways nomad could lose files you wanted to keep, and two crashes in `nomad pull`. Run `nomad update` on every machine, because each one is protected only after you update it.
+
+* Choosing Drop session when `nomad push` finds a secret no longer deletes the copy of that session you synced earlier. Your local version stays too, and the next push asks about the secret again.
+* `nomad push` could delete files your other machines had synced if Git wasn't tracking your sync repo's remote branch. Now `push`, `pull`, `sync` and `diff` stop and list the commands that fix it. Sync repos set up with `nomad init` aren't affected.
+* If you stage a file with `git add` in a stuck sync repo and then change or delete it, `nomad pull --force-remote` now saves the staged version too, and tells you where the copy is.
+* `nomad pull` no longer crashes on a machine that has no `~/.claude` folder yet. It creates the folder.
+* `nomad pull` no longer crashes when another machine replaced a synced file with a link. Your old file is saved in the backup folder first.
+
+
+### Fixed
+
+* **pull:** create the Claude folder when it does not exist yet ([#828](https://github.com/funkadelic/claude-nomad/issues/828)) ([d3323c1](https://github.com/funkadelic/claude-nomad/commit/d3323c17fca279430d946326748906253563fa43))
+* **pull:** replace a local file that became a link or a folder ([#829](https://github.com/funkadelic/claude-nomad/issues/829)) ([e6739bc](https://github.com/funkadelic/claude-nomad/commit/e6739bc5fa73ba9919382ba0d8f8dd931c9109c7))
+* **pull:** save staged versions before --force-remote resets the sync repo ([#824](https://github.com/funkadelic/claude-nomad/issues/824)) ([3056ebb](https://github.com/funkadelic/claude-nomad/commit/3056ebbb2519989e405e85e5af060b03ed83f42c))
+* **push:** keep the synced copy of a session when Drop takes it out of a push ([#826](https://github.com/funkadelic/claude-nomad/issues/826)) ([a424d73](https://github.com/funkadelic/claude-nomad/commit/a424d7390722ae54e450e158d8e905f3ce0fd154))
+* **push:** stop when git does not track the remote branch ([#827](https://github.com/funkadelic/claude-nomad/issues/827)) ([2763973](https://github.com/funkadelic/claude-nomad/commit/27639737a361d21f1d085cf9d9b2dd8945f02e56))
+
 ## [0.70.2](https://github.com/funkadelic/claude-nomad/compare/v0.70.1...v0.70.2) (2026-12-23)
 
 ### What's new
