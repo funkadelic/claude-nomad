@@ -12,16 +12,7 @@
  * actions/redact-all -> redact.
  */
 
-import {
-  closeSync,
-  constants,
-  fstatSync,
-  ftruncateSync,
-  lstatSync,
-  openSync,
-  readFileSync,
-  writeSync,
-} from 'node:fs';
+import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync } from 'node:fs';
 import { dirname, join, relative, sep } from 'node:path';
 
 import type { PathMap } from '../../../core/config.ts';
@@ -36,6 +27,7 @@ import {
   type DirtyFile,
   isSubtreeActive,
   listSubtreeFiles,
+  overwrite,
 } from '../../redact/subtree.ts';
 import type { Finding, ScanFn } from '../gitleaks.scan.ts';
 import { scanFile } from '../gitleaks.scan.ts';
@@ -139,9 +131,7 @@ function editRegular(path: string, edit: (text: string) => string | null): boole
     if (!st.isFile() || link?.ino !== st.ino || link.isSymbolicLink()) return true;
     const text = edit(readFileSync(fd, 'utf8'));
     if (text === null) return false;
-    const bytes = Buffer.from(text);
-    for (let at = 0; at < bytes.length;) at += writeSync(fd, bytes, at, bytes.length - at, at);
-    ftruncateSync(fd, bytes.length);
+    overwrite(fd, text);
     return true;
   } finally {
     closeSync(fd);

@@ -11,13 +11,17 @@
  */
 
 import {
+  closeSync,
   existsSync,
+  fstatSync,
+  ftruncateSync,
   lstatSync,
-  readFileSync,
+  openSync,
   readdirSync,
+  readFileSync,
   type Stats,
   statSync,
-  writeFileSync,
+  writeSync,
 } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 
@@ -188,6 +192,40 @@ function scanSubtreeFiles(
   return failed;
 }
 
+/** Replace all of an open file's content. */
+export function overwrite(fd: number, text: string): void {
+  const bytes = Buffer.from(text);
+  for (let at = 0; at < bytes.length;) at += writeSync(fd, bytes, at, bytes.length - at, at);
+  ftruncateSync(fd, bytes.length);
+}
+
+/**
+ * Redact one file through one descriptor, so what is checked is what is read and written.
+ *
+ * @returns `'same'` when nothing in it matched, `'changed'` when someone wrote to it meanwhile. It
+ *   is left as it is in both cases.
+ */
+function redactInPlace(
+  path: string,
+  findings: DirtyFile['findings'],
+  onRewrite: SubtreeRedactOptions['onRewrite'],
+): 'done' | 'same' | 'changed' {
+  const fd = openSync(path, 'r+');
+  try {
+    const look = fstatSync(fd);
+    const before = readFileSync(fd, 'utf8');
+    const after = applyRedactions(before, findings);
+    if (after === before) return 'same';
+    const now = fstatSync(fd);
+    if (now.size !== look.size || now.mtimeMs !== look.mtimeMs) return 'changed';
+    overwrite(fd, after);
+    onRewrite?.(path, look, fstatSync(fd));
+    return 'done';
+  } finally {
+    closeSync(fd);
+  }
+}
+
 /**
  * Scan and redact a session subtree (main transcript plus every file under
  * the session directory). The main file's findings are supplied by the caller
@@ -224,32 +262,24 @@ export function applySubtreeRedactions(
   if (!dryRun && total > 0 && failed.length === 0) {
     for (const { path: filePath, findings } of dirty) {
       backupBeforeWrite(filePath, ts);
-      const look = statSync(filePath);
-      const before = readFileSync(filePath, 'utf8');
-      const after = applyRedactions(before, findings);
+      const state = redactInPlace(filePath, findings, opts.onRewrite);
       // applyRedactions locates secrets by their `Match` value, not by column.
       // If a finding's Match cannot be found in the file (e.g. a truncated or
       // normalized span from the scanner), the file is unchanged despite having
       // findings, so a "redacted" report would be misleading. Surface it; the
       // staged-tree re-scan still blocks a real leak that slipped through.
-      if (after === before) {
+      if (state === 'same') {
         note(
           `no redaction applied to ${escapeUnsafe(filePath)}: finding match values were not located ` +
             `in the file. Inspect it manually; the push re-scan still blocks a real leak.`,
         );
-        continue;
-      }
-      const now = statSync(filePath);
-      if (now.size !== look.size || now.mtimeMs !== look.mtimeMs) {
+      } else if (state === 'changed') {
         note(
           `${escapeUnsafe(filePath)} changed while nomad was redacting it, so it was left as it is. ` +
             `End the session, then redact it again.`,
         );
         changed.push(filePath);
-        continue;
       }
-      writeFileSync(filePath, after, 'utf8');
-      opts.onRewrite?.(filePath, look, statSync(filePath));
     }
   }
   return { total, dirty: dirty.filter((e) => !changed.includes(e.path)), failed, changed };
