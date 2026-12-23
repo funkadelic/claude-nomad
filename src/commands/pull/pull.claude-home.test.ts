@@ -65,6 +65,18 @@ describe('pull when ~/.claude is missing or is not a folder', () => {
     expect(process.exitCode).toBeUndefined();
   });
 
+  // A push takes an empty folder for one whose files were all deleted here.
+  it.each([
+    ['the remote cannot be reached', () => rmSync(join(tmp, 'origin.git'), { recursive: true })],
+    ['the sync repo is stuck', () => mkdirSync(join(host.repo, '.git', 'rebase-merge'))],
+  ])('does not create the folder when the pull stops because %s', async (_name, breakIt) => {
+    const { cmdPull } = await import('./pull.ts');
+    breakIt();
+    cmdPull();
+    expect(process.exitCode).toBeGreaterThan(0);
+    expect(existsSync(host.claudeHome)).toBe(false);
+  });
+
   /** Run pull, pull --dry-run and diff, expecting each to stop and name the folder. */
   async function expectEachStops(): Promise<void> {
     const { cmdPull } = await import('./pull.ts');
