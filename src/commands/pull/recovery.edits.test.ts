@@ -503,7 +503,9 @@ describe('uncommitted changes when a forced pull recovers the sync repo', () => 
       getStuck();
       const note = join(w.repo, '.git', `rebase-${kind}`, 'autostash');
       writeFileSync(note, `${'1'.repeat(40)}\n`);
-      expect(() => recoverForceRemote('rebase', w.repo, TS)).toThrow(/autostash names\)\. nomad/);
+      expect(() => recoverForceRemote('rebase', w.repo, TS)).toThrow(
+        /autostash names\)\. nomad.*recover by hand \(see FAQ/,
+      );
       expect(existsSync(note)).toBe(true);
     });
 

@@ -160,7 +160,10 @@ export function saveFirst(repo: string, ts: string, refs: string[], withEdits: b
     const why = errorText(err).trim().replace(/^.*\n/s, '');
     return die(
       `could not save a copy of the files that git may replace (${escapeUnsafe(why)}). nomad stopped before that, so git changed none of them. ` +
-        `Check that git works in ${escapeUnsafe(repo)}, that nomad can read the files there, that their names are valid UTF-8, and that it can write to ${escapeUnsafe(backupBase())}. Then try again.`,
+        `Check that git works in ${escapeUnsafe(repo)}, that nomad can read the files there, that their names are valid UTF-8, and that it can write to ${escapeUnsafe(backupBase())}. Then try again.` +
+        (withEdits
+          ? ' If that does not help, recover by hand (see FAQ: "Every pull fails with unmerged files").'
+          : ''),
     );
   }
 }

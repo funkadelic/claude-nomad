@@ -143,7 +143,8 @@ steps can replace or remove, and where it saved a copy of each.
 On native Windows, the reset also replaces your shared config with the repo's version. The pull
 warns you and says where your previous copies are.
 
-**Manual fallback** (use if `--force-remote` refuses due to synced-config changes):
+**Manual fallback** (use if `--force-remote` refuses due to synced-config changes, or keeps failing to
+save a copy):
 
 ```bash
 $ cd ~/claude-nomad
