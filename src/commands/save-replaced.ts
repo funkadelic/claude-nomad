@@ -87,6 +87,12 @@ function finder(paths: string[]): (path: string) => boolean {
   };
 }
 
+/** A name as text. Stops at one that is not UTF-8, which as text could be the name of another file. */
+function textOf(path: string): string {
+  const text = bytes(path).toString();
+  return isUtf8(bytes(path)) ? text : die(`the name of ${text} is not valid UTF-8`);
+}
+
 /** Files not in git, hidden or not, that are in the way of what git may write. */
 function inTheWay(repo: string, refs: string[]): string[] {
   const flags = ['--untracked-files=all', '--no-renames', '--ignored=matching'];
@@ -107,7 +113,7 @@ function inTheWay(repo: string, refs: string[]): string[] {
     .map((path) => ({ path: path.replace(/\/$/, ''), isFolder: path.endsWith('/') }))
     .filter(({ path }) => isInTheWay(path))
     .flatMap(({ path, isFolder }) => (isFolder ? filesIn(repo, path).filter(isInTheWay) : path))
-    .map((path) => bytes(path).toString());
+    .map(textOf);
 }
 
 /** Save what is in the way. Any failure stops the command before git replaces something. */

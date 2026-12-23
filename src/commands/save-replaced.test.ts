@@ -279,8 +279,10 @@ describe('files that git replaces and that are not in git', () => {
     send(0xfe);
     pull();
     expect(said()).toBe('');
+    // What the bad byte reads back as. This other file must not be saved in its place.
+    mine({ '\ufffd.local': 'mine\n' });
     send(0xff);
-    expect(pull).toThrow(/names are valid UTF-8/);
+    expect(pull).toThrow(/is not valid UTF-8\)\. Nothing was replaced/);
   });
 
   it('are compared to the end when large', () => {

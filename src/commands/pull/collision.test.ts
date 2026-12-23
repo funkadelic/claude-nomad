@@ -252,6 +252,18 @@ describe('pullWithCollisionRunbook', () => {
     expect(gitOut(['rev-parse', 'HEAD'], repo)).toBe(headBefore);
   });
 
+  it('reports a file that cannot be saved as that, and keeps the copy', async () => {
+    const repo = buildClone(['shared/commands/mine.md']);
+    plantUntracked(repo, 'shared/commands/mine.md', '# my version\n');
+    mkdirSync(join(tmp, '.cache', 'claude-nomad'), { recursive: true });
+    writeFileSync(join(tmp, '.cache', 'claude-nomad', 'backup'), 'not a folder\n');
+
+    const err = await runPull(repo, ['shared/commands/mine.md']);
+
+    expect((err as Error).message).toContain('could not save a copy');
+    expect(existsSync(join(repo, 'shared', 'commands', 'mine.md'))).toBe(true);
+  });
+
   it('rethrows the ordinary failure when this run created nothing', async () => {
     const repo = buildClone(['shared/commands/mine.md']);
     // The collision is real, but no created set means nothing to attribute it

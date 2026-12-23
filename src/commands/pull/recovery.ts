@@ -186,8 +186,7 @@ export function recoverForceRemote(
         '\nThe comparison runs both ways, so a path can be listed because origin/main is ahead of\n' +
         'you, with nothing of yours at risk on it.\n' +
         '\nManual recovery. Step 1 is not optional: this refusal happens BEFORE recovery parks your\n' +
-        'local commits, so nothing has been saved for you yet and step 3 discards whatever is not\n' +
-        'on another ref.\n' +
+        'local commits, so they are not saved yet and step 3 discards whatever is not on another ref.\n' +
         '  1. git branch nomad-rescue HEAD   (keeps every local commit)\n' +
         '  2. copy any uncommitted work above OUT of the repo (it exists nowhere else)\n' +
         '  3. git reset --hard origin/main   (this is what clears the refusal)\n' +

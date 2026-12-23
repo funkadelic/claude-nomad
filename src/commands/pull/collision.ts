@@ -299,11 +299,15 @@ export function pullWithCollisionRunbook(
   mirrored: readonly string[],
   ts = freshBackupTs(backupBase()),
 ): void {
+  let isPulling = false;
   try {
-    pullSaving(repo, ts, ['pull', '--rebase', '--autostash'], (args) =>
-      gitOrFatal(args, 'git pull --rebase', repo),
-    );
+    pullSaving(repo, ts, ['pull', '--rebase', '--autostash'], (args) => {
+      isPulling = args[0] === 'pull';
+      gitOrFatal(args, 'git pull --rebase', repo);
+    });
   } catch (err) {
+    // The fetch or saving a file failed, which says nothing about a collision.
+    if (!isPulling) throw err;
     const colliding = addedByIncomingUpdate(repo, mirrored);
     if (colliding.length === 0) throw err;
     const cleared = removeMirroredCopies(repo, colliding);
