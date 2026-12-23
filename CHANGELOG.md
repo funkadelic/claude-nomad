@@ -2,6 +2,16 @@
 
 ## [0.70.2](https://github.com/funkadelic/claude-nomad/compare/v0.70.1...v0.70.2) (2026-12-23)
 
+### What's new
+
+This release fixes several ways nomad could lose or share files you wanted to keep. Run `nomad update` on every machine, because each one is protected only after you update it.
+
+* If a `.gitignore` hides a file in a shared folder and another machine removes that rule, `nomad push` still doesn't send your file. It names the file and says how to share it if you want to.
+* On macOS, Linux and WSL2, `nomad pull` and `nomad push` could overwrite a private file when another machine synced one with the same name. They now save your version first and tell you where the copy is.
+* When two machines change the same session, the last push still wins, but it now names the session and prints a command that saves the other version. A session you deleted stays if another machine continued it. An old memory note no longer replaces a newer one.
+* `nomad pull --force-remote` now saves your uncommitted edits before it resets a stuck sync repo, and names the files it changed.
+* On native Windows, `nomad push` could skip an edit you made within a second of a pull. It now sends it.
+
 
 ### Fixed
 
