@@ -198,10 +198,15 @@ function emitPreview(
  * @param ts - backup timestamp namespace.
  * @param opts.dryRun - when `true`, collect `wouldPull` and log would-overwrite.
  * @param opts.onPreview - structured event sink used by computePreview.
+ * @param opts.missing - What `forgetMissing` returned.
  */
 export function remapPull(
   ts: string,
-  opts: { dryRun?: boolean; onPreview?: (e: RemapPullPreviewEvent) => void } = {},
+  opts: {
+    dryRun?: boolean;
+    onPreview?: (e: RemapPullPreviewEvent) => void;
+    missing?: readonly string[];
+  } = {},
 ): { unmapped: number; pulled: string[]; wouldPull: string[]; grownKept: number } {
   const dryRun = opts.dryRun === true;
   let unmapped = 0;
@@ -273,7 +278,7 @@ export function remapPull(
     isComplete = true;
   } finally {
     // Also after a failure: the projects before it have their files.
-    if (!dryRun) recordPulled(repo, { dirs, looks, kept, isComplete });
+    if (!dryRun) recordPulled(repo, { dirs, looks, kept, isComplete }, opts.missing);
   }
   return { unmapped, pulled, wouldPull, grownKept: grownKept + kept.length };
 }

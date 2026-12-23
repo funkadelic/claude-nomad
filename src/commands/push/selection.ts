@@ -1,5 +1,5 @@
 import { existsSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 
 import { claudeHome, HOST, type PathMap } from '../../core/config.ts';
 import {
@@ -23,11 +23,15 @@ import { encodePath, readPathMap } from '../../core/utils.json.ts';
  * skipped.
  *
  * @param map - Parsed path-map, or `null` when `path-map.json` is absent.
- * @returns Map from absolute path to `{size, mtime}`.
+ * @returns Map from absolute path to `{size, mtime}`, and the project folders found.
  */
-function buildCurrentMap(map: PathMap | null): Record<string, { size: number; mtime: number }> {
+function buildCurrentMap(map: PathMap | null): {
+  current: Record<string, { size: number; mtime: number }>;
+  dirs: string[];
+} {
   const current: Record<string, { size: number; mtime: number }> = {};
-  if (map === null) return current;
+  const dirs: string[] = [];
+  if (map === null) return { current, dirs };
   const claude = claudeHome();
   for (const [, hostMap] of Object.entries(map.projects)) {
     const localPath = hostMap[HOST];
@@ -36,12 +40,13 @@ function buildCurrentMap(map: PathMap | null): Record<string, { size: number; mt
     // not at localPath itself. Mirror the same join that remapPush uses.
     const localDir = join(claude, 'projects', encodePath(localPath));
     if (!existsSync(localDir)) continue;
+    dirs.push(localDir);
     for (const f of enumerateSourceFiles(localDir)) {
       const st = statSync(f);
       current[f] = { size: st.size, mtime: st.mtimeMs };
     }
   }
-  return current;
+  return { current, dirs };
 }
 
 /**
@@ -62,7 +67,9 @@ function buildCurrentMap(map: PathMap | null): Record<string, { size: number; mt
  * @param fullScan - `true` when `--full-scan` was passed.
  * @returns `{ selection, deleted, newManifest }` ready for remapPush and
  *   writeManifest. `deleted` lists the paths `old` has and this machine no
- *   longer has, full rescan or not; `undefined` when there is no `old`.
+ *   longer has, full rescan or not; `undefined` when there is no `old`. When none of the recorded
+ *   files is left in any project, `deleted` is empty and `lost` counts them: something other than
+ *   the user may have removed them.
  */
 function computePushSelection(
   map: PathMap | null,
@@ -70,8 +77,13 @@ function computePushSelection(
   scannerVersion: string,
   configHash: string,
   fullScan: boolean,
-): { selection: ManifestDiff | undefined; deleted: string[] | undefined; newManifest: Manifest } {
-  const current = buildCurrentMap(map);
+): {
+  selection: ManifestDiff | undefined;
+  deleted: string[] | undefined;
+  lost: number;
+  newManifest: Manifest;
+} {
+  const { current, dirs } = buildCurrentMap(map);
   const known = knownFiles(old);
   const fullRescan = shouldFullRescan(old, scannerVersion, configHash, fullScan);
   const hashCache = new Map<string, string>();
@@ -89,9 +101,14 @@ function computePushSelection(
     : diffManifest({ ...old!, files: known }, current, cachedHash);
   // Not `diffManifest`: it reads each entry, and a full rescan must survive a corrupt one.
   // Without a scanner version, only pulls wrote it.
-  const deleted = old?.scannerVersion
+  const gone = old?.scannerVersion
     ? Object.keys(old.files).filter((k) => !(k in current))
     : undefined;
+  const isAnyLeft = Object.keys(known).some((k) => k in current);
+  const deleted = isAnyLeft ? gone : gone && [];
+  const lost = isAnyLeft
+    ? 0
+    : (gone ?? []).filter((k) => dirs.some((dir) => k.startsWith(`${dir}${sep}`))).length;
   const files: Record<string, ManifestEntry> = {};
   for (const [key, meta] of Object.entries(current)) {
     const hash = delta.changed.has(key) ? cachedHash(key) : known[key].hash;
@@ -102,6 +119,7 @@ function computePushSelection(
   return {
     selection: fullRescan ? undefined : { changed: delta.changed, deleted: deleted! },
     deleted,
+    lost,
     newManifest: buildManifest(files, scannerVersion, configHash),
   };
 }
@@ -120,7 +138,7 @@ function computePushSelection(
  * @param scannerVersion - Current scanner version from `probeGitleaks()`.
  * @param configHash - Current config identity from `computeConfigHash()`.
  * @param fullScan - `true` when `--full-scan` was passed.
- * @returns `{ map, selection, deleted, newManifest }` ready for remapPush and
+ * @returns `{ map, selection, deleted, lost, newManifest }` ready for remapPush and
  *   writeManifest; see `computePushSelection` for `deleted`.
  */
 export function loadSelectionForPush(
@@ -133,15 +151,16 @@ export function loadSelectionForPush(
   map: PathMap | null;
   selection: ManifestDiff | undefined;
   deleted: string[] | undefined;
+  lost: number;
   newManifest: Manifest;
 } {
   const map: PathMap | null = existsSync(mapPath) ? readPathMap(mapPath) : null;
-  const { selection, deleted, newManifest } = computePushSelection(
+  const { selection, deleted, lost, newManifest } = computePushSelection(
     map,
     old,
     scannerVersion,
     configHash,
     fullScan,
   );
-  return { map, selection, deleted, newManifest };
+  return { map, selection, deleted, lost, newManifest };
 }

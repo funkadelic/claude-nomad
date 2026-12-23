@@ -308,6 +308,12 @@ Git calls. If you set timeouts or an SSH command for Git yourself, nomad leaves 
 `GIT_HTTP_LOW_SPEED_TIME`, or the Git settings `core.sshCommand`, `ssh.variant`,
 `http.lowSpeedLimit` and `http.lowSpeedTime`.
 
+## Push says nothing I sync is left in a folder. Did I lose my files?
+
+They are still in the sync repo. Run `nomad pull` to get them back. If you deleted them on purpose,
+delete them in the sync repo folder too, then run `nomad push`. See
+[When nothing is left in a folder](/claude-nomad/commands/#when-nothing-is-left-in-a-folder).
+
 ## Is nomad update different from npm update -g claude-nomad?
 
 No. `nomad update` runs that command for you.

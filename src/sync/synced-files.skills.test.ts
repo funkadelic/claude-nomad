@@ -167,14 +167,16 @@ describe.each(TESTED)('push of $name', (folder) => {
       ['changed', { [`${x}/b.md`]: 'theirs\n' }, `${x}/b.md`],
       ['added', { [`${x}/n.md`]: 'n\n' }, `${x}/n.md`],
     ])('stays whole when another machine %s a file in it', async (_n, change, file) => {
-      mine(files);
+      // With no skill left, the whole folder would count as emptied.
+      const all = { ...files, [`${x.slice(0, -1)}y/SKILL.md`]: 'y\n' };
+      mine(all);
       await send();
       theirs(change);
       mine(gone);
       const synced = await send();
       expect(synced.spared).toEqual([`${repo}/${file}`]);
       expect(Object.keys(w.inOrigin(repo)).sort()).toEqual(
-        Object.keys({ ...files, ...change }).sort(),
+        Object.keys({ ...all, ...change }).sort(),
       );
     });
 

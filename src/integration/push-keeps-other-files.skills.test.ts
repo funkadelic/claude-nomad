@@ -16,6 +16,7 @@ import {
   inOrigin,
   nomad,
   origin,
+  projOf,
   read,
   recordOf,
   refusePushes,
@@ -36,8 +37,10 @@ describe.skipIf(!canPush)('two machines that push without pulling first', () => 
   useTwoHosts();
 
   it('a skill changed there and deleted here stays whole, until it is deleted after a pull', () => {
-    applyFiles(skillsOf(b), { 'tool/edit.md': 'b\n' });
+    applyFiles(skillsOf(b), { 'tool/edit.md': 'b\n', 'other/SKILL.md': '1\n' });
     nomad(b, ['push']);
+    applyFiles(skillsOf(a), { 'other/SKILL.md': '1\n' });
+    nomad(a, ['push']);
     rmSync(join(skillsOf(a), 'tool'), { recursive: true });
     expect(nomad(a, ['push', '--dry-run'])).toContain(
       'would keep 1 skill in the sync repo that you deleted here',
@@ -51,7 +54,8 @@ describe.skipIf(!canPush)('two machines that push without pulling first', () => 
     }
     rmSync(join(skillsOf(a), 'tool'), { recursive: true });
     expect(nomad(a, ['push'])).not.toContain('you deleted');
-    expect(gitOut(['ls-tree', '-r', 'main', '--', SKILLS], origin)).toBe('');
+    expect(gitOut(['ls-tree', '-r', 'main', '--', SKILLS], origin)).toContain('other/SKILL.md');
+    expect(gitOut(['ls-tree', '-r', 'main', '--', `${SKILLS}/tool`], origin)).toBe('');
   });
 
   it('a skill that was only used here does not undo a new SKILL.md, and a leak claims nothing', () => {
@@ -162,6 +166,9 @@ describe.skipIf(!canPush)('two machines that push without pulling first', () => 
   });
 
   it('a pull after such a push removes the unchanged files another machine deleted', () => {
+    applyFiles(skillsOf(a), { 'other/SKILL.md': '1\n' });
+    applyFiles(join(projOf(a), '.claude'), { 'other.md': '1\n' });
+    nomad(a, ['push']);
     nomad(b, ['pull']);
     change(b, { 'edit.md': null, 'gone.md': null, 'same.md': null });
     nomad(b, ['push']);

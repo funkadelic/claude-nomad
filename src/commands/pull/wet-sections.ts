@@ -10,6 +10,7 @@ import {
 } from '../push/sections.ts';
 import { repoHome, type PathMap } from '../../core/config.ts';
 import { remapExtrasPull } from '../../sync/extras/extras.ts';
+import { forgetMissing } from '../../sync/forget-missing.ts';
 import { applySharedLinks, regenerateSettings } from '../../sync/links.ts';
 import { writeSharedBaseline } from '../../sync/links.baseline.ts';
 import { skillsRoot, syncSkillsPull } from '../../sync/skills-sync.ts';
@@ -51,6 +52,7 @@ export function buildWetPullSections(
   unmapped: number;
   extrasSkipped: number;
 } {
+  const missing = forgetMissing(map);
   applySharedLinks(ts, map, { quietNames: namesDerived, captured, synced });
   // Baseline write must follow a successful apply: it records what this host
   // now has, so a later run can tell a user delete apart from a never-synced
@@ -64,7 +66,7 @@ export function buildWetPullSections(
   syncSkillsPull(ts, prePostHeads, synced);
   // Right away, so a later step that fails leaves no old record of them.
   recordSynced(map, { synced, only: skillsRoot() });
-  const remapResult = withSpinner('Syncing sessions', () => remapPull(ts));
+  const remapResult = withSpinner('Syncing sessions', () => remapPull(ts, { missing }));
   const extrasResult = remapExtrasPull(ts, { prePostHeads, synced });
   // Last, so it sees what this machine has after every other step.
   recordSynced(map, { ts, synced });

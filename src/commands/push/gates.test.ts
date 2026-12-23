@@ -73,6 +73,40 @@ describe('cmdPush Phase 3 push-boundary safety', () => {
     expect(runGitleaksScanMock).not.toHaveBeenCalled();
   });
 
+  it('keeps the sessions when none is left here, and says so once', async () => {
+    vi.doMock('./checks.ts', async (importOriginal) => ({
+      ...(await importOriginal<typeof pushChecksModule>()),
+      probeGitleaks: vi.fn(() => 'v8.18.2'),
+      rebaseBeforePush: vi.fn(),
+    }));
+    vi.doMock('../../core/utils.ts', async (importOriginal) => ({
+      ...(await importOriginal<typeof utilsModule>()),
+      gitStatusPorcelainZ: vi.fn(() => ''),
+    }));
+    const { HOST, manifestPath } = await import('../../core/config.ts');
+    const { encodePath } = await import('../../core/utils.json.ts');
+    const { buildManifest, readManifest, writeManifest } = await import('../../sync/manifest.ts');
+    const projects = { p: { [HOST]: '/work/p' }, q: { [HOST]: '/work/q' } };
+    writeFileSync(join(env.repoUnderHome, 'path-map.json'), JSON.stringify({ projects }));
+    const [dir, away] = ['/work/p', '/work/q'].map((path) =>
+      join(env.testHome, '.claude', 'projects', encodePath(path)),
+    );
+    mkdirSync(dir, { recursive: true });
+    // Of a project with no folder here push deletes nothing anyway.
+    const paths = [join(dir, 'a.jsonl'), join(dir, 'b.jsonl'), join(away, 'c.jsonl')];
+    const files = Object.fromEntries(paths.map((path) => [path, { size: 1, mtime: 1, hash: 'x' }]));
+    writeManifest(manifestPath(), buildManifest(files, 'v8.18.2', 'c'));
+
+    const { cmdPush } = await import('./push.ts');
+    const said = 'so push kept 2 session files in the sync repo';
+    await cmdPush();
+    expect(errOutput(env)).toContain(said);
+    expect(readManifest(manifestPath())!.files).toEqual({});
+    vi.mocked(console.error).mockClear();
+    await cmdPush();
+    expect(errOutput(env)).not.toContain(said);
+  });
+
   it('Test 2: rebase fails -> FATAL with corrected wording; lock released', async () => {
     vi.doMock('./checks.ts', async (importOriginal) => {
       const actual = await importOriginal<typeof pushChecksModule>();

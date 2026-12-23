@@ -132,6 +132,8 @@ export function pushFiles(root: SyncedRoot, state: SyncedState, dryRun = false):
     changedThere.map((r) => relOnDisk(root, r)),
   );
   state.kept += plan.kept.length;
+  if (plan.emptied > 0)
+    state.emptied.push({ local: root.local, repo: root.repo, count: plan.emptied });
   if (dryRun) return;
   const target = join(state.repo, root.repo);
   const changes = new Set([...plan.copy, ...plan.remove]);

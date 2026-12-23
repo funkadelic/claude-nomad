@@ -31,6 +31,8 @@ const state = (replaced: string[], left: number, more: Partial<SyncedState> = {}
   spared: [],
   unsent: [],
   hidden: [],
+  emptied: [],
+  lostSessions: 0,
   sent: new Set(),
   keptIgnores: new Map(),
   unsure: new Set(),
@@ -54,6 +56,16 @@ describe('reportPush', () => {
     expect(lines[1]).toContain(
       "kept another machine's changes to 1 file; run `nomad pull` to get them",
     );
+  });
+
+  it('says how to restore or delete what stays of an emptied folder', () => {
+    const emptied = [{ local: '/h/skills\u001b', repo: 'shared/skills', count: 1 }];
+    reportPush(state([], 0, { emptied, lostSessions: 1 }));
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toContain('nothing you sync is left in /h/skills');
+    expect(lines[0]).not.toContain('\u001b');
+    expect(lines[0]).toContain('so push kept 1 file in the sync repo. To get them back, run');
+    expect(lines[1]).toContain('so push kept 1 session file in the sync repo. To get them back');
   });
 
   it('says would in a dry run', () => {

@@ -175,9 +175,10 @@ describe('recordSynced', () => {
   it.skipIf(process.platform === 'win32')(
     'takes no exec bit the disk adds for a change made here',
     async () => {
-      w.upstream({ [`${SKILLS}/x/SKILL.md`]: '1\n', [`${SKILLS}/x/b.md`]: '1\n' });
+      const files = { 'x/SKILL.md': '1\n', 'x/b.md': '1\n', 'y/SKILL.md': 'y\n' };
+      w.upstreamEdit((clone) => applyFiles(join(clone, SKILLS), files));
       w.rebase();
-      applyFiles(skills(), { 'x/SKILL.md': '1\n', 'x/b.md': '1\n' });
+      applyFiles(skills(), files);
       for (const f of ['SKILL.md', 'b.md']) chmodSync(join(skills(), 'x', f), 0o755);
       await record('pull');
       w.upstream({ [`${SKILLS}/x/b.md`]: 'theirs\n' });
@@ -187,7 +188,7 @@ describe('recordSynced', () => {
       rmSync(join(skills(), 'x'), { recursive: true });
       w.upstream({ [`${SKILLS}/x/b.md`]: '1\n' });
       await send();
-      expect(w.inOrigin(SKILLS)).toEqual({});
+      expect(w.inOrigin(SKILLS)).toEqual({ 'y/SKILL.md': 'y' });
     },
   );
 

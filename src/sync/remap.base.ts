@@ -92,8 +92,13 @@ function copiedFiles(
   return files;
 }
 
-/** Record what a pull brought here. A failure only warns, as the files are already in place. */
-export function recordPulled(repo: string, copy: PullCopy): void {
+/**
+ * Record what a pull brought here. A failure only warns, as the files are already in place.
+ *
+ * @param missing - Files an earlier push had sent that were missing before the pull. Deleting one
+ *   again goes out.
+ */
+export function recordPulled(repo: string, copy: PullCopy, missing: readonly string[] = []): void {
   const { kept, isComplete } = copy;
   try {
     const old = readManifest(manifestPath());
@@ -101,7 +106,7 @@ export function recordPulled(repo: string, copy: PullCopy): void {
     const next = old ?? buildManifest({}, '', '');
     const isCurrent = hasUpstream(repo);
     const copied = isCurrent ? copiedFiles(repo, knownFiles(old), copy) : {};
-    const hadIt = new Set(Object.keys(next.files));
+    const hadIt = new Set([...Object.keys(next.files), ...missing]);
     // Without an entry the next push sends them.
     for (const src of kept) delete next.files[src];
     next.pulled = { ...next.pulled };

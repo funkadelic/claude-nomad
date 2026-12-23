@@ -178,6 +178,8 @@ describe.skipIf(!canPush)('two machines that push without pulling first', () => 
 
   it('a skill deleted there and edited here comes back whole on both machines', () => {
     const all = { 'tool/edit.md': 'a\n', 'tool/gone.md': '1\n', 'tool/same.md': '1\n' };
+    applyFiles(skillsOf(b), { 'other/SKILL.md': '1\n' });
+    nomad(b, ['push']);
     applyFiles(skillsOf(b), { 'tool/edit.md': null, 'tool/gone.md': null, 'tool/same.md': null });
     nomad(b, ['push']);
     applyFiles(skillsOf(a), { 'tool/edit.md': 'a\n' });
