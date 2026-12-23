@@ -100,6 +100,13 @@ describe('dropSessionFromStaged in a git repo', () => {
     expect(readFileSync(head, 'utf8')).toBe('1\n');
   });
 
+  it('restores a file HEAD spells differently when it is gone from the folder', () => {
+    commit({ '../P.X/s.jsonl': '1\n' });
+    put({ '../P.X/s.jsonl': null });
+    dropSessionFromStaged('s', map);
+    expect(status()).toBe('');
+  });
+
   it('leaves alone a project whose name differs only by case, where both are on disk', () => {
     commit({ '../P.X/s.jsonl': '1\n' });
     if (existsSync(join(repo, P))) return;

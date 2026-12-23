@@ -13,6 +13,7 @@ import { join } from 'node:path';
 
 import type { PathMap } from '../../../core/config.ts';
 import { repoHome } from '../../../core/config.ts';
+import { lexists } from '../../../core/fs-presence.ts';
 import { gitOrFatal } from '../../../core/utils.ts';
 import { isOneFile, looseKey } from '../../../sync/remap.head.ts';
 import { lsTree } from '../../../sync/synced-state.ts';
@@ -49,7 +50,9 @@ export function dropSessionFromStaged(sid: string, map: PathMap): boolean {
   // On a disk that ignores case, HEAD can spell the same file differently.
   const spelled = (path: string): string => {
     const other = synced.has(path) ? undefined : loose.get(looseKey(path));
-    return other !== undefined && isOneFile(join(repo, path), join(repo, other)) ? other : path;
+    if (other === undefined) return path;
+    const file = join(repo, path);
+    return !lexists(file) || isOneFile(file, join(repo, other)) ? other : path;
   };
   const paths = logicals.flatMap((logical) =>
     [`${sid}.jsonl`, sid].map((name) => spelled(`shared/projects/${logical}/${name}`)),
