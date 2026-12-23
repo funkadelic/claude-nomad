@@ -1,5 +1,41 @@
 # Changelog
 
+## [0.70.2](https://github.com/funkadelic/claude-nomad/compare/v0.70.1...v0.70.2) (2026-12-23)
+
+### What's new
+
+This release fixes several ways nomad could lose or share files you wanted to keep. Run `nomad update` on every machine, because each one is protected only after you update it.
+
+* If a `.gitignore` hides a file in a shared folder and another machine removes that rule, `nomad push` still doesn't send your file. It names the file and says how to share it if you want to.
+* On macOS, Linux and WSL2, `nomad pull` and `nomad push` could overwrite a private file when another machine synced one with the same name. They now save your version first and tell you where the copy is.
+* When two machines change the same session, the last push still wins, but it now names the session and prints a command that saves the other version. A session you deleted stays if another machine continued it. An old memory note no longer replaces a newer one.
+* `nomad pull --force-remote` now saves your uncommitted edits before it resets a stuck sync repo, and names the files it changed.
+* On native Windows, `nomad push` could skip an edit you made within a second of a pull. It now sends it.
+
+
+### Fixed
+
+* **pull:** save uncommitted changes before --force-remote resets the sync repo ([#822](https://github.com/funkadelic/claude-nomad/issues/822)) ([b532cbe](https://github.com/funkadelic/claude-nomad/commit/b532cbe72dfc8ac6568b77b7fa7530205fff0956))
+* **push:** keep or name another machine's session changes ([#820](https://github.com/funkadelic/claude-nomad/issues/820)) ([249435b](https://github.com/funkadelic/claude-nomad/commit/249435bbaf8a177fb992e5e32338006e7ee30082))
+* **push:** keep private files here when another machine removes their ignore rule ([#815](https://github.com/funkadelic/claude-nomad/issues/815)) ([4d44552](https://github.com/funkadelic/claude-nomad/commit/4d445528701f3427ec5d0615878460c4bcdfa392))
+* **push:** send an edit made in the same second as the synced copy on native Windows ([#818](https://github.com/funkadelic/claude-nomad/issues/818)) ([85e3a98](https://github.com/funkadelic/claude-nomad/commit/85e3a98fd26118984e7693ab595d98ffb05777e0))
+* **sync:** save private files before another machine's version replaces them ([#821](https://github.com/funkadelic/claude-nomad/issues/821)) ([224521d](https://github.com/funkadelic/claude-nomad/commit/224521d9d21c6465538559279d817341cb07df33))
+
+
+### Changed
+
+* balance the Windows test jobs by time ([#819](https://github.com/funkadelic/claude-nomad/issues/819)) ([9b48d24](https://github.com/funkadelic/claude-nomad/commit/9b48d2479c2f9e9faeb5b1e9ad799f84ff6023e9))
+
+
+### Documentation
+
+* say what --force-remote saves and what a dry run changes ([#823](https://github.com/funkadelic/claude-nomad/issues/823)) ([e691207](https://github.com/funkadelic/claude-nomad/commit/e691207ac9fff047395ba1ffa0f6141f9f44654f))
+
+
+### Dependencies
+
+* bump postcss-selector-parser from 6.1.5 to 6.1.6 in /docs-site ([#816](https://github.com/funkadelic/claude-nomad/issues/816)) ([1c6b890](https://github.com/funkadelic/claude-nomad/commit/1c6b8909d45ac5659e8e9ebf7ab6bee483cd1c7f))
+
 ## [0.70.1](https://github.com/funkadelic/claude-nomad/compare/v0.70.0...v0.70.1) (2026-12-22)
 
 ### What's new
