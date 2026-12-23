@@ -108,19 +108,25 @@ $ ls -d ~/claude-nomad/.git/{rebase-merge,rebase-apply,MERGE_HEAD} 2>/dev/null
 
 If this lists anything, you are in State 1.
 
-**Copy out uncommitted work first.** Both ways below throw away uncommitted changes to tracked
-files. That includes your own `sharedDirs` folders: on macOS, Linux and WSL2, an edit in
-`~/.claude/my-tool/` is an uncommitted change in the sync repo.
+Both ways below undo uncommitted changes to files in the sync repo. That includes your own
+`sharedDirs` folders: on macOS, Linux and WSL2, an edit in `~/.claude/my-tool/` is an uncommitted
+change in the sync repo. The automatic way saves those files first. The manual way does not.
 
 **Automatic recovery (recommended):** `nomad pull --force-remote`. It aborts the rebase or merge,
 moves your unsent commits to a `nomad/stranded-<ts>` branch, resets to `origin/main` and pulls
-again.
+again. Before the abort and before the reset, it saves the files with uncommitted changes to
+`~/.cache/claude-nomad/backup/<ts>/repo/`. It names the files that git then changed or removed (the
+first ten, if there are more) and the folder that has your version. If a copy cannot be saved, it
+stops before that step. If a staged version differs from the file on disk, only the one on disk is
+saved. If you deleted a file and did not commit that, the file can come back.
 
 It refuses, and lists the paths, only if one of these differs between your repo and `origin/main`:
 `shared/CLAUDE.md`, `shared/settings.base.json`, `shared/my-statusline.cjs`, `shared/skills/`,
 `shared/commands/`, `shared/rules/`, `hosts/`, `path-map.json`, or nomad's Git and gitleaks files.
 That can also happen when only the remote is ahead. By then it has already aborted the rebase or
-merge, but it has not saved anything for you, so use the manual steps below.
+merge, but your unsent commits are not on another branch yet, so use the manual steps below. The
+message also says which files with uncommitted changes, and which private files, the reset in those
+steps can replace or remove, and where it saved a copy of each.
 
 On native Windows, the reset also replaces your shared config with the repo's version. The pull
 warns you and says where your previous copies are.
@@ -142,7 +148,10 @@ $ git status --short                      # uncommitted work only
 $ git branch nomad-rescue HEAD
 ```
 
-Check that you have copied out any uncommitted work you need. Then:
+Copy out any uncommitted work you need, unless `--force-remote` just saved it. It does not save a
+staged version that differs from the file on disk, so copy that out too. A private file that a
+`.gitignore` hides is also replaced if `origin/main` has a file with the same name, and
+`git status --short` does not list it. Then:
 
 ```bash
 $ git reset --hard origin/main

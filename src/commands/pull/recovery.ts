@@ -12,20 +12,21 @@
  * The single safety gate: any touch of a synced-config path (PUSH_ALLOWED_STATIC)
  * is a hard refusal. Committed stranded work is preserved on the parking branch
  * (recoverable there and via git reflog), and untracked files survive the reset,
- * or are saved first if something else takes their place. The one discard that is NOT recoverable is an UNCOMMITTED change to a
- * tracked, non-synced-config path (tool-source under `shared/projects/**` or
- * `shared/extras/**`): `git branch <name> HEAD` captures only committed state, so
- * `git reset --hard` drops it. That is acceptable because those trees are
- * regenerable from `~/.claude/` on the next push, but the discard is real, not
- * reversible.
+ * or are saved first if something else takes their place. Uncommitted changes to
+ * tracked files are saved to the backup folder before the abort and again before
+ * the reset, as the abort can bring back changes git had set aside. A refusal
+ * saves them too, because its message has the user do the reset by hand.
  */
 
 import { backupBase, PUSH_ALLOWED_STATIC } from '../../core/config.ts';
 import { noteHidden } from '../held-files.ts';
-import { savingReplaced } from '../save-replaced.ts';
+import { saveFirst, savingReplaced } from '../save-replaced.ts';
+import { fileCount, nameList } from '../../sync/synced-report.ts';
+import { escapeUnsafe } from '../../sync/settings-classify.ts';
 import type { WedgeMode } from './wedge.ts';
 import { die, gitOrFatal, log } from '../../core/utils.ts';
 import { freshBackupTs, nowTimestamp } from '../../core/utils.fs.ts';
+import { gitProbe } from '../../core/git-probe.ts';
 import { gitCapture, parseDirtyPaths } from './recovery.git.ts';
 
 /**
@@ -129,7 +130,7 @@ export function freshStrandedBranch(repo: string): string {
  *
  * @param mode   Current wedge state ('rebase' or 'merge').
  * @param repo   Absolute path to REPO_HOME.
- * @param ts     Backup timestamp for files that are not in git and that git replaces here.
+ * @param ts     Backup timestamp for uncommitted changes and files not in git that git replaces.
  */
 export function recoverForceRemote(
   mode: NonNullable<WedgeMode>,
@@ -138,11 +139,34 @@ export function recoverForceRemote(
 ): void {
   // Step 1: abort the in-progress operation (must match the verb to the mode).
   // It brings back the files of the commit from before the operation. ORIG_HEAD may not name that
-  // one any more, as a `git reset` in the meantime changes it.
-  const before = ['ORIG_HEAD', 'rebase-merge/orig-head', 'rebase-apply/orig-head'];
-  savingReplaced(repo, ts, ['HEAD', ...before], () =>
-    gitOrFatal([mode, '--abort'], `git ${mode} --abort`, repo),
+  // one any more, as a `git reset` in the meantime changes it. It also puts back the changes that git
+  // set aside.
+  const folders = ['rebase-merge', 'rebase-apply'];
+  const before = [
+    ...['ORIG_HEAD', 'MERGE_AUTOSTASH'],
+    ...folders.flatMap((name) => [`${name}/orig-head`, `${name}/autostash`]),
+  ];
+  const newestStash = (): string | null =>
+    gitProbe(['rev-parse', '--verify', '-q', 'refs/stash'], repo);
+  const oldStash = newestStash();
+  savingReplaced(
+    repo,
+    ts,
+    ['HEAD', ...before],
+    () => gitOrFatal([mode, '--abort'], `git ${mode} --abort`, repo),
+    true,
   );
+  log(
+    `aborted the unfinished ${mode}. If a later step stops, the next \`nomad pull\` starts over as an ordinary pull`,
+  );
+  // The abort also exits 0 when it cannot put back what git set aside. It then adds a stash entry.
+  const stash = newestStash();
+  if (stash !== null && stash !== oldStash) {
+    log(
+      'git could not put back the uncommitted changes that it set aside before the pull, and kept them in its stash. ' +
+        `After the pull, run \`git stash pop "stash@{0}"\` in ${escapeUnsafe(repo)}. If git says that a file already exists, move that file out of the repo and run it again`,
+    );
+  }
 
   // The reset below can bring another machine's .gitignore, like a rebase. Also before a refusal, as
   // its message has the user do that reset by hand.
@@ -175,6 +199,8 @@ export function recoverForceRemote(
   const { synced } = classifyTouched(allTouched);
 
   if (synced.length > 0) {
+    const { copies, own, edits } = saveFirst(repo, ts, ['origin/main'], true);
+    const saved = [...own, ...edits];
     die(
       "force-remote refused: the sync repo's synced config differs from origin/main.\n" +
         'Differing paths:\n' +
@@ -186,11 +212,16 @@ export function recoverForceRemote(
         '\nThe comparison runs both ways, so a path can be listed because origin/main is ahead of\n' +
         'you, with nothing of yours at risk on it.\n' +
         '\nManual recovery. Step 1 is not optional: this refusal happens BEFORE recovery parks your\n' +
-        'local commits, so they are not saved yet and step 3 discards whatever is not on another ref.\n' +
+        'local commits, so they are not saved yet and step 2 discards whatever is not on another ref.\n' +
         '  1. git branch nomad-rescue HEAD   (keeps every local commit)\n' +
-        '  2. copy any uncommitted work above OUT of the repo (it exists nowhere else)\n' +
-        '  3. git reset --hard origin/main   (this is what clears the refusal)\n' +
-        '  4. nomad pull\n\n' +
+        '  2. git reset --hard origin/main   (this is what clears the refusal)\n' +
+        '  3. nomad pull\n\n' +
+        (saved.length > 0
+          ? `Step 2 can replace or remove ${fileCount(saved.length)} with content you have not committed: ${nameList(saved)}.\n` +
+            `nomad saved a copy of each in ${escapeUnsafe(copies)}. If you change one\n` +
+            'before step 2, copy it out of the repo yourself.\n'
+          : '') +
+        'If a staged version differs from the file on disk, only the one on disk is saved.\n\n' +
         'Copying or moving the files alone does not clear it: git still reports a moved file as a\n' +
         'deletion, and a committed change is still ahead of origin/main. The in-progress rebase or\n' +
         "merge has ALREADY been aborted, so re-running 'nomad pull --force-remote' now behaves as\n" +
@@ -204,8 +235,12 @@ export function recoverForceRemote(
   gitOrFatal(['branch', branchName, 'HEAD'], 'park stranded commits', repo);
 
   // Step 5: reset hard to origin/main.
-  savingReplaced(repo, ts, ['origin/main'], () =>
-    gitOrFatal(['reset', '--hard', 'origin/main'], 'reset to origin/main', repo),
+  savingReplaced(
+    repo,
+    ts,
+    ['origin/main'],
+    () => gitOrFatal(['reset', '--hard', 'origin/main'], 'reset to origin/main', repo),
+    true,
   );
 
   // Log a summary for the user.
