@@ -21,6 +21,7 @@
  */
 
 import { PUSH_ALLOWED_STATIC } from '../../core/config.ts';
+import { noteHidden } from '../held-files.ts';
 import type { WedgeMode } from './wedge.ts';
 import { die, gitOrFatal, log } from '../../core/utils.ts';
 import { nowTimestamp } from '../../core/utils.fs.ts';
@@ -135,6 +136,10 @@ export function recoverForceRemote(mode: NonNullable<WedgeMode>, repo: string): 
   } else {
     gitOrFatal(['rebase', '--abort'], 'git rebase --abort', repo);
   }
+
+  // The reset below can bring another machine's .gitignore, like a rebase. Also before a refusal, as
+  // its message has the user do that reset by hand.
+  noteHidden(repo);
 
   // Step 2: fetch origin/main so the ref is current, then verify it exists.
   // gitOrFatal will die if the remote has no 'main' branch; the catch below

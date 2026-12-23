@@ -21,13 +21,14 @@
 import { randomBytes } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, sep } from 'node:path';
 
 import { dim, infoGlyph } from '../../render/color.ts';
 import { claudeHome, repoHome, HOST, SUPPORTED_EXTRAS, type PathMap } from '../../core/config.ts';
 import { assertSafeLogical } from '../../core/config.sharedDirs.guard.ts';
 import { claudeExtraRoot } from '../../sync/extras/core.ts';
 import { copyExtras } from '../../sync/extras/extras.ts';
+import { wouldHold } from '../held-files.ts';
 import { type Manifest, type ManifestDiff } from './manifest.ts';
 import { copyDirJsonlOnly } from '../../sync/remap.ts';
 import { upstreamReader } from '../../sync/remap.head.ts';
@@ -209,6 +210,11 @@ function stageAll(tmpRoot: string, map: PathMap, opts: Partial<PreviewOpts>): nu
     stageSessions(tmpRoot, map, opts) +
     stageExtras(tmpRoot, map, synced) +
     stageChanged(skillsRoot(), synced, tmpRoot);
+  // Push leaves held files out, so they are not scanned either.
+  const files = listFiles(tmpRoot).map((rel) => rel.split(sep).join('/'));
+  const held = wouldHold(repoHome(), files);
+  for (const path of held) rmSync(join(tmpRoot, path));
+  if (held.length > 0 && held.length === files.length) return 0;
   const ignoreFile = join(repoHome(), '.gitleaksignore');
   if (staged > 0 && existsSync(ignoreFile)) {
     copyFileSync(ignoreFile, join(tmpRoot, '.gitleaksignore'));

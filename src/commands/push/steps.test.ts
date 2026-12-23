@@ -772,6 +772,29 @@ describe('commitAndPush size gate', () => {
     expect(writeManifestSpy).not.toHaveBeenCalled();
   });
 
+  it.each([1, 2])('stops everything after it when status read %i fails', async (failing) => {
+    const gitOrFatalSpy = vi.fn();
+    const writeManifestSpy = vi.fn();
+    let reads = 0;
+    const err = await run({
+      statusLine: '',
+      // The second read is after leak recovery.
+      statusFn: () => {
+        if (++reads === failing) throw new Error('git broke');
+        return 'M  shared/CLAUDE.md\0';
+      },
+      verdict: { leak: true, verdictRow: 'leak', recovery: 'body', findings: [] },
+      resolveSpy: vi.fn(() => CLEAN_VERDICT),
+      gitOrFatalSpy,
+      writeManifestSpy,
+    });
+    expect(reads).toBe(failing);
+    expect(String(err)).toContain('could not check which files in the sync repo are private');
+    const gitCalls = gitOrFatalSpy.mock.calls.map((c) => (c[0] as string[])[0]);
+    expect(gitCalls).toEqual(['add']);
+    expect(writeManifestSpy).not.toHaveBeenCalled();
+  });
+
   it('runs the gate after leak recovery and before the commit', async () => {
     const gitOrFatalSpy = vi.fn();
     const resolveSpy = vi.fn(() => CLEAN_VERDICT);

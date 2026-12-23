@@ -34,13 +34,14 @@ import {
   dispatchActions,
   findingKey,
 } from './actions.ts';
+import { stageAll } from '../../held-files.ts';
 import { redactAllFindings } from './redact-all.ts';
 import { EXIT } from '../../../core/exit-codes.ts';
 import type { ScanFn } from '../gitleaks.scan.ts';
 import { scanFile } from '../gitleaks.scan.ts';
 import { buildSessionAwareFatal, partitionFindings } from '../gitleaks.ts';
 import type { LeakVerdict } from '../leak-verdict.ts';
-import { NomadFatal, gitOrFatal, log } from '../../../core/utils.ts';
+import { NomadFatal, log } from '../../../core/utils.ts';
 import { isTTY } from '../../../core/tty.ts';
 import { withSpinner } from '../../../render/spinner.ts';
 
@@ -107,12 +108,12 @@ export function printRecoveryLegend(print: (line: string) => void = console.log)
  * Re-stage the working tree and run the scan verdict behind a progress line.
  *
  * @param scanVerdict Injectable scan function (receives the resolved repo root).
- * @param repo Repository root path for `git add -A` and the re-scan.
+ * @param repo Repository root path for the re-stage, without held files, and the re-scan.
  * @returns The verdict from the re-scan, untouched.
  */
 function restageAndScan(scanVerdict: (repo: string) => LeakVerdict, repo: string): LeakVerdict {
   return withSpinner('Re-scanning for secrets', (sp) => {
-    gitOrFatal(['add', '-A'], 'git add', repo);
+    stageAll(repo);
     const verdict = scanVerdict(repo);
     // A leak with no findings means the scan crashed, so show no check mark.
     if (verdict.leak && verdict.findings.length === 0) sp.stop();
@@ -127,7 +128,7 @@ function restageAndScan(scanVerdict: (repo: string) => LeakVerdict, repo: string
  * `--allow <rule>`) so the re-stage + re-scan sequence is not duplicated.
  *
  * @param scanVerdict Injectable scan function (receives the resolved repo root).
- * @param repoHome Repository root path for `git add -A` and the re-scan.
+ * @param repoHome Repository root path for the re-stage, without held files, and the re-scan.
  * @returns The clean `LeakVerdict` after re-staging and re-scanning.
  */
 function applyThenRescan(
@@ -153,7 +154,7 @@ function applyThenRescan(
  *
  * @param append Writes the allow fingerprints for the chosen mode.
  * @param scanVerdict Injectable scan function (receives the resolved repo root).
- * @param repoHome Repository root path for the ignore file and `git add -A`.
+ * @param repoHome Repository root path for the ignore file and the re-stage.
  * @returns The clean `LeakVerdict` after re-staging and re-scanning.
  */
 function allowThenRescan(
@@ -221,7 +222,7 @@ function makeRealPrompt(): PromptFn {
  *
  * The TTY flow prompts once per finding with R/A/D/S (default Skip on empty
  * input), collects all actions, dispatches them, then re-stages via
- * `git add -A` and re-scans. If the re-scan still has findings the menu loops
+ * `stageAll`, which leaves held files out, and re-scans. If the re-scan still has findings the menu loops
  * on the new set. If any finding remains Skipped after triage, throws the
  * session-aware FATAL so the push aborts with the same non-zero exit.
  *

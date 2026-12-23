@@ -33,7 +33,7 @@ import {
   forceTextDiff,
   removeScratch,
   repoExecOpts,
-  stageAll,
+  stageForScan,
   scratchExecOpts,
   stagedRelPath,
   stageScratchCopy,
@@ -241,7 +241,7 @@ function loggedErrorFailure(log: string, forwardStreams: boolean): Finding[] | n
  * `condition = "AND"` allowlist differently, so a directory scan silently
  * passes content the staged scan flags.
  *
- * In `repoDir`, runs `git init` then `git add -A` (no commit, no user identity:
+ * In `repoDir`, runs `git init` then `git add -A`, without held files in the sync repo (no commit, no user identity:
  * `git add` does not require one), writes the gitleaks JSON report to a
  * collision-resistant path under `~/.cache/claude-nomad/`, and invokes
  * `gitleaks protect --staged`. Passes `--config <toml>` resolved via
@@ -306,7 +306,7 @@ function scanStagedIndex(repoDir: string, forwardStreams: boolean): Finding[] | 
   try {
     execFileSync('git', ['init', '-q'], opts);
     restore = forceTextDiff(opts);
-    stageAll(opts);
+    stageForScan(opts);
     const errLog = runGitleaks(args, gitleaksOpts, `${reportPath}.log`);
     return errLog === null ? [] : loggedErrorFailure(errLog, forwardStreams);
   } catch (err) {

@@ -13,12 +13,13 @@ import { type DoctorSection, renderTree } from '../../render/output-tree.ts';
 import { collectGlobalConfigChanges } from './global-config.ts';
 import { scanPushVerdict } from './leak-verdict.ts';
 import { previewPushLeaks, type PreviewOpts } from './preview.ts';
+import { readPushStatus, stageAll } from '../held-files.ts';
 import { headResolves } from './first-push.ts';
 import { assertStagedUnderCap } from './size-gate.ts';
 import { shQuotePrintable } from '../../sync/resume.ts';
 import { escapeUnsafe } from '../../sync/settings-classify.ts';
 import { withSpinner } from '../../render/spinner.ts';
-import { fail, gitOrFatal, gitStatusPorcelainZ, log, warn } from '../../core/utils.ts';
+import { fail, gitOrFatal, log, warn } from '../../core/utils.ts';
 
 /**
  * Say which deleted gsd files a push leaves in the repo, and how to remove them
@@ -46,7 +47,7 @@ function warnKeptGsdFiles(repo: string, status: string): void {
  * @returns `true` when nothing else is staged, so there is nothing to commit.
  */
 function unstageGsdDropped(repo: string, opts: { report?: boolean } = {}): boolean {
-  const status = gitStatusPorcelainZ(repo);
+  const { status } = readPushStatus(repo);
   if (opts.report === true) warnKeptGsdFiles(repo, status);
   const staged = parsePorcelainZ(status);
   const toDrop = staged.filter((p) => isGsdDropped(p));
@@ -61,7 +62,7 @@ function unstageGsdDropped(repo: string, opts: { report?: boolean } = {}): boole
 }
 
 /**
- * Staged-tree leak gate + commit/push. Stages with `git add -A`, scans, and
+ * Staged-tree leak gate + commit/push. Stages everything but held files, scans, and
  * on a leak renders the ✗ tree row then delegates to `resolveLeakFindings`
  * (TTY interactive menu or non-TTY FATAL throw). On a clean
  * scan commits, pushes, and renders the `✓ no leaks` row.
@@ -103,7 +104,7 @@ export async function commitAndPush(
   newManifest: Manifest,
   render: boolean,
 ): Promise<{ outcome: 'pushed' | 'nothing'; sections: DoctorSection[] }> {
-  gitOrFatal(['add', '-A'], 'git add', repo);
+  stageAll(repo);
   // gsd reinstalls these per host, so they must never enter the shared commit.
   // If the gsd payload was the only staged change, the index is now empty and a
   // commit would fail with "nothing to commit". This is the pure issue #294 case
@@ -117,7 +118,7 @@ export async function commitAndPush(
     }
     return { outcome: 'nothing', sections };
   }
-  // Collect staged shared-config changes AFTER git add -A so the index reflects
+  // Collect staged shared-config changes AFTER staging so the index reflects
   // the full staged tree. Assigned onto st so renderPushTree sees the section.
   st.globalConfig = collectGlobalConfigChanges(repo, HOST, { staged: true, map });
   let verdict = withSpinner('Scanning for secrets', () => scanPushVerdict(repo));
@@ -137,7 +138,7 @@ export async function commitAndPush(
     // of that expectation alone.
     if (verdict.leak) throw leakBlockedFatal(verdict.recovery);
   }
-  // The scan and recovery both re-run `git add -A`, which stages gsd files again.
+  // The scan and recovery both stage again, held files left out, and that takes in gsd files.
   // Recovery can also drop the only session there was to push.
   if (unstageGsdDropped(repo)) {
     if (render) log('nothing to commit');
@@ -199,7 +200,10 @@ export function runDryRunPreview(
   opts: PreviewOpts,
 ): void {
   // Dry-run stages nothing, so diff against HEAD to capture working-tree changes.
-  st.globalConfig = collectGlobalConfigChanges(repo, HOST, { staged: false, map });
+  const held = new Set(readPushStatus(repo).paths);
+  st.globalConfig = collectGlobalConfigChanges(repo, HOST, { staged: false, map }).filter(
+    ({ path }) => !held.has(path),
+  );
   if (map === null) {
     renderNoScanTree(st, { noMapHint: true });
     return;
