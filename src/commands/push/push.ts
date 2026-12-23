@@ -182,9 +182,11 @@ function toPushCoreResult(
  * Lock-free core of `nomad push`: runs the pre-push safety checks in the
  * order from CONTEXT.md, stages, and pushes:
  *   1. `probeGitleaks` (fail fast if the secret scanner isn't on PATH)
- *      then `assertPushPrivate` (refuse a repo GitHub says is not private)
+ *      then `assertPushPrivate` (refuse a repo GitHub says is not private),
+ *      `assertNotWedged`, and `assertTracked` (refuse when git keeps no copy
+ *      of the remote branch)
  *   2. `rebaseBeforePush` (surface remote conflicts against committed state,
- *      not against in-flight `remapPush` copies)
+ *      not against in-flight `remapPush` copies), then `assertTracked` again
  *   3. `remapPush` (copy host-encoded session dirs into shared logical names)
  *   4. `remapExtrasPush` (copy whitelisted per-project extras under
  *      `shared/extras/<logical>/<dirname>/`, between `remapPush` and the
