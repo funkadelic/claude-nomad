@@ -21,13 +21,20 @@ function hasGitleaks(): boolean {
 
 vi.setConfig({ testTimeout: 60_000 });
 
-describe.skipIf(!hasGitleaks())('a sync repo that follows an address', () => {
+describe.skipIf(!hasGitleaks())('a sync repo without a copy of the remote branch', () => {
   let tmp: string;
   let w: SyncedWorld;
+  let claudeHome: string;
+
+  const nomad = (...args: string[]): ReturnType<typeof runNomad> => {
+    const env = { ...process.env, NOMAD_REPO: w.repo };
+    return runNomad({ home: w.home, claudeHome, repo: w.repo, hostname: 'test-host', env }, args);
+  };
 
   beforeEach(() => {
     tmp = mkdtempSync(join(tmpdir(), 'nomad-untracked-'));
     w = makeSyncedWorld(tmp);
+    claudeHome = join(w.home, '.claude');
   });
 
   afterEach(() => {
@@ -36,18 +43,6 @@ describe.skipIf(!hasGitleaks())('a sync repo that follows an address', () => {
   });
 
   it('push, pull and sync change nothing, and push keeps the files once fixed', () => {
-    const claudeHome = join(w.home, '.claude');
-    const nomad = (...args: string[]) =>
-      runNomad(
-        {
-          home: w.home,
-          claudeHome,
-          repo: w.repo,
-          hostname: 'test-host',
-          env: { ...process.env, NOMAD_REPO: w.repo },
-        },
-        args,
-      );
     applyFiles(claudeHome, { 'skills/mine/SKILL.md': 'mine\n' });
     w.upstream({
       'shared/skills/theirs/SKILL.md': 'theirs\n',
@@ -88,5 +83,22 @@ describe.skipIf(!hasGitleaks())('a sync repo that follows an address', () => {
       'theirs/SKILL.md': 'theirs',
     });
     expect(w.inOrigin('shared/extras/p/.claude')).toEqual({ 'theirs.md': 'theirs' });
+  });
+
+  it('push deletes nothing when only the pull shows that the copy is missing', () => {
+    applyFiles(claudeHome, { 'skills/mine/SKILL.md': 'mine\n' });
+    w.upstream({ 'shared/skills/theirs/SKILL.md': 'theirs\n' });
+    // The first check does not know a remote by such a name, and git still pulls from it.
+    g(['remote', 'rename', 'origin', 'a+b'], w.repo);
+    g(['config', '--unset-all', 'remote.a+b.fetch'], w.repo);
+    g(['branch', '--unset-upstream'], w.repo);
+    g(['update-ref', '-d', 'refs/remotes/a+b/main'], w.repo);
+    g(['config', 'push.default', 'current'], w.repo);
+
+    const push = nomad('push');
+    expect(push.status).toBe(1);
+    expect(push.stderr).toContain('git does not keep track of the remote branch');
+    expect(w.inOrigin('shared/skills')).toEqual({ 'theirs/SKILL.md': 'theirs' });
+    expect(gitOut(['status', '--porcelain'], w.repo)).toBe('');
   });
 });
