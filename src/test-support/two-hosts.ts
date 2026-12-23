@@ -1,0 +1,118 @@
+import { execFileSync } from 'node:child_process';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { afterEach, beforeEach, expect } from 'vitest';
+
+import { g, gitOut, pushUpstreamChange } from './git.ts';
+import { applyFiles } from './synced.ts';
+import { type Host, makeWorld, runNomad } from './world.ts';
+
+/** Whether `bin` runs on this machine; push needs both git and gitleaks. */
+const hasBinary = (bin: string, arg: string): boolean => {
+  try {
+    execFileSync(bin, [arg], { stdio: 'ignore' });
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/** Push needs both git and gitleaks. */
+export const canPush = hasBinary('git', '--version') && hasBinary('gitleaks', 'version');
+
+export const SKILLS = 'shared/skills';
+export const CLAUDE = 'shared/extras/p/.claude';
+export let tmp: string;
+export let origin: string;
+export let a: Host;
+export let b: Host;
+
+export const projOf = (h: Host): string => join(tmp, `${h.hostname}-proj`);
+export const skillsOf = (h: Host): string => join(h.claudeHome, 'skills');
+export const recordOf = (h: Host): string =>
+  join(h.home, '.cache', 'claude-nomad', `synced-files-${h.hostname}.json`);
+export const writeMap = (logical: string): void => {
+  const projects = { [logical]: { 'host-a': projOf(a), 'host-b': projOf(b) } };
+  const map = JSON.stringify({ projects, extras: { [logical]: ['.claude'] } });
+  pushUpstreamChange(origin, tmp, 'path-map.json', map, 'map');
+  // Push reads the map before it rebases.
+  for (const h of [a, b]) g(['pull', '-q', '--rebase'], h.repo);
+};
+
+/** Change the same files in the skills folder and in the project's `.claude`. */
+export const change = (h: Host, files: Record<string, string | null>): void => {
+  const under = (dir: string): Record<string, string | null> =>
+    Object.fromEntries(Object.entries(files).map(([f, c]) => [`${dir}/${f}`, c]));
+  applyFiles(skillsOf(h), under('tool'));
+  applyFiles(join(projOf(h), '.claude'), under('commands'));
+};
+/** The same two folders on `h`, as paths with content. */
+export const read = (h: Host, file: string): (string | undefined)[] =>
+  [join(skillsOf(h), 'tool', file), join(projOf(h), '.claude', 'commands', file)].map((p) =>
+    existsSync(p) ? readFileSync(p, 'utf8') : undefined,
+  );
+/** The same two folders in origin. */
+export const inOrigin = (file: string, claude = CLAUDE): (string | undefined)[] =>
+  [`${SKILLS}/tool/${file}`, `${claude}/commands/${file}`].map((path) => {
+    const isThere = gitOut(['ls-tree', 'main', '--', path], origin) !== '';
+    return isThere ? gitOut(['show', `main:${path}`], origin) + '\n' : undefined;
+  });
+export const both = (content: string | undefined): (string | undefined)[] => [content, content];
+
+/** Run nomad as on native Windows. Only the platform value is faked, not the file system. */
+export const asWindows = (h: Host, ...args: string[]): string => {
+  const script = "Object.defineProperty(process, 'platform', { value: 'win32' });";
+  const preload = ['--import', `data:text/javascript,${encodeURIComponent(script)}`];
+  const r = runNomad({ ...h, env: { ...h.env, USERPROFILE: h.home } }, args, preload);
+  expect(r.status, r.stdout + r.stderr).toBe(0);
+  return r.stdout + r.stderr;
+};
+
+/** Run nomad and expect `status`; returns everything it printed. */
+export const nomad = (h: Host, args: string[], status = 0): string => {
+  const r = runNomad(h, args);
+  expect(r.status, r.stdout + r.stderr).toBe(status);
+  return r.stdout + r.stderr;
+};
+/** Make origin refuse the next pushes; returns how to undo that. */
+export const refusePushes = (): (() => void) => {
+  const hook = join(origin, 'hooks', 'pre-receive');
+  writeFileSync(hook, '#!/bin/sh\nexit 1\n');
+  chmodSync(hook, 0o755);
+  return () => rmSync(hook);
+};
+
+/** Point `inOrigin` at another bare repo. */
+export const useOrigin = (dir: string): void => {
+  origin = dir;
+};
+
+/** Register the setup: two hosts with the same files, `a` pushed and `b` pulled. */
+export function useTwoHosts(): void {
+  beforeEach(() => {
+    tmp = mkdtempSync(join(tmpdir(), 'nomad-other-files-'));
+    const world = makeWorld(tmp);
+    origin = world.origin;
+    a = world.makeHost('host-a');
+    b = world.makeHost('host-b');
+    pushUpstreamChange(origin, tmp, 'shared/settings.base.json', '{}\n', 'base');
+    writeMap('p');
+    change(a, { 'edit.md': '1\n', 'gone.md': '1\n', 'same.md': '1\n' });
+    applyFiles(projOf(b), { 'README.md': 'x\n' });
+    mkdirSync(b.claudeHome);
+    nomad(a, ['push']);
+    nomad(b, ['pull']);
+  });
+
+  afterEach(() => rmSync(tmp, { recursive: true, force: true }));
+}
