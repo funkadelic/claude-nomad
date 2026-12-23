@@ -298,6 +298,8 @@ function runPullWithBackupTs(
   // every other command/extras/remap module in this codebase).
   const repo = repoHome();
   const backup = backupBase();
+  // First, so that a stop here leaves the sync repo, stuck or not, as it is.
+  ensureClaudeHome(dryRun);
   // Preflight: handle repo stuck mid-rebase or mid-merge. With
   // --force-remote, handleWedge delegates to recoverForceRemote (aborts,
   // safety-diffs, parks stranded commits, resets to origin/main). Without
@@ -322,8 +324,6 @@ function runPullWithBackupTs(
       die(`could not create backup dir: ${(err as Error).message}`);
     }
   }
-  // Before the rebase, so after a stop here the next pull still sees what changed upstream.
-  ensureClaudeHome(dryRun);
   // WET header becomes the tree header (no `pulling` prefix). The dry-run
   // header phrasing is LEFT byte-identical so the readable diff path does
   // not regress. A composing caller prints its own single header instead.

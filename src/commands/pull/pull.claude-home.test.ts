@@ -84,6 +84,17 @@ describe('pull when ~/.claude is missing or is not a folder', () => {
     expect(readFileSync(host.claudeHome, 'utf8')).toBe('keep');
   });
 
+  it('stops before --force-remote resets a stuck sync repo', async () => {
+    const { cmdPull } = await import('./pull.ts');
+    const rebase = join(host.repo, '.git', 'rebase-merge');
+    mkdirSync(rebase);
+    writeFileSync(host.claudeHome, 'keep');
+    cmdPull({ forceRemote: true });
+    expect(errors()).toContain(`cannot use ${host.claudeHome} as a folder`);
+    expect(existsSync(rebase)).toBe(true);
+    expect(process.exitCode).toBe(1);
+  });
+
   it.skipIf(process.platform === 'win32')('writes nothing through a broken link', async () => {
     symlinkSync(join(tmp, 'gone'), host.claudeHome);
     const before = readdirSync(tmp);
