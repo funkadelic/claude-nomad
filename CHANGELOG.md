@@ -2,6 +2,16 @@
 
 ## [0.70.3](https://github.com/funkadelic/claude-nomad/compare/v0.70.2...v0.70.3) (2026-12-23)
 
+### What's new
+
+This release fixes three more ways nomad could lose files you wanted to keep, and two crashes in `nomad pull`. Run `nomad update` on every machine, because each one is protected only after you update it.
+
+* Choosing Drop session when `nomad push` finds a secret no longer deletes the copy of that session you synced earlier. Your local version stays too, and the next push asks about the secret again.
+* `nomad push` could delete files your other machines had synced if Git wasn't tracking your sync repo's remote branch. Now `push`, `pull`, `sync` and `diff` stop and list the commands that fix it. Sync repos set up with `nomad init` aren't affected.
+* If you stage a file with `git add` in a stuck sync repo and then change or delete it, `nomad pull --force-remote` now saves the staged version too, and tells you where the copy is.
+* `nomad pull` no longer crashes on a machine that has no `~/.claude` folder yet. It creates the folder.
+* `nomad pull` no longer crashes when another machine replaced a synced file with a link. Your old file is saved in the backup folder first.
+
 
 ### Fixed
 
