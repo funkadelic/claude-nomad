@@ -13,6 +13,7 @@ import { reportSettingsAheadDrift, stripGsdHooksFromBase } from './settings.ts';
 import { guardGitlinks, guardResolutionModeConflicts } from './guards.ts';
 import { commitAndPush, runDryRunPreview } from './steps.ts';
 import type { DoctorSection } from '../../render/output-tree.ts';
+import { forgetMissingSessions } from '../../sync/forget-missing.ts';
 import { remapExtrasPush } from '../../sync/extras/extras.ts';
 import { syncSharedLinksPush } from '../../sync/links.mirror.ts';
 import { syncSkillsPush } from '../../sync/skills-sync.ts';
@@ -320,7 +321,7 @@ export async function runPushCore(
   const configHash = computeConfigHash();
   const old = readManifest(manifestPath());
   const mapPath = join(repo, 'path-map.json');
-  const { map, selection, deleted, newManifest } = loadSelectionForPush(
+  const { map, selection, deleted, lost, newManifest } = loadSelectionForPush(
     mapPath,
     old,
     scannerVersion,
@@ -341,6 +342,7 @@ export async function runPushCore(
   // current, and before any copy, so a git failure stops the push with nothing written.
   assertTracked(repo, true);
   const synced = readSynced(repo);
+  synced.lostSessions = lost;
   // remapPush runs BEFORE the empty-status check: it produces the diffs status
   // observes, so swapping the order would short-circuit before anything is staged.
   // Wrapped in a spinner: the recursive cpSync session copy is the longest
@@ -398,6 +400,8 @@ export async function runPushCore(
   if (dryRun) reportPush(synced, true);
   else if (!status) {
     recordSynced(map);
+    // The new manifest, which does without them, is only saved after a push.
+    if (lost > 0) forgetMissingSessions();
     // Nothing new went out, so nothing was replaced or sent again.
     reportPush({ ...synced, replaced: [], resent: [] });
     // Only where an earlier push made the commit but could not send it.

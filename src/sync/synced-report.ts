@@ -57,6 +57,26 @@ function reportSkills({ resent, spared, unsent }: SyncedState, dryRun: boolean):
   }
 }
 
+/** Tell the user about files that stay as nothing is left here, and how to delete or restore them. */
+function reportEmptied({ emptied, lostSessions, repo }: SyncedState, dryRun: boolean): void {
+  const verb = dryRun ? 'would keep' : 'kept';
+  const next = (from: string, what: string): string =>
+    `To get them back, run \`nomad pull\`. To delete them ${from}, delete ${what} too, then run \`nomad push\``;
+  for (const { local, repo: folder, count } of emptied) {
+    warn(
+      `nothing you sync is left in ${escapeUnsafe(local)}, so push ${verb} ${fileCount(count)} in the sync repo. ` +
+        next('on all your machines', `the folder ${escapeUnsafe(join(repo, folder))}`),
+    );
+  }
+  if (lostSessions > 0) {
+    warn(
+      `none of the sessions you synced from this machine are left here, so push ${verb} ${lostSessions} session ${lostSessions === 1 ? 'file' : 'files'} in the sync repo. ` +
+        next('from the sync repo', `them in ${escapeUnsafe(join(repo, 'shared', 'projects'))}`) +
+        '. Your other machines keep their copies and can send them again',
+    );
+  }
+}
+
 /** Tell the user what push replaced, left alone, kept or held back, and what to do next. */
 export function reportPush(state: SyncedState, dryRun = false): void {
   if (state.replaced.length > 0) {
@@ -66,6 +86,7 @@ export function reportPush(state: SyncedState, dryRun = false): void {
         `To see earlier versions, run for example \`${git}\``,
     );
   }
+  reportEmptied(state, dryRun);
   reportNotSent(state, dryRun);
   reportSkills(state, dryRun);
   if (state.left > 0) {

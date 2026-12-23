@@ -570,6 +570,7 @@ describe('session files another machine changed', () => {
   describe('deleted here', () => {
     it.each([false, true])('only what no other machine changed goes (full scan: %s)', (full) => {
       sent({ 's.jsonl': '1\n', 't.jsonl': '1\n', 's/sub.jsonl': '1\n', 'u.jsonl': '1\n' });
+      sent({ 'stays.jsonl': '1\n' });
       there({ 's.jsonl': '1\n2b\n', 's/sub.jsonl': '1\n2b\n', 'u.jsonl': null });
       gone('s.jsonl', 't.jsonl', 's', 'u.jsonl');
       const said = push({ full });
@@ -582,6 +583,7 @@ describe('session files another machine changed', () => {
     });
 
     it('a session that grew while it was being pushed goes too', () => {
+      sent({ 'stays.jsonl': '1\n' });
       here('s.jsonl', '1\n');
       push({ meanwhile: () => appendFileSync(join(local, 's.jsonl'), '2\n') });
       expect(inRepo('s.jsonl')).toBe('1\n2\n');
@@ -602,7 +604,7 @@ describe('session files another machine changed', () => {
     });
 
     it('puts back a kept file that a stopped push had removed', () => {
-      sent({ 's.jsonl': '1\n' });
+      sent({ 's.jsonl': '1\n', 'stays.jsonl': '1\n' });
       there({ 's.jsonl': '1\n2b\n' });
       gone('s.jsonl');
       rmSync(join(repo, P), { recursive: true });
@@ -894,7 +896,7 @@ describe('session files another machine changed', () => {
   });
 
   it('looks again at a dropped file where the sync repo has a folder', () => {
-    sent({ 's/k/in.md': '1\n' });
+    sent({ 's/k/in.md': '1\n', 'stays.jsonl': '1\n' });
     gone('s/k');
     here('s/k', 'token');
     here('o.jsonl', '1\n');
@@ -905,7 +907,7 @@ describe('session files another machine changed', () => {
   });
 
   it('looks again at a dropped file whose folder is a file in the sync repo', () => {
-    sent({ 's/k': '1\n' });
+    sent({ 's/k': '1\n', 'stays.jsonl': '1\n' });
     gone('s/k');
     here('s/k/in.md', 'token');
     here('o.jsonl', '1\n');

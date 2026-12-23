@@ -48,6 +48,10 @@ export type SyncedState = {
   unsent: string[];
   /** New files not sent because another machine's `.gitignore` hides them. */
   hidden: string[];
+  /** Folders with nothing left here, whose files push kept, and how many those are. */
+  emptied: { local: string; repo: string; count: number }[];
+  /** How many sessions push kept, as none this machine had is left. */
+  lostSessions: number;
   /** `recordKey` of every file push copied into the sync repo. */
   sent: Set<string>;
   /** Content the sync repo ever had in a skill; read by `synced-history.ts` when needed. */
@@ -214,6 +218,8 @@ const emptyState = (repo: string): SyncedState => ({
   spared: [],
   unsent: [],
   hidden: [],
+  emptied: [],
+  lostSessions: 0,
   sent: new Set(),
   keptIgnores: new Map(),
   unsure: new Set(),

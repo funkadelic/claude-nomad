@@ -55,6 +55,9 @@ project's `.claude`, and you pushed before pulling, pull names up to ten of the 
 counts the rest. It leaves such a skill alone if you changed or added a file in it. `nomad diff` and
 `--dry-run` do not list removals.
 
+If a pull stops early, files you had deleted before it can come back. Delete them again after a pull
+that finished.
+
 Pull never removes or replaces a file that exists only here and that a `.gitignore` inside one of
 these folders hides. The same goes for shared folders on native Windows. If another machine changes
 that `.gitignore` so the file would show, pull leaves that change out and tells you how many files
@@ -195,7 +198,8 @@ for an old copy. It then keeps the version in the sync repo and names the file. 
 again, and push.
 
 A deletion goes out only if the session was on this machine at your last push that sent something.
-Otherwise it stays and comes back on the next pull. Without a record of the last push, push keeps
+Otherwise it stays and comes back on the next pull. If none of the sessions you synced are left in
+any project, push deletes [none of them](#when-nothing-is-left-in-a-folder). Without a record of the last push, push keeps
 every synced session and tells you how many files that is.
 
 A full scan also copies this machine's other sessions into the sync repo again, and clears what a
@@ -268,6 +272,24 @@ itself is left alone.
 On native Windows, a shared folder that the sync repo does not have yet stays on this machine until
 you run `nomad adopt <name>`. If `shared/<name>` is a broken link or cannot be read, push skips that
 name and warns you. If a file inside a shared folder here cannot be read, push stops and names it.
+
+### When nothing is left in a folder
+
+Something other than you can delete `~/.claude` and make it again. So push deletes nothing from the
+sync repo when none of your files are left in `~/.claude/skills` or in a project's `.claude`, or when
+none of the sessions you synced are left in any project. It tells you once per folder, and once
+for the sessions, with two ways to go on:
+
+- **To get the files back,** run `nomad pull`.
+- **To delete skills or `.claude` files on all your machines,** delete the folder the message names in
+  the sync repo too, or only the files you want gone, then run `nomad push`. You also need this after
+  you delete your only skill.
+- **To delete sessions from the sync repo,** delete them in its `shared/projects` folder too, then run
+  `nomad push`. Your other machines keep their copies and can send them again.
+
+Private files and files that never sync do not count. If you add a file to the folder before you
+push, push treats the missing files as deleted if it has a record of them from an earlier push or
+pull. On native Windows, an emptied shared folder such as `commands` also counts as deleted.
 
 ### Private files in shared folders
 

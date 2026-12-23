@@ -6,6 +6,7 @@
 
 import { basename, dirname, join } from 'node:path';
 
+import { lexists } from '../core/fs-presence.ts';
 import { looseKey } from './remap.head.ts';
 import { parentsOf } from './remap.mirror.ts';
 import { listFiles } from './remap.size.ts';
@@ -56,6 +57,8 @@ export type SyncedPlan = {
   unsent: string[];
   /** New files that another machine's `.gitignore` hides, so git will not commit them. */
   hidden: string[];
+  /** How many files stay in the sync repo because this folder has nothing left (`isEmptied`). */
+  emptied: number;
   /** Every file git will not commit. */
   ignored: Set<string>;
   /** Links to their own copy in the sync repo. What is there is this machine's, so push leaves it. */
@@ -203,6 +206,22 @@ function keepTheirRules(rows: SyncedRow[], inUse: Set<string>): string[] {
   return kept.filter((r) => r.ids.length > 0 && isChangedHere(r)).map((r) => r.rel);
 }
 
+/**
+ * Whether a skills folder or a project's `.claude` that was synced here has no file left that push
+ * would send. Something may have deleted the folder and made it again, so that is no deletion.
+ */
+const isEmptied = (
+  root: SyncedRoot,
+  state: SyncedState,
+  rows: SyncedRow[],
+  isIgnored: (r: SyncedRow) => boolean,
+  linked: ReadonlySet<string>,
+): boolean =>
+  root.skills !== undefined &&
+  state.record?.[folderKey(root)] !== undefined &&
+  linked.size === 0 &&
+  rows.every((r) => r.ids.length === 0 || r.verdict === 'hold' || isIgnored(r));
+
 /** Most times a folder is planned again. Two are enough in all known cases. */
 const MAX_ROUNDS = 5;
 
@@ -261,11 +280,15 @@ function planOnce(
     [...hidden.keys()].filter((r) => isSent(r) && !isCache(r.rel) && isBlocked(r) === is),
   );
   for (const r of rows) if (isIgnored(r) && isBlocked(r)) r.verdict = 'leave';
-  const notes = decideSkills(
-    root,
-    state,
-    rows.filter((r) => r.verdict !== 'hold' && !(isPull ? dropped.has(r) : isIgnored(r))),
-  );
+  const isEmpty = isEmptied(root, state, rows, isIgnored, linked);
+  const gone = rows.filter((r) => isEmpty && r.ids.length === 0 && r.theirs !== undefined);
+  // Those the user deleted from the sync repo folder as well should go.
+  for (const r of gone) r.verdict = lexists(join(state.repo, r.repoPath)) ? 'keep' : 'delete';
+  const kept = gone.filter((r) => r.verdict === 'keep');
+  const counted = isEmpty
+    ? []
+    : rows.filter((r) => r.verdict !== 'hold' && !(isPull ? dropped.has(r) : isIgnored(r)));
+  const notes = decideSkills(root, state, counted);
   const keptRules = keepTheirRules(rows, new Set(hidden.values()));
 
   const pick = (...verdicts: Verdict[]): string[] =>
@@ -286,13 +309,16 @@ function planOnce(
     ],
     replaced: [
       ...pick('replace'),
-      ...rows.filter((r) => r.verdict === 'delete' && r.theirs !== r.base).map((r) => r.rel),
+      ...rows
+        .filter((r) => !isEmpty && r.verdict === 'delete' && r.theirs !== r.base)
+        .map((r) => r.rel),
       ...inTheWay,
     ],
     left: pick('leave'),
     // Something that is neither a file nor a link is `keep` too, and not in the sync repo.
     kept: pick('keep').filter((rel) => state.theirs.has(repoPathOf(root, rel)) && !isInTheWay(rel)),
     held: pick('hold'),
+    emptied: kept.some((r) => r.mine !== undefined) ? kept.length : 0,
     unchecked,
     ...notes,
     unsent: [...notes.unsent, ...keptRules, ...blocked.map((r) => r.rel)],

@@ -176,8 +176,9 @@ export function recordSynced(map: PathMap | null, { ts, synced, only }: After = 
         ({ root }) => isAway(root) === is && (only === undefined || only.repo === root.repo),
       ),
     );
+    const plans = folders.map(({ root }) => planFiles(root, state));
     const rowsOf = (): SyncedRow[][] => folders.map(({ root }) => planFiles(root, state).rows);
-    let rows = rowsOf();
+    let rows = plans.map((plan) => plan.rows);
     if (ts !== undefined) {
       // A project over the home folder also covers `~/.claude/skills`, and may still have the file.
       const held = new Set(
@@ -201,6 +202,8 @@ export function recordSynced(map: PathMap | null, { ts, synced, only }: After = 
     folders.forEach(({ root }, i) => {
       const hasRecord = state.record?.[folderKey(root)] !== undefined;
       files[folderKey(root)] = { size: 0, mtime: 0, hash: ABSENT };
+      // Push has named the files of an emptied folder. Forgotten, they stay without a word.
+      if (!isPull && plans[i].emptied > 0) return;
       for (const row of rows[i]) {
         const entry = entryOf(row, state, { ...after, hasRecord });
         if (entry !== undefined) files[recordKey(row)] = entry;
