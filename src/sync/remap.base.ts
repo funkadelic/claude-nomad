@@ -84,8 +84,6 @@ function copiedFiles(
     const dir = dirs.get(logical);
     const src = dir === undefined ? undefined : join(dir, ...rest);
     if (src === undefined || !existsSync(src) || !statSync(src).isFile()) continue;
-    // The pull kept a file here, so what was last in sync stays on record.
-    if (linkTarget(join(repo, path)) !== undefined && linkTarget(src) === undefined) continue;
     const look = looks.get(src);
     const isSynced = same.has(path) && statSync(join(repo, path)).size === look?.size;
     const hash = known[src]?.blob === blob ? known[src].hash : '';

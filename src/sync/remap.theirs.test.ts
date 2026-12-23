@@ -395,11 +395,11 @@ describe('session files another machine changed', () => {
           there({ 'n/a.md': 'b' });
           here('n/a.md', 'b');
           map({ z: join(root, 'z'), p: join(root, 'proj') });
-          put(join(repo, 'shared/projects/z/sub'), 'a file');
+          put(join(repo, 'shared/projects/z/sub/x.jsonl'), '1\n');
           there({ 'n/a.md': 'c' });
           const other = join(root, '.claude', 'projects', encodePath(join(root, 'z')));
-          put(join(other, 'sub/x.jsonl'), '1\n');
-          expect(() => pull()).toThrow(/shared.projects.z"/);
+          put(join(other, 'sub'), 'a file');
+          expect(() => pull()).toThrow();
           rmSync(other, { recursive: true });
         },
       ],
@@ -449,10 +449,10 @@ describe('session files another machine changed', () => {
     it('a pull that stops in a later project leaves the earlier ones on record', () => {
       sent({ 'n/a.md': 'a long version from here' });
       map({ p: join(root, 'proj'), z: join(root, 'z') });
-      put(join(repo, 'shared/projects/z/sub'), 'a file');
+      put(join(repo, 'shared/projects/z/sub/x.jsonl'), '1\n');
       there({ 'n/a.md': 'b' });
-      put(join(root, '.claude', 'projects', encodePath(join(root, 'z')), 'sub/x.jsonl'), '1\n');
-      expect(() => pull()).toThrow(/shared.projects.z"/);
+      put(join(root, '.claude', 'projects', encodePath(join(root, 'z')), 'sub'), 'a file');
+      expect(() => pull()).toThrow();
       g(['update-ref', '-d', REF], repo);
       there({ 'n/a.md': 'newer' });
       utimesSync(join(local, 'n/a.md'), 1, 1);

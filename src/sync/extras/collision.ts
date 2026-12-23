@@ -126,7 +126,7 @@ function replaceFile(src: string, dst: string, isKept: IsKept): boolean {
  * `cpSync` throws `EINVAL` / `ENOTEMPTY` or one of the documented `ERR_FS_CP_*`
  * codes; this converts any of them into a `NomadFatal` that names the colliding
  * path, so callers surface an actionable message instead of a raw stack trace.
- * With `isKept`, for pulls, a file in the way of a link or a directory is
+ * With `isKept`, for the `.planning` pull, a file in the way of a link or a directory is
  * replaced (`replaceFile`), and a directory in the way of a link is a collision
  * too: it may hold files only this machine has. Any other I/O error
  * propagates unchanged. The single source of truth for that guard, shared by the
@@ -137,7 +137,7 @@ function replaceFile(src: string, dst: string, isKept: IsKept): boolean {
  * @param dst - Destination path.
  * @param filter - `cpSync` entry filter.
  * @param label - Function name to prefix the collision message with.
- * @param isKept - Only for a pull. In the sync repo, the file in the way is another machine's.
+ * @param isKept - Leave out for a copy into the sync repo: there the file in the way is another machine's.
  */
 export function cpSyncGuarded(
   src: string,

@@ -2,7 +2,6 @@ import { cpSync, existsSync, mkdirSync, readdirSync, rmSync, statSync } from 'no
 import { join, relative, sep } from 'node:path';
 
 import { assertSafeLogical } from '../core/config.sharedDirs.guard.ts';
-import { type IsKept } from './extras/collision.ts';
 import { cpSyncGuarded, stripCollidingDstSymlinks } from './extras/core.ts';
 import { assertSafeLocalRoot } from './extras/guards.ts';
 import { claudeHome, manifestPath, repoHome, HOST, type PathMap } from '../core/config.ts';
@@ -23,7 +22,6 @@ import { assertPlainProjectsRoot, skipForSelection } from './remap.selective.ts'
 import { skipOversize } from './remap.size.ts';
 import { closeTheirs, isSuperseded, openTheirs } from './remap.theirs.ts';
 import { readSynced, type SyncedState } from './synced-state.ts';
-import { keepsUnsent } from './unsent-edit.ts';
 import { die, item, log } from '../core/utils.ts';
 import { backupBeforeWrite, backupRepoWrite, renameAtomicRetry } from '../core/utils.fs.ts';
 import { encodePath, readPathMap } from '../core/utils.json.ts';
@@ -71,11 +69,11 @@ function atomicMirror(src: string, dst: string, options: Parameters<typeof cpSyn
  * hosts (see nodejs/node issue 41693). Pull-only: `remapPush` merges through
  * `planProject`.
  *
- * The copy runs through `cpSyncGuarded` so an upstream type flip in a session
- * tree (e.g. a `subagents/` dir replaced by a regular `subagents` file) surfaces
- * as an actionable `NomadFatal`, matching the `.planning` extras overlays rather
- * than crashing `cmdPull` with a raw fs error. A file that became a link or a
- * directory is replaced, unless it has unsent changes.
+ * The copy runs through `cpSyncGuarded` so an upstream file/directory type flip
+ * in a session tree (e.g. a `subagents/` dir replaced by a regular `subagents`
+ * file) surfaces as an actionable `NomadFatal` pointing at
+ * `nomad pull --force-remote`, matching the `.planning` extras overlays rather
+ * than crashing `cmdPull` with a raw fs error.
  *
  * A `.jsonl` whose local copy grew since the last push (longer, and starting
  * with the repo bytes) keeps the local copy instead of being truncated. One that is unchanged since
@@ -87,7 +85,6 @@ function atomicMirror(src: string, dst: string, options: Parameters<typeof cpSyn
  * @param kept - Collects the absolute local paths of the grown transcripts kept.
  * @param looks - Collects how each copied file looked right after its copy.
  * @param isGrown - Whether to keep a local transcript, by its repo and local path.
- * @param isKept - Whether to keep a local file where the repo has a link or a folder.
  */
 function overlaySessionDir(
   src: string,
@@ -95,7 +92,6 @@ function overlaySessionDir(
   kept: string[],
   looks: Map<string, Look>,
   isGrown: typeof isGrownEntry,
-  isKept: IsKept,
 ): void {
   stripCollidingDstSymlinks(src, dst, () => false);
   let last: string | undefined;
@@ -119,7 +115,6 @@ function overlaySessionDir(
       return false;
     },
     'overlaySessionDir',
-    isKept,
   );
   lookAtLast();
 }
@@ -271,9 +266,7 @@ export function remapPull(
       backupBeforeWrite(dst, ts);
       // Retain-merge overlay (never mirror-replace): local-only transcripts,
       // subagents/ dirs, and memory/ files absent from the repo survive the pull.
-      overlaySessionDir(src, dst, kept, looks, isGrown, (repoFile, file) =>
-        keepsUnsent(repo, repoFile, file),
-      );
+      overlaySessionDir(src, dst, kept, looks, isGrown);
       pulled.push(logical);
       dirs.set(logical, dst);
     }
