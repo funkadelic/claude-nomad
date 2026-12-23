@@ -62,13 +62,9 @@ function isInsidePlanningRoot(parentReal: string, rootReal: string): boolean {
 
 /**
  * Delete one resolved target after the safety checks pass, then prune empty
- * ancestors up to `planningRoot`. Skips the delete when `repoCounterpart`
- * still exists, since a case-only rename on a case-insensitive filesystem
- * resolves the old name to the new file and deleting would undo the overlay.
+ * ancestors up to `planningRoot`.
  */
-function deletePlanningTarget(target: string, planningRoot: string, repoCounterpart: string): void {
-  if (existsSync(repoCounterpart)) return;
-
+function deletePlanningTarget(target: string, planningRoot: string): void {
   // Verify the parent's real path is inside the planning root,
   // guarding against deletion through an intermediate symlink.
   const parentReal = tryRealpath(dirname(target));
@@ -229,11 +225,16 @@ function applyPlanningDeletes(
   }
 
   // Snapshot the host-side .planning tree before any delete so locally-
-  // diverged edits can be recovered. cpSync force:false makes this
-  // idempotent if the overlay already took a snapshot for this ts.
-  backupExtrasWrite(planningRoot, ts, t.localRoot);
+  // diverged edits can be recovered. The overlay took one already if the repo
+  // still has the folder, and may since have put a link or folder over a file.
+  if (!existsSync(join(repo, 'shared', 'extras', t.logical, t.dirname))) {
+    backupExtrasWrite(planningRoot, ts, t.localRoot);
+  }
 
   for (const { target, relToLocal, repoRel } of pairs) {
+    // The path is still in the repo when a folder took the file's place, or when a
+    // case-insensitive disk finds a renamed file by its old name.
+    if (existsSync(join(repo, repoRel))) continue;
     // Delete-vs-edit conflict: keep a file the host edited locally since the
     // last sync. The dry-run preview emits the same WARN via
     // keptDeletePreview; the wet pull emits it here.
@@ -241,11 +242,7 @@ function applyPlanningDeletes(
       warn(keptDeleteWarnLine(t.logical, relToLocal));
       continue;
     }
-    deletePlanningTarget(
-      target,
-      planningRoot,
-      join(repo, 'shared', 'extras', t.logical, relToLocal),
-    );
+    deletePlanningTarget(target, planningRoot);
   }
 }
 

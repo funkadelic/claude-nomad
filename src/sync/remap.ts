@@ -69,11 +69,11 @@ function atomicMirror(src: string, dst: string, options: Parameters<typeof cpSyn
  * hosts (see nodejs/node issue 41693). Pull-only: `remapPush` merges through
  * `planProject`.
  *
- * The copy runs through `cpSyncGuarded` so an upstream file/directory type flip
- * in a session tree (e.g. a `subagents/` dir replaced by a regular `subagents`
- * file) surfaces as an actionable `NomadFatal` pointing at
- * `nomad pull --force-remote`, matching the `.planning` extras overlays rather
- * than crashing `cmdPull` with a raw fs error.
+ * The copy runs through `cpSyncGuarded` so an upstream type flip in a session
+ * tree (e.g. a `subagents/` dir replaced by a regular `subagents` file) surfaces
+ * as an actionable `NomadFatal`, matching the `.planning` extras overlays rather
+ * than crashing `cmdPull` with a raw fs error. A file that became a link or a
+ * directory is replaced.
  *
  * A `.jsonl` whose local copy grew since the last push (longer, and starting
  * with the repo bytes) keeps the local copy instead of being truncated. One that is unchanged since

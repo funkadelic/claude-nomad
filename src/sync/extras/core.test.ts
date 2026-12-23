@@ -4,6 +4,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readlinkSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -1112,6 +1113,21 @@ describe('copyExtrasFilteredPreservingBy repo-side dir/file type-flip guard', ()
     rmSync(tmpSrc, { recursive: true, force: true });
     rmSync(tmpDst, { recursive: true, force: true });
   });
+
+  it.skipIf(process.platform === 'win32')(
+    'puts a link in place of a single shared file',
+    async () => {
+      const src = join(tmpSrc, 'CLAUDE.md');
+      const dst = join(tmpDst, 'CLAUDE.md');
+      symlinkSync('other.md', src);
+      writeFileSync(dst, 'local\n');
+
+      const { copyExtrasFilteredPreservingBy } = await import('./core.ts');
+      copyExtrasFilteredPreservingBy(src, dst, () => false);
+
+      expect(readlinkSync(dst)).toBe('other.md');
+    },
+  );
 
   it('throws NomadFatal with recovery advice when repo src is a FILE but local dst is a directory', async () => {
     // copySharedLinkPull feeds single-FILE sources (CLAUDE.md, my-statusline.cjs)
