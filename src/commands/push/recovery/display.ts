@@ -147,6 +147,11 @@ export function sharedFingerprintPeers(groups: Finding[][], index: number): numb
   return groups.filter((g, i) => i !== index && g[0].Fingerprint === target).length;
 }
 
+/** Whether the menu offers Redact, and what to say about it. */
+type RedactOffer = { isOffered: boolean; note: string | null };
+
+const OFFERED: RedactOffer = { isOffered: true, note: null };
+
 /** Menu text of each action. */
 const MENU: Record<FindingAction, string> = {
   redact: '[R]edact',
@@ -197,7 +202,7 @@ export function buildPromptHeader(
   readLine: (file: string, line: number) => string | null,
   peers = 0,
   siblings: Finding[] = [],
-  redact: { isOffered: boolean; note: string | null } = { isOffered: true, note: null },
+  redact: RedactOffer = OFFERED,
 ): string {
   const first = group[0];
   const headerLine =

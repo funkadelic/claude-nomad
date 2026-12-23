@@ -23,9 +23,9 @@ function sourceOf(f: Finding, map: PathMap): string | undefined {
     return project && join(claudeHome(), top, encodePath(project), ...rest.slice(1));
   }
   // Only native Windows copies shared names; elsewhere they are links into the sync repo.
-  const isCopied =
-    process.platform === 'win32' && allSharedLinks(map, { quiet: true }).some((n) => n === top);
-  return isCopied ? join(claudeHome(), top, ...rest) : undefined;
+  if (process.platform !== 'win32') return undefined;
+  const copied: readonly string[] = allSharedLinks(map, { quiet: true });
+  return copied.includes(top) ? join(claudeHome(), top, ...rest) : undefined;
 }
 
 /** Why Redact cannot clean the file of a finding outside a session, or `null` when it can. */
