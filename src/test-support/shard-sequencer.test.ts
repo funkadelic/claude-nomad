@@ -20,7 +20,7 @@ describe('assignShards', () => {
 
   it('spreads the slow files so the shards take about the same time', () => {
     const shards = assignShards(FILES, 3);
-    const loads = shards.map((s) => s.reduce((sum, path) => sum + (MINUTES[path] ?? 0.055), 0));
+    const loads = shards.map((s) => s.reduce((sum, path) => sum + (MINUTES[path] ?? 0.046), 0));
     expect(Math.max(...loads) - Math.min(...loads)).toBeLessThan(1);
     expect(shards.map((s) => s[0]).sort()).toEqual(SLOW.slice(0, 3).sort());
   });

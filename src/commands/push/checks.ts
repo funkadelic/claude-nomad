@@ -25,8 +25,11 @@ import { delimiter, join } from 'node:path';
 import { prepareFirstPush } from './first-push.ts';
 import { resolveTomlConfig } from './gitleaks.config.ts';
 import { assertNoAutostashConflict } from '../autostash-guard.ts';
+import { pullSaving } from '../save-replaced.ts';
 import { classifyWedge, unmergedIndexRunbookText, wedgeMarkerRunbookText } from '../pull/wedge.ts';
+import { backupBase } from '../../core/config.ts';
 import { EXIT } from '../../core/exit-codes.ts';
+import { freshBackupTs } from '../../core/utils.fs.ts';
 import { forwardGitStderr, NomadFatal } from '../../core/utils.ts';
 
 /**
@@ -214,17 +217,22 @@ export function assertNotWedged(repo: string): void {
  *
  * @param repo Repo root resolved once by the calling command.
  * @param dryRun When `true`, the first-push setup changes nothing.
+ * @param ts Backup timestamp for files that are not in git and that the rebase replaces.
  */
-export function rebaseBeforePush(repo: string, dryRun = false): void {
+export function rebaseBeforePush(
+  repo: string,
+  dryRun = false,
+  ts = freshBackupTs(backupBase()),
+): void {
   assertNotWedged(repo);
   // First push to an empty remote: nothing to pull, so skip the rebase.
   if (prepareFirstPush(repo, dryRun)) return;
   try {
-    execFileSync('git', ['pull', '--rebase', '--autostash'], {
-      cwd: repo,
-      stdio: ['ignore', 'pipe', 'pipe'],
+    pullSaving(repo, ts, ['pull', '--rebase', '--autostash'], (args) => {
+      execFileSync('git', args, { cwd: repo, stdio: ['ignore', 'pipe', 'pipe'] });
     });
   } catch (err) {
+    if (err instanceof NomadFatal) throw err;
     const e = err as NodeJS.ErrnoException & { stderr?: Buffer };
     if (e.stderr) forwardGitStderr(e.stderr);
     throw new NomadFatal(

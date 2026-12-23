@@ -331,7 +331,7 @@ export async function runPushCore(
   // now): surfaces remote conflicts against the user's committed state, not
   // against in-flight remapPush copies. Runs under dryRun too so the network round-trip mirrors a real push.
   withSpinner('Rebasing onto origin', () =>
-    rebaseHolding(repo, left, () => rebaseBeforePush(repo, dryRun)),
+    rebaseHolding(repo, left, () => rebaseBeforePush(repo, dryRun, ts)),
   );
   dropUnmappedCopies(repo, left, ts);
   // What the other machines have, and what was last in sync here. After the rebase, so it is

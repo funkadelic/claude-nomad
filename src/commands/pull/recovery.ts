@@ -11,8 +11,8 @@
  *
  * The single safety gate: any touch of a synced-config path (PUSH_ALLOWED_STATIC)
  * is a hard refusal. Committed stranded work is preserved on the parking branch
- * (recoverable there and via git reflog), and untracked files survive the reset
- * entirely. The one discard that is NOT recoverable is an UNCOMMITTED change to a
+ * (recoverable there and via git reflog), and untracked files survive the reset,
+ * or are saved first if something else takes their place. The one discard that is NOT recoverable is an UNCOMMITTED change to a
  * tracked, non-synced-config path (tool-source under `shared/projects/**` or
  * `shared/extras/**`): `git branch <name> HEAD` captures only committed state, so
  * `git reset --hard` drops it. That is acceptable because those trees are
@@ -20,11 +20,12 @@
  * reversible.
  */
 
-import { PUSH_ALLOWED_STATIC } from '../../core/config.ts';
+import { backupBase, PUSH_ALLOWED_STATIC } from '../../core/config.ts';
 import { noteHidden } from '../held-files.ts';
+import { savingReplaced } from '../save-replaced.ts';
 import type { WedgeMode } from './wedge.ts';
 import { die, gitOrFatal, log } from '../../core/utils.ts';
-import { nowTimestamp } from '../../core/utils.fs.ts';
+import { freshBackupTs, nowTimestamp } from '../../core/utils.fs.ts';
 import { gitCapture, parseDirtyPaths } from './recovery.git.ts';
 
 /**
@@ -128,14 +129,20 @@ export function freshStrandedBranch(repo: string): string {
  *
  * @param mode   Current wedge state ('rebase' or 'merge').
  * @param repo   Absolute path to REPO_HOME.
+ * @param ts     Backup timestamp for files that are not in git and that git replaces here.
  */
-export function recoverForceRemote(mode: NonNullable<WedgeMode>, repo: string): void {
+export function recoverForceRemote(
+  mode: NonNullable<WedgeMode>,
+  repo: string,
+  ts = freshBackupTs(backupBase()),
+): void {
   // Step 1: abort the in-progress operation (must match the verb to the mode).
-  if (mode === 'merge') {
-    gitOrFatal(['merge', '--abort'], 'git merge --abort', repo);
-  } else {
-    gitOrFatal(['rebase', '--abort'], 'git rebase --abort', repo);
-  }
+  // It brings back the files of the commit from before the operation. ORIG_HEAD may not name that
+  // one any more, as a `git reset` in the meantime changes it.
+  const before = ['ORIG_HEAD', 'rebase-merge/orig-head', 'rebase-apply/orig-head'];
+  savingReplaced(repo, ts, ['HEAD', ...before], () =>
+    gitOrFatal([mode, '--abort'], `git ${mode} --abort`, repo),
+  );
 
   // The reset below can bring another machine's .gitignore, like a rebase. Also before a refusal, as
   // its message has the user do that reset by hand.
@@ -179,8 +186,7 @@ export function recoverForceRemote(mode: NonNullable<WedgeMode>, repo: string): 
         '\nThe comparison runs both ways, so a path can be listed because origin/main is ahead of\n' +
         'you, with nothing of yours at risk on it.\n' +
         '\nManual recovery. Step 1 is not optional: this refusal happens BEFORE recovery parks your\n' +
-        'local commits, so nothing has been saved for you yet and step 3 discards whatever is not\n' +
-        'on another ref.\n' +
+        'local commits, so they are not saved yet and step 3 discards whatever is not on another ref.\n' +
         '  1. git branch nomad-rescue HEAD   (keeps every local commit)\n' +
         '  2. copy any uncommitted work above OUT of the repo (it exists nowhere else)\n' +
         '  3. git reset --hard origin/main   (this is what clears the refusal)\n' +
@@ -198,7 +204,9 @@ export function recoverForceRemote(mode: NonNullable<WedgeMode>, repo: string): 
   gitOrFatal(['branch', branchName, 'HEAD'], 'park stranded commits', repo);
 
   // Step 5: reset hard to origin/main.
-  gitOrFatal(['reset', '--hard', 'origin/main'], 'reset to origin/main', repo);
+  savingReplaced(repo, ts, ['origin/main'], () =>
+    gitOrFatal(['reset', '--hard', 'origin/main'], 'reset to origin/main', repo),
+  );
 
   // Log a summary for the user.
   const strandedLog = gitCapture(['log', '--oneline', `origin/main..${branchName}`], repo);

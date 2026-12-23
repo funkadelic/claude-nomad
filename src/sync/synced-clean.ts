@@ -4,12 +4,14 @@
  */
 
 import {
+  closeSync,
   existsSync,
   lstatSync,
   mkdirSync,
+  openSync,
   readdirSync,
-  readFileSync,
   readlinkSync,
+  readSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -90,7 +92,7 @@ function localFolders(repo: string): (folder: string) => string {
 }
 
 /** Back up a copy. A link is saved as a link: copying one whose target is gone fails. */
-function backUp(path: string, ts: string, repo: string): void {
+export function backUp(path: string, ts: string, repo: string): void {
   if (!lstatSync(path).isSymbolicLink()) return backupRepoWrite(path, ts, repo);
   const dst = join(backupBase(), ts, 'repo', relative(repo, path));
   // The native Windows mirror may have saved the whole folder earlier in this pull.
@@ -108,11 +110,29 @@ function isSameFile(copy: string, local: string): boolean {
   return places.some((y) => x.ino === y.ino && x.dev === y.dev);
 }
 
+/** Whether two files of one size have the same bytes. In parts, as Node reads no file over 2 GiB. */
+function isSameBytes(a: string, b: string): boolean {
+  const fds: number[] = [];
+  try {
+    // One by one, so that the first is closed when the second does not open.
+    fds.push(openSync(a, 'r'));
+    fds.push(openSync(b, 'r'));
+    const [x, y] = [Buffer.alloc(1 << 20), Buffer.alloc(1 << 20)];
+    for (;;) {
+      const [n, m] = [readSync(fds[0], x), readSync(fds[1], y)];
+      if (!x.subarray(0, n).equals(y.subarray(0, m))) return false;
+      if (n === 0) return true;
+    }
+  } finally {
+    fds.forEach(closeSync);
+  }
+}
+
 /** Whether both are files, or links, with the same content. */
-function isSameContent(a: string, b: string): boolean {
+export function isSameContent(a: string, b: string): boolean {
   const [x, y] = [a, b].map((path) => lstatSync(path));
   if (x.isSymbolicLink() && y.isSymbolicLink()) return readlinkSync(a) === readlinkSync(b);
-  return x.isFile() && y.isFile() && x.size === y.size && readFileSync(a).equals(readFileSync(b));
+  return x.isFile() && y.isFile() && x.size === y.size && isSameBytes(a, b);
 }
 
 /** `ignoredIn` for the folder's own `.gitignore` files, stopping when git cannot say. */

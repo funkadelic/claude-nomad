@@ -62,7 +62,7 @@ it concerns. To take the new version, move or delete those files and pull again.
 
 | Flag | Description |
 | ---- | ----------- |
-| `--dry-run` | Preview symlinks, the `settings.json` diff, sessions that would be overwritten or kept, extras and warnings. Takes the lock and updates the sync repo first, so the preview matches the remote. Writes nothing to `~/.claude/`. Exits 0 even when a real pull would stop because of your settings. |
+| `--dry-run` | Preview symlinks, the `settings.json` diff, sessions that would be overwritten or kept, extras and warnings. Takes the lock and updates the sync repo first, so the preview matches the remote. Writes nothing to `~/.claude/`, apart from what that update changes in [linked shared folders](#private-files-in-shared-folders). Exits 0 even when a real pull would stop because of your settings. |
 | `--force-remote` | Recover a stuck sync repo, then pull. **Stuck mid-rebase or mid-merge:** aborts it, parks your unsent commits on a `nomad/stranded-<ts>` branch and resets to `origin/main`. The reset throws away uncommitted changes, including edits in your own `sharedDirs` folders, so copy those out first. Refuses if most other shared config differs from the remote. **Unmerged files with nothing in progress:** clears the index and keeps your files. If any of them still hold conflict content, it stops with exit code 4 and names them; resolve them, then pull again. If the repo is not stuck, or nomad cannot tell, it says so and pulls normally. Cannot be combined with `--dry-run`. See the [FAQ](/claude-nomad/faq/#state-1-stuck-mid-rebase-or-mid-merge). |
 
 ### Shared config on native Windows
@@ -145,7 +145,7 @@ repo, scan them for secrets, commit and push.
 
 | Flag | Description |
 | ---- | ----------- |
-| `--dry-run` | Run the checks and the secret scan on a temporary copy. Commits and pushes nothing and writes nothing to `~/.claude/`, but updates the sync repo first. Exits 5 if it finds a leak or the scan gives no readable report, and 1 if the scan cannot run or GitHub says the repo is not private. |
+| `--dry-run` | Run the checks and the secret scan on a temporary copy. Updates the sync repo first. Commits and pushes nothing and writes nothing to `~/.claude/`, apart from what that update changes in [linked shared folders](#private-files-in-shared-folders). Exits 5 if it finds a leak or the scan gives no readable report, and 1 if the scan cannot run or GitHub says the repo is not private. |
 | `--full-scan` | Scan every session again, not only the changed ones. Use it after a gitleaks upgrade or config change, after a push that stopped partway, or when in doubt. Works with all other flags. |
 | `--redact-all` | Redact every finding without asking, after a backup, then scan again. Stops if a finding is left. |
 | `--allow <rule>` | Allow every finding of one gitleaks rule by adding it to `.gitleaksignore`, then scan again. Stops if a finding is left. |
@@ -286,8 +286,13 @@ folder:
 
 A dry run updates the list too, because it also brings in changes from other machines.
 
-Nomad does not protect what is in the file. If another machine pushes a file with the same path while
-yours is hidden, the next pull or push replaces yours without saving a copy, also with `--dry-run`.
+Another machine can also send a file with the same name and folder as your private one. On native
+Windows yours stays as it is. On macOS, Linux and WSL2, if the contents differ, the next pull or push
+replaces yours, also with `--dry-run`. Nomad saves your version first, names the file and says where
+the copy is. If it cannot save a copy, it stops before anything is replaced. From then on
+the file is a shared one: changes you make to it are sent to your other machines. To use your own
+version again, copy it back under another name. To keep it private, add that name to a `.gitignore`
+first.
 
 If you remove the rule on this machine yourself, nomad takes that as your wish to share the file, and
 the next push sends it. The list goes by name, so a file you rename counts as a new one. It also
@@ -342,7 +347,7 @@ Use `nomad pull` and `nomad push` directly for flags that `sync` does not have, 
 
 | Flag | Description |
 | ---- | ----------- |
-| `--dry-run` | Show the pull preview, then the push preview. Writes nothing to `~/.claude/` and pushes nothing, but updates the sync repo first. The push preview does not include what the pull would change, so a real sync can differ slightly. Exits 1 if GitHub says the repo is not private. |
+| `--dry-run` | Show the pull preview, then the push preview. Updates the sync repo first. Pushes nothing and writes nothing to `~/.claude/`, apart from what that update changes in [linked shared folders](#private-files-in-shared-folders). The push preview does not include what the pull would change, so a real sync can differ slightly. Exits 1 if GitHub says the repo is not private. |
 | `--verbose`, `--all`, `-v` | Print every section, not only the summary. |
 
 ## `drop-session`

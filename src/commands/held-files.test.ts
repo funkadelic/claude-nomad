@@ -215,7 +215,9 @@ describe('held files', () => {
     w.upstream({ [`${DIR}/f`]: 'theirs\n', [`${DIR}/.gitignore`]: null });
     vi.spyOn(process.stderr, 'write').mockReturnValue(true);
     expect(() => w.rebase()).toThrow();
-    expect(() => recoverForceRemote('rebase', w.repo)).toThrow(/force-remote refused/);
+    expect(() => recoverForceRemote('rebase', w.repo)).toThrow(
+      /force-remote refused[^]*so they are not saved yet/,
+    );
     g(['reset', '-q', '--hard', 'origin/main'], w.repo);
     expect(held()).toEqual([`${DIR}/a.key`]);
   });

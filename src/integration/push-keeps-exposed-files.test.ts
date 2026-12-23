@@ -92,6 +92,29 @@ describe.skipIf(!canRun)('a private file in a folder that is a link into the syn
     expect(readFileSync(join(commands, 'my.local.md'), 'utf8')).toBe('private\n');
   });
 
+  it.each([[['push']], [['pull']], [['pull', '--dry-run']]])(
+    'is saved and named when %j brings another one with its name',
+    (args) => {
+      applyFiles(join(b.claudeHome, 'commands'), { '.gitignore': null, 'my.local.md': 'theirs\n' });
+      nomad(b, 'push');
+
+      const said = nomad(a, ...args);
+
+      expect(said).toContain('replaced or removed 1 file');
+      const copies = /Your version is in (\S+)\. /.exec(said)?.[1] ?? '';
+      // Pull names its backup folder at the start.
+      const ts = /backup=([\d-]+)/.exec(said)?.[1] ?? '[\\d-]+';
+      expect(copies).toMatch(new RegExp(`/${ts}/repo$`));
+      const saved = readFileSync(join(copies, 'shared', 'commands', 'my.local.md'), 'utf8');
+      expect(saved).toBe('private\n');
+      expect(readFileSync(join(commands, 'my.local.md'), 'utf8')).toBe('theirs\n');
+      // It is a shared file from now on.
+      writeFileSync(join(commands, 'my.local.md'), 'edited\n');
+      nomad(a, 'push');
+      expect(gitOut(['show', 'main:shared/commands/my.local.md'], origin)).toBe('edited');
+    },
+  );
+
   it('stays here on later pushes until its line is deleted', () => {
     // A name push refuses must not stop it either, as the file is not sent.
     const blocked = 'settings.local.json';
