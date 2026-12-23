@@ -115,7 +115,8 @@ function countLeft(root: SyncedRoot, state: SyncedState, left: string[]): number
 /**
  * Bring one synced folder of the sync repo to what its plan says: send what changed here, remove
  * what was deleted here, and leave the rest as the other machines have it. Files a stopped push
- * left behind are removed first.
+ * left behind are removed first. When a skills or `.claude` folder has nothing left here, its files
+ * stay in the sync repo and are counted in `state.emptied`.
  *
  * @param dryRun - When `true`, only count what would be replaced or left, writing nothing.
  */

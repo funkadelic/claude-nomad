@@ -277,7 +277,8 @@ name and warns you. If a file inside a shared folder here cannot be read, push s
 
 Something other than you can delete `~/.claude` and make it again. So push deletes nothing from the
 sync repo when none of your files are left in `~/.claude/skills` or in a project's `.claude`, or when
-none of the sessions you synced are left in any project. It tells you once, with two ways to go on:
+none of the sessions you synced are left in any project. It tells you once per folder, and once
+for the sessions, with two ways to go on:
 
 - **To get the files back,** run `nomad pull`.
 - **To delete skills or `.claude` files on all your machines,** delete the folder the message names in
@@ -287,8 +288,8 @@ none of the sessions you synced are left in any project. It tells you once, with
   `nomad push`. Your other machines keep their copies and can send them again.
 
 Private files and files that never sync do not count. If you add a file to the folder before you
-push, push treats the missing files as deleted. On native Windows, an emptied shared folder such as
-`commands` also counts as deleted.
+push, push treats the missing files as deleted if it has a record of them from an earlier push or
+pull. On native Windows, an emptied shared folder such as `commands` also counts as deleted.
 
 ### Private files in shared folders
 
