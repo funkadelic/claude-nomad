@@ -162,8 +162,8 @@ What the choices do:
   does not work on macOS, Linux or WSL2, or the reverse; allow it again there.
 - **Drop session** takes this machine's changes to the session out of this push. If the session was
   synced before, the synced copy stays as it was. Your local file stays too, so the next push finds
-  the secret again unless you redact or delete it. Drop does not remove a secret that an earlier
-  push already sent. Not offered for memory notes and skills.
+  the secret again, unless you redact or delete it, or a pull replaces the file first. Drop does not
+  remove a secret that an earlier push already sent. Not offered for memory notes and skills.
 - **Skip** (press Enter) leaves the finding for now.
 
 After Drop, the next `nomad pull` or `nomad sync` can replace what you changed in that session. It
