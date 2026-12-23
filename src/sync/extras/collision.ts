@@ -6,6 +6,7 @@ import {
   readdirSync,
   readlinkSync,
   rmSync,
+  statSync,
   symlinkSync,
 } from 'node:fs';
 import { basename, dirname, join, relative } from 'node:path';
@@ -80,11 +81,21 @@ export function stripCollidingDstSymlinks(
   }
 }
 
+/** Whether the link `path` leads to a folder. One that leads nowhere, or to itself, does not. */
+function leadsToFolder(path: string): boolean {
+  try {
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
 /** Put the link `src` in place of the file `dst`. If that fails, the file stays, with a warning. */
 function replaceWithLink(src: string, dst: string): void {
   const tmp = join(dirname(dst), `.nomad-link.${randomUUID()}`);
   try {
-    symlinkSync(readlinkSync(src), tmp);
+    // Windows needs the kind, and could only guess it before the folder is copied here.
+    symlinkSync(readlinkSync(src), tmp, leadsToFolder(src) ? 'dir' : undefined);
     try {
       renameAtomicRetry(tmp, dst);
     } catch (err) {
@@ -175,7 +186,7 @@ export function cpSyncGuarded(
     ) {
       throw new NomadFatal(
         `${label}: type collision copying ${quoted(src)} -> ` +
-          `${quoted(dst)} (${e.dest ?? e.path ?? 'unknown path'}): a file/directory type ` +
+          `${quoted(dst)} (${escapeUnsafe(e.dest ?? e.path ?? 'unknown path')}): a file/directory type ` +
           `changed upstream; ` +
           (isKept === undefined
             ? 'run nomad pull --force-remote to recover'

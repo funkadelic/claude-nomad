@@ -106,6 +106,7 @@ describe('pull when a file became a link', () => {
     ['a file', '../a.md'],
     ['a folder', '../sub'],
     ['nothing', 'nowhere'],
+    ['itself', 'b.md'],
   ])('replaces the local file with a link to %s, and saves the file', async (_what, target) => {
     linkUpstream('sub/b.md', target);
     linkUpstream('a.md', 'other.md');
@@ -143,6 +144,25 @@ describe('pull when a file became a link', () => {
       expect(readFileSync(outside, 'utf8')).toBe('mine\n');
     },
   );
+
+  // Windows needs the kind, and could only guess it before the folder is here.
+  onPosix.each([
+    ['sub', 'dir'],
+    ['other.md', undefined],
+  ])('makes a link to %s of the kind %s', async (target, kind) => {
+    linkUpstream('a.md', target, [PLANNING]);
+    const kinds: unknown[] = [];
+    vi.doMock('node:fs', async (importOriginal) => {
+      const actual = await importOriginal<typeof nodeFs>();
+      const symlink: typeof symlinkSync = (to, path, type) => {
+        if (dirname(String(path)) === localOf(PLANNING)) kinds.push(type);
+        actual.symlinkSync(to, path, type);
+      };
+      return { ...actual, symlinkSync: symlink };
+    });
+    await pull();
+    expect(kinds).toEqual([kind]);
+  });
 
   onPosix('deletes other files in the same pull', async () => {
     linkUpstream('a.md', 'sub/b.md', [PLANNING]);
@@ -208,11 +228,13 @@ describe('pull when a .planning file became a link or a folder', () => {
     if (isLinked) linkUpstream('a.md', 'sub', [PLANNING]);
     toFolder('other.md');
 
+    await pull({ dryRun: true });
     await pull();
 
     expect(files.map((file) => readFileSync(file, 'utf8'))).toEqual(['a\nmine\n', 'other\nmine\n']);
     const about = (file: string): string | undefined =>
       said.find((line) => line.includes(`kept ${file}: it has changes that were never synced`));
+    expect(said.join('\n')).not.toContain('keeping locally-edited');
     if (isLinked) expect(about(files[0])).toContain('your next push replaces the link');
     expect(about(files[1])).toContain('`nomad push` stops until you do');
   });
@@ -244,11 +266,14 @@ describe('pull when a file became a folder, or a folder something else', () => {
   });
 
   onPosix('stops with advice when a .planning folder became a link, and keeps it', async () => {
-    const local = join(localOf(PLANNING), 'sub');
+    w.upstream({ [`${PLANNING}/su\nb/c.md`]: 'c\n' });
+    await pull();
+    const local = join(localOf(PLANNING), 'su\nb');
+    const shown = join(localOf(PLANNING), String.raw`su\u000ab`);
     writeFileSync(join(local, 'only-here.md'), 'mine\n');
-    linkUpstream('sub', 'a.md', [PLANNING]);
+    linkUpstream('su\nb', 'a.md', [PLANNING]);
     await expect(pull()).rejects.toThrow(
-      `(${local}): a file/directory type changed upstream; move the local one aside`,
+      `(${shown}): a file/directory type changed upstream; move the local one aside`,
     );
     expect(readFileSync(join(local, 'only-here.md'), 'utf8')).toBe('mine\n');
   });
