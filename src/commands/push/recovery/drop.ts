@@ -8,7 +8,7 @@
  * `commands/push/recovery/redact-all.ts` to respect the ~220-line module cap.
  */
 
-import { lstatSync, lutimesSync, readFileSync, rmSync } from 'node:fs';
+import { closeSync, constants, lutimesSync, openSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 
 import type { PathMap } from '../../../core/config.ts';
@@ -35,9 +35,19 @@ function headFiles(repo: string): ReturnType<typeof lsTree> {
 /** The part of a repo path that names a session: its transcript or its folder. */
 const sessionOf = (path: string): string => path.split('/').slice(0, 4).join('/');
 
-/** Whether a file, and not a link, with CRLF line endings is at `path`. */
-const hasCrlf = (path: string): boolean =>
-  lexists(path) && lstatSync(path).isFile() && readFileSync(path).includes('\r\n');
+/** Whether a file with CRLF line endings, and not a link, is at `path`. */
+function hasCrlf(path: string): boolean {
+  let fd: number | undefined;
+  try {
+    // Native Windows has no O_NOFOLLOW, and there a link is read.
+    fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+    return readFileSync(fd).includes('\r\n');
+  } catch {
+    return false;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
 
 /**
  * Put `paths` back to HEAD. A pull compares the files with the local ones byte by byte, so each
