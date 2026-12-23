@@ -62,13 +62,9 @@ function isInsidePlanningRoot(parentReal: string, rootReal: string): boolean {
 
 /**
  * Delete one resolved target after the safety checks pass, then prune empty
- * ancestors up to `planningRoot`. Skips the delete when `repoCounterpart`
- * still exists, since a case-only rename on a case-insensitive filesystem
- * resolves the old name to the new file and deleting would undo the overlay.
+ * ancestors up to `planningRoot`.
  */
-function deletePlanningTarget(target: string, planningRoot: string, repoCounterpart: string): void {
-  if (existsSync(repoCounterpart)) return;
-
+function deletePlanningTarget(target: string, planningRoot: string): void {
   // Verify the parent's real path is inside the planning root,
   // guarding against deletion through an intermediate symlink.
   const parentReal = tryRealpath(dirname(target));
@@ -125,16 +121,20 @@ type DeletePair = { target: string; relToLocal: string; repoRel: string };
  * (forward-slash, for `git show`) forms. Shared by the wet delete pass and the
  * preview so the two never drift on path derivation.
  */
-function deletePairsFor(t: ExtrasTarget, raw: string): DeletePair[] {
-  return planningDeleteTargets({ raw, logical: t.logical, localRoot: t.localRoot }).map(
-    (target) => {
-      const relToLocal = target.slice(t.localRoot.length + sep.length);
-      return {
-        target,
-        relToLocal,
-        repoRel: `shared/extras/${t.logical}/${relToLocal.split(sep).join('/')}`,
-      };
-    },
+function deletePairsFor(t: ExtrasTarget, raw: string, repo: string): DeletePair[] {
+  return (
+    planningDeleteTargets({ raw, logical: t.logical, localRoot: t.localRoot })
+      .map((target) => {
+        const relToLocal = target.slice(t.localRoot.length + sep.length);
+        return {
+          target,
+          relToLocal,
+          repoRel: `shared/extras/${t.logical}/${relToLocal.split(sep).join('/')}`,
+        };
+      })
+      // Still in the repo when a folder took the file's place, or when a case-insensitive disk
+      // finds a renamed file by its old name.
+      .filter(({ repoRel }) => !existsSync(join(repo, repoRel)))
   );
 }
 
@@ -162,14 +162,12 @@ function isLinkedRoot(planningRoot: string): boolean {
 
 /**
  * The WARN lines for a symlinked `.planning`, whose files a pull never deletes:
- * the backup would hold only the link. Counts the files still present whose
- * repo counterpart is gone (a case-only rename still has one); empty when none.
+ * the backup would hold only the link. Counts the files still present; empty
+ * when none.
  * Shared by the wet pull and the preview.
  */
-function linkedRootWarnLines(planningRoot: string, pairs: DeletePair[], repo: string): string[] {
-  const count = pairs.filter(
-    ({ target, repoRel }) => existsSync(target) && !existsSync(join(repo, repoRel)),
-  ).length;
+function linkedRootWarnLines(planningRoot: string, pairs: DeletePair[]): string[] {
+  const count = pairs.filter(({ target }) => existsSync(target)).length;
   if (count === 0) return [];
   const [files, them] = count === 1 ? ['1 file', 'it'] : [`${count} files`, 'them'];
   return [
@@ -199,10 +197,10 @@ export function keptDeletePreview(
     } catch {
       continue; // tolerant preview: a git failure surfaces nothing rather than throwing
     }
-    const pairs = deletePairsFor(t, raw);
+    const pairs = deletePairsFor(t, raw, repo);
     const planningRoot = join(t.localRoot, t.dirname);
     if (isLinkedRoot(planningRoot)) {
-      kept.push(...linkedRootWarnLines(planningRoot, pairs, repo));
+      kept.push(...linkedRootWarnLines(planningRoot, pairs));
       continue;
     }
     for (const { target, relToLocal, repoRel } of pairs) {
@@ -224,14 +222,16 @@ function applyPlanningDeletes(
 ): void {
   const planningRoot = join(t.localRoot, t.dirname);
   if (isLinkedRoot(planningRoot)) {
-    for (const line of linkedRootWarnLines(planningRoot, pairs, repo)) warn(line);
+    for (const line of linkedRootWarnLines(planningRoot, pairs)) warn(line);
     return;
   }
 
   // Snapshot the host-side .planning tree before any delete so locally-
-  // diverged edits can be recovered. cpSync force:false makes this
-  // idempotent if the overlay already took a snapshot for this ts.
-  backupExtrasWrite(planningRoot, ts, t.localRoot);
+  // diverged edits can be recovered. The overlay took one already if the repo
+  // still has the folder, and may since have put a link or folder over a file.
+  if (!existsSync(join(repo, 'shared', 'extras', t.logical, t.dirname))) {
+    backupExtrasWrite(planningRoot, ts, t.localRoot);
+  }
 
   for (const { target, relToLocal, repoRel } of pairs) {
     // Delete-vs-edit conflict: keep a file the host edited locally since the
@@ -241,11 +241,7 @@ function applyPlanningDeletes(
       warn(keptDeleteWarnLine(t.logical, relToLocal));
       continue;
     }
-    deletePlanningTarget(
-      target,
-      planningRoot,
-      join(repo, 'shared', 'extras', t.logical, relToLocal),
-    );
+    deletePlanningTarget(target, planningRoot);
   }
 }
 
@@ -277,7 +273,7 @@ export function propagatePlanningDeletes(
           `run nomad pull --force-remote to recover`,
       );
     }
-    const pairs = deletePairsFor(t, raw);
+    const pairs = deletePairsFor(t, raw, repo);
     if (pairs.length > 0) applyPlanningDeletes(t, pairs, ts, prePostHeads.pre, repo);
   }
 }

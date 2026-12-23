@@ -1,5 +1,5 @@
 import { existsSync, lstatSync, mkdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, relative, sep } from 'node:path';
 
 import { repoHome } from '../../core/config.ts';
 import {
@@ -23,11 +23,12 @@ import { backupExtrasWrite, backupRepoWrite } from '../../core/utils.fs.ts';
 import { warn } from '../../core/utils.ts';
 import { escapeUnsafe } from '../settings-classify.ts';
 import { isLiveLink, keepUpstream, pushFiles, unsentRemovals } from '../synced-apply.ts';
+import { blobsEver } from '../synced-history.ts';
 import { reportRemovals } from '../synced-report.ts';
 import { recordSynced } from '../synced-record.ts';
 import { hasRealFolder, type SyncedRoot } from '../synced-roots.ts';
 import { keepPrivate } from '../synced-private.ts';
-import { readForPull, readSynced, type SyncedState } from '../synced-state.ts';
+import { idsOnDisk, readForPull, readSynced, type SyncedState } from '../synced-state.ts';
 
 export { keptDeletePreview } from './planning-deletes.ts';
 
@@ -148,6 +149,31 @@ export function remapExtrasPush(
 }
 
 /**
+ * Whether a pull keeps the `.planning` file `file`, as the sync repo never had its content or git
+ * cannot tell. Warns when so.
+ *
+ * @param repoFile - The link or folder the sync repo has in its place.
+ */
+function keepsUnsent(synced: SyncedState, repoFile: string, file: string): boolean {
+  const repoPath = relative(synced.repo, repoFile).split(sep).join('/');
+  try {
+    const past = blobsEver(synced.repo, '@{u}', [repoPath], 'shared/extras').map(([, b]) => b);
+    const wanted = past.flatMap((blob) => [`100644 ${blob}`, `100755 ${blob}`]);
+    const [ids] = idsOnDisk(synced, [{ abs: file, repoPath, wanted }]);
+    if (ids.some((id) => past.includes(id.split(' ')[1]))) return false;
+  } catch {
+    // Without the history the file may be an edit.
+  }
+  const [kind, next] = lstatSync(repoFile).isSymbolicLink()
+    ? ['link', 'Otherwise your next push replaces the link with this file']
+    : ['folder', '`nomad push` stops until you do'];
+  warn(
+    `kept ${escapeUnsafe(file)}: it has changes that were never synced, and the synced version is now a ${kind}. To take that version, move your file aside and run \`nomad pull\` again. ${next}`,
+  );
+  return true;
+}
+
+/**
  * Pull: copy whitelisted extras from `shared/extras/<logical>/<dirname>/`
  * back into each project's localRoot on this host. Returns
  * `{ unmapped, skipped, pulled, wouldPull }` with the same asymmetric count
@@ -246,7 +272,9 @@ export function remapExtrasPull(
           );
           return false;
         }
-        copyExtrasOverlaySkipDiverged(src, dst, extrasDenySet(dirname), new Set(diverged));
+        const isKept = (repoFile: string, file: string): boolean =>
+          keepsUnsent(synced, repoFile, file);
+        copyExtrasOverlaySkipDiverged(src, dst, extrasDenySet(dirname), new Set(diverged), isKept);
         return true;
       }
       copyExtrasFileSkipDiverged(src, dst);

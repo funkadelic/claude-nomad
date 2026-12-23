@@ -1,7 +1,20 @@
-import { cpSync, existsSync, lstatSync, readdirSync, rmSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import {
+  cpSync,
+  existsSync,
+  lstatSync,
+  readdirSync,
+  readlinkSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+} from 'node:fs';
 import { basename, dirname, join, relative } from 'node:path';
 
-import { NomadFatal } from '../../core/utils.ts';
+import { errorText } from '../../core/error-text.ts';
+import { escapeUnsafe } from '../../core/escape-unsafe.ts';
+import { renameAtomicRetry } from '../../core/utils.fs.ts';
+import { NomadFatal, warn } from '../../core/utils.ts';
 
 /**
  * Wrap a path in double quotes for a user-facing message, WITHOUT
@@ -68,33 +81,92 @@ export function stripCollidingDstSymlinks(
   }
 }
 
+/** Whether the link `path` leads to a folder. One that leads nowhere, or to itself, does not. */
+function leadsToFolder(path: string): boolean {
+  try {
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+/** Put the link `src` in place of the file `dst`. If that fails, the file stays, with a warning. */
+function replaceWithLink(src: string, dst: string): void {
+  const tmp = join(dirname(dst), `.nomad-link.${randomUUID()}`);
+  try {
+    // Windows needs the kind, and could only guess it before the folder is copied here.
+    symlinkSync(readlinkSync(src), tmp, leadsToFolder(src) ? 'dir' : undefined);
+    try {
+      renameAtomicRetry(tmp, dst);
+    } catch (err) {
+      rmSync(tmp, { force: true });
+      throw err;
+    }
+  } catch (err) {
+    warn(
+      `kept the file ${escapeUnsafe(dst)}: the synced version is a link, and it could not be put there (${escapeUnsafe(errorText(err))}). Check the folder's permissions; native Windows needs Developer Mode or admin rights for links`,
+    );
+  }
+}
+
+/** Whether to keep the local file `dst` where the sync repo has the link or folder `src`. */
+export type IsKept = (src: string, dst: string) => boolean;
+
+/**
+ * `cpSync` cannot replace a file with a link or a folder. Called from its filter, so just before it
+ * copies `src`: puts a link in place of the file `dst` itself, or removes the file for a folder.
+ *
+ * @returns Whether `cpSync` still has to copy `src`.
+ */
+function replaceFile(src: string, dst: string, isKept: IsKept): boolean {
+  const srcStat = lstatSync(src);
+  if (srcStat.isFile() || !lstatSync(dst, { throwIfNoEntry: false })?.isFile()) return true;
+  if (isKept(src, dst)) return false;
+  if (srcStat.isDirectory()) {
+    rmSync(dst);
+    return true;
+  }
+  replaceWithLink(src, dst);
+  return false;
+}
+
 /**
  * Recursive overlay `cpSync` (`recursive`, `force`, `verbatimSymlinks`) with a
  * shared file/directory type-collision guard. When a path changes type upstream
  * (a directory `foo/` becomes a file `foo`, or a `.jsonl` becomes a directory),
  * `cpSync` throws `EINVAL` / `ENOTEMPTY` or one of the documented `ERR_FS_CP_*`
  * codes; this converts any of them into a `NomadFatal` that names the colliding
- * path and points at `nomad pull --force-remote`, so callers surface an
- * actionable message instead of a raw stack trace. Any other I/O error
+ * path, so callers surface an actionable message instead of a raw stack trace.
+ * With `isKept`, for the `.planning` pull, a file in the way of a link or a directory is
+ * replaced (`replaceFile`), and a directory in the way of a link is a collision
+ * too: it may hold files only this machine has. Any other I/O error
  * propagates unchanged. The single source of truth for that guard, shared by the
  * `.planning` extras overlays and the pull-side session overlay so they cannot
  * drift.
  *
  * @param src - Source directory to copy from.
  * @param dst - Destination path.
- * @param filter - Optional `cpSync` entry filter; `undefined` copies everything.
+ * @param filter - `cpSync` entry filter.
  * @param label - Function name to prefix the collision message with.
+ * @param isKept - Leave out for a copy into the sync repo: there the file in the way is another machine's.
  */
 export function cpSyncGuarded(
   src: string,
   dst: string,
-  filter: ((srcEntry: string) => boolean) | undefined,
+  filter: (srcEntry: string) => boolean,
   label: string,
+  isKept?: IsKept,
 ): void {
   try {
-    cpSync(src, dst, { recursive: true, force: true, verbatimSymlinks: true, filter });
+    cpSync(src, dst, {
+      recursive: true,
+      force: true,
+      verbatimSymlinks: true,
+      filter: (srcEntry, dstEntry) =>
+        filter(srcEntry) && (isKept === undefined || replaceFile(srcEntry, dstEntry, isKept)),
+    });
   } catch (err) {
-    const e = err as NodeJS.ErrnoException;
+    const e = err as NodeJS.ErrnoException & { dest?: string };
     // cpSync tried to overwrite a non-empty directory with a file (or vice
     // versa) -- a file/dir type change upstream. The code varies by platform
     // and Node version: EINVAL/ENOTEMPTY on current runtimes, the ERR_FS_CP_*
@@ -107,14 +179,18 @@ export function cpSyncGuarded(
     if (
       e.code === 'EINVAL' ||
       e.code === 'ENOTEMPTY' ||
+      (isKept !== undefined && e.code === 'EEXIST') ||
       e.code === 'ERR_FS_CP_NON_DIR_TO_DIR' ||
       e.code === 'ERR_FS_CP_DIR_TO_NON_DIR' ||
       (process.platform === 'win32' && e.errno === 145)
     ) {
       throw new NomadFatal(
         `${label}: type collision copying ${quoted(src)} -> ` +
-          `${quoted(dst)} (${e.path ?? 'unknown path'}): a file/directory type ` +
-          `changed upstream; run nomad pull --force-remote to recover`,
+          `${quoted(dst)} (${escapeUnsafe(e.dest ?? e.path ?? 'unknown path')}): a file/directory type ` +
+          `changed upstream; ` +
+          (isKept === undefined
+            ? 'run nomad pull --force-remote to recover'
+            : 'move the local one aside, then run nomad pull again'),
       );
     }
     throw err; // other I/O error; propagate as-is
@@ -197,8 +273,8 @@ function prunePreservingBy(
  * which `isPreserved(basename(entry))` is true (defense-in-depth: repo-side
  * preserved-category entries are not overlaid). A not-yet-existing dst is
  * handled cleanly. A dst that exists but is not a real directory is removed
- * wholesale before the copy. Passes `verbatimSymlinks: true` (see nodejs/node
- * issue 41693).
+ * wholesale before the copy, except a file that a link then replaces. Passes
+ * `verbatimSymlinks: true` (see nodejs/node issue 41693).
  *
  * If `dst` already exists as a directory but `src` is a FILE (a repo-side
  * dir/file type flip), `prunePreservingBy` would `readdirSync(dst)` then
@@ -237,8 +313,8 @@ export function copyExtrasFilteredPreservingBy(
 ): void {
   const dstStat = lstatSync(dst, { throwIfNoEntry: false });
   if (dstStat !== undefined) {
+    const srcStat = lstatSync(src, { throwIfNoEntry: false });
     if (dstStat.isDirectory()) {
-      const srcStat = lstatSync(src, { throwIfNoEntry: false });
       if (srcStat !== undefined && !srcStat.isDirectory()) {
         throw new NomadFatal(
           `copyExtrasFilteredPreservingBy: type mismatch copying ${quoted(src)} -> ` +
@@ -253,7 +329,7 @@ export function copyExtrasFilteredPreservingBy(
         (name) => isRootExcluded?.(name) === true || isRootPreserved?.(name) === true,
         keep,
       );
-    } else {
+    } else if (!dstStat.isFile() || srcStat?.isSymbolicLink() !== true) {
       rmSync(dst, { recursive: true, force: true });
     }
   }
@@ -263,14 +339,15 @@ export function copyExtrasFilteredPreservingBy(
     if (isPreserved(name) || keep.files.has(rel)) return true;
     return keep.dirs.has(rel) && !lstatSync(srcPath).isDirectory();
   };
-  stripCollidingDstSymlinks(src, dst, isLeft, isRootExcluded);
+  if (dstStat?.isDirectory()) stripCollidingDstSymlinks(src, dst, isLeft, isRootExcluded);
   cpSync(src, dst, {
     recursive: true,
     force: true,
     verbatimSymlinks: true,
-    filter: (srcEntry) =>
-      srcEntry === src ||
-      (!isLeft(basename(srcEntry), srcEntry) &&
-        !isRootExcludedEntry(src, srcEntry, isRootExcluded)),
+    filter: (srcEntry, dstEntry) =>
+      (srcEntry === src ||
+        (!isLeft(basename(srcEntry), srcEntry) &&
+          !isRootExcludedEntry(src, srcEntry, isRootExcluded))) &&
+      replaceFile(srcEntry, dstEntry, () => false),
   });
 }

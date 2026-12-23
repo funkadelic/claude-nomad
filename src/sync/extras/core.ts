@@ -17,6 +17,7 @@ import {
   cpSyncGuarded,
   isRootExcludedEntry,
   stripCollidingDstSymlinks,
+  type IsKept,
   type KeptPaths,
 } from './collision.ts';
 import { assertSafeLocalRoot, assertSafeLogical } from './guards.ts';
@@ -186,10 +187,11 @@ export function copyExtrasOverlayFiltered(
 /**
  * Divergence-skip preserving overlay copy for the `.planning` pull. Behaves
  * exactly like `copyExtrasOverlayFiltered` (filtered overlay, no `rmSync`, so
- * dst-only files survive) with ONE added guard: any entry whose path relative to
- * `src` is in `divergedSet` is SKIPPED, so a repo-tracked file the host has
- * locally edited (content hash differs) is NOT overwritten. The local edit wins
- * on conflict and the user pushes to reconcile. `divergedSet` holds
+ * dst-only files survive) with two added guards. A local file where `src` has a
+ * link or a folder is replaced, unless `isKept` says to keep it. And any entry
+ * whose path relative to `src` is in `divergedSet` is SKIPPED, so a repo-tracked
+ * file the host has locally edited (content hash differs) is NOT overwritten.
+ * The local edit wins on conflict and the user pushes to reconcile. `divergedSet` holds
  * the both-sides-modified (status `M`) relative paths from
  * `listDivergingModified(dstLocal, srcRepo)`; because the skip is keyed on the
  * local-vs-repo content divergence (never on repo-supplied metadata), a crafted
@@ -198,19 +200,21 @@ export function copyExtrasOverlayFiltered(
  * hardening, `verbatimSymlinks: true`, and the EINVAL/ENOTEMPTY/ERR_FS_CP_*
  * type-collision try/catch are all preserved unchanged from
  * `copyExtrasOverlayFiltered`. `divergedSet` only ever holds file paths (M
- * entries), so directories are never skipped and the walk always descends. No
+ * entries), so it never skips a directory; only `isKept` can. No
  * mtime comparison anywhere (git checkout rewrites mtimes).
  *
  * @param src - Source directory to copy from (repo side on pull).
  * @param dst - Destination path; dst-only and diverged files survive unchanged.
  * @param blockSet - Basenames to exclude from the copy (see `extrasDenySet`).
  * @param divergedSet - Relative paths to skip (keep the local copy on conflict).
+ * @param isKept - Whether to keep a local file where src has a link or a folder.
  */
 export function copyExtrasOverlaySkipDiverged(
   src: string,
   dst: string,
   blockSet: Set<string>,
   divergedSet: Set<string>,
+  isKept?: IsKept,
 ): void {
   stripCollidingDstSymlinks(src, dst, (name) => isDeniedName(blockSet, name));
   cpSyncGuarded(
@@ -220,6 +224,7 @@ export function copyExtrasOverlaySkipDiverged(
       srcEntry === src ||
       (!isDeniedName(blockSet, basename(srcEntry)) && !divergedSet.has(relative(src, srcEntry))),
     'copyExtrasOverlaySkipDiverged',
+    isKept,
   );
 }
 
