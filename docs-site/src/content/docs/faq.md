@@ -118,7 +118,7 @@ again. Before the abort and before the reset, it saves the files with uncommitte
 `~/.cache/claude-nomad/backup/<ts>/repo/`. It names the files that git then changed or removed (the
 first ten, if there are more) and the folder that has your version. If a copy cannot be saved, it
 stops before that step. If a staged version differs from the file on disk, only the one on disk is
-saved.
+saved. If you deleted a file and did not commit that, the file can come back.
 
 It refuses, and lists the paths, only if one of these differs between your repo and `origin/main`:
 `shared/CLAUDE.md`, `shared/settings.base.json`, `shared/my-statusline.cjs`, `shared/skills/`,
@@ -126,7 +126,7 @@ It refuses, and lists the paths, only if one of these differs between your repo 
 That can also happen when only the remote is ahead. By then it has already aborted the rebase or
 merge, but your unsent commits are not on another branch yet, so use the manual steps below. The
 message also says which files with uncommitted changes, and which private files, the reset in those
-steps can replace, and where it saved a copy of each.
+steps can replace or remove, and where it saved a copy of each.
 
 On native Windows, the reset also replaces your shared config with the repo's version. The pull
 warns you and says where your previous copies are.
@@ -148,7 +148,8 @@ $ git status --short                      # uncommitted work only
 $ git branch nomad-rescue HEAD
 ```
 
-Copy out any uncommitted work you need, unless `--force-remote` just saved it. A private file that a
+Copy out any uncommitted work you need, unless `--force-remote` just saved it. It does not save a
+staged version that differs from the file on disk, so copy that out too. A private file that a
 `.gitignore` hides is also replaced if `origin/main` has a file with the same name, and
 `git status --short` does not list it. Then:
 

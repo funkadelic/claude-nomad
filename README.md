@@ -316,15 +316,17 @@ push. See [Recovery flows](https://funkadelic.github.io/claude-nomad/recovery/) 
 decision tree.
 
 If a previous `nomad pull` left the sync repo in a stuck state, run `nomad pull --force-remote` to
-auto-recover. It handles two cases: a repo stuck mid-rebase or mid-merge (aborts the in-progress
-operation, parks stranded commits on a `nomad/stranded-<ts>` branch, saves files with uncommitted
-changes to the backup folder, resets to `origin/main`, then re-pulls; refuses if stranded or dirty
-tracked changes touch synced config), and a repo where the rebase was torn down but the git index
-still has unmerged entries with no active rebase or merge in progress (clears the stuck index via
-`git reset --mixed HEAD`, preserving working-tree edits, surfaces any orphaned autostash entry, then
-re-pulls; stops after the index repair if any conflicted file still carries conflict markers, so
-they are never copied into your live config). Run `nomad doctor` first if you are unsure which state
-you are in; the Repository section names the specific problem and points at the right fix.
+auto-recover. It handles two cases: a repo stuck mid-rebase or mid-merge (saves files with
+uncommitted changes to the backup folder, aborts the in-progress operation, parks stranded commits
+on a `nomad/stranded-<ts>` branch, resets to `origin/main`, then re-pulls; on native Windows this
+also replaces your shared config with the repo's version, and the pull says where your previous
+copies are; refuses if stranded or dirty tracked changes touch synced config), and a repo where the
+rebase was torn down but the git index still has unmerged entries with no active rebase or merge in
+progress (clears the stuck index via `git reset --mixed HEAD`, preserving working-tree edits,
+surfaces any orphaned autostash entry, then re-pulls; stops after the index repair if any conflicted
+file still carries conflict markers, so they are never copied into your live config). Run
+`nomad doctor` first if you are unsure which state you are in; the Repository section names the
+specific problem and points at the right fix.
 
 If an external tool (such as Claude Code or GSD) wrote new keys into your `~/.claude/settings.json`
 that are not yet in your shared repo, run `nomad capture-settings` to promote them, or to save a
