@@ -17,7 +17,7 @@ import { remapExtrasPush } from '../../sync/extras/extras.ts';
 import { syncSharedLinksPush } from '../../sync/links.mirror.ts';
 import { syncSkillsPush } from '../../sync/skills-sync.ts';
 import { reportPush } from '../../sync/synced-report.ts';
-import { readSynced } from '../../sync/synced-state.ts';
+import { assertTracked, readSynced } from '../../sync/synced-state.ts';
 import { dropHiddenCopies, dropUnmappedCopies } from '../../sync/synced-clean.ts';
 import { recordSynced } from '../../sync/synced-record.ts';
 import { assertNotWedged, probeGitleaks, rebaseBeforePush } from './checks.ts';
@@ -182,9 +182,11 @@ function toPushCoreResult(
  * Lock-free core of `nomad push`: runs the pre-push safety checks in the
  * order from CONTEXT.md, stages, and pushes:
  *   1. `probeGitleaks` (fail fast if the secret scanner isn't on PATH)
- *      then `assertPushPrivate` (refuse a repo GitHub says is not private)
+ *      then `assertPushPrivate` (refuse a repo GitHub says is not private),
+ *      `assertNotWedged`, and `assertTracked` (refuse when git keeps no copy
+ *      of the remote branch)
  *   2. `rebaseBeforePush` (surface remote conflicts against committed state,
- *      not against in-flight `remapPush` copies)
+ *      not against in-flight `remapPush` copies), then `assertTracked` again
  *   3. `remapPush` (copy host-encoded session dirs into shared logical names)
  *   4. `remapExtrasPush` (copy whitelisted per-project extras under
  *      `shared/extras/<logical>/<dirname>/`, between `remapPush` and the
@@ -310,6 +312,7 @@ export async function runPushCore(
   if (opts.privacyChecked !== true) assertPushPrivate(repo, dryRun);
   // Before anything reads the map or a .gitignore: they may hold conflict markers.
   assertNotWedged(repo);
+  assertTracked(repo);
   // Compute the config identity hash and read the prior manifest. A missing or
   // malformed manifest is treated as a cold start (full rescan). Load the
   // path-map now so the same instance drives both selection and allow-list
@@ -336,6 +339,7 @@ export async function runPushCore(
   dropUnmappedCopies(repo, left, ts);
   // What the other machines have, and what was last in sync here. After the rebase, so it is
   // current, and before any copy, so a git failure stops the push with nothing written.
+  assertTracked(repo, true);
   const synced = readSynced(repo);
   // remapPush runs BEFORE the empty-status check: it produces the diffs status
   // observes, so swapping the order would short-circuit before anything is staged.

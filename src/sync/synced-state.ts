@@ -2,13 +2,14 @@
 
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, readFileSync, readlinkSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 
 import { syncedRecordPath } from '../core/config.ts';
 import { errorText } from '../core/error-text.ts';
+import { gitProbe } from '../core/git-probe.ts';
 import { die, gitCaptureRaw, warn } from '../core/utils.ts';
 import { readManifest, type ManifestEntry } from './manifest.ts';
-import { shQuotePrintable } from './resume.ts';
+import { quoteForWindows, shQuotePrintable } from './resume.ts';
 import { escapeUnsafe } from './settings-classify.ts';
 
 /** Producer tag of the record; a file written by anything else counts as no record. */
@@ -76,6 +77,10 @@ export function orStop<T>(repo: string, read: () => T): T {
 const ask = (repo: string, args: readonly string[]): string =>
   orStop(repo, () => gitCaptureRaw(args, repo));
 
+/** A git setting, empty when it is not set. */
+const configValue = (repo: string, key: string): string =>
+  ask(repo, ['config', '--default', '', '--get', key]).trim();
+
 /** Whether the branch's upstream commit is known here. */
 function hasUpstream(repo: string): boolean {
   try {
@@ -86,11 +91,68 @@ function hasUpstream(repo: string): boolean {
   }
 }
 
-/** Whether the remote this branch tracks has no branches yet, so no file is another machine's. */
+/**
+ * Whether `origin` answers with no branches, so nothing has been pushed yet.
+ * `false` when `@{u}` resolves (no network call then) or `origin` is missing or
+ * unreachable, which leaves the caller's own git command to report it.
+ *
+ * @param repo - Sync repo root.
+ */
+export function remoteIsEmpty(repo: string): boolean {
+  if (hasUpstream(repo)) return false;
+  try {
+    return gitCaptureRaw(['ls-remote', '--heads', 'origin'], repo).trim() === '';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Stop when git keeps no copy of the remote branch, as when the branch follows an address instead
+ * of a remote name: the remote would look empty, and push would delete what is there. Passes when a
+ * fetch brings the copy back, when `origin` is empty, and when git's own pull will stop.
+ *
+ * @param repo - Sync repo root.
+ * @param isPulled - Whether git pull already succeeded, so the copy must be there.
+ */
+export function assertTracked(repo: string, isPulled = false): void {
+  // Without its own .git, git would answer for a repo further up.
+  if (!existsSync(join(repo, '.git')) || hasUpstream(repo)) return;
+  const status = ask(repo, ['status', '--porcelain=v2', '--branch', '-uno']);
+  const branch = /^# branch\.head (.+)$/m.exec(status)![1];
+  if (!isPulled && /^# branch\.(upstream |head \(detached\)$)/m.test(status)) return;
+  const remotes = ask(repo, ['remote'])
+    .split('\n')
+    .filter((n) => /^[\w./-]+$/.test(n) && configValue(repo, `remote.${n}.url`) !== '');
+  const own = configValue(repo, `branch.${branch}.remote`);
+  // The remote git pull uses when the branch names none. `own` can be an address with a password,
+  // so only the name of a remote is printed.
+  const byDefault = remotes.length === 1 ? remotes[0] : 'origin';
+  const name = [own, 'origin'].find((n) => remotes.includes(n)) ?? byDefault;
+  const isKnown = remotes.includes(name);
+  // Then git pull stops if the first fetch setting is a pattern. Otherwise it takes some branch.
+  const fetches = gitProbe(['config', '--get-all', `remote.${name}.fetch`], repo) ?? '';
+  if (!isPulled && own === '' && (!isKnown || /^.*\*/.test(fetches))) return;
+  if (remoteIsEmpty(repo)) return;
+  const merge = configValue(repo, `branch.${branch}.merge`).replace(/^refs\/heads\//, '') || branch;
+  const git = `\n  git -C ${quoteForWindows(repo.replaceAll(sep, '/'))}`;
+  const set = (key: string, value: string): string =>
+    `${git} config --replace-all ${quoteForWindows(key)} ${quoteForWindows(value)}`;
+  const start = isKnown
+    ? `. Stop if the first does not show the address of your sync repo:${git} remote get-url ${name}`
+    : `:${git} config --replace-all "remote.origin.url" <address of your sync repo>`;
+  die(
+    `git does not keep track of the remote branch your sync repo uses, so nomad cannot tell what your other machines synced. Run these commands one at a time, then try again${start}` +
+      set(`remote.${name}.fetch`, `+refs/heads/*:refs/remotes/${name}/*`) +
+      set(`branch.${branch}.remote`, name) +
+      set(`branch.${branch}.merge`, `refs/heads/${merge}`),
+  );
+}
+
+/** Whether git fetched no branch of the remote, so no file is another machine's. */
 function isRemoteEmpty(repo: string): boolean {
   const branch = ask(repo, ['symbolic-ref', '--short', 'HEAD']).trim();
-  const remoteOf = ['config', '--default', 'origin', '--get', `branch.${branch}.remote`];
-  const remote = ask(repo, remoteOf).trim();
+  const remote = configValue(repo, `branch.${branch}.remote`) || 'origin';
   return ask(repo, ['for-each-ref', '--count=1', `refs/remotes/${remote}`]) === '';
 }
 
@@ -168,6 +230,7 @@ export function readSynced(repo: string): SyncedState {
   const state = emptyState(repo);
   // Without its own .git, git would answer for a repo further up.
   if (!existsSync(join(repo, '.git'))) return state;
+  assertTracked(repo);
   if (!hasUpstream(repo) && isRemoteEmpty(repo)) return state;
   const config = (key: string, fallback: string, ...type: string[]): string =>
     ask(repo, ['config', ...type, '--default', fallback, '--get', key]).trim();

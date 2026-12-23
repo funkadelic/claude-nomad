@@ -1,0 +1,104 @@
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { g, gitOut } from '../test-support/git.ts';
+import { applyFiles, makeSyncedWorld, type SyncedWorld } from '../test-support/synced.ts';
+import { runNomad } from '../test-support/world.ts';
+
+/** Whether gitleaks, which push needs, is installed. */
+function hasGitleaks(): boolean {
+  try {
+    execFileSync('gitleaks', ['version'], { stdio: 'ignore' });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+vi.setConfig({ testTimeout: 60_000 });
+
+describe.skipIf(!hasGitleaks())('a sync repo without a copy of the remote branch', () => {
+  let tmp: string;
+  let w: SyncedWorld;
+  let claudeHome: string;
+
+  const nomad = (...args: string[]): ReturnType<typeof runNomad> => {
+    const env = { ...process.env, NOMAD_REPO: w.repo };
+    return runNomad({ home: w.home, claudeHome, repo: w.repo, hostname: 'test-host', env }, args);
+  };
+
+  beforeEach(() => {
+    tmp = mkdtempSync(join(tmpdir(), 'nomad-untracked-'));
+    w = makeSyncedWorld(tmp);
+    claudeHome = join(w.home, '.claude');
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    rmSync(tmp, { recursive: true, force: true });
+  });
+
+  it('push, pull and sync change nothing, and push keeps the files once fixed', () => {
+    applyFiles(claudeHome, { 'skills/mine/SKILL.md': 'mine\n' });
+    w.upstream({
+      'shared/skills/theirs/SKILL.md': 'theirs\n',
+      'shared/extras/p/.claude/theirs.md': 'theirs\n',
+    });
+    // Git reads the address with a password in it as the local origin.
+    const address = 'https://bob:s3cr3t@example.invalid/o.git';
+    g(['config', `url.${w.origin}.insteadOf`, address], w.repo);
+    g(['config', 'branch.main.remote', address], w.repo);
+    const heads = () => [
+      gitOut(['rev-parse', 'HEAD'], w.repo),
+      gitOut(['rev-parse', 'main'], w.origin),
+    ];
+    const before = heads();
+
+    for (const args of [
+      ['push'],
+      ['push', '--dry-run'],
+      ['pull'],
+      ['pull', '--dry-run'],
+      ['sync'],
+      ['diff'],
+    ]) {
+      const run = nomad(...args);
+      expect(run.status, args.join(' ')).toBe(1);
+      expect(run.stderr).toContain('git does not keep track of the remote branch');
+      expect(run.stdout + run.stderr).not.toContain('s3cr3t');
+      expect(heads()).toEqual(before);
+      expect(gitOut(['status', '--porcelain'], w.repo)).toBe('');
+      expect(existsSync(join(claudeHome, 'skills/theirs'))).toBe(false);
+    }
+
+    g(['config', 'branch.main.remote', 'origin'], w.repo);
+    const push = nomad('push');
+    expect(push.status, push.stderr).toBe(0);
+    expect(w.inOrigin('shared/skills')).toEqual({
+      'mine/SKILL.md': 'mine',
+      'theirs/SKILL.md': 'theirs',
+    });
+    expect(w.inOrigin('shared/extras/p/.claude')).toEqual({ 'theirs.md': 'theirs' });
+  });
+
+  it('push deletes nothing when only the pull shows that the copy is missing', () => {
+    applyFiles(claudeHome, { 'skills/mine/SKILL.md': 'mine\n' });
+    w.upstream({ 'shared/skills/theirs/SKILL.md': 'theirs\n' });
+    // The first check does not know a remote by such a name, and git still pulls from it.
+    g(['remote', 'rename', 'origin', 'a+b'], w.repo);
+    g(['config', '--unset-all', 'remote.a+b.fetch'], w.repo);
+    g(['branch', '--unset-upstream'], w.repo);
+    g(['update-ref', '-d', 'refs/remotes/a+b/main'], w.repo);
+    g(['config', 'push.default', 'current'], w.repo);
+
+    const push = nomad('push');
+    expect(push.status).toBe(1);
+    expect(push.stderr).toContain('git does not keep track of the remote branch');
+    expect(w.inOrigin('shared/skills')).toEqual({ 'theirs/SKILL.md': 'theirs' });
+    expect(gitOut(['status', '--porcelain'], w.repo)).toBe('');
+  });
+});

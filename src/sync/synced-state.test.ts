@@ -62,8 +62,9 @@ describe('readSynced', () => {
     expect(readSynced(join(w.repo, 'inner'))).toMatchObject({ firstCommit: '', record: undefined });
   });
 
-  it('stops when the remote has branches but the upstream commit is unknown', async () => {
-    g(['branch', '--unset-upstream'], w.repo);
+  it('stops when git cannot read the upstream commit', async () => {
+    g(['update-ref', '-d', 'refs/remotes/origin/main'], w.repo);
+    g(['update-ref', 'refs/remotes/origin/other', 'HEAD'], w.repo);
     const { readSynced } = await load();
     expect(() => readSynced(w.repo)).toThrow(
       `could not read what the other machines synced. Check the sync repo with \`git -C '${w.repo}' status\``,
@@ -88,6 +89,174 @@ describe('readSynced', () => {
     expect(readSynced(w.repo).record).toBeUndefined();
     writeFileSync(syncedRecordPath(), '{"schema":1,');
     expect(readSynced(w.repo).record).toBeUndefined();
+  });
+});
+
+describe('assertTracked', () => {
+  const SECRET = 's3cr3t';
+  const config = (...args: string[]): void => g(['config', ...args], w.repo);
+  const follow = (remote: string): void => config('branch.main.remote', remote);
+  const noFetch = (): void => config('--unset', 'remote.origin.fetch');
+
+  /** What `readSynced` says when it refuses. */
+  async function refusal(): Promise<string> {
+    const { readSynced } = await load();
+    try {
+      readSynced(w.repo);
+    } catch (err) {
+      return (err as Error).message;
+    }
+    return '';
+  }
+
+  /** Run the commands in `message` that change something, without a shell. */
+  function runFix(message: string): void {
+    for (const [, command] of message.matchAll(/^ {2}git (.+)$/gm)) {
+      if (command.includes('get-url')) continue;
+      const line = command.replace('<address of your sync repo>', w.origin);
+      g(
+        [...line.matchAll(/"([^"]*)"|\S+/g)].map(([word, quoted]) => quoted ?? word),
+        w.repo,
+      );
+    }
+  }
+
+  it.each<[string, () => void]>([
+    ['an https address', () => follow(`https://bob:${SECRET}@example.invalid/o.git`)],
+    ['an ssh address', () => follow('git@example.invalid:o.git')],
+    ['a folder', () => follow(w.origin)],
+    ['a remote without a fetch setting', noFetch],
+    [
+      'a remote that fetches another branch',
+      () => config('remote.origin.fetch', '+refs/heads/x:refs/remotes/origin/x'),
+    ],
+    [
+      'an address, and origin without a fetch setting',
+      () => {
+        follow(w.origin);
+        noFetch();
+      },
+    ],
+    [
+      'an address, without a remote',
+      () => {
+        g(['remote', 'remove', 'origin'], w.repo);
+        follow(w.origin);
+        config('branch.main.merge', 'refs/heads/main');
+      },
+    ],
+    [
+      'a branch by its short name',
+      () => {
+        follow(w.origin);
+        config('branch.main.merge', 'main');
+      },
+    ],
+    [
+      'an address, and origin that fetches another branch',
+      () => {
+        follow(w.origin);
+        config('remote.origin.fetch', '+refs/heads/x:refs/remotes/origin/x');
+      },
+    ],
+    ...['refs/heads/main', '+refs/heads/main:refs/other/main'].map(
+      (fetch): [string, () => void] => [
+        `nothing, while origin fetches ${fetch}`,
+        () => {
+          g(['branch', '--unset-upstream'], w.repo);
+          config('remote.origin.fetch', fetch);
+        },
+      ],
+    ),
+    [
+      'nothing, while origin has no fetch setting',
+      () => {
+        g(['branch', '--unset-upstream'], w.repo);
+        noFetch();
+      },
+    ],
+  ])(
+    'refuses a branch that follows %s, with commands that fix it at once',
+    async (_what, breakIt) => {
+      breakIt();
+      const message = await refusal();
+      expect(message).toContain('git does not keep track of the remote branch');
+      expect(message).not.toMatch(/s3cr3t|example\.invalid/);
+      runFix(message);
+      w.rebase();
+      expect(await refusal()).toBe('');
+      expect(gitOut(['rev-parse', '--abbrev-ref', '@{u}'], w.repo)).toBe('origin/main');
+    },
+  );
+
+  it('names the only remote when it is not origin', async () => {
+    g(['remote', 'rename', 'origin', 'backup'], w.repo);
+    g(['branch', '--unset-upstream'], w.repo);
+    config('--unset', 'remote.backup.fetch');
+    const message = await refusal();
+    expect(message).not.toContain('origin');
+    runFix(message);
+    w.rebase();
+    expect(gitOut(['rev-parse', '--abbrev-ref', '@{u}'], w.repo)).toBe('backup/main');
+  });
+
+  it('stops after a pull that left no copy, whatever the settings are', async () => {
+    const { assertTracked } = await load();
+    expect(() => assertTracked(w.repo, true)).not.toThrow();
+    g(['branch', '--unset-upstream'], w.repo);
+    expect(() => assertTracked(w.repo, true)).toThrow('git does not keep track');
+  });
+
+  it('puts the address check first, or asks for the address when there is none', async () => {
+    follow(w.origin);
+    expect(await refusal()).toMatch(/sync repo:\n {2}git -C "[^"\\]+" remote get-url origin\n/);
+    g(['remote', 'remove', 'origin'], w.repo);
+    follow(w.origin);
+    expect(await refusal()).toMatch(
+      /try again:\n {2}git -C "[^"\\]+" config --replace-all "remote\.origin\.url" <address/,
+    );
+  });
+
+  it('gives commands that also work before the first commit', async () => {
+    const { assertTracked } = await load();
+    const repo = join(tmp, 'new');
+    g(['init', '-q', '-b', 'main', repo], tmp);
+    g(['remote', 'add', 'origin', w.origin], repo);
+    g(['config', 'branch.main.remote', w.origin], repo);
+    let message = '';
+    try {
+      assertTracked(repo);
+    } catch (err) {
+      message = (err as Error).message;
+    }
+    runFix(message);
+    g(['pull', '-q', '--rebase'], repo);
+    expect(gitOut(['rev-parse', '--abbrev-ref', '@{u}'], repo)).toBe('origin/main');
+  });
+
+  it('leaves a branch that follows nothing to git, which says why it cannot pull', async () => {
+    const { assertTracked } = await load();
+    g(['branch', '--unset-upstream'], w.repo);
+    expect(() => assertTracked(w.repo)).not.toThrow();
+  });
+
+  it('accepts a missing copy that a fetch brings back, and a detached HEAD', async () => {
+    const { assertTracked } = await load();
+    g(['update-ref', '-d', 'refs/remotes/origin/main'], w.repo);
+    expect(() => assertTracked(w.repo)).not.toThrow();
+    g(['checkout', '-q', '--detach'], w.repo);
+    expect(() => assertTracked(w.repo)).not.toThrow();
+  });
+
+  it('accepts an empty origin and a repo without a remote', async () => {
+    const { readSynced } = await load();
+    const [empty, repo] = [join(tmp, 'empty.git'), join(tmp, 'new')];
+    g(['init', '-q', '--bare', empty], tmp);
+    g(['init', '-q', '-b', 'main', repo], tmp);
+    expect(readSynced(repo).firstCommit).toBe('');
+    g(['remote', 'add', 'origin', empty], repo);
+    g(['config', 'branch.main.remote', empty], repo);
+    expect(readSynced(repo).firstCommit).toBe('');
   });
 });
 
