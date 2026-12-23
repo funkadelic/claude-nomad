@@ -1,6 +1,8 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { defineConfig } from 'vitest/config';
 
+import ShardSequencer from './src/test-support/shard-sequencer.ts';
+
 // Self-maintaining classification: any test file that touches a child-process
 // API (spawning node's type-stripping probes, esbuild, real git, gitleaks)
 // lands in the bounded "subprocess" project below instead of the fully
@@ -40,6 +42,8 @@ const SHARED_EXCLUDE = ['**/node_modules/**', '**/dist/**', '.stryker-tmp/**'];
 
 export default defineConfig({
   test: {
+    // Used only with --shard.
+    sequence: { sequencer: ShardSequencer },
     exclude: SHARED_EXCLUDE,
     // Declared at the root (not per project) so the CLI is bundled exactly once
     // for the whole run and both projects spawn the same artifact.
