@@ -8,16 +8,54 @@
  * `commands/push/recovery/redact-all.ts` to respect the ~220-line module cap.
  */
 
-import { rmSync } from 'node:fs';
+import { lstatSync, lutimesSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 
 import type { PathMap } from '../../../core/config.ts';
 import { repoHome } from '../../../core/config.ts';
 import { lexists } from '../../../core/fs-presence.ts';
-import { gitOrFatal } from '../../../core/utils.ts';
+import { gitCaptureRaw, gitOrFatal } from '../../../core/utils.ts';
 import { isOneFile, looseKey } from '../../../sync/remap.head.ts';
-import { lsTree } from '../../../sync/synced-state.ts';
+import { lsTree, orStop } from '../../../sync/synced-state.ts';
 import { headResolves } from '../first-push.ts';
+
+/**
+ * HEAD's session files, none in a repo with no commits yet. Stops when git cannot tell, which
+ * `headResolves` alone reports like a repo with no commits.
+ */
+function headFiles(repo: string): ReturnType<typeof lsTree> {
+  if (!headResolves(repo)) {
+    const ask = (args: string[]): string => orStop(repo, () => gitCaptureRaw(args, repo)).trim();
+    const branch = ask(['symbolic-ref', 'HEAD']);
+    if (ask(['for-each-ref', branch]) === '') return [];
+  }
+  return lsTree(repo, 'HEAD', 'shared/projects/');
+}
+
+/** The part of a repo path that names a session: its transcript or its folder. */
+const sessionOf = (path: string): string => path.split('/').slice(0, 4).join('/');
+
+/** Whether a file, and not a link, with CRLF line endings is at `path`. */
+const hasCrlf = (path: string): boolean =>
+  lexists(path) && lstatSync(path).isFile() && readFileSync(path).includes('\r\n');
+
+/**
+ * Put `paths` back to HEAD. A pull compares the files with the local ones byte by byte, so each
+ * keeps the line endings of the copy push made: with CRLF git's settings decide, else LF stays.
+ *
+ * @param files - HEAD's files in `paths`.
+ */
+function restoreHead(repo: string, paths: string[], files: string[]): void {
+  const crlf = files.filter((path) => hasCrlf(join(repo, path)));
+  // Given a folder, this also removes the staged files in it that HEAD does not have.
+  const restore = ['restore', '--staged', '--worktree', '--', ...paths];
+  gitOrFatal(['-c', 'core.autocrlf=false', ...restore], 'git restore', repo);
+  if (crlf.length === 0) return;
+  // With another time, git writes them again.
+  for (const path of crlf) lutimesSync(join(repo, path), 1, 1);
+  const again = ['restore', '--worktree', '--pathspec-from-file=-', '--pathspec-file-nul'];
+  gitOrFatal(['--literal-pathspecs', ...again], 'git restore', repo, crlf.join('\0'));
+}
 
 /**
  * Take this machine's version of a session out of the push. For every logical
@@ -44,8 +82,8 @@ export function dropSessionFromStaged(sid: string, map: PathMap): boolean {
   // different state between the check and the use.
   const repo = repoHome();
   // Not `isTrackedInHead`: it reads a git failure as "not in HEAD", which would remove the file.
-  const head = headResolves(repo) ? lsTree(repo, 'HEAD', 'shared/projects/') : [];
-  const synced = new Set(head.map(({ path }) => path.split('/').slice(0, 4).join('/')));
+  const head = headFiles(repo).map(({ path }) => path);
+  const synced = new Set(head.map(sessionOf));
   const loose = new Map([...synced].map((path) => [looseKey(path), path]));
   // On a disk that ignores case, HEAD can spell the same file differently.
   const spelled = (path: string): string => {
@@ -59,9 +97,8 @@ export function dropSessionFromStaged(sid: string, map: PathMap): boolean {
   );
   const inHead = paths.filter((path) => synced.has(path));
   if (inHead.length > 0) {
-    // Given a folder, this also removes the staged files in it that HEAD does not have.
-    const restore = ['restore', '--staged', '--worktree', '--', ...inHead];
-    gitOrFatal(restore, 'git restore', repo);
+    const files = head.filter((path) => inHead.includes(sessionOf(path)));
+    restoreHead(repo, inHead, files);
   }
   for (const path of paths.filter((p) => !synced.has(p))) {
     rmSync(join(repo, path), { recursive: true, force: true });

@@ -13,6 +13,7 @@ import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { EXIT } from '../../../core/exit-codes.ts';
+import { gitInit } from '../../../test-support/git.ts';
 
 import type * as recoveryActionsModule from './actions.ts';
 import type * as recoveryRedactAllModule from './redact-all.ts';
@@ -1620,6 +1621,7 @@ describe('dropSessionFromStaged', () => {
   beforeEach(() => {
     originalNomadRepo = process.env.NOMAD_REPO;
     testHome = mkdtempSync(join(tmpdir(), 'nomad-dropstagd-'));
+    gitInit(testHome);
     process.env.NOMAD_REPO = testHome;
     vi.resetModules();
   });

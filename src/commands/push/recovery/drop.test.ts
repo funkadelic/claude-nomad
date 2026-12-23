@@ -1,4 +1,5 @@
 import {
+  appendFileSync,
   existsSync,
   linkSync,
   mkdirSync,
@@ -79,6 +80,20 @@ describe('dropSessionFromStaged in a git repo', () => {
     expect(status()).toBe('');
   });
 
+  it.each([
+    ['a file with LF', '1\n', '1\n', undefined],
+    ['a file with CRLF', '1\r\n', '1\r\n', undefined],
+    ['what .gitattributes asks for', '1\n', '1\r\n', '*.jsonl text eol=crlf\n'],
+  ])('restores %s when git converts line endings', (_name, before, after, attributes) => {
+    commit({ 's.jsonl': before });
+    if (attributes !== undefined) commit({ '../../../.gitattributes': attributes });
+    g(['config', 'core.autocrlf', 'true'], repo);
+    put({ 's.jsonl': 'secret\n' });
+    dropSessionFromStaged('s', map);
+    expect(readFileSync(join(repo, P, 's.jsonl'), 'utf8')).toBe(after);
+    expect(status()).toBe('');
+  });
+
   it('removes only what the last commit does not have', () => {
     commit({ 's.jsonl': '1\n' });
     put({ 's.jsonl': '2\n', 's/new.txt': 'new\n' });
@@ -122,6 +137,9 @@ describe('dropSessionFromStaged in a git repo', () => {
   });
 
   it.each<[string, () => void]>([
+    // Every git command fails on this.
+    ['read', () => appendFileSync(join(repo, '.git', 'config'), '[bad')],
+    ['resolve', () => writeFileSync(join(repo, '.git', 'refs', 'heads', 'main'), 'damaged\n')],
     ['restore', () => writeFileSync(join(repo, '.git', 'index.lock'), '')],
     [
       'list',
