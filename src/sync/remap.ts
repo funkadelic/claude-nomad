@@ -344,7 +344,7 @@ type RemapPushResult = {
   /** Absolute local paths that are not sent, as the sync repo has a newer version. */
   withheld?: ReadonlySet<string>;
   /** Make the new manifest say what really went out (`settleManifest`). */
-  settle?: (next: Manifest, rewrites: Rewrites, dropped: ReadonlySet<string>) => void;
+  settle?: (next: Manifest, rewrites: Rewrites) => void;
   /** Name the versions this machine's replace (`replacedReporter`). */
   reportReplaced?: (isSent: boolean) => void;
 };
@@ -468,7 +468,7 @@ export function remapPush(
       pushed.push(...writeProjects(projects, (dst) => backupRepoWrite(dst, ts, repo)));
     }
     reportSessions(projects, deleted === undefined, dryRun);
-    const reportReplaced = replacedReporter(repo, projects);
+    const reportReplaced = replacedReporter(repo, projects, dryRun);
     if (dryRun) reportReplaced(false);
     return {
       unmapped,
@@ -478,8 +478,7 @@ export function remapPush(
       withheld: new Set(
         projects.flatMap((p) => [...p.judged.keep.keys()].map((rel) => join(p.localDir, rel))),
       ),
-      settle: (next, rewrites, dropped) =>
-        settleManifest(next, projects, theirs, rewrites, dropped),
+      settle: (next, rewrites) => settleManifest(next, projects, theirs, rewrites),
       reportReplaced,
     };
   } finally {

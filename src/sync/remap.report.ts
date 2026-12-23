@@ -71,17 +71,18 @@ export function reportSessions(
 export function replacedReporter(
   repo: string,
   projects: readonly ProjectPush[],
+  dryRun: boolean,
 ): (isSent: boolean) => void {
   const all = projects.flatMap((p) => [...p.judged.replaced]);
   if (all.length === 0) return () => undefined;
   const commit = gitCaptureRaw(['rev-parse', '@{u}'], repo).trim();
   return (isSent) => {
-    // Drop puts the other version back, and then neither path is in the commit.
+    // Drop puts the other version back, and then neither path differs from it.
     const diff = ['diff', '--name-only', '--no-renames', '-z', commit, 'HEAD', '--'];
     const changed = (): string => gitCaptureRaw([...diff, 'shared/projects'], repo);
-    const sent = isSent ? orStop(repo, changed).split('\0') : [];
+    const sent = dryRun ? [] : orStop(repo, changed).split('\0');
     const replaced = all
-      .filter((paths) => !isSent || paths.some((path) => sent.includes(path)))
+      .filter((paths) => dryRun || paths.some((path) => sent.includes(path)))
       .map(([p]) => p);
     if (replaced.length === 0) return;
     const [first] = replaced;
