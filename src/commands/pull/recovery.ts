@@ -23,9 +23,10 @@ import { noteHidden } from '../held-files.ts';
 import { saveFirst, savingReplaced } from '../save-replaced.ts';
 import { fileCount, nameList } from '../../sync/synced-report.ts';
 import { escapeUnsafe } from '../../sync/settings-classify.ts';
-import { orphanedAutostashPresent, type WedgeMode } from './wedge.ts';
+import type { WedgeMode } from './wedge.ts';
 import { die, gitOrFatal, log } from '../../core/utils.ts';
 import { freshBackupTs, nowTimestamp } from '../../core/utils.fs.ts';
+import { gitProbe } from '../../core/git-probe.ts';
 import { gitCapture, parseDirtyPaths } from './recovery.git.ts';
 
 /**
@@ -138,8 +139,16 @@ export function recoverForceRemote(
 ): void {
   // Step 1: abort the in-progress operation (must match the verb to the mode).
   // It brings back the files of the commit from before the operation. ORIG_HEAD may not name that
-  // one any more, as a `git reset` in the meantime changes it.
-  const before = ['ORIG_HEAD', 'rebase-merge/orig-head', 'rebase-apply/orig-head'];
+  // one any more, as a `git reset` in the meantime changes it. It also puts back the changes that git
+  // set aside.
+  const folders = ['rebase-merge', 'rebase-apply'];
+  const before = [
+    ...['ORIG_HEAD', 'MERGE_AUTOSTASH'],
+    ...folders.flatMap((name) => [`${name}/orig-head`, `${name}/autostash`]),
+  ];
+  const newestStash = (): string | null =>
+    gitProbe(['rev-parse', '--verify', '-q', 'refs/stash'], repo);
+  const oldStash = newestStash();
   savingReplaced(
     repo,
     ts,
@@ -147,11 +156,15 @@ export function recoverForceRemote(
     () => gitOrFatal([mode, '--abort'], `git ${mode} --abort`, repo),
     true,
   );
-  // The abort also exits 0 when it cannot put back what git set aside before the pull.
-  if (orphanedAutostashPresent(repo)) {
+  log(
+    `aborted the unfinished ${mode}. If a later step stops, the next \`nomad pull\` starts over as an ordinary pull`,
+  );
+  // The abort also exits 0 when it cannot put back what git set aside. It then adds a stash entry.
+  const stash = newestStash();
+  if (stash !== null && stash !== oldStash) {
     log(
-      'the stash list of the sync repo has an entry named autostash: uncommitted changes that git set aside and did not put back. ' +
-        `After the pull, run \`git stash pop\` in ${escapeUnsafe(repo)} to restore them`,
+      'git could not put back the uncommitted changes that it set aside before the pull, and kept them in its stash. ' +
+        `After the pull, run \`git stash pop "stash@{0}"\` in ${escapeUnsafe(repo)}. If git says that a file already exists, move that file out of the repo and run it again`,
     );
   }
 
@@ -206,8 +219,9 @@ export function recoverForceRemote(
         (saved.length > 0
           ? `Step 2 can replace or remove ${fileCount(saved.length)} with content you have not committed: ${nameList(saved)}.\n` +
             `nomad saved a copy of each in ${escapeUnsafe(copies)}. If you change one\n` +
-            'before step 2, copy it out of the repo yourself.\n\n'
+            'before step 2, copy it out of the repo yourself.\n'
           : '') +
+        'If a staged version differs from the file on disk, only the one on disk is saved.\n\n' +
         'Copying or moving the files alone does not clear it: git still reports a moved file as a\n' +
         'deletion, and a committed change is still ahead of origin/main. The in-progress rebase or\n' +
         "merge has ALREADY been aborted, so re-running 'nomad pull --force-remote' now behaves as\n" +

@@ -173,7 +173,7 @@ describe('files that git replaces and that are not in git', () => {
     mine({ 'a.local': 'mine\n' });
     theirs({ 'a.local': 'theirs\n' });
     applyFiles(backups(), { [TS]: 'not a folder\n' });
-    expect(() => rebaseBeforePush(w.repo, false, TS)).toThrow(/Nothing was replaced or sent/);
+    expect(() => rebaseBeforePush(w.repo, false, TS)).toThrow(/git changed none of them/);
     expect(readFileSync(join(w.repo, DIR, 'a.local'), 'utf8')).toBe('mine\n');
     expect(said()).toBe('');
   });
@@ -296,7 +296,7 @@ describe('files that git replaces and that are not in git', () => {
     // What the bad byte reads back as. This other file must not be saved in its place.
     mine({ '\ufffd.local': 'mine\n' });
     send(0xff);
-    expect(pull).toThrow(/is not valid UTF-8\)\. Nothing was replaced/);
+    expect(pull).toThrow(/is not valid UTF-8\)\. nomad stopped before that/);
   });
 
   it('are compared to the end when large', () => {
@@ -337,7 +337,9 @@ describe('files that git replaces and that are not in git', () => {
     rmSync(join(w.repo, '.git', 'FETCH_HEAD'), { force: true });
     mkdirSync(join(w.repo, '.git', 'FETCH_HEAD'));
     const step = vi.fn();
-    expect(() => savingReplaced(w.repo, TS, ['FETCH_HEAD'], step)).toThrow(/Nothing was replaced/);
+    expect(() => savingReplaced(w.repo, TS, ['FETCH_HEAD'], step)).toThrow(
+      /git changed none of them/,
+    );
     expect(step).not.toHaveBeenCalled();
   });
 

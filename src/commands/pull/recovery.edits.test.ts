@@ -122,9 +122,13 @@ describe('uncommitted changes when a forced pull recovers the sync repo', () => 
       'shared/projects/p/s.jsonl': 'mine\n',
       'shared/CLAUDE.md': 'mine\n',
     };
-    expect(saved()).toEqual([all]);
-    expect(said()).toContain('undid uncommitted changes to 10 files');
-    for (const name of Object.keys(all)) expect(said()).toContain(name);
+    // The older backend does not leave a way to tell that git's own note is of this stop.
+    if (backend === 'apply') expect(saved()).toEqual([expect.objectContaining(all)]);
+    else {
+      expect(saved()).toEqual([all]);
+      expect(said()).toContain('undid uncommitted changes to 10 files');
+      for (const name of Object.keys(all)) expect(said()).toContain(name);
+    }
     expect(said()).toContain(`Your version is in ${join(backups(), TS, 'repo')}.`);
     expect(read('a')).toBe('old\n');
     expect(read('gone')).toBe('old\n');
@@ -149,6 +153,79 @@ describe('uncommitted changes when a forced pull recovers the sync repo', () => 
     writeFileSync(join(w.repo, '.git', 'AUTO_MERGE'), `${tree}\n`);
     recoverForceRemote('rebase', w.repo, TS);
     expect(saved()[0]).toMatchObject(inDir({ c: 'resolved\n', a: 'mine\n' }));
+  });
+
+  it.each(['stash pop', 'cherry-pick -n side', 'revert -n side'])(
+    'are found when a later command replaced the note of what git wrote (%s)',
+    (command) => {
+      const commitC = (text: string): void => {
+        mine({ c: text });
+        g(['commit', '-q', '-m', 'c', '--', `${DIR}/c`], w.repo);
+      };
+      // The stash and `side` have the version of `c` that the stopped rebase applies.
+      g(['stash', 'push', '-q'], w.repo);
+      g(['checkout', '-q', '-b', 'side'], w.repo);
+      commitC(lines({ 1: 'mine' }));
+      g(['checkout', '-q', 'main'], w.repo);
+      mine({ c: lines({ 1: 'mine' }), merged: lines({ 9: 'mine' }) });
+      getStuck();
+      mine({ c: 'resolved\n', a: 'mine\n' });
+      g(['add', DIR], w.repo);
+      expect(() => g(command.split(' '), w.repo)).toThrow();
+      expect(gitOut(['status', '--porcelain'], w.repo)).toContain(`UU ${DIR}/c`);
+      recoverForceRemote('rebase', w.repo, TS);
+      expect(saved()[0]).toMatchObject(inDir({ a: 'mine\n' }));
+      expect(said()).toContain(`${DIR}/a`);
+    },
+  );
+
+  it('include the conflict when git left no note of what it wrote', () => {
+    getStuck();
+    rmSync(join(w.repo, '.git', 'AUTO_MERGE'));
+    recoverForceRemote('rebase', w.repo, TS);
+    expect(Object.keys(saved()[0]).sort()).toEqual([`${DIR}/c`, `${DIR}/merged`]);
+  });
+
+  it('do not include what the other machine sent when the conflict is resolved', () => {
+    theirs({ incoming: 'theirs\n', b: 'theirs\n' });
+    getStuck(['pull', '-q', '--no-rebase']);
+    mine({ c: 'resolved\n' });
+    g(['add', DIR], w.repo);
+    recoverForceRemote('merge', w.repo, TS);
+    const merged = lines({ 1: 'theirs', 9: 'mine' });
+    expect(saved()).toEqual([inDir({ c: 'resolved\n', merged })]);
+  });
+
+  it.each(['rebase', 'merge'] as const)(
+    'include an ignored file at the place of one that git set aside (%s)',
+    (mode) => {
+      mine({ '.gitignore': '*.key\n', 'n.key': 'old\n' });
+      g(['add', '-f', `${DIR}/n.key`], w.repo);
+      getStuck(['pull', '-q', mode === 'rebase' ? '--rebase' : '--no-rebase', '--autostash']);
+      mine({ '.gitignore': '*.key\n', 'n.key': 'newer\n' });
+      recoverForceRemote(mode, w.repo, TS);
+      expect(saved()[0]).toMatchObject(inDir({ 'n.key': 'newer\n' }));
+      expect(saved()[1]).toMatchObject(inDir({ 'n.key': 'old\n' }));
+      expect(said()).toContain('that only this machine had');
+    },
+  );
+
+  it.skipIf(process.platform === 'win32')('include a change that only makes a program', () => {
+    getStuck();
+    chmodSync(join(w.repo, DIR, 'a'), 0o755);
+    recoverForceRemote('rebase', w.repo, TS);
+    expect(saved()).toEqual([inDir({ a: 'old\n' })]);
+    expect(statSync(join(backups(), TS, 'repo', DIR, 'a')).mode & 0o100).toBe(0o100);
+    expect(said()).toContain(`${DIR}/a`);
+  });
+
+  it('leave a true message when only the second save fails', () => {
+    mine({ stashed: 'before\n' });
+    getStuck();
+    applyFiles(backups(), { [TS]: 'not a folder\n' });
+    expect(() => recoverForceRemote('rebase', w.repo, TS)).toThrow(/git changed none of them/);
+    expect(logged.mock.calls.join('\n')).toContain('aborted the unfinished rebase');
+    expect(read('stashed')).toBe('before\n');
   });
 
   it('are saved once when a merge was stuck', () => {
@@ -216,7 +293,7 @@ describe('uncommitted changes when a forced pull recovers the sync repo', () => 
     getStuck();
     mine({ a: 'mine\n' });
     applyFiles(backups(), { [TS]: 'not a folder\n' });
-    expect(() => recoverForceRemote('rebase', w.repo, TS)).toThrow(/Nothing was replaced/);
+    expect(() => recoverForceRemote('rebase', w.repo, TS)).toThrow(/git changed none of them/);
     expect(read('a')).toBe('mine\n');
     expect(existsSync(join(w.repo, '.git', 'rebase-merge'))).toBe(true);
   });
@@ -247,9 +324,22 @@ describe('uncommitted changes when a forced pull recovers the sync repo', () => 
     getStuck();
     mine({ new: 'during\n' });
     recoverForceRemote('rebase', w.repo, TS);
-    expect(logged.mock.calls.join('\n')).toContain('git stash pop');
-    expect(gitOut(['show', `stash@{0}:${DIR}/stashed`], w.repo)).toBe('before');
+    expect(logged.mock.calls.join('\n')).toContain('git stash pop "stash@{0}"');
     expect(read('new')).toBe('during\n');
+    // What the message says to do.
+    expect(() => g(['stash', 'pop', 'stash@{0}'], w.repo)).toThrow();
+    mine({ new: null });
+    g(['stash', 'pop', 'stash@{0}'], w.repo);
+    expect(read('new')).toBe('before\n');
+    expect(read('stashed')).toBe('before\n');
+  });
+
+  it('are not said to be in the stash when only an older entry is there', () => {
+    mine({ stashed: 'older\n' });
+    g(['stash', 'push', '-q', '-m', 'autostash', '--', `${DIR}/stashed`], w.repo);
+    getStuck();
+    recoverForceRemote('rebase', w.repo, TS);
+    expect(logged.mock.calls.join('\n')).not.toContain('git stash pop');
   });
 
   it('are saved before a refusal has the user reset by hand', () => {
@@ -281,7 +371,7 @@ describe('uncommitted changes when a forced pull recovers the sync repo', () => 
     getStuck();
     w.upstream({ 'shared/CLAUDE.md': 'theirs\n' });
     expect(() => recoverForceRemote('rebase', w.repo, TS)).toThrow(
-      /3\. nomad pull\n\nCopying or moving/,
+      /3\. nomad pull\n\nIf a staged version/,
     );
     expect(saved()).toEqual([]);
   });

@@ -6,7 +6,7 @@
  */
 
 import { isUtf8 } from 'node:buffer';
-import { existsSync, lstatSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
 import { backupBase } from '../core/config.ts';
@@ -19,7 +19,7 @@ import { pruneEmptyDirs } from '../sync/remap.mirror.ts';
 import { escapeUnsafe } from '../sync/settings-classify.ts';
 import { backUp, isSameContent } from '../sync/synced-clean.ts';
 import { fileCount, nameList } from '../sync/synced-report.ts';
-import { unmergedIndexPresent } from './pull/wedge.ts';
+import { detectWedge, unmergedIndexPresent } from './pull/wedge.ts';
 
 /**
  * Commits that `ref` stands for, none if it does not exist. `FETCH_HEAD` stands for each commit the
@@ -121,17 +121,34 @@ function inTheWay(repo: string, refs: string[]): string[] {
     .map(textOf);
 }
 
-/** Files in git, or staged, whose version on disk is in no commit. */
+/** When git last wrote a file in its own folder, NaN if it is not there. */
+const writtenAt = (repo: string, name: string): number =>
+  statSync(join(repo, '.git', name), { throwIfNoEntry: false })?.mtimeMs ?? NaN;
+
+/** Commits and trees with content that git has or made, so that a file equal to one needs no copy. */
+function knownTrees(repo: string): string[] {
+  // Without a rebase or merge in progress, there is no MERGE_HEAD, and only HEAD is left.
+  const incoming = detectWedge(repo) === 'rebase' ? 'REBASE_HEAD' : 'MERGE_HEAD';
+  // At a conflict, git notes in AUTO_MERGE what it wrote, conflict markers included, and then writes
+  // `incoming`. A newer note is of a later command, such as `git stash pop`, and one without a
+  // conflict can be of an earlier command. Both can have the user's changes in them.
+  const isOfThisStop =
+    unmergedIndexPresent(repo) && writtenAt(repo, 'AUTO_MERGE') <= writtenAt(repo, incoming);
+  return ['HEAD', incoming, ...(isOfThisStop ? ['AUTO_MERGE'] : [])].filter(
+    (ref) => gitProbe(['rev-parse', '--verify', '-q', `${ref}^{tree}`], repo) !== null,
+  );
+}
+
+/** Files in git, or staged, that differ on disk from each of {@link knownTrees}. */
 function editsIn(repo: string): string[] {
-  // At a conflict, git notes in AUTO_MERGE what it wrote itself, conflict markers included. Without
-  // a conflict that note can be an old one, with the user's changes in it.
-  const written = unmergedIndexPresent(repo)
-    ? gitProbe(['rev-parse', '--verify', '-q', 'AUTO_MERGE^{tree}'], repo)
-    : null;
   const flags = ['--name-only', '-z', '--no-renames', '--diff-filter=d'];
-  const changed = listBytes(repo, ['diff', ...flags, written?.trim() ?? 'HEAD', '--']);
-  return [...new Set(changed)]
+  const [changed, ...others] = knownTrees(repo).map((ref) =>
+    listBytes(repo, ['diff', ...flags, ref, '--']),
+  );
+  const rest = others.map((paths) => new Set(paths));
+  return changed
     .filter((path) => {
+      if (!rest.every((paths) => paths.has(path))) return false;
       const found = lstatSync(diskPath(repo, path), { throwIfNoEntry: false });
       return found?.isFile() === true || found?.isSymbolicLink() === true;
     })
@@ -160,16 +177,20 @@ export function saveFirst(repo: string, ts: string, refs: string[], withEdits: b
     // Of a failed command, only the last line says why.
     const why = errorText(err).trim().replace(/^.*\n/s, '');
     return die(
-      `could not save a copy of the files that git may replace (${escapeUnsafe(why)}). Nothing was replaced or sent. ` +
+      `could not save a copy of the files that git may replace (${escapeUnsafe(why)}). nomad stopped before that, so git changed none of them. ` +
         `Check that git works in ${escapeUnsafe(repo)}, that nomad can read the files there, that their names are valid UTF-8, and that it can write to ${escapeUnsafe(backupBase())}. Then try again.`,
     );
   }
 }
 
+/** Whether only one of two files is a program. Native Windows has no such bit. */
+const isOtherMode = (path: string, copy: string): boolean =>
+  process.platform !== 'win32' && ((lstatSync(path).mode ^ lstatSync(copy).mode) & 0o100) !== 0;
+
 /** Whether a saved file is gone or different now. */
 function isReplaced(path: string, copy: string): boolean {
   try {
-    return !isSameContent(path, copy);
+    return !isSameContent(path, copy) || isOtherMode(path, copy);
   } catch {
     // Gone, or no longer readable as it was a moment ago.
     return true;

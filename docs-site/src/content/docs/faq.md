@@ -116,7 +116,9 @@ change in the sync repo. The automatic way saves those files first. The manual w
 moves your unsent commits to a `nomad/stranded-<ts>` branch, resets to `origin/main` and pulls
 again. Before the abort and before the reset, it saves the files with uncommitted changes to
 `~/.cache/claude-nomad/backup/<ts>/repo/`. It names the files that git then changed or removed (the
-first ten, if there are more) and the folder that has your version. If a copy cannot be saved, it stops before that step.
+first ten, if there are more) and the folder that has your version. If a copy cannot be saved, it
+stops before that step. If a staged version differs from the file on disk, only the one on disk is
+saved.
 
 It refuses, and lists the paths, only if one of these differs between your repo and `origin/main`:
 `shared/CLAUDE.md`, `shared/settings.base.json`, `shared/my-statusline.cjs`, `shared/skills/`,
