@@ -8,6 +8,7 @@ import {
   realpathSync,
   rmSync,
   symlinkSync,
+  utimesSync,
 } from 'node:fs';
 import { dirname, join } from 'node:path';
 
@@ -36,8 +37,12 @@ import { BATCH, idsOnDisk, type SyncedState } from './synced-state.ts';
 function copyEntry(src: string, base: string, dst: string): void {
   rmSync(obstruction(base, dst) ?? dst, { recursive: true, force: true });
   mkdirSync(dirname(dst), { recursive: true });
-  if (lstatSync(src).isSymbolicLink()) symlinkSync(readlinkSync(src), dst);
-  else copyFileSync(src, dst);
+  if (lstatSync(src).isSymbolicLink()) return symlinkSync(readlinkSync(src), dst);
+  copyFileSync(src, dst);
+  // On Windows the copy keeps the old time, and git skips a file whose size and time, in whole
+  // seconds, are those it remembers.
+  const now = new Date();
+  utimesSync(dst, now, now);
 }
 
 /** Of `rels`, the upstream files whose copy in the sync repo is missing or differs. */
