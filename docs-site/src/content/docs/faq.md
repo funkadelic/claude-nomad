@@ -72,15 +72,19 @@ See [Recovery flows](/claude-nomad/recovery/) for all options, including without
 
 ## Nomad says Git does not keep track of the remote branch. What do I do?
 
-Run the commands in the message one at a time, then try again. The command that stopped changed none
-of your files.
+Run the commands in the message one at a time, then try again. Nomad stopped before it changed your
+Claude files. If you ran `nomad pull --force-remote`, it may already have reset the sync repo, with
+your unsent commits kept on the branch it named.
 
 Your sync repo has a copy online, which Git usually calls `origin`. Here Git is set to use its web
 address instead of that name, or not to fetch your branch. It then has no list of what your other
 machines sent, and nomad could delete their files or replace your edits.
 
-The first command usually shows an address. If that is not your own private sync repo, stop and run
-`git remote set-url origin <address>` in the sync repo with the right one, then go on.
+- **If the first command shows an address,** check that it is your own private sync repo. If not, run
+  `git remote set-url <name> <address>` in the sync repo first, with the name from that command and
+  the right address.
+- **If the first command contains `<address of your sync repo>`,** replace that part, including the
+  `<` and `>`, with the address. On GitHub, it is under the **Code** button of your sync repo.
 
 ## What is the difference between nomad diff and nomad pull --dry-run?
 

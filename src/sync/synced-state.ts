@@ -6,6 +6,7 @@ import { join, sep } from 'node:path';
 
 import { syncedRecordPath } from '../core/config.ts';
 import { errorText } from '../core/error-text.ts';
+import { gitProbe } from '../core/git-probe.ts';
 import { die, gitCaptureRaw, warn } from '../core/utils.ts';
 import { readManifest, type ManifestEntry } from './manifest.ts';
 import { quoteForWindows, shQuotePrintable } from './resume.ts';
@@ -112,29 +113,34 @@ export function remoteIsEmpty(repo: string): boolean {
  * fetch brings the copy back, when `origin` is empty, and when git's own pull will stop.
  *
  * @param repo - Sync repo root.
+ * @param isPulled - Whether git pull already succeeded, so the copy must be there.
  */
-export function assertTracked(repo: string): void {
+export function assertTracked(repo: string, isPulled = false): void {
   // Without its own .git, git would answer for a repo further up.
   if (!existsSync(join(repo, '.git')) || hasUpstream(repo)) return;
   const status = ask(repo, ['status', '--porcelain=v2', '--branch', '-uno']);
   const branch = /^# branch\.head (.+)$/m.exec(status)![1];
-  if (branch === '(detached)' || /^# branch\.upstream /m.test(status)) return;
-  const isRemote = (n: string): boolean =>
-    /^[\w./-]+$/.test(n) && configValue(repo, `remote.${n}.url`) !== '';
+  if (!isPulled && /^# branch\.(upstream |head \(detached\)$)/m.test(status)) return;
+  const remotes = ask(repo, ['remote'])
+    .split('\n')
+    .filter((n) => /^[\w./-]+$/.test(n) && configValue(repo, `remote.${n}.url`) !== '');
   const own = configValue(repo, `branch.${branch}.remote`);
-  // With nothing to follow, git pull stops, unless origin has no fetch setting: it then takes HEAD.
-  if (own === '' && (!isRemote('origin') || configValue(repo, 'remote.origin.fetch') !== ''))
-    return;
+  // The remote git pull uses when the branch names none. `own` can be an address with a password,
+  // so only the name of a remote is printed.
+  const byDefault = remotes.length === 1 ? remotes[0] : 'origin';
+  const name = [own, 'origin'].find((n) => remotes.includes(n)) ?? byDefault;
+  const isKnown = remotes.includes(name);
+  // Then git pull stops if the first fetch setting is a pattern. Otherwise it takes some branch.
+  const fetches = gitProbe(['config', '--get-all', `remote.${name}.fetch`], repo) ?? '';
+  if (!isPulled && own === '' && (!isKnown || /^.*\*/.test(fetches))) return;
   if (remoteIsEmpty(repo)) return;
-  // `own` is not printed unless it is a name: an address can hold a password.
-  const name = isRemote(own) ? own : 'origin';
   const merge = configValue(repo, `branch.${branch}.merge`).replace(/^refs\/heads\//, '') || branch;
   const git = `\n  git -C ${quoteForWindows(repo.replaceAll(sep, '/'))}`;
   const set = (key: string, value: string): string =>
     `${git} config --replace-all ${quoteForWindows(key)} ${quoteForWindows(value)}`;
-  const start = isRemote(name)
+  const start = isKnown
     ? `. Stop if the first does not show the address of your sync repo:${git} remote get-url ${name}`
-    : `:${git} remote add origin "<address of your sync repo>"`;
+    : `:${git} config --replace-all "remote.origin.url" <address of your sync repo>`;
   die(
     `git does not keep track of the remote branch your sync repo uses, so nomad cannot tell what your other machines synced. Run these commands one at a time, then try again${start}` +
       set(`remote.${name}.fetch`, `+refs/heads/*:refs/remotes/${name}/*`) +

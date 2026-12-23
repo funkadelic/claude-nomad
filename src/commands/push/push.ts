@@ -337,6 +337,7 @@ export async function runPushCore(
   dropUnmappedCopies(repo, left, ts);
   // What the other machines have, and what was last in sync here. After the rebase, so it is
   // current, and before any copy, so a git failure stops the push with nothing written.
+  assertTracked(repo, true);
   const synced = readSynced(repo);
   // remapPush runs BEFORE the empty-status check: it produces the diffs status
   // observes, so swapping the order would short-circuit before anything is staged.

@@ -159,6 +159,15 @@ describe('assertTracked', () => {
         config('remote.origin.fetch', '+refs/heads/x:refs/remotes/origin/x');
       },
     ],
+    ...['refs/heads/main', '+refs/heads/main:refs/other/main'].map(
+      (fetch): [string, () => void] => [
+        `nothing, while origin fetches ${fetch}`,
+        () => {
+          g(['branch', '--unset-upstream'], w.repo);
+          config('remote.origin.fetch', fetch);
+        },
+      ],
+    ),
     [
       'nothing, while origin has no fetch setting',
       () => {
@@ -180,12 +189,32 @@ describe('assertTracked', () => {
     },
   );
 
-  it('puts the address check first, or adds origin when there is none', async () => {
+  it('names the only remote when it is not origin', async () => {
+    g(['remote', 'rename', 'origin', 'backup'], w.repo);
+    g(['branch', '--unset-upstream'], w.repo);
+    config('--unset', 'remote.backup.fetch');
+    const message = await refusal();
+    expect(message).not.toContain('origin');
+    runFix(message);
+    w.rebase();
+    expect(gitOut(['rev-parse', '--abbrev-ref', '@{u}'], w.repo)).toBe('backup/main');
+  });
+
+  it('stops after a pull that left no copy, whatever the settings are', async () => {
+    const { assertTracked } = await load();
+    expect(() => assertTracked(w.repo, true)).not.toThrow();
+    g(['branch', '--unset-upstream'], w.repo);
+    expect(() => assertTracked(w.repo, true)).toThrow('git does not keep track');
+  });
+
+  it('puts the address check first, or asks for the address when there is none', async () => {
     follow(w.origin);
     expect(await refusal()).toMatch(/sync repo:\n {2}git -C "[^"\\]+" remote get-url origin\n/);
     g(['remote', 'remove', 'origin'], w.repo);
     follow(w.origin);
-    expect(await refusal()).toMatch(/try again:\n {2}git -C "[^"\\]+" remote add origin "</);
+    expect(await refusal()).toMatch(
+      /try again:\n {2}git -C "[^"\\]+" config --replace-all "remote\.origin\.url" <address/,
+    );
   });
 
   it('gives commands that also work before the first commit', async () => {
