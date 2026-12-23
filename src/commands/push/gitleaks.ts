@@ -162,9 +162,9 @@ export function formatOtherFinding(f: Finding): string {
  * Build the per-finding hint line for an `Also found:` entry. When the
  * File path matches the subagent bucket pattern
  * `shared/projects/<logical>/<id>/...`, the session id is recovered and a
- * `nomad drop-session`/`nomad redact` hint names it explicitly. For paths
- * that do not match (truly non-session files), a manual-review fallback
- * line is returned instead. Pure.
+ * `nomad drop-session`/`nomad redact` hint names it explicitly. A project file
+ * is copied in again by every push, so its hint points at the project. For any
+ * other path, a manual-review fallback line is returned instead. Pure.
  *
  * @param f The other-bucket finding.
  * @returns A hint line ready for inclusion in the FATAL message.
@@ -180,6 +180,9 @@ export function otherFindingHint(f: Finding): string {
     if (sid === undefined) return '  Review with: git diff --cached, then unstage manually.';
     const shown = escapeUnsafe(sid);
     return `  Recover with: nomad drop-session ${shown}  (or: nomad redact ${shown})`;
+  }
+  if (f.File.startsWith('shared/extras/')) {
+    return '  Run nomad push in a terminal: it offers Redact, or names the file to edit.';
   }
   return '  Review with: git diff --cached, then unstage manually.';
 }

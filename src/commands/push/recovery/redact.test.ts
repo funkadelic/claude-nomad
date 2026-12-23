@@ -751,6 +751,15 @@ describe('applyRedact: secret in tool-results/*.txt is staged as scrubbed', () =
     expect(readFileSync(transcriptPath, 'utf8')).toBe('{"text":"[REDACTED:r]"}\n');
   });
 
+  it('refuses when that copy still has a secret, and names it', async () => {
+    const { file, hit, run } = plantStaged('real-secret-value\nencoded\n');
+    const said = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    const scan = (p: string): Finding[] => [hit(p === file ? 'decoded' : 'real-secret-value')];
+    expect(await run(scan)).toBe(false);
+    expect(readFileSync(file, 'utf8')).toBe('[REDACTED:r]\nencoded\n');
+    expect(said.mock.calls.flat().join('\n')).toContain(`Edit ${file} yourself`);
+  });
+
   it('refuses when that copy cannot be scanned, and leaves it as it is', async () => {
     const { file, hit, run } = plantStaged('real-secret-value\nb\n');
     expect(await run((p) => (p === file ? null : [hit('real-secret-value')]))).toBe(false);

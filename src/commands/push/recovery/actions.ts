@@ -13,16 +13,23 @@ import { isAbsolute, resolve, sep } from 'node:path';
 import type { PathMap } from '../../../core/config.ts';
 import { repoHome } from '../../../core/config.ts';
 import { appendGitleaksIgnore } from '../../redact/core.ts';
-import { applyDeferredAllows } from './allow-gate.ts';
+import { applyDeferredAllows, type ChangedFiles, noteScanned } from './allow-gate.ts';
 import type { Rewrites } from '../../../sync/remap.base.ts';
 import { applyRedact } from './redact.ts';
 import { dropSessionFromStaged } from './drop.ts';
 import { applyMemoryRedact, isMemoryFindingPath, memoryFileFromFinding } from './memory.ts';
-import { applySkillRedact, isSkillFindingPath, skillFileFromFinding } from './skills.ts';
+import { applySkillRedact, isSkillFindingPath } from './skills.ts';
 import type { Finding, ScanFn } from '../gitleaks.scan.ts';
 import { scanFile } from '../gitleaks.scan.ts';
+import { escapeUnsafe } from '../../../core/escape-unsafe.ts';
 import { log } from '../../../core/utils.ts';
-import { buildPromptHeader, groupFindingsForPrompt, sharedFingerprintPeers } from './display.ts';
+import { applyExtraRedact, isExtraFindingPath } from './extras.ts';
+import {
+  buildPromptHeader,
+  groupFindingsForPrompt,
+  offeredActions,
+  sharedFingerprintPeers,
+} from './display.ts';
 import {
   type FindingAction,
   type PromptFn,
@@ -114,6 +121,33 @@ function makeDefaultReadLine(repo: string): (file: string, line: number) => stri
 }
 
 /**
+ * Ask until the answer is one of `offered`. An answer is never repeated on screen, as it could be a
+ * pasted secret.
+ */
+async function askAction(
+  prompt: PromptFn,
+  header: string,
+  offered: FindingAction[],
+): Promise<FindingAction> {
+  let action = parseAction(await prompt(header + '> '));
+  while (action === null || !offered.includes(action)) {
+    const keys = offered.map((a) => a[0].toUpperCase()).join(', ');
+    action = parseAction(await prompt(`  That is not a choice here. Type one of: ${keys}\n> `));
+  }
+  return action;
+}
+
+/** What to say about Redact before the user chooses: why it is missing, or what else it replaces. */
+function redactNote(group: Finding[], findings: Finding[], blocker: string | null): string | null {
+  if (blocker !== null) return `Redact is not offered: ${blocker}`;
+  const placeOf = (f: Finding): string => sessionIdFromFinding(f) ?? f.File;
+  const isAlone = findings.every((f) => group.includes(f) || placeOf(f) !== placeOf(group[0]));
+  if (isAlone) return null;
+  const place = sessionIdFromFinding(group[0]) === null ? 'file' : 'session';
+  return `Redact replaces every secret in this ${place}, also ones you allow`;
+}
+
+/**
  * Walk all findings, grouped by fingerprint AND resolved secret value via
  * `groupFindingsForPrompt`, and prompt the user for one action per
  * group. The chosen action is applied to every finding in the group, so N
@@ -129,12 +163,14 @@ function makeDefaultReadLine(repo: string): (file: string, line: number) => stri
  * @param prompt An injectable prompt function (one question per group).
  * @param readLine Optional injectable line reader seam. Defaults to a real
  *   reader that resolves `repoHome()` once and reads the repo-relative file.
+ * @param blockerOf Why Redact cannot be offered for a finding, or null when it can.
  * @returns Populated actions map, one entry per finding.
  */
 export async function collectActions(
   findings: Finding[],
   prompt: PromptFn,
   readLine?: (file: string, line: number) => string | null,
+  blockerOf: (f: Finding) => string | null = () => null,
 ): Promise<Map<string, FindingAction>> {
   const reader = readLine ?? makeDefaultReadLine(repoHome());
   const groups = groupFindingsForPrompt(findings, reader);
@@ -147,8 +183,10 @@ export async function collectActions(
     const siblings = findings.filter(
       (o) => o.File === group[0].File && o.StartLine === group[0].StartLine && !group.includes(o),
     );
-    const header = buildPromptHeader(group, i + 1, groups.length, reader, peers, siblings);
-    const action = parseAction(await prompt(header + '> '));
+    const blocker = blockerOf(group[0]);
+    const redact = { isOffered: blocker === null, note: redactNote(group, findings, blocker) };
+    const header = buildPromptHeader(group, i + 1, groups.length, reader, peers, siblings, redact);
+    const action = await askAction(prompt, header, offeredActions(group[0], redact.isOffered));
     for (const f of group) {
       actions.set(findingKey(f), action);
     }
@@ -159,8 +197,8 @@ export async function collectActions(
 /**
  * Loop-invariant context for `dispatchOne`, built once by `dispatchActions`
  * before iterating findings. Bundling these keeps `dispatchOne` to two
- * parameters. The `redactedSids` and `droppedSids` sets are mutated in place so
- * per-session de-duplication is maintained across the caller's loop.
+ * parameters. The sets are mutated in place: each session or file is acted on
+ * once per round, also when that fails.
  */
 type DispatchCtx = {
   actions: Map<string, FindingAction>;
@@ -173,96 +211,51 @@ type DispatchCtx = {
   rewrites?: Rewrites;
   redactedSids: Set<string>;
   droppedSids: Set<string>;
-  redactedMemory: Set<string>;
-  redactedSkills: Set<string>;
+  redactedFiles: Set<string>;
 };
 
 /**
- * Apply one finding's triaged action for a project-level `memory/` finding
+ * Redact the file of a project-level `memory/` finding
  * (any file type, arbitrarily nested), reached from `dispatchOne` when
  * `sessionIdFromFinding` returns null (a session id cannot be resolved).
- * `'allow'` and `'skip'` are handled by the caller before this function is
- * reached, so only `'redact'` and `'drop'` are meaningful here.
  * `memoryFileFromFinding` matches any file under `memory/` (flat or nested,
  * `.md` or not), so a null parse here is a bare `memory/` prefix with no
  * trailing file (not a real finding path); it logs a manual-scrub hint rather
  * than silently no-oping.
  *
  * @param f The finding to act on.
- * @param action The triaged action.
  * @param ctx Loop-invariant dispatch context (see `DispatchCtx`).
  */
-function dispatchMemory(f: Finding, action: FindingAction, ctx: DispatchCtx): void {
-  const parsed = memoryFileFromFinding(f);
-  if (parsed === null) {
+function dispatchMemory(f: Finding, ctx: DispatchCtx): void {
+  if (memoryFileFromFinding(f) === null) {
     // dispatchNonSession only routes memory-path findings here, so a null parse
     // is a bare `memory/` prefix with no trailing file, not a genuine
     // non-memory finding (those no-op in dispatchNonSession).
     log(`memory path not auto-redactable: ${f.File}; scrub it by hand or choose Skip`);
     return;
   }
-  if (action === 'drop') {
-    log('memory files cannot be dropped; use Redact or Skip');
-    return;
-  }
-  // Only 'redact' can reach here: dispatchOne handles 'skip' and 'allow'
-  // before calling this function, and 'drop' returned just above.
-  const memKey = `${parsed.logical}/${parsed.relPath}`;
-  if (ctx.redactedMemory.has(memKey)) return;
-  if (applyMemoryRedact(f, ctx.ts, ctx.map, ctx.scan)) ctx.redactedMemory.add(memKey);
+  applyMemoryRedact(f, ctx.ts, ctx.map, ctx.scan);
 }
 
 /**
- * Apply one finding's triaged action for a `shared/skills/<name>/<relPath>`
- * finding, reached from `dispatchNonSession` when the finding is not a
- * project-level memory file. `'allow'` and `'skip'` are handled by the caller
- * before this function is reached, so only `'redact'` and `'drop'` are
- * meaningful here. A skill is a host-uniform global artifact (no `PathMap`
- * lookup), so unlike `dispatchMemory`, `skillFileFromFinding` returning null
- * here is a genuine no-op: `dispatchNonSession` only calls this function when
- * `isSkillFindingPath` already matched, so a null parse means the shape
- * matched the directory prefix but not the full `<name>/<relPath>` pattern.
+ * Redact the file of a finding outside a session, once per file and round. The menu offers neither
+ * Drop for these nor Redact for a file nomad does not change, so such an answer is only reported.
  *
  * @param f The finding to act on.
- * @param action The triaged action.
- * @param ctx Loop-invariant dispatch context (see `DispatchCtx`).
- */
-function dispatchSkill(f: Finding, action: FindingAction, ctx: DispatchCtx): void {
-  const parsed = skillFileFromFinding(f);
-  if (parsed === null) return;
-  if (action === 'drop') {
-    log('skill files cannot be dropped; use Redact or Skip');
-    return;
-  }
-  // Only 'redact' can reach here: dispatchOne handles 'skip' and 'allow'
-  // before calling this function, and 'drop' returned just above.
-  const skillKey = `${parsed.name}/${parsed.relPath}`;
-  if (ctx.redactedSkills.has(skillKey)) return;
-  if (applySkillRedact(f, ctx.ts, ctx.scan)) ctx.redactedSkills.add(skillKey);
-}
-
-/**
- * Route a `sid === null` finding (no resolvable session id) to the correct
- * non-session dispatcher, extracted so `dispatchOne` stays under the
- * cognitive-complexity gate. Tries project-level memory first, then a
- * global skill file, falling through to a no-op for a genuine non-session
- * non-memory non-skill finding (unchanged from the prior single-branch
- * behavior).
- *
- * @param f The finding to act on.
- * @param action The triaged action.
+ * @param action The triaged action, not Allow or Skip.
  * @param ctx Loop-invariant dispatch context (see `DispatchCtx`).
  */
 function dispatchNonSession(f: Finding, action: FindingAction, ctx: DispatchCtx): void {
-  if (isMemoryFindingPath(f)) {
-    dispatchMemory(f, action, ctx);
+  const isKnown = isMemoryFindingPath(f) || isSkillFindingPath(f) || isExtraFindingPath(f);
+  if (action !== 'redact' || !isKnown) {
+    log(`nomad cannot ${action} ${escapeUnsafe(f.File)}, so it was not changed`);
     return;
   }
-  if (isSkillFindingPath(f)) {
-    dispatchSkill(f, action, ctx);
-  }
-  // Genuine non-session non-memory non-skill finding falls through here:
-  // unchanged no-op (nothing left to do; the function returns implicitly).
+  if (ctx.redactedFiles.has(f.File)) return;
+  ctx.redactedFiles.add(f.File);
+  if (isMemoryFindingPath(f)) dispatchMemory(f, ctx);
+  else if (isSkillFindingPath(f)) applySkillRedact(f, ctx.ts, ctx.scan);
+  else applyExtraRedact(f, ctx.ts, ctx.map, ctx.scan);
 }
 
 /**
@@ -298,8 +291,8 @@ function dispatchOne(f: Finding, ctx: DispatchCtx): void {
     return;
   }
   if (action === 'redact' && !ctx.redactedSids.has(sid)) {
-    if (applyRedact(f, ctx.ts, ctx.map, ctx.nowMs, ctx.scan, ctx.rewrites))
-      ctx.redactedSids.add(sid);
+    ctx.redactedSids.add(sid);
+    applyRedact(f, ctx.ts, ctx.map, ctx.nowMs, ctx.scan, ctx.rewrites);
   }
 }
 
@@ -319,6 +312,7 @@ function dispatchOne(f: Finding, ctx: DispatchCtx): void {
  * @param opts.scan Injectable scan function for `applyRedact` (default: `scanFile`).
  * @param opts.drop Injectable Drop action, which puts the staged copies back to HEAD (default: `dropSessionFromStaged`).
  * @param opts.rewrites Collects the local session files Redact rewrites.
+ * @param opts.changedFiles From `noteScanned`, called right after the scan (default: called now).
  */
 export function dispatchActions(
   findings: Finding[],
@@ -331,9 +325,11 @@ export function dispatchActions(
     scan?: ScanFn;
     drop?: (sid: string, map: PathMap) => boolean;
     rewrites?: Rewrites;
+    changedFiles?: ChangedFiles;
   },
 ): void {
   const { ts, map, nowMs, repo, scan = scanFile, drop = dropSessionFromStaged, rewrites } = opts;
+  const { changedFiles = noteScanned(repo) } = opts;
   const ctx: DispatchCtx = {
     actions,
     ts,
@@ -345,11 +341,10 @@ export function dispatchActions(
     rewrites,
     redactedSids: new Set<string>(),
     droppedSids: new Set<string>(),
-    redactedMemory: new Set<string>(),
-    redactedSkills: new Set<string>(),
+    redactedFiles: new Set<string>(),
   };
   for (const f of findings) {
     dispatchOne(f, ctx);
   }
-  applyDeferredAllows(findings, ctx, repo);
+  applyDeferredAllows(findings, ctx, repo, changedFiles);
 }

@@ -837,6 +837,21 @@ describe('buildSessionAwareFatal (pure)', () => {
     expect(hint).not.toContain('nomad redact');
   });
 
+  it('otherFindingHint: a project file is not to be unstaged, as the next push copies it again', async () => {
+    const { otherFindingHint } = await import('./gitleaks.ts');
+    const hint = otherFindingHint({
+      RuleID: 'generic-api-key',
+      File: 'shared/extras/p/.planning/n.md',
+      StartLine: 1,
+      StartColumn: 1,
+      EndColumn: 10,
+      Match: 'REDACTED',
+      Fingerprint: 'fp',
+    });
+    expect(hint).toContain('offers Redact, or names the file to edit');
+    expect(hint).not.toContain('unstage');
+  });
+
   it('buildSessionAwareFatal: subagent other-finding surfaces recovered-id hint in Also found block', async () => {
     // A finding whose File matches the subagent bucket
     // `shared/projects/<logical>/<id>/...` lands in `other` and must carry a

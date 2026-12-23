@@ -25,7 +25,7 @@ import {
 } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 
-import { applyRedactions, isRecentlyModified } from './core.ts';
+import { applyRedactions, isEachLocated, isRecentlyModified, type RedactFinding } from './core.ts';
 import type { ScanFn } from '../push/gitleaks.scan.ts';
 import { backupBeforeWrite } from '../../core/utils.fs.ts';
 import { warn } from '../../core/utils.ts';
@@ -133,7 +133,7 @@ export type DirtyFile = {
   /** Absolute path to the file. */
   path: string;
   /** Findings for this file (non-empty). */
-  findings: readonly { StartLine: number; Match: string; RuleID: string }[];
+  findings: readonly RedactFinding[];
 };
 
 /** Options for `applySubtreeRedactions`. */
@@ -203,24 +203,24 @@ export function overwrite(fd: number, text: string): void {
  * Redact one file through one descriptor, so what is checked is what is read and written.
  *
  * @returns `'same'` when nothing in it matched, `'changed'` when someone wrote to it meanwhile. It
- *   is left as it is in both cases.
+ *   is left as it is in both cases. `'partly'` when some of the findings did not match.
  */
 function redactInPlace(
   path: string,
   findings: DirtyFile['findings'],
   onRewrite: SubtreeRedactOptions['onRewrite'],
-): 'done' | 'same' | 'changed' {
+): 'done' | 'partly' | 'same' | 'changed' {
   const fd = openSync(path, 'r+');
   try {
     const look = fstatSync(fd);
     const before = readFileSync(fd, 'utf8');
-    const after = applyRedactions(before, findings);
+    const after = applyRedactions(before, findings, path.endsWith('.jsonl'));
     if (after === before) return 'same';
     const now = fstatSync(fd);
     if (now.size !== look.size || now.mtimeMs !== look.mtimeMs) return 'changed';
     overwrite(fd, after);
     onRewrite?.(path, look, fstatSync(fd));
-    return 'done';
+    return isEachLocated(before, findings) ? 'done' : 'partly';
   } finally {
     closeSync(fd);
   }
@@ -242,25 +242,34 @@ function redactInPlace(
  *   (from `listSubtreeFiles`). These are scanned individually; the main file
  *   must NOT be included here.
  * @param opts Rule filter, backup timestamp, scan seam, dry-run flag and staged dir.
- * @returns `{ total, dirty, failed, changed }`: the finding count across all files, every
- *   file that has (or would have) findings, every file whose scan failed, and every
- *   file left as it is because it changed meanwhile (not in `dirty`).
+ * @returns `{ total, dirty, failed, changed, unlocated }`: the finding count across all files,
+ *   every file that has (or would have) findings, every file whose scan failed, every
+ *   file left as it is because it changed meanwhile (not in `dirty`), and those of `dirty` that
+ *   can still hold a secret, as a finding was not in them as reported.
  */
 export function applySubtreeRedactions(
   mainPath: string,
-  mainFindings: readonly { StartLine: number; Match: string; RuleID: string }[],
+  mainFindings: readonly RedactFinding[],
   subtreeFiles: string[],
   opts: SubtreeRedactOptions,
-): { total: number; dirty: DirtyFile[]; failed: string[]; changed: string[] } {
+): {
+  total: number;
+  dirty: DirtyFile[];
+  failed: string[];
+  changed: string[];
+  unlocated: DirtyFile[];
+} {
   const { ts, dryRun, note = warn } = opts;
   const dirty: DirtyFile[] = [];
   if (mainFindings.length > 0) dirty.push({ path: mainPath, findings: mainFindings });
   const failed = scanSubtreeFiles(mainPath, subtreeFiles, opts, dirty);
   const total = dirty.reduce((n, e) => n + e.findings.length, 0);
   const changed: string[] = [];
+  const unlocated: DirtyFile[] = [];
   // A failed scan may hide a secret, so rewrite nothing and let the caller abort.
   if (!dryRun && total > 0 && failed.length === 0) {
-    for (const { path: filePath, findings } of dirty) {
+    for (const entry of dirty) {
+      const { path: filePath, findings } = entry;
       backupBeforeWrite(filePath, ts);
       const state = redactInPlace(filePath, findings, opts.onRewrite);
       // applyRedactions locates secrets by their `Match` value, not by column.
@@ -268,6 +277,7 @@ export function applySubtreeRedactions(
       // normalized span from the scanner), the file is unchanged despite having
       // findings, so a "redacted" report would be misleading. Surface it; the
       // staged-tree re-scan still blocks a real leak that slipped through.
+      if (state === 'same' || state === 'partly') unlocated.push(entry);
       if (state === 'same') {
         note(
           `no redaction applied to ${escapeUnsafe(filePath)}: finding match values were not located ` +
@@ -282,5 +292,6 @@ export function applySubtreeRedactions(
       }
     }
   }
-  return { total, dirty: dirty.filter((e) => !changed.includes(e.path)), failed, changed };
+  const kept = dirty.filter((e) => !changed.includes(e.path));
+  return { total, dirty: kept, failed, changed, unlocated };
 }

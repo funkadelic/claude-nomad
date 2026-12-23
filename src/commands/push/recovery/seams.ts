@@ -79,17 +79,16 @@ export function sessionIdFromFinding(f: Finding): string | null {
 }
 
 /**
- * Parse a raw prompt answer into a `FindingAction`. Returns `'skip'` for
- * empty, blank, or unrecognized input, the safe default that leaves a
- * finding unresolved rather than silently choosing an action for the user.
+ * Parse a raw prompt answer into a `FindingAction`. Returns `'skip'` for empty
+ * or blank input, the safe default that leaves a finding unresolved.
  *
  * @param raw The untrimmed string returned by the prompt.
- * @returns The corresponding action, defaulting to `'skip'`.
+ * @returns The corresponding action, or `null` when the answer is none of them.
  */
-export function parseAction(raw: string): FindingAction {
+export function parseAction(raw: string): FindingAction | null {
   const t = raw.trim().toLowerCase();
   if (t === 'r' || t === 'redact') return 'redact';
   if (t === 'a' || t === 'allow') return 'allow';
   if (t === 'd' || t === 'drop') return 'drop';
-  return 'skip';
+  return t === '' || t === 's' || t === 'skip' ? 'skip' : null;
 }

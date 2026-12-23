@@ -439,7 +439,7 @@ describe('redactAllFindings - skill-aware batch redaction', () => {
     expect(readFileSync(skillPath, 'utf8')).toBe(original);
   });
 
-  it('a genuine non-session non-memory non-skill finding still refuses via the unchanged preflightRedactable path', async () => {
+  it('a genuine non-session non-memory non-skill finding is refused', async () => {
     const { redactAllFindings } = await import('./redact-all.ts');
     const { NomadFatal } = await import('../../../core/utils.ts');
     const genuineFinding = makeFinding({ File: 'shared/other/not-a-session.txt' });
@@ -447,5 +447,13 @@ describe('redactAllFindings - skill-aware batch redaction', () => {
     expect(() =>
       redactAllFindings([genuineFinding], 'ts-x', { projects: {} }, () => Date.now()),
     ).toThrow(NomadFatal);
+  });
+
+  it('the session check refuses a finding outside a session', async () => {
+    const { preflightRedactable } = await import('./redact.ts');
+    const finding = makeFinding({ File: 'shared/other/not-a-session.txt' });
+    expect(preflightRedactable(finding, { projects: {} }, Date.now)).toContain(
+      'not a session transcript',
+    );
   });
 });

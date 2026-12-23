@@ -16,11 +16,11 @@ import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync } fr
 import { dirname, join, relative, sep } from 'node:path';
 
 import type { PathMap } from '../../../core/config.ts';
-import { claudeHome, HOST, repoHome } from '../../../core/config.ts';
+import { backupBase, claudeHome, HOST, repoHome } from '../../../core/config.ts';
 import { assertSafeLogical } from '../../../core/config.sharedDirs.guard.ts';
 import { noteRewrite, type Rewrites } from '../../../sync/remap.base.ts';
 import { assertPlainProjectsRoot, obstruction } from '../../../sync/remap.selective.ts';
-import { applyRedactions } from '../../redact/core.ts';
+import { applyRedactions, isEachLocated } from '../../redact/core.ts';
 import { resolveLiveTranscript } from '../../redact/redact.ts';
 import {
   applySubtreeRedactions,
@@ -31,8 +31,10 @@ import {
 } from '../../redact/subtree.ts';
 import type { Finding, ScanFn } from '../gitleaks.scan.ts';
 import { scanFile } from '../gitleaks.scan.ts';
+import { escapeUnsafe } from '../../../core/escape-unsafe.ts';
 import { encodePath } from '../../../core/utils.json.ts';
 import { log, warn } from '../../../core/utils.ts';
+import { isAnyLeft } from './redact-file.ts';
 import { withRedactProgress } from './progress.ts';
 import { sessionIdFromFinding } from './seams.ts';
 
@@ -102,13 +104,13 @@ export function preflightRedactable(f: Finding, map: PathMap, nowMs: () => numbe
   return null;
 }
 
-/** Whether every file was scanned and rewritten, and at least one secret was found. */
+/** Whether every file was scanned and rewritten, and the secrets that were found are gone. */
 function redacted(r: Outcome | null): boolean {
-  return r !== null && r.total > 0 && r.failed.length + r.changed.length === 0;
+  return r !== null && r.total > 0 && r.failed.length + r.changed.length + r.left.length === 0;
 }
 
 /** What redacting one session came to. */
-type Outcome = { total: number; failed: string[]; changed: string[] };
+type Outcome = { total: number; failed: string[]; changed: string[]; left: string[] };
 
 /**
  * Edit a regular file in place through one descriptor, so nothing swapped in meanwhile is written
@@ -144,27 +146,32 @@ function editRegular(path: string, edit: (text: string) => string | null): boole
  * large or were dropped. Such a version can hold secrets of its own, so it is scanned too.
  *
  * @param scanStaged - Scans a staged copy; `null` when that fails.
- * @returns `false` when a staged copy could not be scanned, and so was not changed.
+ * @returns `isDone` is `false` when a staged copy could not be scanned, and so was not changed.
+ *   `unlocated` has the copies that can still hold a secret, as one was not in them as reported.
  */
 function redactStaged(
   dirty: readonly DirtyFile[],
   localDir: string,
   stagedDir: string,
   scanStaged: (path: string) => DirtyFile['findings'] | null,
-): boolean {
+): { isDone: boolean; unlocated: DirtyFile[] } {
   let isDone = true;
+  const unlocated: DirtyFile[] = [];
   for (const { path, findings } of dirty) {
     const staged = join(stagedDir, relative(localDir, path));
     if (obstruction(stagedDir, staged) !== undefined) continue;
+    const isTranscript = staged.endsWith('.jsonl');
     const isEdited = editRegular(staged, (text) => {
-      const same = applyRedactions(text, findings);
+      const same = applyRedactions(text, findings, isTranscript);
       if (same === readFileSync(path, 'utf8')) return same;
       const own = scanStaged(staged);
-      return own && applyRedactions(text, [...findings, ...own]);
+      if (own === null) return null;
+      if (!isEachLocated(text, own)) unlocated.push({ path: staged, findings: own });
+      return applyRedactions(text, [...findings, ...own], isTranscript);
     });
     isDone &&= isEdited;
   }
-  return isDone;
+  return { isDone, unlocated };
 }
 
 /**
@@ -173,7 +180,7 @@ function redactStaged(
  * under `<sid>/`), re-scans each file in the subtree without `--redact` to
  * obtain real secret values, backs up, rewrites each dirty file in place, then
  * redacts the staged copies of those files. Returns true on success, false when the session is active,
- * unresolvable, or the whole subtree scan finds nothing to redact.
+ * unresolvable, the whole subtree scan finds nothing to redact, or a found secret is still there.
  *
  * Redaction scope equals staging scope: `copyDirJsonlOnly` in `remap.ts`
  * stages every file under `<sid>/` (no extension filter on subdirectories),
@@ -276,11 +283,22 @@ export function applyRedact(
         note: (msg) => later(() => warn(msg)),
         onRewrite: (path, before, after) => noteRewrite(rewrites, path, before, after),
       });
-      if (result.failed.length > 0) return result;
+      if (result.failed.length > 0) return { ...result, left: [] };
       const scanStaged = (path: string): Finding[] | null =>
         scan(path, { stagedRel: relative(repo, path) });
-      const isStaged = redactStaged(result.dirty, dirname(localPath), stagedProjectDir, scanStaged);
-      return isStaged ? result : { ...result, failed: [stagedProjectDir] };
+      const localDir = dirname(localPath);
+      const staged = redactStaged(result.dirty, localDir, stagedProjectDir, scanStaged);
+      const leftIn = (dir: string, files: DirtyFile[]): string[] =>
+        files
+          .filter(({ path, findings }) =>
+            isAnyLeft(path, join(stagedDir, relative(dir, path)), findings, scan),
+          )
+          .map(({ path }) => path);
+      const left = [
+        ...leftIn(localDir, result.unlocated),
+        ...leftIn(stagedProjectDir, staged.unlocated),
+      ];
+      return { ...result, left, failed: staged.isDone ? [] : [stagedProjectDir] };
     },
     redacted,
   );
@@ -292,6 +310,12 @@ export function applyRedact(
   }
   // The note already says which file, and what to do.
   if (outcome.changed.length > 0) return false;
+  if (outcome.left.length > 0) {
+    return refuse(
+      `could not remove every secret from session ${sid}. Edit ${outcome.left.map(escapeUnsafe).join(', ')} yourself, or choose Drop session. ` +
+        `Files that were changed are saved in ${escapeUnsafe(join(backupBase(), ts))}`,
+    );
+  }
   if (outcome.total === 0) {
     return refuse(
       `nothing to redact in the local transcript for session ${sid}; choose Skip or Drop session.`,
