@@ -162,7 +162,8 @@ $ git branch nomad-rescue HEAD
 ```
 
 Copy out any uncommitted work you need, unless `--force-remote` just saved it. The reset also
-discards a staged version that differs from the file on disk. A private file that a
+discards a staged version that differs from the file on disk. To keep one that nomad did not save, run
+`git show :<file> > <copy>`, with a `<copy>` outside the repo. A private file that a
 `.gitignore` hides is also replaced if `origin/main` has a file with the same name, and
 `git status --short` does not list it. Then:
 

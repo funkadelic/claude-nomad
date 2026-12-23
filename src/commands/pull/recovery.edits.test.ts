@@ -576,13 +576,15 @@ describe('uncommitted changes when a forced pull recovers the sync repo', () => 
     it.skipIf(process.platform !== 'linux')('stop at a name that is not UTF-8', () => {
       getStuck();
       const dir = Buffer.from(`${join(w.repo, DIR)}/`);
-      const paths = [Buffer.from([0xff]), Buffer.from('\ufffd')].map((n) =>
+      const paths = [Buffer.from([0x78, 0x0a, 0xff]), Buffer.from('x\n\ufffd')].map((n) =>
         Buffer.concat([dir, n]),
       );
       for (const path of paths) writeFileSync(path, 'v1\n');
       g(['add', '-A', DIR], w.repo);
       for (const path of paths) rmSync(path);
-      expect(() => recoverForceRemote('rebase', w.repo, TS)).toThrow(/is not valid UTF-8/);
+      expect(() => recoverForceRemote('rebase', w.repo, TS)).toThrow(
+        /the name of \S+x\\u000a\ufffd is not valid UTF-8/,
+      );
       expect(existsSync(join(w.repo, '.git', 'rebase-merge'))).toBe(true);
     });
   });

@@ -59,7 +59,8 @@ function saveIndex(
     const paths = stagedOnly(repo, trees, env);
     if (paths.length === 0) return [];
     mkdirSync(dirname(copies), { recursive: true });
-    // Git does not know who could read the file on disk, so only this user can open the folder.
+    // Git does not know who could read the file on disk, so only this user can open the folder. The
+    // mode has no effect on native Windows.
     mkdirSync(copies, { mode: 0o700 });
     const prefix = `${copies.split(sep).join('/')}/`;
     const names = paths.map((path) => `${path}\0`).join('');

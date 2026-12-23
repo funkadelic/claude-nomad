@@ -4,6 +4,7 @@ import { isUtf8 } from 'node:buffer';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
+import { escapeUnsafe } from '../core/escape-unsafe.ts';
 import { gitProbe } from '../core/git-probe.ts';
 import { die, gitCaptureBuffer, gitCaptureRaw } from '../core/utils.ts';
 
@@ -33,10 +34,13 @@ export function commitsOf(repo: string, ref: string): string[] {
     return lines.map((line) => line.split('\t')).flatMap(([id, not]) => (not === '' ? id : []));
   }
   // A repo that keeps its refs in a table does not find the notes of a rebase by name.
-  const note = /^rebase-|_AUTOSTASH$/.test(ref) ? gitFile(repo, ref) : null;
+  const isNote = ref.startsWith('rebase-') || ref.endsWith('_AUTOSTASH');
+  const note = isNote ? gitFile(repo, ref) : null;
   const id = gitProbe(['rev-parse', '--verify', '-q', `${note?.trim() ?? ref}^{commit}`], repo);
   if (id !== null) return [id.trim()];
-  return note === null ? [] : die(`git cannot find the commit that ${gitPath(repo, ref)} names`);
+  return note === null
+    ? []
+    : die(`git cannot find the commit that ${escapeUnsafe(gitPath(repo, ref))} names`);
 }
 
 /** NUL-separated output of git, one character per byte, so that no two names read the same. */
@@ -49,5 +53,5 @@ export const bytes = (name: string): Buffer => Buffer.from(name, 'latin1');
 /** A name as text. Stops at one that is not UTF-8, which as text could be the name of another file. */
 export function textOf(path: string): string {
   const text = bytes(path).toString();
-  return isUtf8(bytes(path)) ? text : die(`the name of ${text} is not valid UTF-8`);
+  return isUtf8(bytes(path)) ? text : die(`the name of ${escapeUnsafe(text)} is not valid UTF-8`);
 }
