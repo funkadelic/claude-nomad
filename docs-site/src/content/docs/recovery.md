@@ -160,9 +160,15 @@ What the choices do:
 - **Allow** adds the finding to `.gitleaksignore`. Use it for false positives only. The entry is
   tied to the line number, so you are asked again if the text moves. An entry made on native Windows
   does not work on macOS, Linux or WSL2, or the reverse; allow it again there.
-- **Drop session** takes the session out of this push. Your local file stays, so the next push finds
-  the secret again unless you redact or delete it. Not offered for memory notes and skills.
+- **Drop session** takes this machine's changes to the session out of this push. If the session was
+  synced before, the synced copy stays as it was. Your local file stays too, so the next push finds
+  the secret again, unless you redact or delete it, or a pull replaces the file first. Drop does not
+  remove a secret that an earlier push already sent. Not offered for memory notes and skills.
 - **Skip** (press Enter) leaves the finding for now.
+
+After Drop, the next `nomad pull` or `nomad sync` can replace what you changed in that session. It
+keeps lines added at the end of a conversation, unless another machine changed that conversation
+too. Anything it replaces is in `~/.cache/claude-nomad/backup/<timestamp>/`.
 
 **If you skip any finding, the push stops and none of your choices are applied, including Redact.**
 Otherwise nomad scans again, and pushes when the scan is clean. If it finds something new, it asks

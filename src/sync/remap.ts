@@ -468,7 +468,7 @@ export function remapPush(
       pushed.push(...writeProjects(projects, (dst) => backupRepoWrite(dst, ts, repo)));
     }
     reportSessions(projects, deleted === undefined, dryRun);
-    const reportReplaced = replacedReporter(repo, projects);
+    const reportReplaced = replacedReporter(repo, projects, dryRun);
     if (dryRun) reportReplaced(false);
     return {
       unmapped,

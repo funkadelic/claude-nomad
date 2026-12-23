@@ -20,6 +20,7 @@ import { dirname, join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { dropSessionFromStaged } from '../commands/push/recovery/drop.ts';
 import { loadSelectionForPush } from '../commands/push/selection.ts';
 import { HOST, manifestPath, MAX_SESSION_FILE_BYTES } from '../core/config.ts';
 import { encodePath } from '../core/utils.json.ts';
@@ -105,6 +106,8 @@ describe('session files another machine changed', () => {
     meanwhile?: () => void;
     /** What leak recovery does before the commit. */
     recovery?: (rewrites: Rewrites) => void;
+    /** Whether recovery leaves anything to commit. */
+    isSent?: boolean;
   };
   const namesIn = (all: string, re: RegExp): string[] =>
     (re.exec(all)?.[1] ?? '').replaceAll(`${P}/`, '').split(', ').filter(Boolean).sort();
@@ -118,7 +121,7 @@ describe('session files another machine changed', () => {
    * Dry run and real push, as `nomad push` does them but for the leak scan. Both must say the same
    * and list the same projects, and the dry run must change nothing.
    */
-  const push = ({ full = false, meanwhile, recovery }: Opts = {}) => {
+  const push = ({ full = false, meanwhile, recovery, isSent = true }: Opts = {}) => {
     const old = readManifest(manifestPath());
     const sel = loadSelectionForPush(join(repo, 'path-map.json'), old, 'v', 'c', full);
     const opts = { selection: sel.selection, deleted: sel.deleted, old };
@@ -135,6 +138,10 @@ describe('session files another machine changed', () => {
         return result;
       }
       recovery?.(rewrites);
+      if (!isSent) {
+        result.reportReplaced!(false);
+        return result;
+      }
       publish();
       result.settle!(sel.newManifest, rewrites);
       writeManifest(manifestPath(), sel.newManifest);
@@ -153,6 +160,11 @@ describe('session files another machine changed', () => {
     const before = statSync(file);
     writeFileSync(file, body);
     noteRewrite(rewrites, file, before, statSync(file));
+  };
+  /** What Drop does to a session. */
+  const drop = (sid: string): void => {
+    g(['add', '-A'], repo);
+    dropSessionFromStaged(sid, { projects: { p: {} } });
   };
   /** This machine writes and pushes `files`. */
   const sent = (files: Record<string, string>): void => {
@@ -728,21 +740,188 @@ describe('session files another machine changed', () => {
   });
 
   it('looks again at files that were dropped, also when they were redacted or kept first', () => {
-    sent({ 'n/a.md': 'token old', 'n/b.md': 'old' });
+    sent({ 'n/a.md': 'token old', 'n/b.md': 'old', 'n/gone.md': 'old' });
     sent({ 'n/c.md': 'token old' });
-    there({ 'n/a.md': 'theirs', 'n/c.md': 'theirs' });
+    there({ 'n/a.md': 'theirs', 'n/c.md': 'theirs', 'n/both.md': 'theirs' });
     here('new.jsonl', '1\n');
+    here('n/b.md', 'token new');
+    here('n/both.md', 'new');
     here('n/new.md', 'new');
-    const drop = (rewrites: Rewrites): void => {
+    gone('n/gone.md');
+    const recovery = (rewrites: Rewrites): void => {
       redact(rewrites, 'n/c.md', '[REDACTED:x] old');
-      rmSync(join(repo, P, 'n'), { recursive: true });
+      drop('n');
     };
     utimesSync(join(local, 'n/a.md'), 1, 1);
     edit((f) => (f[join(local, 'n/a.md')].hash = ''));
-    expect(push({ recovery: drop })).toMatchObject({ ...quiet, kept: ['n/a.md'] });
+    const files = ['n/a.md', 'n/b.md', 'n/both.md', 'n/c.md', 'n/gone.md', 'n/new.md'];
+    expect(push({ recovery })).toMatchObject({ ...quiet, kept: ['n/a.md'] });
+    expect(files.map(inRepo)).toEqual(['theirs', 'old', 'theirs', 'theirs', 'old', undefined]);
+    expect(push()).toMatchObject({ ...quiet, replaced: ['n/both.md'] });
+    const mine = ['theirs', 'token new', 'new', 'theirs', undefined, 'new'];
+    expect(files.map(inRepo)).toEqual(mine);
+  });
+
+  it.each([
+    ['this nomad', false, 'false'],
+    ['an older nomad', true, 'false'],
+    ['an older nomad, and git converts line endings', true, 'true'],
+  ])('sends a redaction later when Drop came after it, recorded by %s', (_name, isOld, crlf) => {
+    g(['config', 'core.autocrlf', crlf], repo);
+    sent({ 's/x.jsonl': 'token\n' });
+    sent({ 'o.jsonl': '1\n' });
+    if (isOld) makeOld();
+    here('o.jsonl', '2\n');
+    const recovery = (rewrites: Rewrites): void => {
+      redact(rewrites, 's/x.jsonl', '[REDACTED:x]\n');
+      put(join(repo, P, 's/x.jsonl'), '[REDACTED:x]\n');
+      drop('s');
+    };
+    expect(push({ recovery })).toMatchObject(quiet);
+    expect(inRepo('s/x.jsonl')).toBe('token\n');
+    expect(push()).toMatchObject(quiet);
+    expect(inRepo('s/x.jsonl')).toBe('[REDACTED:x]\n');
+  });
+
+  it('knows a version that went out with a Drop, though an earlier push had committed it', () => {
+    sent({ 's.jsonl': '1\n', 's/gone.md': '1\n' });
+    // The earlier push could not send its commit.
+    put(join(repo, P, 's.jsonl'), '1\n2\n');
+    put(join(repo, P, 's/gone.md'), '2\n');
+    g(['add', '-A'], repo);
+    g(['commit', '-q', '-m', 'not sent'], repo);
+    here('s.jsonl', '1\n2\ntoken\n');
+    gone('s/gone.md');
+    here('o.jsonl', '1\n');
+    expect(push({ recovery: () => drop('s') })).toMatchObject(quiet);
+    expect([inRepo('s.jsonl'), inRepo('s/gone.md')]).toEqual(['1\n2\n', '2\n']);
+    gone('s.jsonl');
+    expect(push()).toMatchObject(quiet);
+    expect([inRepo('s.jsonl'), inRepo('s/gone.md')]).toEqual([undefined, undefined]);
+  });
+
+  it.skipIf(process.platform === 'win32')(
+    'records a push in which Drop put back a link that leads nowhere here',
+    () => {
+      sent({ 's/l.md': '1\n' });
+      rmSync(join(repo, P, 's/l.md'));
+      symlinkSync(join(root, 'nowhere'), join(repo, P, 's/l.md'));
+      publish();
+      here('s/l.md', 'token');
+      here('o.jsonl', '1\n');
+      expect(push({ recovery: () => drop('s') }).replaced).toEqual([]);
+      const [file, other] = ['s/l.md', 'o.jsonl'].map((rel) => entries()[join(local, rel)]);
+      // Still the version sent before, so the next push looks at the file again.
+      expect([file.size, other.size]).toEqual([2, 2]);
+    },
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'looks again at a dropped file where Drop put back a link to the same content',
+    () => {
+      const target = join(root, 'target.md');
+      put(target, 'token');
+      sent({ 's/l.md': '1\n' });
+      rmSync(join(repo, P, 's/l.md'));
+      symlinkSync(target, join(repo, P, 's/l.md'));
+      publish();
+      here('s/l.md', 'token');
+      here('o.jsonl', '1\n');
+      expect(push({ recovery: () => drop('s') }).replaced).toEqual([]);
+      expect(entries()[join(local, 's/l.md')].size).toBe(2);
+    },
+  );
+
+  it.skipIf(process.platform === 'win32')('knows that a link here went out', () => {
+    put(join(root, 'target.md'), 'text');
+    here('s/a.md', '1\n');
+    symlinkSync(join(root, 'target.md'), join(local, 's/l.md'));
     expect(push()).toMatchObject({ ...quiet, pushed: ['p'] });
-    const files = ['n/a.md', 'n/b.md', 'n/c.md', 'n/new.md'].map(inRepo);
-    expect(files).toEqual(['token old', 'old', '[REDACTED:x] old', 'new']);
+    expect(entries()[join(local, 's/l.md')]).toMatchObject({ size: 4 });
+    expect(push()).toMatchObject({ ...quiet, pushed: [] });
+  });
+
+  it('a pull after Drop keeps lines added to a session git had written with CRLF', () => {
+    g(['config', 'core.autocrlf', 'true'], repo);
+    there({ 's.jsonl': '1\n', 's/a.md': '1\n' });
+    for (const rel of ['s.jsonl', 's/a.md']) rmSync(join(repo, P, rel));
+    g(['checkout', '-q', '--', '.'], repo);
+    pull();
+    expect(readFileSync(join(local, 's.jsonl'), 'utf8')).toBe('1\r\n');
+    here('s.jsonl', '1\r\ntoken\n');
+    here('o.jsonl', '1\n');
+    push({ recovery: () => drop('s') });
+    expect(inRepo('s/a.md')).toBe('1\r\n');
+    pull();
+    expect(readFileSync(join(local, 's.jsonl'), 'utf8')).toBe('1\r\ntoken\n');
+  });
+
+  it('a pull after Drop keeps lines added to a session pushed from here with LF', () => {
+    g(['config', 'core.autocrlf', 'true'], repo);
+    sent({ 's.jsonl': '1\n', 's/a.md': '1\n' });
+    here('s.jsonl', '1\ntoken\n');
+    here('s/a.md', 'token\n');
+    here('o.jsonl', '1\n');
+    push({ recovery: () => drop('s') });
+    pull();
+    expect(readFileSync(join(local, 's.jsonl'), 'utf8')).toBe('1\ntoken\n');
+    expect(readFileSync(join(local, 's/a.md'), 'utf8')).toBe('1\n');
+  });
+
+  it('looks again at a dropped file whose name is spelled differently there', () => {
+    sent({ 's/n.md': 'old' });
+    there({ 's/n.md': null });
+    there({ 's/N.md': 'old' });
+    const [synced, spelled] = ['N.md', 'n.md'].map((name) => join(repo, P, 's', name));
+    // A hard link stands in for a disk that ignores case, and git must not see it.
+    const isLinked = !existsSync(spelled);
+    const link = (): void => {
+      if (!isLinked) return;
+      rmSync(spelled, { force: true });
+      linkSync(synced, spelled);
+    };
+    if (isLinked) appendFileSync(join(repo, '.git', 'info', 'exclude'), 'n.md\n');
+    link();
+    here('s/n.md', 'token');
+    here('o.jsonl', '1\n');
+    const recovery = (): void => {
+      drop('s');
+      link();
+    };
+    expect(push({ recovery })).toMatchObject(quiet);
+    expect(readFileSync(synced, 'utf8')).toBe('old');
+    expect(entries()[join(local, 's/n.md')].size).toBe(3);
+  });
+
+  it('looks again at a dropped file where the sync repo has a folder', () => {
+    sent({ 's/k/in.md': '1\n' });
+    gone('s/k');
+    here('s/k', 'token');
+    here('o.jsonl', '1\n');
+    push({ recovery: () => drop('s') });
+    expect(inRepo('s/k/in.md')).toBe('1\n');
+    expect(push()).toMatchObject(quiet);
+    expect(inRepo('s/k')).toBe('token');
+  });
+
+  it('looks again at a dropped file whose folder is a file in the sync repo', () => {
+    sent({ 's/k': '1\n' });
+    gone('s/k');
+    here('s/k/in.md', 'token');
+    here('o.jsonl', '1\n');
+    push({ recovery: () => drop('s') });
+    expect(inRepo('s/k')).toBe('1\n');
+    expect(push()).toMatchObject(quiet);
+    expect(inRepo('s/k/in.md')).toBe('token');
+  });
+
+  it('never deletes elsewhere what a pull brought and was deleted here before a push', () => {
+    sent({ 'o.jsonl': '1\n' });
+    there({ 's.jsonl': '1\n' });
+    pull();
+    gone('s.jsonl');
+    for (const body of ['2\n', '3\n']) sent({ 'o.jsonl': body });
+    expect(inRepo('s.jsonl')).toBe('1\n');
   });
 
   it('an old file whose folder is a file there stays on record', () => {
@@ -760,13 +939,17 @@ describe('session files another machine changed', () => {
     there(both);
     here('s.jsonl', '1\n2a\n');
     here('t.jsonl', '1\n2a\n');
-    const said = push({ recovery: () => rmSync(join(repo, P, 's.jsonl')) });
+    const said = push({ recovery: () => drop('s') });
     expect(said.replaced).toEqual(['t.jsonl']);
     expect(said.all).toContain(`:${P}/t.jsonl' >`);
-    gone('s.jsonl');
-    there(both);
-    here('t.jsonl', '1\n2a\n3a\n');
-    expect(push({ recovery: () => rmSync(join(repo, P, 't.jsonl')) }).replaced).toEqual([]);
+    expect(inRepo('s.jsonl')).toBe('1\n2b\n');
+    // Nothing else goes out with this one.
+    const none = push({ recovery: () => drop('s'), isSent: false });
+    expect(none.replaced).toEqual([]);
+    here('new.jsonl', '1\n');
+    expect(push({ recovery: () => drop('s') }).replaced).toEqual([]);
+    // A push that does send it says so.
+    expect(push().replaced).toEqual(['s.jsonl']);
   });
 
   describe('a pull of a transcript another machine cut', () => {
