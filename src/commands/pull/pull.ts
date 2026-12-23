@@ -29,7 +29,7 @@ import { recoverForceRemote } from './recovery.ts';
 import { recoverUnmergedIndex } from './recovery.unmerged.ts';
 import { EXIT } from '../../core/exit-codes.ts';
 import { die, fail, gitCaptureRaw, log, NomadFatal } from '../../core/utils.ts';
-import { discardEmptyBackupDir, freshBackupTs } from '../../core/utils.fs.ts';
+import { discardEmptyBackupDir, ensureClaudeHome, freshBackupTs } from '../../core/utils.fs.ts';
 import { acquireLock, releaseLock } from '../../core/utils.lockfile.ts';
 import { readPathMap } from '../../core/utils.json.ts';
 
@@ -298,6 +298,8 @@ function runPullWithBackupTs(
   // every other command/extras/remap module in this codebase).
   const repo = repoHome();
   const backup = backupBase();
+  // Only a check. First, so that a stop here leaves the sync repo, stuck or not, as it is.
+  ensureClaudeHome(true);
   // Preflight: handle repo stuck mid-rebase or mid-merge. With
   // --force-remote, handleWedge delegates to recoverForceRemote (aborts,
   // safety-diffs, parks stranded commits, resets to origin/main). Without
@@ -423,6 +425,9 @@ function runPullWithBackupTs(
     computePreview(ts, map, 'pull', plansAgainst(sharedPlans, map), prePostHeads, synced);
     return { tag: 'dry' };
   }
+  // Not before the rebase: if the pull stopped there, a push could take the empty folder for a
+  // `.claude` whose files were all deleted here.
+  ensureClaudeHome(false);
   // The discard the warning below names does not happen here; it happens a
   // few lines down, inside `buildWetPullSections`'s call to
   // `applySharedLinks`, which backs up and then overwrites every shared name
