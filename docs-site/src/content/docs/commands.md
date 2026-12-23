@@ -286,8 +286,12 @@ folder:
 
 A dry run updates the list too, because it also brings in changes from other machines.
 
-Nomad does not protect what is in the file. If another machine pushes a file with the same path while
-yours is hidden, the next pull or push replaces yours without saving a copy, also with `--dry-run`.
+Another machine can also send a file with the same name and folder as your private one. The next pull
+or push then replaces yours, also with `--dry-run`. Nomad saves your version first, names the file and
+says where the copy is. If it cannot save a copy, it stops before anything is replaced. From then on
+the file is a shared one: changes you make to it are sent to your other machines. To use your own
+version again, copy it back under another name. To keep it private, add that name to a `.gitignore`
+first.
 
 If you remove the rule on this machine yourself, nomad takes that as your wish to share the file, and
 the next push sends it. The list goes by name, so a file you rename counts as a new one. It also

@@ -2,8 +2,8 @@
  * Keeps private files out of every push after another machine removes the `.gitignore` rule that
  * hid them. Shared folders are links into the sync repo, so the file there is the only copy: this
  * module leaves it out of the commit and does not move or delete it. A list in the repo's git folder
- * remembers which files. It does not guard their content: git replaces an ignored file when a rebase
- * brings one at the same path.
+ * remembers which files. `save-replaced.ts` saves their content before git replaces one. After that
+ * the path is in git, so a push sends later changes to it like those to any other file.
  */
 
 import {

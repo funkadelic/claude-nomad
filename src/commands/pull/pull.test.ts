@@ -301,9 +301,10 @@ describe('cmdPull: extras integration', () => {
     expect(() => cmdPull()).not.toThrow();
     expect(divergenceCheckExtrasMock).toHaveBeenCalled();
     expect(remapExtrasPullMock).toHaveBeenCalled();
-    // Required call-order: pull --rebase -> divergenceCheckExtras (BEFORE
+    // Required call-order: fetch -> pull --rebase -> divergenceCheckExtras (BEFORE
     // any mutation) -> remapPull -> remapExtrasPull.
     expect(callOrder).toEqual([
+      'gitOrFatal',
       'gitOrFatal',
       'divergenceCheckExtras',
       'remapPull',
@@ -1486,7 +1487,7 @@ describe('handleWedge unmerged-index dispatch', () => {
     }));
     const { cmdPull } = await import('./pull.ts');
     cmdPull({ forceRemote: true });
-    expect(recoverForceRemoteSpy).toHaveBeenCalledWith('rebase', repoUnderHome);
+    expect(recoverForceRemoteSpy).toHaveBeenCalledWith('rebase', repoUnderHome, expect.any(String));
     expect(recoverUnmergedIndexSpy).not.toHaveBeenCalled();
   });
 
@@ -2441,7 +2442,7 @@ describe('runPullCore: win32 pre-pull shared-link mirror', () => {
     const mirrorSpy = mockPipelineRecording(order);
     const { runPullCore } = await import('./pull.ts');
     runPullCore();
-    expect(order).toEqual(['mirror', 'gitOrFatal', 'apply', 'baseline']);
+    expect(order).toEqual(['mirror', 'gitOrFatal', 'gitOrFatal', 'apply', 'baseline']);
     // The backup timestamp is threaded through so the mirror can snapshot the
     // repo-side copy it is about to overwrite.
     expectMirrorCalledWith(mirrorSpy, { projects: {} });
@@ -2478,7 +2479,7 @@ describe('runPullCore: win32 pre-pull shared-link mirror', () => {
     const mirrorSpy = mockPipelineRecording(order);
     const { runPullCore } = await import('./pull.ts');
     runPullCore();
-    expect(order).toEqual(['gitOrFatal', 'apply', 'baseline']);
+    expect(order).toEqual(['gitOrFatal', 'gitOrFatal', 'apply', 'baseline']);
     expect(mirrorSpy).not.toHaveBeenCalled();
   });
 
@@ -2643,6 +2644,7 @@ describe('runPullCore: win32 pre-pull shared-link mirror', () => {
     expect(order, 'the pull did not continue past the failed mirror').toEqual([
       'mirror',
       'gitOrFatal',
+      'gitOrFatal',
       'apply',
       'baseline',
     ]);
@@ -2660,7 +2662,7 @@ describe('runPullCore: win32 pre-pull shared-link mirror', () => {
     // still run: skipping it here would silently disable the fix in the very
     // case it exists to cover.
     expectMirrorCalledWith(mirrorSpy, { projects: {} });
-    expect(order).toEqual(['mirror', 'gitOrFatal', 'apply', 'baseline']);
+    expect(order).toEqual(['mirror', 'gitOrFatal', 'gitOrFatal', 'apply', 'baseline']);
   });
 
   it('passes null on a malformed path-map.json, leaving the fatal to the pull proper', async () => {

@@ -977,6 +977,8 @@ describe('cmdSync --dry-run: real pull half', () => {
     expect(seams.seenAtPreview.value).toBe('after');
     expect(seams.order).toEqual([
       'classifyWedge',
+      // The fetch, then the rebase.
+      'fetch',
       'fetch',
       'divergenceCheckExtras',
       'computePreview',

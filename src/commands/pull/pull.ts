@@ -108,13 +108,14 @@ function capturePrePostHeads(
  *
  * @param repo        Absolute path to `REPO_HOME`.
  * @param forceRemote Whether `--force-remote` was passed.
+ * @param ts          Backup timestamp of this run.
  * @returns `true` only when `recoverForceRemote` actually ran (a genuine
  *   `git reset --hard origin/main` discard); `false` on every other path,
  *   including a clean repo and an unmerged-index recovery. `runPullCore`
  *   uses this to decide whether the win32 pre-pull mirror should be skipped:
  *   only a real discard warrants skipping it.
  */
-function handleWedge(repo: string, forceRemote: boolean): boolean {
+function handleWedge(repo: string, forceRemote: boolean, ts: string): boolean {
   const { state: wedge, probe } = classifyWedgeWithProbe(repo);
   if (wedge === null) {
     if (forceRemote) log(cleanRepoForceRemoteMessage(probe));
@@ -129,7 +130,7 @@ function handleWedge(repo: string, forceRemote: boolean): boolean {
   }
   // wedge is 'rebase' or 'merge': NonNullable<WedgeMode> contract satisfied.
   if (forceRemote) {
-    recoverForceRemote(wedge, repo);
+    recoverForceRemote(wedge, repo, ts);
     return true;
   }
   const state = wedge === 'rebase' ? 'mid-rebase' : 'mid-merge';
@@ -229,7 +230,8 @@ export type PullCoreResult =
  * (the dry-run path is not deferred to the caller; only the wet path returns
  * sections for caller-controlled rendering). The per-run backup directory
  * under `~/.cache/claude-nomad/backup/<ts>/` is not created up front; under
- * dryRun only `dropHiddenCopies` and `dropUnmappedCopies` write there, and only to save a copy.
+ * dryRun only `dropHiddenCopies`, `dropUnmappedCopies` and `pullSaving` write there, and only to save
+ * a copy.
  *
  * `opts.forceRemote` (default `false`): when `true` and the repo is wedged
  * mid-rebase or mid-merge, routes to `recoverForceRemote` instead of dying.
@@ -306,14 +308,13 @@ function runPullWithBackupTs(
   // genuine discard); a clean repo or an unmerged-index recovery both leave
   // it `false`, since neither one discards a host's unpublished shared-config
   // edit.
-  const recovered = handleWedge(repo, forceRemote);
+  const recovered = handleWedge(repo, forceRemote, ts);
   assertSomethingToPull(repo);
   if (!dryRun) {
     // Fail-fast: create backup root BEFORE any mutation. If mkdir fails
     // (out of disk, permission denied), die() throws fatally, which
     // propagates to the caller's catch/finally. Skipped under dryRun, where
-    // only the two steps that drop copies may write a backup, and an empty dir would
-    // pollute the cache.
+    // only the steps around the rebase may write a backup, and an empty dir would pollute the cache.
     const backupRoot = join(backup, ts);
     try {
       mkdirSync(backupRoot, { recursive: true });
@@ -378,7 +379,7 @@ function runPullWithBackupTs(
   // is deleted (benign no-op).
   const prePostHeads = capturePrePostHeads(repo, () => {
     rebaseHolding(repo, left, () => {
-      pullWithCollisionRunbook(repo, mirrored);
+      pullWithCollisionRunbook(repo, mirrored, ts);
       // Re-probe immediately after the pull returns: git pull --rebase
       // --autostash exits 0 even when the autostash POP itself conflicts, so a
       // non-throwing gitOrFatal call above does not by itself mean the repo is

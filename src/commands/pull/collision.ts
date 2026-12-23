@@ -27,10 +27,12 @@
 import { existsSync, lstatSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { claudeHome } from '../../core/config.ts';
+import { pullSaving } from '../save-replaced.ts';
+import { backupBase, claudeHome } from '../../core/config.ts';
 import { EXIT } from '../../core/exit-codes.ts';
 import { gitProbe } from '../../core/git-probe.ts';
 import { isSafeRelPath } from '../../core/rel-path-guard.ts';
+import { freshBackupTs } from '../../core/utils.fs.ts';
 import { gitOrFatal, NomadFatal, warn } from '../../core/utils.ts';
 
 /** Repo-relative prefix every mirrored shared-config copy sits under. */
@@ -290,10 +292,17 @@ function removeMirroredCopies(repo: string, repoRelPaths: readonly string[]): bo
  *   under `shared/`; empty on posix, under dry-run, and when a recovery
  *   actually ran (which is what skips the mirror, not `--force-remote` by
  *   itself).
+ * @param ts - Backup timestamp for files that are not in git and that the pull replaces.
  */
-export function pullWithCollisionRunbook(repo: string, mirrored: readonly string[]): void {
+export function pullWithCollisionRunbook(
+  repo: string,
+  mirrored: readonly string[],
+  ts = freshBackupTs(backupBase()),
+): void {
   try {
-    gitOrFatal(['pull', '--rebase', '--autostash'], 'git pull --rebase', repo);
+    pullSaving(repo, ts, ['pull', '--rebase', '--autostash'], (args) =>
+      gitOrFatal(args, 'git pull --rebase', repo),
+    );
   } catch (err) {
     const colliding = addedByIncomingUpdate(repo, mirrored);
     if (colliding.length === 0) throw err;
