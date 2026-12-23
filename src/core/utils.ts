@@ -204,14 +204,14 @@ export const gitStatusPorcelainZ = (
  * @param args - Git arguments (excludes the 'git' binary name itself).
  * @param cwd - Working directory for the git invocation; defaults to the process cwd.
  * @param env - Environment for the git invocation; defaults to the process environment.
- * @param input - Text for the command's stdin, if any.
+ * @param input - Text or bytes for the command's stdin, if any.
  * @returns The raw, untrimmed stdout string from the git invocation.
  */
 export function gitCaptureRaw(
   args: readonly string[],
   cwd?: string,
   env?: NodeJS.ProcessEnv,
-  input?: string,
+  input?: string | Buffer,
 ): string {
   return execFileSync('git', args as string[], {
     cwd,
