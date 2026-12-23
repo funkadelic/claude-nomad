@@ -10,6 +10,7 @@ import {
   rmSync,
   statSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -399,7 +400,7 @@ describe('uncommitted changes when a forced pull recovers the sync repo', () => 
       recoverForceRemote('rebase', w.repo, TS);
       expect(saved()[0]).toMatchObject(inDir({ a: 'v2\n' }));
       expect(saved(NOW)).toEqual([inDir(files)]);
-      expect(said()).toContain('a staged version (from `git add`) of 5 files');
+      expect(said()).toContain('git dropped what was staged for 5 files');
       expect(said()).toContain(`The staged version is in ${join(backups(), TS, NOW)}.`);
       for (const name of Object.keys(files)) expect(said()).toContain(`${DIR}/${name}`);
     });
@@ -439,7 +440,7 @@ describe('uncommitted changes when a forced pull recovers the sync repo', () => 
       recoverForceRemote('rebase', w.repo, TS);
       expect(saved(NOW)).toEqual([]);
       expect(saved(BEFORE)).toEqual([]);
-      expect(said()).not.toContain('git add');
+      expect(said()).not.toContain('staged for');
     });
 
     it('keep no second copy of what the abort puts back on disk', () => {
@@ -449,7 +450,7 @@ describe('uncommitted changes when a forced pull recovers the sync repo', () => 
       recoverForceRemote('rebase', w.repo, TS);
       expect(saved(NOW)).toEqual([]);
       expect(saved()).toEqual([inDir({ stashed: 'v1\n' })]);
-      expect(said()).not.toContain('git add');
+      expect(said()).not.toContain('staged for');
     });
 
     it('save it with the line endings that git gives the file on disk', () => {
@@ -493,6 +494,93 @@ describe('uncommitted changes when a forced pull recovers the sync repo', () => 
       const id = gitOut(['rev-parse', `:${DIR}/a`], w.repo);
       rmSync(join(w.repo, '.git', 'objects', id.slice(0, 2), id.slice(2)), { force: true });
       expect(() => recoverForceRemote('rebase', w.repo, TS)).toThrow(/git changed none of them/);
+      expect(existsSync(join(w.repo, '.git', 'rebase-merge'))).toBe(true);
+    });
+
+    it.each(['merge', 'apply'])('stop when the note of what git set aside is bad (%s)', (kind) => {
+      g(['config', 'rebase.backend', kind], w.repo);
+      stage({ a: 'v1\n' }, { a: 'v2\n' });
+      getStuck();
+      const note = join(w.repo, '.git', `rebase-${kind}`, 'autostash');
+      writeFileSync(note, `${'1'.repeat(40)}\n`);
+      expect(() => recoverForceRemote('rebase', w.repo, TS)).toThrow(/autostash names\)\. nomad/);
+      expect(existsSync(note)).toBe(true);
+    });
+
+    it('stop when git cannot read that note', () => {
+      getStuck();
+      mkdirSync(join(w.repo, '.git', 'rebase-merge', 'autostash'));
+      expect(() => recoverForceRemote('rebase', w.repo, TS)).toThrow(/git changed none of them/);
+      expect(existsSync(join(w.repo, '.git', 'rebase-merge'))).toBe(true);
+    });
+
+    it.each(['merge', 'apply'])('save it in a repo that keeps refs in a table (%s)', (kind) => {
+      try {
+        g(['refs', 'migrate', '--ref-format=reftable'], w.repo);
+      } catch {
+        return; // This git is too old for such a repo.
+      }
+      g(['config', 'rebase.backend', kind], w.repo);
+      stage({ a: 'v1\n' }, { a: 'v2\n' });
+      getStuck();
+      recoverForceRemote('rebase', w.repo, TS);
+      expect(saved(BEFORE)).toEqual([inDir({ a: 'v1\n' })]);
+    });
+
+    it('say that it may still be there when a merge refuses to abort', () => {
+      getStuck(['pull', '-q', '--no-rebase']);
+      stage({ a: 'v1\n' }, { a: 'version 2\n' });
+      expect(() => recoverForceRemote('merge', w.repo, TS)).toThrow(/merge --abort failed/);
+      expect(gitOut(['show', `:${DIR}/a`], w.repo)).toBe('v1');
+      expect(said()).toContain(`may still have what was staged for 1 file: ${DIR}/a`);
+      expect(said()).toContain(join(backups(), TS, NOW));
+      expect(said()).not.toContain('After the pull');
+      // What the docs say to do.
+      g(['add', `${DIR}/a`], w.repo);
+      recoverForceRemote('merge', w.repo, TS);
+      expect(read('a')).toBe('old\n');
+      expect(saved(NOW)).toEqual([inDir({ a: 'v1\n' })]);
+      expect(saved()).toEqual([inDir({ a: 'version 2\n' })]);
+    });
+
+    it.each(['--skip-worktree', '--assume-unchanged'])('save it with %s set', (mark) => {
+      getStuck();
+      stage({ a: 'v1\n' }, {});
+      g(['update-index', mark, `${DIR}/a`], w.repo);
+      mine({ a: null });
+      recoverForceRemote('rebase', w.repo, TS);
+      expect(saved(NOW)).toEqual([inDir({ a: 'v1\n' })]);
+    });
+
+    it('save it when the file on disk has the same size and time', () => {
+      for (const [key, value] of ['trustctime=false', 'checkStat=minimal'].map((x) => x.split('=')))
+        g(['config', `core.${key}`, value], w.repo);
+      getStuck();
+      const file = join(w.repo, DIR, 'a');
+      mine({ a: 'v1\n' });
+      utimesSync(file, 1e9, 1e9);
+      g(['add', `${DIR}/a`], w.repo);
+      g(['update-index', '--assume-unchanged', `${DIR}/a`], w.repo);
+      mine({ a: 'v2\n' });
+      utimesSync(file, 1e9, 1e9);
+      // Git compares the content of a file that is as new as the index.
+      utimesSync(join(w.repo, '.git', 'index'), 1e9, 1e9);
+      recoverForceRemote('rebase', w.repo, TS);
+      expect(saved(NOW)).toEqual([inDir({ a: 'v1\n' })]);
+      expect(saved()).toEqual([inDir({ a: 'v2\n' })]);
+    });
+
+    // Other systems refuse such a name.
+    it.skipIf(process.platform !== 'linux')('stop at a name that is not UTF-8', () => {
+      getStuck();
+      const dir = Buffer.from(`${join(w.repo, DIR)}/`);
+      const paths = [Buffer.from([0xff]), Buffer.from('\ufffd')].map((n) =>
+        Buffer.concat([dir, n]),
+      );
+      for (const path of paths) writeFileSync(path, 'v1\n');
+      g(['add', '-A', DIR], w.repo);
+      for (const path of paths) rmSync(path);
+      expect(() => recoverForceRemote('rebase', w.repo, TS)).toThrow(/is not valid UTF-8/);
       expect(existsSync(join(w.repo, '.git', 'rebase-merge'))).toBe(true);
     });
   });

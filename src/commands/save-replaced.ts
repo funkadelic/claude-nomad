@@ -7,47 +7,22 @@
  */
 
 import { isUtf8 } from 'node:buffer';
-import { existsSync, lstatSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { existsSync, lstatSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { join } from 'node:path';
 
 import { backupBase } from '../core/config.ts';
 import { errorText } from '../core/error-text.ts';
 import { gitProbe } from '../core/git-probe.ts';
 import { discardEmptyBackupDir, freshBackupTs } from '../core/utils.fs.ts';
-import { die, gitCaptureBuffer, gitCaptureRaw, warn } from '../core/utils.ts';
+import { die, warn } from '../core/utils.ts';
 import { looseKey } from '../sync/remap.head.ts';
 import { pruneEmptyDirs } from '../sync/remap.mirror.ts';
 import { escapeUnsafe } from '../sync/settings-classify.ts';
 import { backUp, isSameContent } from '../sync/synced-clean.ts';
 import { fileCount, nameList } from '../sync/synced-report.ts';
 import { detectWedge, unmergedIndexPresent } from './pull/wedge.ts';
+import { bytes, commitsOf, listBytes, textOf } from './repo-names.ts';
 import { saveStaged, STAGED_FOLDERS, type SavedFiles } from './save-staged.ts';
-
-/**
- * Commits that `ref` stands for, none if it does not exist. `FETCH_HEAD` stands for each commit the
- * last fetch marked for merging.
- */
-function commitsOf(repo: string, ref: string): string[] {
-  if (ref !== 'FETCH_HEAD') {
-    const id = gitProbe(['rev-parse', '--verify', '-q', `${ref}^{commit}`], repo);
-    return id === null ? [] : [id.trim()];
-  }
-  const path = gitCaptureRaw(['rev-parse', '--git-path', ref], repo).replace(/\n$/, '');
-  try {
-    const lines = readFileSync(resolve(repo, path), 'utf8').split('\n').filter(Boolean);
-    return lines.map((line) => line.split('\t')).flatMap(([id, not]) => (not === '' ? id : []));
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return [];
-    throw err;
-  }
-}
-
-/** NUL-separated output of git, one character per byte, so that no two names read the same. */
-const listBytes = (repo: string, args: string[]): string[] =>
-  gitCaptureBuffer(args, repo).toString('latin1').split('\0').filter(Boolean);
-
-/** The bytes of a name from {@link listBytes}. */
-const bytes = (name: string): Buffer => Buffer.from(name, 'latin1');
 
 /** Where a name from {@link listBytes} is on disk. */
 const diskPath = (repo: string, name: string): Buffer =>
@@ -92,12 +67,6 @@ function finder(paths: string[]): (path: string) => boolean {
     const parts = key.split('/');
     return folders.has(key) || parts.some((_, i) => files.has(parts.slice(0, i + 1).join('/')));
   };
-}
-
-/** A name as text. Stops at one that is not UTF-8, which as text could be the name of another file. */
-function textOf(path: string): string {
-  const text = bytes(path).toString();
-  return isUtf8(bytes(path)) ? text : die(`the name of ${text} is not valid UTF-8`);
 }
 
 /** Files not in git, hidden or not, that are in the way of what git may write. */
@@ -239,10 +208,12 @@ export function savingReplaced(
 ): void {
   if (!existsSync(join(repo, '.git'))) return step();
   const saved = saveFirst(repo, ts, refs, withEdits);
+  let isDone = false;
   try {
     step();
+    isDone = true;
   } finally {
-    report(repo, saved);
+    report(repo, saved, isDone);
   }
 }
 
@@ -251,8 +222,13 @@ const PUT_BACK =
   'After the pull, compare it with the file that is there now and put back what you still need. ' +
   'For a file in shared/extras or shared/projects, change the original in your project or in ~/.claude, as a push copies it from there';
 
-/** Drop the copies nobody needs, and name the files git replaced. */
-function report(repo: string, { root, copies, own, edits, staged }: Saved): void {
+/**
+ * Drop the copies nobody needs, and name the files git replaced.
+ *
+ * @param isDone - Whether the git command finished. If not, git can still have the staged versions.
+ */
+function report(repo: string, saved: Saved, isDone: boolean): void {
+  const { root, copies, own, edits, staged } = saved;
   const goneOf = ({ copies, paths }: SavedFiles): string[] => {
     const gone = paths.filter((path) => {
       const copy = join(copies, path);
@@ -265,12 +241,15 @@ function report(repo: string, { root, copies, own, edits, staged }: Saved): void
     return gone;
   };
   const [replaced, undone] = [own, edits].map((paths) => goneOf({ copies, paths }));
-  for (const files of staged) {
-    const gone = goneOf(files);
+  for (const { copies, paths } of staged) {
+    const gone = goneOf({ copies, paths });
     if (gone.length === 0) continue;
+    const which = `${fileCount(gone.length)}: ${nameList(gone)}`;
+    const place = escapeUnsafe(copies);
     warn(
-      `the sync repo had a staged version (from \`git add\`) of ${fileCount(gone.length)} that was not the one on disk: ${nameList(gone)}. ` +
-        `The staged version is in ${escapeUnsafe(files.copies)}. ${PUT_BACK}`,
+      isDone
+        ? `git dropped what was staged for ${which}. That was not the version on disk. The staged version is in ${place}. ${PUT_BACK}`
+        : `git stopped before it finished, and may still have what was staged for ${which}. That is not the version on disk. nomad saved a copy of the staged version in ${place}`,
     );
   }
   if (undone.length > 0) {

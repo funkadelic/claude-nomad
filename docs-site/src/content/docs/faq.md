@@ -119,9 +119,16 @@ again. Before the abort and before the reset, it saves the files with uncommitte
 first ten, if there are more) and the folder that has your version. If a copy cannot be saved, it
 stops before that step.
 
-If you ran `git add` on a file and then changed or deleted it, Git has a second version of it, the
-staged one. That version is saved and named too, in `repo-staged/` next to `repo/`. One that you
-staged before the pull that got stuck is in `repo-staged-before-pull/`.
+Git can also hold a second version of a file, the staged one. You get one when you run `git add` on a
+file and then change or delete it, or change a file that Git merged by itself. That version is saved
+and named too, in `repo-staged/` next to `repo/`. One that was staged before the pull that got stuck
+is in `repo-staged-before-pull/`.
+
+Git can refuse to abort a merge when a staged version differs from the file on disk. The output then
+has `not uptodate` and the name of the file, and nothing is lost. To keep only the version on disk,
+run `git add <file>` in `~/claude-nomad`, then `nomad pull --force-remote` again. The staged version
+is in the backup folder that the message names. Git names one file at a time, so you may have to
+repeat this.
 
 If you deleted a file and did not commit that, the file can come back.
 
@@ -154,7 +161,7 @@ $ git branch nomad-rescue HEAD
 ```
 
 Copy out any uncommitted work you need, unless `--force-remote` just saved it. The reset also
-discards a staged version (from `git add`) that differs from the file on disk. A private file that a
+discards a staged version that differs from the file on disk. A private file that a
 `.gitignore` hides is also replaced if `origin/main` has a file with the same name, and
 `git status --short` does not list it. Then:
 
