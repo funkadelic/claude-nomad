@@ -1,7 +1,7 @@
 import { chmodSync, mkdirSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import type { PathMap } from '../core/config.ts';
 import {
@@ -12,11 +12,14 @@ import {
   tearDownSynced,
   w,
 } from '../test-support/synced-files.ts';
-import { applyFiles } from '../test-support/synced.ts';
+import { applyFiles, asOneFolder } from '../test-support/synced.ts';
 
 // Runs real git; the word execFileSync keeps this file in the subprocess project.
 beforeEach(setUpSynced);
-afterEach(tearDownSynced);
+afterEach(() => {
+  vi.doUnmock('node:fs');
+  tearDownSynced();
+});
 
 const map: PathMap = { projects: {} };
 const forget = async (): Promise<string[]> =>
@@ -70,6 +73,36 @@ it.skipIf(process.platform === 'win32')('counts files behind a link as missing',
   await forget();
   expect(readFileSync(recordPath(), 'utf8')).not.toContain('a.md');
 });
+
+it.runIf(process.platform === 'linux')(
+  'forgets a missing file although another one differs from it only in case',
+  async () => {
+    const { inRepo, mine, send } = syncedSteps(FOLDERS[0]);
+    mine({ 'x/n.md': 'n\n', 'x/N.md': 'N\n' });
+    await send();
+    mine({ 'x/n.md': null });
+    await forget();
+    expect(readFileSync(recordPath(), 'utf8')).not.toContain('n.md');
+    await send();
+    expect(readFileSync(inRepo('x/n.md'), 'utf8')).toBe('n\n');
+  },
+);
+
+it.skipIf(process.platform === 'win32')(
+  'keeps the entry of a file that is here under another spelling of its name',
+  async () => {
+    const { mine, send } = syncedSteps(FOLDERS[0]);
+    mine({ 'x/readme.md': '1\n' });
+    w.upstream({ 'shared/skills/x/Readme.md': '1\n' });
+    vi.resetModules();
+    const [alias, real] = ['Readme.md', 'readme.md'].map((f) => join(FOLDERS[0].local(), 'x', f));
+    vi.doMock('node:fs', asOneFolder(alias, real));
+    await send();
+    expect(readFileSync(recordPath(), 'utf8')).toContain('Readme.md');
+    await forget();
+    expect(readFileSync(recordPath(), 'utf8')).toContain('Readme.md');
+  },
+);
 
 it('forgets sessions and shared names, and returns the sessions', async () => {
   const claude = join(w.home, '.claude');

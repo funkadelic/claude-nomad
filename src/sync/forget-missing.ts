@@ -14,7 +14,7 @@ import { errorText } from '../core/error-text.ts';
 import { lexists } from '../core/fs-presence.ts';
 import { die } from '../core/utils.ts';
 import { readManifest, writeManifest } from './manifest.ts';
-import { looseKey } from './remap.head.ts';
+import { isOneFile, looseKey } from './remap.head.ts';
 import { listFiles } from './remap.size.ts';
 import { escapeUnsafe } from './settings-classify.ts';
 import { recordedRoots } from './synced-record.ts';
@@ -24,8 +24,9 @@ type Place = { abs: string; root: string; repoPath?: string };
 
 /**
  * Drop from the manifest at `path` the entries of files that are missing here, unless the sync repo
- * folder lacks them too: a pull brings none of those, and the entry says they are old. Behind a
- * link counts as missing, as a pull can replace the link. Returns the dropped keys.
+ * folder lacks them too: a pull brings none of those, and the entry says they are old. A file
+ * below a linked folder counts as missing, as a pull can replace the link; a synced link itself does
+ * not. Returns the dropped keys.
  */
 function dropMissing(path: string, placeOf: (key: string) => Place | undefined): string[] {
   const manifest = readManifest(path);
@@ -36,17 +37,26 @@ function dropMissing(path: string, placeOf: (key: string) => Place | undefined):
   });
   const roots = [...new Set(places.map(({ root }) => root))];
   const here = new Set<string>();
+  const loose = new Map<string, string>();
   const unread = new Set<string>();
   for (const root of roots) {
     try {
-      for (const rel of listFiles(root)) here.add(looseKey(join(root, rel)));
+      for (const file of listFiles(root).map((rel) => join(root, rel))) {
+        here.add(file);
+        loose.set(looseKey(file), file);
+      }
     } catch {
       // Nothing there counts as missing. The pull step for this folder says what is wrong.
       unread.add(root);
     }
   }
+  // The entry can spell a name differently than the disk, where both lead to one file.
+  const isHere = (abs: string): boolean => {
+    const other = loose.get(looseKey(abs));
+    return here.has(abs) || (other !== undefined && isOneFile(abs, other));
+  };
   const gone = places
-    .filter(({ abs, root }) => !unread.has(root) && !here.has(looseKey(abs)))
+    .filter(({ abs, root }) => !unread.has(root) && !isHere(abs))
     .filter(({ repoPath }) => repoPath === undefined || lexists(join(repoHome(), repoPath)))
     .map(({ key }) => key);
   if (gone.length === 0) return [];
