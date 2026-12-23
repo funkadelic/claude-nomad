@@ -303,9 +303,10 @@ a recovery hint (non-TTY/CI). These non-interactive recovery paths are available
   this machine and its folder under `~/.claude/projects/` is still there and is not a link. Sessions
   that were never on this machine stay in the sync repo. Composes freely with `--dry-run` and all
   resolution modes.
-- `nomad push --redact-all`: scrub every finding from the local transcript in place, then push.
-  All-or-nothing: if any finding cannot be redacted (an active session, or one that does not map to
-  a synced transcript), nothing is changed and the push stops so you can handle those sessions.
+- `nomad push --redact-all`: scrub every finding from the local file in place (a transcript, memory
+  note, skill or synced project file), then push. All-or-nothing: if any finding cannot be redacted
+  (an active session, or a settings file), nothing is changed and the push stops so you can handle
+  those yourself.
 - `nomad push --allow <rule>`: record findings matching one gitleaks rule id as false positives
   (appends their fingerprints to `.gitleaksignore`), then re-scan and push.
 - `nomad push --allow-all`: record every current finding as a false positive, then re-scan and push.

@@ -37,6 +37,7 @@ function state(
     redactedSids: ledgers.redactedSids ?? new Set(),
     redactedMemory: ledgers.redactedMemory ?? new Set(),
     redactedSkills: ledgers.redactedSkills ?? new Set(),
+    redactedExtras: ledgers.redactedExtras ?? new Set(),
   };
 }
 

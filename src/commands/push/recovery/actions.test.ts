@@ -1096,7 +1096,7 @@ describe('dispatchActions - memory finding dispatch', () => {
     expect(applyMemoryRedactMock).not.toHaveBeenCalled();
   });
 
-  it('a non-memory non-session finding is still a no-op for drop (no refusal logged)', async () => {
+  it('a non-memory non-session finding is left alone for drop, and says so', async () => {
     const logMock = vi.fn();
     vi.doMock('../../../core/utils.ts', async (importOriginal) => {
       const actual = await importOriginal<typeof utilsModule>();
@@ -1118,7 +1118,9 @@ describe('dispatchActions - memory finding dispatch', () => {
     });
 
     expect(dropSpy).not.toHaveBeenCalled();
-    expect(logMock).not.toHaveBeenCalled();
+    expect(logMock).toHaveBeenCalledWith(
+      'nomad cannot drop shared/other/not-a-session.txt, so it was not changed',
+    );
   });
 
   it('a nested memory finding is now auto-redactable and routes to applyMemoryRedact', async () => {

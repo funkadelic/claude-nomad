@@ -106,9 +106,15 @@ describe('parseAction (pure seam)', () => {
     expect(parseAction('d')).toBe('drop');
   });
 
-  it('unknown input -> skip', async () => {
+  it('s -> skip', async () => {
     const { parseAction } = await import('./actions.ts');
-    expect(parseAction('x')).toBe('skip');
+    expect(parseAction('s')).toBe('skip');
+    expect(parseAction('Skip')).toBe('skip');
+  });
+
+  it('unknown input -> null, so the menu can ask again', async () => {
+    const { parseAction } = await import('./actions.ts');
+    expect(parseAction('x')).toBeNull();
   });
 });
 

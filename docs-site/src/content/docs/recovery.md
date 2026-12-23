@@ -12,6 +12,7 @@ description: Pruning backups, dropping sessions, redacting secrets, and managing
 - [Recovery flow: push-time interactive menu](#recovery-flow-push-time-interactive-menu)
 - [Recovery flow: a secret in a memory note](#recovery-flow-a-secret-in-a-memory-note)
 - [Recovery flow: a secret in a synced skill](#recovery-flow-a-secret-in-a-synced-skill)
+- [Recovery flow: a secret in a project file](#recovery-flow-a-secret-in-a-project-file)
 - [Recovery flow: an unpushed commit holds a file over 100 MiB](#recovery-flow-an-unpushed-commit-holds-a-file-over-100-mib)
 - [.gitleaks.toml allowlist policy](#gitleakstoml-allowlist-policy)
 
@@ -154,9 +155,10 @@ What the choices do:
 - **Redact** replaces the secret in your local file, after a backup, and in the pending push. Files
   of the session without a secret stay as they are, and a newer version from another machine is
   redacted, not replaced.
-  It works for sessions, memory notes and skills. It cannot change a project's extras (`.planning/`,
-  `.claude/` or `CLAUDE.md`): remove the secret from that file in your project yourself. It refuses
-  a session that changed in the last 5 minutes or that cannot be scanned; choose Drop or Skip.
+  It works for sessions, memory notes, skills and a project's extras (`.planning/`, `.claude/` or
+  `CLAUDE.md`), and cleans every secret gitleaks finds in the file, not only the one you were asked
+  about. It refuses a session that changed in the last 5 minutes or that cannot be scanned; choose
+  Drop or Skip.
 - **Allow** adds the finding to `.gitleaksignore`. Use it for false positives only. The entry is
   tied to the line number, so you are asked again if the text moves. An entry made on native Windows
   does not work on macOS, Linux or WSL2, or the reverse; allow it again there.
@@ -177,7 +179,7 @@ again.
 Without a terminal there is no menu, and the push stops. These flags work without one:
 
 - `nomad push --redact-all` redacts every finding, after a backup. If it cannot redact one of them
-  (a secret in a project's extras, or a session in use), it stops before changing anything. If
+  (a secret in a settings file, or a session in use), it stops before changing anything. If
   redacting fails later on, some files can already be redacted; their backups have the originals.
 - `nomad push --allow <rule>` allows every finding of one gitleaks rule, such as `generic-api-key`.
 - `nomad push --allow-all` allows every current finding.
@@ -207,6 +209,20 @@ A skill does not belong to a session either, so do the same as for a memory note
 then choose **Redact** in the push menu or run `nomad push --redact-all`.
 
 `nomad doctor --check-shared` also warns about secrets in skills that are already in the sync repo.
+
+## Recovery flow: a secret in a project file
+
+If you sync a project's `.planning/`, `.claude/` or `CLAUDE.md`, a secret in one of those files stops
+the push too. Revoke the secret, then choose **Redact** in the push menu or run
+`nomad push --redact-all`. Both change the file in your project, after a backup to
+`~/.cache/claude-nomad/backup/<timestamp>/extras/`.
+
+If the project has its own Git repo and the secret is committed there, it stays in that repo's
+history. Nomad does not change that.
+
+For some files the menu does not offer Redact. It then says why and which file to edit. This happens
+for settings (`hosts/*.json`, `shared/settings.base.json`), `path-map.json`, shared files such as
+`shared/CLAUDE.md`, and files that are missing on this machine, read-only or reached through a link.
 
 ## Recovery flow: an unpushed commit holds a file over 100 MiB
 

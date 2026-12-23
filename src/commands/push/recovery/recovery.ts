@@ -34,6 +34,7 @@ import {
   dispatchActions,
   findingKey,
 } from './actions.ts';
+import { redactBlocker } from './by-hand.ts';
 import { stageAll } from '../../held-files.ts';
 import { redactAllFindings } from './redact-all.ts';
 import { EXIT } from '../../../core/exit-codes.ts';
@@ -99,7 +100,7 @@ export function hasUnresolved(actions: Map<string, FindingAction>): boolean {
 export function printRecoveryLegend(print: (line: string) => void = console.log): void {
   print('');
   print('Recovery actions:');
-  print('  Redact       - scrub the secret from the local transcript, push the cleaned copy');
+  print('  Redact       - scrub the secret from your local file, push the cleaned copy');
   print('  Allow        - mark as false positive (adds a .gitleaksignore fingerprint), push as-is');
   print('  Drop session - exclude this session from this push (local transcript kept, running');
   print('                 session is not stopped)');
@@ -300,7 +301,9 @@ export async function resolveLeakFindings(
   printLegend();
 
   while (current.leak && current.findings.length > 0) {
-    const actions = await collectActions(current.findings, prompt);
+    const actions = await collectActions(current.findings, prompt, undefined, (f) =>
+      redactBlocker(f, map),
+    );
 
     if (hasUnresolved(actions)) {
       // collectActions populates an entry for every finding, so `get` never

@@ -7,7 +7,7 @@
 
 import { escapeUnsafe } from '../../../core/escape-unsafe.ts';
 import type { Finding } from '../gitleaks.scan.ts';
-import { findingKey, sessionIdFromFinding } from './seams.ts';
+import { type FindingAction, findingKey, sessionIdFromFinding } from './seams.ts';
 import { describeSecret, formatNear, resolveSecretContext } from './secret-shape.ts';
 
 // ---------------------------------------------------------------------------
@@ -147,12 +147,34 @@ export function sharedFingerprintPeers(groups: Finding[][], index: number): numb
   return groups.filter((g, i) => i !== index && g[0].Fingerprint === target).length;
 }
 
+/** Menu text of each action. */
+const MENU: Record<FindingAction, string> = {
+  redact: '[R]edact',
+  allow: '[A]llow',
+  drop: '[D]rop session',
+  skip: '[S]kip (default)',
+};
+
+/**
+ * The actions the menu offers for a finding, in menu order.
+ *
+ * @param finding The finding to act on.
+ * @param blocker Why Redact cannot be offered, or null when it can.
+ */
+export function offeredActions(finding: Finding, blocker: string | null): FindingAction[] {
+  return [
+    ...(blocker === null ? (['redact'] as const) : []),
+    'allow',
+    ...(sessionIdFromFinding(finding) === null ? [] : (['drop'] as const)),
+    'skip',
+  ];
+}
+
 /**
  * Build the full prompt text for one fingerprint group: the header line
  * (bare `Finding N/M: <rule>` for a single-member group, or padded with an
  * occurrence/ignore-entry summary for a multi-member group), the rendered
- * body of the group's first finding, and the action menu (`[D]rop session`
- * offered only when the group's first finding resolves a session id).
+ * body of the group's first finding, and the action menu (see `offeredActions`).
  *
  * When `peers` is greater than zero, another distinct secret shares this
  * group's ignore fingerprint, so an Allow here suppresses that one too. That
@@ -164,6 +186,8 @@ export function sharedFingerprintPeers(groups: Finding[][], index: number): numb
  * @param total Total number of groups.
  * @param readLine Injected seam returning the raw 1-indexed source line, or null on any failure.
  * @param peers Count of other groups sharing this group's fingerprint.
+ * @param siblings Other findings on the line, whose values are blanked out.
+ * @param blocker Why Redact is not offered and what to do instead, or null when it is.
  * @returns The full prompt text, ready for the caller to append its own input marker.
  */
 export function buildPromptHeader(
@@ -173,6 +197,7 @@ export function buildPromptHeader(
   readLine: (file: string, line: number) => string | null,
   peers = 0,
   siblings: Finding[] = [],
+  blocker: string | null = null,
 ): string {
   const first = group[0];
   const headerLine =
@@ -184,10 +209,9 @@ export function buildPromptHeader(
     const other = peers === 1 ? 'secret' : 'secrets';
     body.push(`  warn:  Allow also suppresses ${peers} other distinct ${other} on this line`);
   }
-  const sid = sessionIdFromFinding(first);
-  const menu =
-    sid === null
-      ? '  [R]edact  [A]llow  [S]kip (default)'
-      : '  [R]edact  [A]llow  [D]rop session  [S]kip (default)';
+  if (blocker !== null) body.push(`  note:  Redact is not offered: ${blocker}`);
+  const menu = offeredActions(first, blocker)
+    .map((action) => `  ${MENU[action]}`)
+    .join('');
   return ['', headerLine, ...body, menu, ''].join('\n');
 }

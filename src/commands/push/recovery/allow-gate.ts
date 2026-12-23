@@ -27,7 +27,7 @@ import { type FindingAction, findingKey, sessionIdFromFinding } from './seams.ts
 
 /**
  * The subset of the dispatch context this gate reads: the chosen actions plus
- * the four success ledgers the dispatch pass fills in. Declared structurally
+ * the success ledgers the dispatch pass fills in. Declared structurally
  * so the caller's richer context satisfies it without being exported.
  */
 export type ClearedState = {
@@ -36,13 +36,14 @@ export type ClearedState = {
   redactedSids: Set<string>;
   redactedMemory: Set<string>;
   redactedSkills: Set<string>;
+  redactedExtras: Set<string>;
 };
 
 /**
  * Whether a finding's content was actually dealt with, so suppressing it is
  * honest. True when the user allowed it outright, when its session was
- * dropped from the push, or when its session, memory file or skill file was
- * successfully redacted. A redaction that FAILED (an active session, a span
+ * dropped from the push, or when its session, memory file, skill file or project
+ * file was successfully redacted. A redaction that FAILED (an active session, a span
  * that could not be located verbatim) leaves this false, which is the case
  * this gate exists for.
  *
@@ -63,7 +64,7 @@ export function isCleared(f: Finding, state: ClearedState): boolean {
     const parsed = skillFileFromFinding(f);
     return parsed !== null && state.redactedSkills.has(`${parsed.name}/${parsed.relPath}`);
   }
-  return false;
+  return state.redactedExtras.has(f.File);
 }
 
 /**
