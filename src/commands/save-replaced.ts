@@ -2,7 +2,8 @@
  * Saves files that are not in git before git replaces them. Git overwrites an ignored file without
  * a word when another machine's commit has something at that path, and clears any file out of the way
  * when it sets uncommitted changes aside. A shared folder is a link into the sync repo, so that file
- * can be the only copy. `nomad pull --force-remote` also saves uncommitted changes to files in git.
+ * can be the only copy. `nomad pull --force-remote` also saves uncommitted changes to files in git,
+ * and staged versions of them.
  */
 
 import { isUtf8 } from 'node:buffer';
@@ -20,6 +21,7 @@ import { escapeUnsafe } from '../sync/settings-classify.ts';
 import { backUp, isSameContent } from '../sync/synced-clean.ts';
 import { fileCount, nameList } from '../sync/synced-report.ts';
 import { detectWedge, unmergedIndexPresent } from './pull/wedge.ts';
+import { saveStaged, STAGED_FOLDERS, type SavedFiles } from './save-staged.ts';
 
 /**
  * Commits that `ref` stands for, none if it does not exist. `FETCH_HEAD` stands for each commit the
@@ -139,12 +141,10 @@ function knownTrees(repo: string): string[] {
   );
 }
 
-/** Files in git, or staged, that differ on disk from each of {@link knownTrees}. */
-function editsIn(repo: string): string[] {
+/** Files in git, or staged, that differ on disk from each of `trees`. */
+function editsIn(repo: string, trees: string[]): string[] {
   const flags = ['--name-only', '-z', '--no-renames', '--diff-filter=d'];
-  const [changed, ...others] = knownTrees(repo).map((ref) =>
-    listBytes(repo, ['diff', ...flags, ref, '--']),
-  );
+  const [changed, ...others] = trees.map((ref) => listBytes(repo, ['diff', ...flags, ref, '--']));
   const rest = others.map((paths) => new Set(paths));
   return changed
     .filter((path) => {
@@ -155,8 +155,17 @@ function editsIn(repo: string): string[] {
     .map(textOf);
 }
 
-/** What was saved: files not in git, uncommitted changes to files in git, and the backup folder. */
-type Saved = { root: string; copies: string; own: string[]; edits: string[] };
+/**
+ * What was saved: files not in git, uncommitted changes to files in git, their backup folder, and
+ * the staged versions, which have folders of their own.
+ */
+type Saved = {
+  root: string;
+  copies: string;
+  own: string[];
+  edits: string[];
+  staged: SavedFiles[];
+};
 
 /**
  * Save what git would replace. Any failure stops the command before git replaces something.
@@ -165,14 +174,18 @@ type Saved = { root: string; copies: string; own: string[]; edits: string[] };
  */
 export function saveFirst(repo: string, ts: string, refs: string[], withEdits: boolean): Saved {
   // A backup never overwrites an earlier one, so a later version gets a folder of its own.
-  const isUsed = existsSync(join(backupBase(), ts, 'repo'));
+  const isUsed = ['repo', ...STAGED_FOLDERS].some((name) =>
+    existsSync(join(backupBase(), ts, name)),
+  );
   const stamp = isUsed ? freshBackupTs(backupBase()) : ts;
   const root = join(backupBase(), stamp);
   try {
     const own = inTheWay(repo, refs);
-    const edits = withEdits ? editsIn(repo) : [];
+    const trees = withEdits ? knownTrees(repo) : [];
+    const edits = withEdits ? editsIn(repo, trees) : [];
     for (const path of [...own, ...edits]) backUp(join(repo, path), stamp, repo);
-    return { root, copies: join(root, 'repo'), own, edits };
+    const staged = withEdits ? saveStaged(repo, root, trees) : [];
+    return { root, copies: join(root, 'repo'), own, edits, staged };
   } catch (err) {
     // Of a failed command, only the last line says why.
     const why = errorText(err).trim().replace(/^.*\n/s, '');
@@ -229,26 +242,41 @@ export function savingReplaced(
   try {
     step();
   } finally {
-    if (saved.own.length + saved.edits.length > 0) report(repo, saved);
+    report(repo, saved);
   }
 }
 
+/** What to do with a saved version of a file in git. */
+const PUT_BACK =
+  'After the pull, compare it with the file that is there now and put back what you still need. ' +
+  'For a file in shared/extras or shared/projects, change the original in your project or in ~/.claude, as a push copies it from there';
+
 /** Drop the copies nobody needs, and name the files git replaced. */
-function report(repo: string, { root, copies, own, edits }: Saved): void {
-  const isGone = (path: string): boolean => {
-    const copy = join(copies, path);
-    return isReplaced(join(repo, path), copy) || drop(copy);
+function report(repo: string, { root, copies, own, edits, staged }: Saved): void {
+  const goneOf = ({ copies, paths }: SavedFiles): string[] => {
+    const gone = paths.filter((path) => {
+      const copy = join(copies, path);
+      return isReplaced(join(repo, path), copy) || drop(copy);
+    });
+    if (gone.length < paths.length) {
+      pruneEmptyDirs(copies);
+      discardEmptyBackupDir(root);
+    }
+    return gone;
   };
-  const [replaced, undone] = [own.filter(isGone), edits.filter(isGone)];
-  if (replaced.length + undone.length < own.length + edits.length) {
-    pruneEmptyDirs(copies);
-    discardEmptyBackupDir(root);
+  const [replaced, undone] = [own, edits].map((paths) => goneOf({ copies, paths }));
+  for (const files of staged) {
+    const gone = goneOf(files);
+    if (gone.length === 0) continue;
+    warn(
+      `the sync repo had a staged version (from \`git add\`) of ${fileCount(gone.length)} that was not the one on disk: ${nameList(gone)}. ` +
+        `The staged version is in ${escapeUnsafe(files.copies)}. ${PUT_BACK}`,
+    );
   }
   if (undone.length > 0) {
     warn(
       `git undid uncommitted changes to ${fileCount(undone.length)}: ${nameList(undone)}. ` +
-        `Your version is in ${escapeUnsafe(copies)}. After the pull, compare it with the file that is there now and put back what you still need. ` +
-        'For a file in shared/extras or shared/projects, change the original in your project or in ~/.claude, as a push copies it from there',
+        `Your version is in ${escapeUnsafe(copies)}. ${PUT_BACK}`,
     );
   }
   if (replaced.length === 0) return;

@@ -14,7 +14,8 @@
  * (recoverable there and via git reflog), and untracked files survive the reset,
  * or are saved first if something else takes their place. Uncommitted changes to
  * tracked files are saved to the backup folder before the abort and again before
- * the reset, as the abort can bring back changes git had set aside. A refusal
+ * the reset, as the abort can bring back changes git had set aside. Staged versions
+ * that are not on disk are saved with them. A refusal
  * saves them too, because its message has the user do the reset by hand.
  */
 
@@ -219,9 +220,8 @@ export function recoverForceRemote(
         (saved.length > 0
           ? `Step 2 can replace or remove ${fileCount(saved.length)} with content you have not committed: ${nameList(saved)}.\n` +
             `nomad saved a copy of each in ${escapeUnsafe(copies)}. If you change one\n` +
-            'before step 2, copy it out of the repo yourself.\n'
+            'before step 2, copy it out of the repo yourself.\n\n'
           : '') +
-        'If a staged version differs from the file on disk, only the one on disk is saved.\n\n' +
         'Copying or moving the files alone does not clear it: git still reports a moved file as a\n' +
         'deletion, and a committed change is still ahead of origin/main. The in-progress rebase or\n' +
         "merge has ALREADY been aborted, so re-running 'nomad pull --force-remote' now behaves as\n" +

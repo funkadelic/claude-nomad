@@ -42,17 +42,19 @@ describe('uncommitted changes when a forced pull recovers the sync repo', () => 
       e.isDirectory() ? filesIn(dir, `${prefix}${e.name}/`) : `${prefix}${e.name}`,
     );
   /** Every backup folder of the sync repo, oldest first, as the files in it. */
-  const saved = (): Record<string, string>[] =>
-    (existsSync(backups()) ? readdirSync(backups()).sort() : []).map((ts) => {
-      const root = join(backups(), ts, 'repo');
-      return Object.fromEntries(
-        filesIn(root).map((path) => {
-          const file = join(root, path);
-          const isLink = lstatSync(file).isSymbolicLink();
-          return [path, isLink ? `-> ${readlinkSync(file)}` : readFileSync(file, 'utf8')];
-        }),
+  const saved = (folder = 'repo'): Record<string, string>[] =>
+    (existsSync(backups()) ? readdirSync(backups()).sort() : [])
+      .map((ts) => join(backups(), ts, folder))
+      .filter((root) => existsSync(root))
+      .map((root) =>
+        Object.fromEntries(
+          filesIn(root).map((path) => {
+            const file = join(root, path);
+            const isLink = lstatSync(file).isSymbolicLink();
+            return [path, isLink ? `-> ${readlinkSync(file)}` : readFileSync(file, 'utf8')];
+          }),
+        ),
       );
-    });
   const said = (): string => warned.mock.calls.join('\n');
   const mine = (files: Record<string, string | null>): void => applyFiles(join(w.repo, DIR), files);
   const theirs = (files: Record<string, string | null>): void =>
@@ -371,8 +373,127 @@ describe('uncommitted changes when a forced pull recovers the sync repo', () => 
     getStuck();
     w.upstream({ 'shared/CLAUDE.md': 'theirs\n' });
     expect(() => recoverForceRemote('rebase', w.repo, TS)).toThrow(
-      /3\. nomad pull\n\nIf a staged version/,
+      /3\. nomad pull\n\nCopying or moving/,
     );
     expect(saved()).toEqual([]);
+  });
+
+  describe('with another version staged', () => {
+    const NOW = 'repo-staged';
+    const BEFORE = 'repo-staged-before-pull';
+    /** Stage `files`, then put `after` on disk. */
+    const stage = (files: Record<string, string>, after: Record<string, string | null>): void => {
+      mine(files);
+      const names = Object.keys(files).map((name) => `${DIR}/${name}`);
+      g(['--literal-pathspecs', 'add', '--', ...names], w.repo);
+      mine(after);
+    };
+    const old = { a: 'old\n', staged: 'old\n' };
+
+    it('save both versions', () => {
+      getStuck();
+      const names = { '-n': 'new\n', 'ü [b] c': 'new\n' };
+      const files = { a: 'v1\n', staged: 'v1\n', 'to-folder': 'v1\n', ...names };
+      const gone = Object.fromEntries(Object.keys(names).map((name) => [name, null]));
+      stage(files, { ...old, a: 'v2\n', 'to-folder': null, 'to-folder/x': 'v2\n', ...gone });
+      recoverForceRemote('rebase', w.repo, TS);
+      expect(saved()[0]).toMatchObject(inDir({ a: 'v2\n' }));
+      expect(saved(NOW)).toEqual([inDir(files)]);
+      expect(said()).toContain('a staged version (from `git add`) of 5 files');
+      expect(said()).toContain(`The staged version is in ${join(backups(), TS, NOW)}.`);
+      for (const name of Object.keys(files)) expect(said()).toContain(`${DIR}/${name}`);
+    });
+
+    it.each(['rebase', 'merge'] as const)('save what git set aside before a %s', (mode) => {
+      stage({ a: 'v1\n', staged: 'v1\n', same: 'v1\n' }, { ...old, a: 'v2\n' });
+      getStuck(['pull', '-q', mode === 'rebase' ? '--rebase' : '--no-rebase', '--autostash']);
+      recoverForceRemote(mode, w.repo, TS);
+      expect(saved(BEFORE)).toEqual([inDir({ a: 'v1\n', staged: 'v1\n' })]);
+      expect(saved(NOW)).toEqual([]);
+      expect(saved()).toEqual([inDir({ a: 'v2\n', same: 'v1\n' })]);
+      expect(said()).toContain(join(backups(), TS, BEFORE));
+    });
+
+    it('save all of one file when it was staged before and during the stop', () => {
+      stage({ a: 'v1\n' }, { a: 'v2\n' });
+      getStuck();
+      stage({ a: 'v3\n' }, { a: 'v4\n' });
+      recoverForceRemote('rebase', w.repo, TS);
+      expect(saved(BEFORE)).toEqual([inDir({ a: 'v1\n' })]);
+      expect(saved(NOW)).toEqual([inDir({ a: 'v3\n' })]);
+      expect(saved()).toEqual([inDir({ a: 'v4\n' }), inDir({ a: 'v2\n' })]);
+    });
+
+    it('save it when a merge was stuck and the file is gone from disk', () => {
+      getStuck(['pull', '-q', '--no-rebase']);
+      stage({ a: 'v1\n' }, { a: null });
+      recoverForceRemote('merge', w.repo, TS);
+      expect(saved(NOW)).toEqual([inDir({ a: 'v1\n' })]);
+    });
+
+    it('do not save a deletion, or content that is on disk or in a commit', () => {
+      getStuck();
+      g(['rm', '-q', `${DIR}/gone`], w.repo);
+      stage({ c: lines({ 1: 'theirs' }), same: 'v1\n' }, { c: 'half resolved\n' });
+      stage({ merged: lines({ 9: 'mine' }) }, { merged: 'v2\n' });
+      recoverForceRemote('rebase', w.repo, TS);
+      expect(saved(NOW)).toEqual([]);
+      expect(saved(BEFORE)).toEqual([]);
+      expect(said()).not.toContain('git add');
+    });
+
+    it('keep no second copy of what the abort puts back on disk', () => {
+      mine({ stashed: 'v1\n' });
+      getStuck();
+      stage({ stashed: 'v1\n' }, { stashed: 'old\n' });
+      recoverForceRemote('rebase', w.repo, TS);
+      expect(saved(NOW)).toEqual([]);
+      expect(saved()).toEqual([inDir({ stashed: 'v1\n' })]);
+      expect(said()).not.toContain('git add');
+    });
+
+    it('save it with the line endings that git gives the file on disk', () => {
+      theirs({ '.gitattributes': 'a text eol=crlf\n' });
+      getStuck();
+      stage({ a: 'v1\r\n' }, { a: 'v2\r\n' });
+      recoverForceRemote('rebase', w.repo, TS);
+      expect(saved(NOW)).toEqual([inDir({ a: 'v1\r\n' })]);
+    });
+
+    it.skipIf(process.platform === 'win32')('save links and programs, for this user only', () => {
+      getStuck();
+      mkdirSync(join(tmp, 'out'));
+      mine({ a: null, new: 'v1\n', 'x\n\u001b[2Jy': 'v1\n' });
+      symlinkSync(join(tmp, 'out'), join(w.repo, DIR, 'a'));
+      chmodSync(join(w.repo, DIR, 'new'), 0o755);
+      g(['add', `${DIR}/a`, `${DIR}/new`, `${DIR}/x\n\u001b[2Jy`], w.repo);
+      mine({ a: 'old\n', new: null, 'x\n\u001b[2Jy': null });
+      recoverForceRemote('rebase', w.repo, TS);
+      const link = `-> ${join(tmp, 'out')}`;
+      expect(saved(NOW)).toEqual([inDir({ a: link, new: 'v1\n', 'x\n\u001b[2Jy': 'v1\n' })]);
+      expect(readdirSync(join(tmp, 'out'))).toEqual([]);
+      expect(said()).not.toContain('\u001b[2J');
+      const root = join(backups(), TS, NOW);
+      expect(statSync(join(root, DIR, 'new')).mode & 0o100).toBe(0o100);
+      expect(statSync(root).mode & 0o777).toBe(0o700);
+    });
+
+    it('stop the recovery before anything changes when it cannot be saved', () => {
+      getStuck();
+      stage({ a: 'v1\n' }, { a: 'old\n' });
+      applyFiles(backups(), { [TS]: 'not a folder\n' });
+      expect(() => recoverForceRemote('rebase', w.repo, TS)).toThrow(/git changed none of them/);
+      expect(gitOut(['show', `:${DIR}/a`], w.repo)).toBe('v1');
+      expect(existsSync(join(w.repo, '.git', 'rebase-merge'))).toBe(true);
+    });
+
+    it('stop the recovery when git cannot write it', () => {
+      getStuck();
+      stage({ a: 'v1\n' }, { a: 'old\n' });
+      const id = gitOut(['rev-parse', `:${DIR}/a`], w.repo);
+      rmSync(join(w.repo, '.git', 'objects', id.slice(0, 2), id.slice(2)), { force: true });
+      expect(() => recoverForceRemote('rebase', w.repo, TS)).toThrow(/git changed none of them/);
+      expect(existsSync(join(w.repo, '.git', 'rebase-merge'))).toBe(true);
+    });
   });
 });

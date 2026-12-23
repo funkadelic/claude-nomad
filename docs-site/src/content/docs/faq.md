@@ -117,8 +117,13 @@ moves your unsent commits to a `nomad/stranded-<ts>` branch, resets to `origin/m
 again. Before the abort and before the reset, it saves the files with uncommitted changes to
 `~/.cache/claude-nomad/backup/<ts>/repo/`. It names the files that git then changed or removed (the
 first ten, if there are more) and the folder that has your version. If a copy cannot be saved, it
-stops before that step. If a staged version differs from the file on disk, only the one on disk is
-saved. If you deleted a file and did not commit that, the file can come back.
+stops before that step.
+
+If you ran `git add` on a file and then changed or deleted it, Git has a second version of it, the
+staged one. That version is saved and named too, in `repo-staged/` next to `repo/`. One that you
+staged before the pull that got stuck is in `repo-staged-before-pull/`.
+
+If you deleted a file and did not commit that, the file can come back.
 
 It refuses, and lists the paths, only if one of these differs between your repo and `origin/main`:
 `shared/CLAUDE.md`, `shared/settings.base.json`, `shared/my-statusline.cjs`, `shared/skills/`,
@@ -148,8 +153,8 @@ $ git status --short                      # uncommitted work only
 $ git branch nomad-rescue HEAD
 ```
 
-Copy out any uncommitted work you need, unless `--force-remote` just saved it. It does not save a
-staged version that differs from the file on disk, so copy that out too. A private file that a
+Copy out any uncommitted work you need, unless `--force-remote` just saved it. The reset also
+discards a staged version (from `git add`) that differs from the file on disk. A private file that a
 `.gitignore` hides is also replaced if `origin/main` has a file with the same name, and
 `git status --short` does not list it. Then:
 
