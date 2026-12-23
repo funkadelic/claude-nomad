@@ -3,11 +3,12 @@
  * the sync repo (`blob`), and how the file looked on this machine.
  */
 
-import { existsSync, lstatSync, statSync } from 'node:fs';
-import { join, relative, sep } from 'node:path';
+import { existsSync, lstatSync, readlinkSync, statSync } from 'node:fs';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 
 import { manifestPath, MAX_SESSION_FILE_BYTES } from '../core/config.ts';
 import { errorText } from '../core/error-text.ts';
+import { lexists } from '../core/fs-presence.ts';
 import { gitCaptureRaw, warn } from '../core/utils.ts';
 import {
   buildManifest,
@@ -18,7 +19,7 @@ import {
   type Manifest,
   type ManifestEntry,
 } from './manifest.ts';
-import { upstreamReader } from './remap.head.ts';
+import { isOneFile, looseKey, upstreamReader } from './remap.head.ts';
 import { type ProjectPush } from './remap.mirror.ts';
 import { blobsHere, SYNCED_REF, type Theirs } from './remap.theirs.ts';
 import { escapeUnsafe } from './settings-classify.ts';
@@ -134,14 +135,23 @@ function isOnlyRedacted(rewrites: Rewrites, src: string, looked: Look): boolean 
 const isSameFile = (path: string, { size, hash }: ManifestEntry): boolean =>
   existsSync(path) && statSync(path).size === size && hashFile(path) === hash;
 
+/** Where the link at `path` leads, or `undefined` when it is no link. */
+const linkTarget = (path: string): string | undefined =>
+  lexists(path) && lstatSync(path).isSymbolicLink()
+    ? resolve(dirname(path), readlinkSync(path))
+    : undefined;
+
+/** Whether `sent` is a copy of `src` as `entry` describes it. A copy of a link is the same link. */
+const isCopy = (src: string, sent: string, entry: ManifestEntry): boolean =>
+  linkTarget(src) === linkTarget(sent) && isSameFile(sent, entry);
+
 /** Whether the sync repo still has the version `entry` says was last in sync here. */
 const isStillSynced = (sent: string, blob: string | undefined, entry: ManifestEntry): boolean =>
   // An older nomad recorded no blob.
   entry.blob === undefined ? isSameFile(sent, entry) : entry.blob === blob;
 
 /** Whether no file or link is at `path`; a folder may be. */
-const isNoFile = (path: string): boolean =>
-  lstatSync(path, { throwIfNoEntry: false })?.isDirectory() !== false;
+const isNoFile = (path: string): boolean => !lexists(path) || lstatSync(path).isDirectory();
 
 /** Git blobs of one repo path. They differ too when this push sent a commit an earlier one could not. */
 type Blobs = { before?: string; now?: string };
@@ -167,7 +177,7 @@ function markSent(
   blobs: Blobs,
 ): void {
   // The copy also differs when lines came in after push looked. Those only get another look.
-  if (isSameFile(sent, files[src])) files[src] = { ...files[src], blob: blobs.now };
+  if (isCopy(src, sent, files[src])) files[src] = { ...files[src], blob: blobs.now };
   else markUnsent(files, src, old, blobs);
 }
 
@@ -177,10 +187,16 @@ function settleProject(
   project: ProjectPush,
   { repo, record, sessions }: Theirs,
   now: ReadonlyMap<string, string>,
+  loose: ReadonlyMap<string, string>,
   rewrites: Rewrites,
 ): void {
   const { localDir, repoDst, logical, judged } = project;
-  const pathOf = (rel: string): string => `shared/projects/${logical}/${rel.split(sep).join('/')}`;
+  /** The repo path of a file, as HEAD spells it on a disk that ignores case. */
+  const pathOf = (rel: string): string => {
+    const path = `shared/projects/${logical}/${rel.split(sep).join('/')}`;
+    const other = now.has(path) ? undefined : loose.get(looseKey(path));
+    return other !== undefined && isOneFile(join(repo, path), join(repo, other)) ? other : path;
+  };
   const blobsOf = (rel: string): Blobs => ({
     before: sessions.get(pathOf(rel)),
     now: now.get(pathOf(rel)),
@@ -237,6 +253,7 @@ export function settleManifest(
   rewrites: Rewrites,
 ): void {
   const now = blobsAt(theirs.repo, 'HEAD');
-  for (const project of projects) settleProject(next, project, theirs, now, rewrites);
+  const loose = new Map([...now.keys()].map((path) => [looseKey(path), path]));
+  for (const project of projects) settleProject(next, project, theirs, now, loose, rewrites);
   markSynced(theirs.repo, 'HEAD');
 }
