@@ -312,10 +312,10 @@ first ran here is not on the list, so it is sent like any other file.
 - **A file is over 100 MiB:** GitHub rejects those. Push leaves such a session out, warns you and
   sends the rest. The session stays on this machine. Push also removes the synced copy
   if it is the one last synced here. For any other file, push stops before committing and names it.
-  For a file under `shared/extras/`, shrink or remove the original in your project. For a skill, or shared config on native Windows, do that under
-  `~/.claude/`. For anything else, shrink or remove it in the sync repo (or run
-  `nomad drop-session <id>` for a session). If GitHub still rejects the push, an earlier commit
-  holds the file: see
+  For a file under `shared/extras/`, shrink or remove the original in your project. For a skill, or
+  shared config on native Windows, do that under `~/.claude/`. For anything else, shrink or
+  remove it in the sync repo (or run `nomad drop-session <id>` for a session). If GitHub still
+  rejects the push, an earlier commit holds the file: see
   [Recovery flows](/claude-nomad/recovery/#recovery-flow-an-unpushed-commit-holds-a-file-over-100-mib).
 
 ## `sync`
