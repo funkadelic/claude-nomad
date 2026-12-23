@@ -6,7 +6,7 @@ import { divergenceCheckExtras } from '../sync/extras/extras.ts';
 import { assertTracked, readForPull } from '../sync/synced-state.ts';
 import { computePreview } from '../render/preview.ts';
 import { die, fail, NomadFatal } from '../core/utils.ts';
-import { freshBackupTs } from '../core/utils.fs.ts';
+import { ensureClaudeHome, freshBackupTs } from '../core/utils.fs.ts';
 import { readPathMap } from '../core/utils.json.ts';
 
 /**
@@ -38,6 +38,7 @@ export function cmdDiff(): void {
     if (!existsSync(repo)) die(`repo not cloned at ${repo}`);
     // The pull this previews would stop too.
     assertTracked(repo);
+    ensureClaudeHome(true);
     const ts = freshBackupTs(backupBase());
     // Preview log lines reference `ts` so output stays consistent with
     // pull --dry-run; the backup root itself is intentionally NOT created.

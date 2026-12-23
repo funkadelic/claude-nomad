@@ -29,7 +29,7 @@ import { recoverForceRemote } from './recovery.ts';
 import { recoverUnmergedIndex } from './recovery.unmerged.ts';
 import { EXIT } from '../../core/exit-codes.ts';
 import { die, fail, gitCaptureRaw, log, NomadFatal } from '../../core/utils.ts';
-import { discardEmptyBackupDir, freshBackupTs } from '../../core/utils.fs.ts';
+import { discardEmptyBackupDir, ensureClaudeHome, freshBackupTs } from '../../core/utils.fs.ts';
 import { acquireLock, releaseLock } from '../../core/utils.lockfile.ts';
 import { readPathMap } from '../../core/utils.json.ts';
 
@@ -322,6 +322,8 @@ function runPullWithBackupTs(
       die(`could not create backup dir: ${(err as Error).message}`);
     }
   }
+  // Before the rebase, so after a stop here the next pull still sees what changed upstream.
+  ensureClaudeHome(dryRun);
   // WET header becomes the tree header (no `pulling` prefix). The dry-run
   // header phrasing is LEFT byte-identical so the readable diff path does
   // not regress. A composing caller prints its own single header instead.

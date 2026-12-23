@@ -16,6 +16,7 @@ import { basename, dirname, join, relative, sep } from 'node:path';
 
 import { backupBase, claudeHome } from './config.ts';
 import { errorText } from './error-text.ts';
+import { lexists } from './fs-presence.ts';
 import { encodePath } from './utils.json.ts';
 import { die, log, NomadFatal } from './utils.ts';
 
@@ -227,6 +228,23 @@ export function discardEmptyBackupDir(backupRoot: string): void {
     rmdirSync(backupRoot);
   } catch {
     // Deliberately silent; see the note above on why each failure is fine.
+  }
+}
+
+/**
+ * Create `~/.claude` when nothing is there, unless `dryRun`.
+ *
+ * @throws {NomadFatal} When it cannot be used as a folder: a file, a broken link, or a failed create.
+ */
+export function ensureClaudeHome(dryRun: boolean): void {
+  const claude = claudeHome();
+  try {
+    // Does nothing to a folder that is there, and fails on a file or a broken link.
+    if (!dryRun || lexists(claude)) mkdirSync(claude, { recursive: true });
+  } catch (err) {
+    die(
+      `cannot use ${claude} as a folder (${errorText(err)}). If it is a file or a broken link, move it aside, then try again.`,
+    );
   }
 }
 
