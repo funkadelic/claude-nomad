@@ -9,9 +9,6 @@ import {
 } from 'node:fs';
 import { join, relative } from 'node:path';
 
-import { manifestPath } from '../core/config.ts';
-import { readManifest, writeManifest } from './manifest.ts';
-
 const CHUNK = 64 * 1024;
 
 /**
@@ -65,7 +62,13 @@ function isGrownLocally(repoFile: string, repoSize: number, localFile: string): 
 }
 
 /** Recursive walk behind `listGrownLocally`; both dirs must be real directories to descend. */
-function walk(srcRoot: string, srcDir: string, dstDir: string, out: Set<string>): void {
+function walk(
+  srcRoot: string,
+  srcDir: string,
+  dstDir: string,
+  out: Set<string>,
+  isGrown: typeof isGrownEntry,
+): void {
   if (
     !lstatSync(srcDir, { throwIfNoEntry: false })?.isDirectory() ||
     !lstatSync(dstDir, { throwIfNoEntry: false })?.isDirectory()
@@ -75,8 +78,8 @@ function walk(srcRoot: string, srcDir: string, dstDir: string, out: Set<string>)
   for (const name of readdirSync(srcDir)) {
     const srcPath = join(srcDir, name);
     if (lstatSync(srcPath).isDirectory()) {
-      walk(srcRoot, srcPath, join(dstDir, name), out);
-    } else if (isGrownEntry(srcPath, join(dstDir, name))) {
+      walk(srcRoot, srcPath, join(dstDir, name), out, isGrown);
+    } else if (isGrown(srcPath, join(dstDir, name))) {
       out.add(relative(srcRoot, srcPath));
     }
   }
@@ -96,26 +99,11 @@ export function isGrownEntry(srcPath: string, dstPath: string): boolean {
  * Src-relative paths of repo `.jsonl` files whose local copy grew since the last
  * push (local strictly longer and byte-prefixed by the repo copy). Repo symlinks
  * are never followed.
- */
-export function listGrownLocally(src: string, dst: string): Set<string> {
-  const out = new Set<string>();
-  walk(src, src, dst, out);
-  return out;
-}
-
-/**
- * Drop kept local transcripts from the push manifest so the next push resends
- * them. Without this, a file this host already pushed reads as unchanged and the
- * shorter repo copy (rewritten by another host's full rescan) is never replaced.
  *
- * @param localPaths - Absolute local paths of the transcripts pull kept.
+ * @param isGrown - The check for one file, by its repo and local path.
  */
-export function forgetPushed(localPaths: readonly string[]): void {
-  if (localPaths.length === 0) return;
-  const path = manifestPath();
-  const manifest = readManifest(path);
-  // No manifest means the next push is a full rescan, which sends everything.
-  if (manifest === null) return;
-  for (const p of localPaths) delete manifest.files[p];
-  writeManifest(path, manifest);
+export function listGrownLocally(src: string, dst: string, isGrown = isGrownEntry): Set<string> {
+  const out = new Set<string>();
+  walk(src, src, dst, out, isGrown);
+  return out;
 }

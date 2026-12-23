@@ -1,3 +1,6 @@
+import { rmSync } from 'node:fs';
+
+import { errorText } from '../../core/error-text.ts';
 import { HOST, manifestPath, type PathMap } from '../../core/config.ts';
 import { type Manifest, writeManifest } from './manifest.ts';
 import { deletedPathsZ, isGsdDropped, parsePorcelainZ } from './allowlist.ts';
@@ -16,6 +19,7 @@ import { previewPushLeaks, type PreviewOpts } from './preview.ts';
 import { readPushStatus, stageAll } from '../held-files.ts';
 import { headResolves } from './first-push.ts';
 import { assertStagedUnderCap } from './size-gate.ts';
+import type { Rewrites } from '../../sync/remap.base.ts';
 import { shQuotePrintable } from '../../sync/resume.ts';
 import { escapeUnsafe } from '../../sync/settings-classify.ts';
 import { withSpinner } from '../../render/spinner.ts';
@@ -59,6 +63,21 @@ function unstageGsdDropped(repo: string, opts: { report?: boolean } = {}): boole
     gitOrFatal(unstage, `git ${unstage.slice(0, 2).join(' ')}`, repo);
   }
   return staged.length === toDrop.length;
+}
+
+/** Remove the manifest after a push that could not be recorded, and say what that means. */
+function forgetManifest(err: unknown): void {
+  const path = manifestPath();
+  let next =
+    'The next push checks every session again, and may keep or name more files than it needs to.';
+  try {
+    rmSync(path, { force: true });
+  } catch {
+    next = `Delete ${escapeUnsafe(path)} before you push again, or that push may not see every change.`;
+  }
+  warn(
+    `the push went out, but nomad could not record it: ${escapeUnsafe(errorText(err))}. ${next}`,
+  );
 }
 
 /**
@@ -123,6 +142,7 @@ export async function commitAndPush(
   st.globalConfig = collectGlobalConfigChanges(repo, HOST, { staged: true, map });
   let verdict = withSpinner('Scanning for secrets', () => scanPushVerdict(repo));
   const hadLeak = verdict.leak;
+  const rewrites: Rewrites = new Map();
   if (verdict.leak) {
     // A composing caller has not printed any push context yet, so name the
     // flow the detached inline trees below belong to.
@@ -130,7 +150,7 @@ export async function commitAndPush(
     // Unconditional regardless of `render`: the interactive recovery menu /
     // recovery body needs the tree already visible before it prints.
     renderPushTree(st, verdict);
-    verdict = await resolveLeakFindings(verdict, ts, map, resolution);
+    verdict = await resolveLeakFindings(verdict, ts, map, { ...resolution, rewrites });
     // Backstop: every recovery path is expected to throw on an unresolved
     // leak, but the value being guarded here is the entire reason the push
     // pipeline exists, so it is re-asserted at the one place that matters,
@@ -150,12 +170,13 @@ export async function commitAndPush(
   withSpinner('Pushing', () => gitOrFatal(['push'], 'git push', repo));
   // Persist the manifest only after the push succeeds so a failed or aborted
   // push never marks unscanned files as scanned. The push has already landed
-  // remotely, so a manifest-write failure is best-effort: warn but do not fail
-  // the command (the worst case is one redundant full rescan next push).
+  // remotely, so a failure here only warns. The old manifest goes: it would take a file put back to
+  // its earlier version for unchanged. Without one, the next push scans, names and keeps more.
   try {
+    st.remap.settle?.(newManifest, rewrites);
     writeManifest(manifestPath(), newManifest);
   } catch (err) {
-    warn(`could not write push manifest (next push will full-rescan): ${String(err)}`);
+    forgetManifest(err);
   }
   if (hadLeak) {
     // Already rendered the leak tree inline above; render the resolved

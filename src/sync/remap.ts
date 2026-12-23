@@ -4,22 +4,24 @@ import { join, relative, sep } from 'node:path';
 import { assertSafeLogical } from '../core/config.sharedDirs.guard.ts';
 import { cpSyncGuarded, stripCollidingDstSymlinks } from './extras/core.ts';
 import { assertSafeLocalRoot } from './extras/guards.ts';
-import { claudeHome, repoHome, HOST, type PathMap } from '../core/config.ts';
+import { claudeHome, manifestPath, repoHome, HOST, type PathMap } from '../core/config.ts';
 import { escapeUnsafe } from '../core/escape-unsafe.ts';
-import { type Manifest, type ManifestDiff } from './manifest.ts';
-import { forgetPushed, isGrownEntry, listGrownLocally } from './remap.grown.ts';
-import { headReader, upstreamReader } from './remap.head.ts';
+import { knownFiles, readManifest, type Manifest, type ManifestDiff } from './manifest.ts';
+import { recordPulled, settleManifest, type Look, type Rewrites } from './remap.base.ts';
+import { isGrownEntry, listGrownLocally } from './remap.grown.ts';
+import { headReader } from './remap.head.ts';
 import {
   clearStrayCopies,
   planProject,
-  reportBehind,
-  reportKept,
   TMP_SUFFIX,
   type ProjectPush,
   type PushContext,
 } from './remap.mirror.ts';
+import { replacedReporter, reportSessions } from './remap.report.ts';
 import { assertPlainProjectsRoot, skipForSelection } from './remap.selective.ts';
 import { skipOversize } from './remap.size.ts';
+import { closeTheirs, isSuperseded, openTheirs } from './remap.theirs.ts';
+import { readSynced, type SyncedState } from './synced-state.ts';
 import { die, item, log } from '../core/utils.ts';
 import { backupBeforeWrite, backupRepoWrite, renameAtomicRetry } from '../core/utils.fs.ts';
 import { encodePath, readPathMap } from '../core/utils.json.ts';
@@ -74,28 +76,47 @@ function atomicMirror(src: string, dst: string, options: Parameters<typeof cpSyn
  * than crashing `cmdPull` with a raw fs error.
  *
  * A `.jsonl` whose local copy grew since the last push (longer, and starting
- * with the repo bytes) keeps the local copy instead of being truncated.
+ * with the repo bytes) keeps the local copy instead of being truncated. One that is unchanged since
+ * it was last in sync did not grow: another machine cut it.
  *
  * @param src - Repo-side `shared/projects/<logical>/` dir to overlay from.
  * @param dst - Host-side `~/.claude/projects/<encoded>/` dir; local-only
  *   entries survive unchanged after the overlay.
  * @param kept - Collects the absolute local paths of the grown transcripts kept.
+ * @param looks - Collects how each copied file looked right after its copy.
+ * @param isGrown - Whether to keep a local transcript, by its repo and local path.
  */
-function overlaySessionDir(src: string, dst: string, kept: string[]): void {
+function overlaySessionDir(
+  src: string,
+  dst: string,
+  kept: string[],
+  looks: Map<string, Look>,
+  isGrown: typeof isGrownEntry,
+): void {
   stripCollidingDstSymlinks(src, dst, () => false);
+  let last: string | undefined;
+  // cpSync asks about an entry once it has copied the one before.
+  const lookAtLast = (): void => {
+    const st = last === undefined ? undefined : statSync(last, { throwIfNoEntry: false });
+    if (st?.isFile()) looks.set(last!, { size: st.size, mtimeMs: st.mtimeMs });
+  };
   // Checked per entry as cpSync reaches it, not in an earlier walk, so an append
   // during the copy of earlier files is still seen. Claude Code offers no lock to close the rest.
   cpSyncGuarded(
     src,
     dst,
     (srcEntry) => {
+      lookAtLast();
       const dstEntry = join(dst, relative(src, srcEntry));
-      if (!isGrownEntry(srcEntry, dstEntry)) return true;
+      const isKept = isGrown(srcEntry, dstEntry);
+      last = isKept ? undefined : dstEntry;
+      if (!isKept) return true;
       kept.push(dstEntry);
       return false;
     },
     'overlaySessionDir',
   );
+  lookAtLast();
 }
 
 /**
@@ -202,42 +223,58 @@ export function remapPull(
   const localProjects = join(claude, 'projects');
   if (!dryRun) mkdirSync(localProjects, { recursive: true });
 
-  for (const [logical, hosts] of Object.entries(map.projects)) {
-    assertSafeLogical(logical);
-    const localPath = hosts[HOST];
-    if (!localPath || localPath === 'TBD') {
-      unmapped++;
-      continue;
+  const dirs = new Map<string, string>();
+  const looks = new Map<string, Look>();
+  const known = knownFiles(readManifest(manifestPath()));
+  const isGrown = (srcEntry: string, dstEntry: string): boolean => {
+    const path = relative(repo, srcEntry).split(sep).join('/');
+    return (
+      isGrownEntry(srcEntry, dstEntry) && !isSuperseded(repo, path, dstEntry, known[dstEntry]?.blob)
+    );
+  };
+  let isComplete = false;
+  try {
+    for (const [logical, hosts] of Object.entries(map.projects)) {
+      assertSafeLogical(logical);
+      const localPath = hosts[HOST];
+      if (!localPath || localPath === 'TBD') {
+        unmapped++;
+        continue;
+      }
+      // Guard the host VALUE, not just the logical KEY: encodePath only rewrites
+      // separators, so a separator-free '..' or '.' survives and join() escapes
+      // the projects dir (a '..' resolves dst to ~/.claude itself, which the
+      // overlay would then write into). assertSafeLocalRoot rejects non-absolute and
+      // unnormalized values, matching the extras-pull defense.
+      assertSafeLocalRoot(localPath, logical);
+      const src = join(repoProjects, logical);
+      if (!existsSync(src)) continue;
+      const dst = join(localProjects, encodePath(localPath));
+      if (dryRun) {
+        wouldPull.push(logical);
+        grownKept += listGrownLocally(src, dst, isGrown).size;
+        emitPreview(
+          opts.onPreview,
+          { kind: 'overwrite', dst, src },
+          `would overwrite: ${dst} (from ${src})`,
+        );
+        continue;
+      }
+      // Snapshot prior encoded-path-dir state BEFORE the overlay overwrites any
+      // repo-tracked file (defense-in-depth; retain-merge means local-only
+      // entries survive, so this backup is a safety net, not the primary guard).
+      backupBeforeWrite(dst, ts);
+      // Retain-merge overlay (never mirror-replace): local-only transcripts,
+      // subagents/ dirs, and memory/ files absent from the repo survive the pull.
+      overlaySessionDir(src, dst, kept, looks, isGrown);
+      pulled.push(logical);
+      dirs.set(logical, dst);
     }
-    // Guard the host VALUE, not just the logical KEY: encodePath only rewrites
-    // separators, so a separator-free '..' or '.' survives and join() escapes
-    // the projects dir (a '..' resolves dst to ~/.claude itself, which the
-    // overlay would then write into). assertSafeLocalRoot rejects non-absolute and
-    // unnormalized values, matching the extras-pull defense.
-    assertSafeLocalRoot(localPath, logical);
-    const src = join(repoProjects, logical);
-    if (!existsSync(src)) continue;
-    const dst = join(localProjects, encodePath(localPath));
-    if (dryRun) {
-      wouldPull.push(logical);
-      grownKept += listGrownLocally(src, dst).size;
-      emitPreview(
-        opts.onPreview,
-        { kind: 'overwrite', dst, src },
-        `would overwrite: ${dst} (from ${src})`,
-      );
-      continue;
-    }
-    // Snapshot prior encoded-path-dir state BEFORE the overlay overwrites any
-    // repo-tracked file (defense-in-depth; retain-merge means local-only
-    // entries survive, so this backup is a safety net, not the primary guard).
-    backupBeforeWrite(dst, ts);
-    // Retain-merge overlay (never mirror-replace): local-only transcripts,
-    // subagents/ dirs, and memory/ files absent from the repo survive the pull.
-    overlaySessionDir(src, dst, kept);
-    pulled.push(logical);
+    isComplete = true;
+  } finally {
+    // Also after a failure: the projects before it have their files.
+    if (!dryRun) recordPulled(repo, { dirs, looks, kept, isComplete });
   }
-  forgetPushed(kept);
   return { unmapped, pulled, wouldPull, grownKept: grownKept + kept.length };
 }
 
@@ -298,6 +335,20 @@ function writeProjects(projects: ProjectPush[], backup: (repoDst: string) => voi
   return staged;
 }
 
+/** What `remapPush` did, or would do. */
+type RemapPushResult = {
+  unmapped: number;
+  collisions: number;
+  pushed: string[];
+  wouldPush: string[];
+  /** Absolute local paths that are not sent, as the sync repo has a newer version. */
+  withheld?: ReadonlySet<string>;
+  /** Make the new manifest say what really went out (`settleManifest`). */
+  settle?: (next: Manifest, rewrites: Rewrites) => void;
+  /** Name the versions this machine's replace (`replacedReporter`). */
+  reportReplaced?: (isSent: boolean) => void;
+};
+
 /**
  * Push: copy local path-encoded dirs back to repo under logical names.
  *
@@ -343,7 +394,8 @@ function writeProjects(projects: ProjectPush[], backup: (repoDst: string) => voi
  * @param opts.selection - manifest delta; when absent the full dir is copied.
  * @param opts.deleted - local paths the old manifest has and this machine no
  *   longer has; taken from `selection` when there is one, `undefined` with no manifest.
- * @param opts.record - files of the old manifest, to tell lines cut here from lines added elsewhere.
+ * @param opts.old - the old manifest, to tell what this machine sent itself.
+ * @param opts.synced - what the other machines have; read when absent.
  */
 export function remapPush(
   ts: string,
@@ -351,9 +403,10 @@ export function remapPush(
     dryRun?: boolean;
     selection?: ManifestDiff;
     deleted?: readonly string[];
-    record?: Manifest['files'];
+    old?: Manifest | null;
+    synced?: SyncedState;
   } = {},
-): { unmapped: number; collisions: number; pushed: string[]; wouldPush: string[] } {
+): RemapPushResult {
   const dryRun = opts.dryRun === true;
   let unmapped = 0;
   const pushed: string[] = [];
@@ -378,47 +431,57 @@ export function remapPush(
   }
 
   const deleted = opts.selection?.deleted ?? opts.deleted;
-  const ctx: PushContext = {
-    repo,
-    map,
-    selection: opts.selection,
-    deleted,
-    compareWithHead: headReader(repo),
-    matchesUpstream: upstreamReader(repo),
-    record: opts.record,
-    copyLocal: copyDirJsonlOnly,
-  };
-  const projects: ProjectPush[] = [];
-  for (const dir of readdirSync(localProjects)) {
-    // Ignore staging dirs left by a copy interrupted before its rename swap;
-    // they are not projects and a later remap of the real dir cleans them up.
-    if (dir.endsWith(TMP_SUFFIX)) continue;
-    const logical = reverse.get(dir);
-    if (!logical) {
-      unmapped++;
-      continue;
+  const synced = opts.synced ?? readSynced(repo);
+  const theirs = openTheirs(synced, opts.old);
+  try {
+    const projects: ProjectPush[] = [];
+    const ctx: PushContext = {
+      repo,
+      map,
+      selection: opts.selection,
+      deleted,
+      compareWithHead: headReader(repo),
+      theirs,
+      copyLocal: copyDirJsonlOnly,
+    };
+    for (const dir of readdirSync(localProjects)) {
+      // Ignore staging dirs left by a copy interrupted before its rename swap;
+      // they are not projects and a later remap of the real dir cleans them up.
+      if (dir.endsWith(TMP_SUFFIX)) continue;
+      const logical = reverse.get(dir);
+      if (!logical) {
+        unmapped++;
+        continue;
+      }
+      const localDir = join(localProjects, dir);
+      const repoDst = join(repoProjects, logical);
+      // With a selection, skip logicals that have no changed or deleted files.
+      if (skipForSelection(opts.selection, localDir)) continue;
+      projects.push(planProject(logical, localDir, repoDst, ctx));
     }
-    const localDir = join(localProjects, dir);
-    const repoDst = join(repoProjects, logical);
-    // With a selection, skip logicals that have no changed or deleted files.
-    if (skipForSelection(opts.selection, localDir)) continue;
-    projects.push(planProject(logical, localDir, repoDst, ctx));
+    if (dryRun) {
+      wouldPush.push(...projects.filter((p) => p.wouldStage()).map((p) => p.logical));
+    } else {
+      // Created only now, so a refused push leaves no empty shared/projects/ behind.
+      mkdirSync(repoProjects, { recursive: true });
+      clearStrayCopies(repoProjects, map);
+      pushed.push(...writeProjects(projects, (dst) => backupRepoWrite(dst, ts, repo)));
+    }
+    reportSessions(projects, deleted === undefined, dryRun);
+    const reportReplaced = replacedReporter(repo, projects);
+    if (dryRun) reportReplaced(false);
+    return {
+      unmapped,
+      collisions: 0,
+      pushed,
+      wouldPush,
+      withheld: new Set(
+        projects.flatMap((p) => [...p.judged.keep.keys()].map((rel) => join(p.localDir, rel))),
+      ),
+      settle: (next, rewrites) => settleManifest(next, projects, theirs, rewrites),
+      reportReplaced,
+    };
+  } finally {
+    closeTheirs(theirs);
   }
-  if (dryRun) {
-    wouldPush.push(...projects.filter((p) => p.wouldStage()).map((p) => p.logical));
-  } else {
-    // Created only now, so a refused push leaves no empty shared/projects/ behind.
-    mkdirSync(repoProjects, { recursive: true });
-    clearStrayCopies(repoProjects, map);
-    pushed.push(...writeProjects(projects, (dst) => backupRepoWrite(dst, ts, repo)));
-  }
-  reportBehind(
-    projects.reduce((n, p) => n + p.behind, 0),
-    dryRun,
-  );
-  if (deleted === undefined) {
-    const kept = projects.reduce((n, p) => n + p.kept, 0);
-    reportKept(kept, dryRun);
-  }
-  return { unmapped, collisions: 0, pushed, wouldPush };
 }

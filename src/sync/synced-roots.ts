@@ -5,7 +5,7 @@ import { dirname, join, relative, resolve, sep } from 'node:path';
 
 import { isDeniedName } from '../core/config.ts';
 import { die } from '../core/utils.ts';
-import { looseKey } from './remap.head.ts';
+import { isOneFile, looseKey } from './remap.head.ts';
 import { parentsOf } from './remap.mirror.ts';
 import { obstruction } from './remap.selective.ts';
 import { listFiles } from './remap.size.ts';
@@ -77,12 +77,6 @@ function assertPlainParents(root: SyncedRoot, repo: string): void {
   die(
     `${escapeUnsafe(blocker)} is a link or a file, not a real folder. Put the real folder there, then try again.`,
   );
-}
-
-/** Whether both spellings name one file, as on a disk that ignores case. */
-export function isOneFile(a: string, b: string): boolean {
-  const [one, other] = [a, b].map((p) => lstatSync(p, { bigint: true, throwIfNoEntry: false }));
-  return one !== undefined && one.ino === other?.ino;
 }
 
 /** Whether `abs` is a link to `own`, its own copy in the sync repo, also when that copy is gone. */

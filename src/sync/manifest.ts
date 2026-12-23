@@ -11,7 +11,15 @@
  */
 
 import { createHash } from 'node:crypto';
-import { mkdirSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import {
+  closeSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  readSync,
+  statSync,
+} from 'node:fs';
 import { dirname, join } from 'node:path';
 
 import { writeJsonAtomic } from '../core/utils.fs.ts';
@@ -27,6 +35,8 @@ export type ManifestEntry = {
   hash: string;
   /** Synced files only: git's id of this machine's file, where a pull left it different from `hash`. */
   mine?: string;
+  /** Session files only: git blob of the version that was last in sync here. */
+  blob?: string;
 };
 
 /**
@@ -40,7 +50,20 @@ export type Manifest = {
   scannerVersion: string;
   configHash: string;
   files: Record<string, ManifestEntry>;
+  /**
+   * Push manifest only: files a pull brought and no push from here had yet. Apart from `files`, as
+   * deleting one here must not delete it elsewhere.
+   */
+  pulled?: Record<string, ManifestEntry>;
 };
+
+/** Every file of the manifest, by absolute local path, without entries that are damaged. */
+export const knownFiles = (manifest: Manifest | null): Manifest['files'] =>
+  Object.fromEntries(
+    Object.entries({ ...manifest?.pulled, ...manifest?.files }).filter(
+      ([, entry]: [string, unknown]) => typeof entry === 'object' && entry !== null,
+    ),
+  );
 
 /**
  * Result of `diffManifest`: the set of source paths that changed or are new
@@ -154,14 +177,22 @@ export function shouldFullRescan(
 // ---------------------------------------------------------------------------
 
 /**
- * Compute the SHA-256 hex digest of a file's raw bytes. Used as the tiebreak
- * hash when a source file's size matches the manifest but its mtime moved.
+ * Compute the SHA-256 hex digest of a file's raw bytes, read in chunks. Used as
+ * the tiebreak hash when a source file's size matches the manifest but its mtime moved.
  *
  * @param absPath - Absolute path to the file to hash.
  * @returns Lowercase hex SHA-256 digest (64 characters).
  */
 export function hashFile(absPath: string): string {
-  return createHash('sha256').update(readFileSync(absPath)).digest('hex');
+  const hash = createHash('sha256');
+  const buf = Buffer.allocUnsafe(1024 * 1024);
+  const fd = openSync(absPath, 'r');
+  try {
+    for (let n = readSync(fd, buf); n > 0; n = readSync(fd, buf)) hash.update(buf.subarray(0, n));
+  } finally {
+    closeSync(fd);
+  }
+  return hash.digest('hex');
 }
 
 /**

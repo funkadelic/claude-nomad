@@ -11,6 +11,7 @@ import { applyMemoryRedact, memoryFileFromFinding, preflightMemoryRedactable } f
 import { applySkillRedact, preflightSkillRedactable, skillFileFromFinding } from './skills.ts';
 import type { Finding, ScanFn } from '../gitleaks.scan.ts';
 import { scanFile } from '../gitleaks.scan.ts';
+import type { Rewrites } from '../../../sync/remap.base.ts';
 import { NomadFatal } from '../../../core/utils.ts';
 import { findingKey, sessionIdFromFinding } from './seams.ts';
 
@@ -80,6 +81,7 @@ type RedactAllDedupeState = {
  * @param nowMs Injectable clock.
  * @param scan Injectable scan function.
  * @param dedupe Loop-invariant dedupe sets (see `RedactAllDedupeState`).
+ * @param rewrites Collects the local session files that were rewritten.
  */
 function redactAllOne(
   f: Finding,
@@ -88,11 +90,12 @@ function redactAllOne(
   nowMs: () => number,
   scan: ScanFn,
   dedupe: RedactAllDedupeState,
+  rewrites?: Rewrites,
 ): void {
   const sid = sessionIdFromFinding(f);
   if (sid !== null) {
     if (dedupe.redactedSids.has(sid)) return;
-    if (applyRedact(f, ts, map, nowMs, scan)) dedupe.redactedSids.add(sid);
+    if (applyRedact(f, ts, map, nowMs, scan, rewrites)) dedupe.redactedSids.add(sid);
     return;
   }
   const memParsed = memoryFileFromFinding(f);
@@ -138,6 +141,7 @@ function redactAllOne(
  * @param map Parsed path-map.
  * @param nowMs Injectable clock.
  * @param scan Injectable scan function for `applyRedact` (default: `scanFile`).
+ * @param rewrites Collects the local session files that were rewritten.
  */
 export function redactAllFindings(
   findings: Finding[],
@@ -145,6 +149,7 @@ export function redactAllFindings(
   map: PathMap,
   nowMs: () => number,
   scan: ScanFn = scanFile,
+  rewrites?: Rewrites,
 ): void {
   const refusals: string[] = [];
   const preflighted = new Set<string>();
@@ -170,6 +175,6 @@ export function redactAllFindings(
     redactedSkills: new Set<string>(),
   };
   for (const f of findings) {
-    redactAllOne(f, ts, map, nowMs, scan, dedupe);
+    redactAllOne(f, ts, map, nowMs, scan, dedupe, rewrites);
   }
 }

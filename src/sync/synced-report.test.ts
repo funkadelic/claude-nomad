@@ -19,6 +19,7 @@ const state = (replaced: string[], left: number, more: Partial<SyncedState> = {}
   repo: '/r',
   firstCommit: 'c',
   theirs: new Map(),
+  sessions: new Map(),
   record: {},
   autocrlf: 'false',
   modes: true,

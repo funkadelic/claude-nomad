@@ -5,11 +5,12 @@
 
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { EXIT } from '../../../core/exit-codes.ts';
+import type { Rewrites } from '../../../sync/remap.base.ts';
 import type * as spinnerModule from '../../../render/spinner.ts';
 import type * as utilsFsModule from '../../../core/utils.fs.ts';
 import type * as utilsModule from '../../../core/utils.ts';
@@ -263,6 +264,17 @@ describe('redact progress', () => {
     return { transcript };
   }
 
+  /** Plant a staged copy with other content, and make `scan` throw on it. */
+  function failingOnStaged(scan: (p: string) => Finding[]): (p: string) => Finding[] {
+    const staged = join(testHome, 'shared', 'projects', 'myproject', 'sid123.jsonl');
+    mkdirSync(dirname(staged), { recursive: true });
+    writeFileSync(staged, 'theirs');
+    return (p) => {
+      if (p === staged) throw new Error('disk full');
+      return scan(p);
+    };
+  }
+
   /** A scan seam that reports `match` in `target` and nothing elsewhere. */
   function scanHit(target: string, match = SECRET): (p: string) => Finding[] {
     return (p) =>
@@ -278,14 +290,17 @@ describe('redact progress', () => {
     useAnimatedSpinner();
     const { transcript } = makeSession();
     const { resolveLeakFindings } = await import('./recovery.ts');
+    const rewrites: Rewrites = new Map();
     await resolveLeakFindings(leakVerdict([makeFinding()]), 'ts', map, {
       isTTYCheck: () => true,
       makePrompt: () => () => Promise.resolve('r'),
+      rewrites,
       printLegend: vi.fn(),
       nowMs: farFuture,
       scan: scanHit(transcript),
       scanVerdict: () => CLEAN,
     });
+    expect([...rewrites.keys()]).toEqual([transcript]);
     const counts = workerTexts.filter((t) => t.includes('scanning file'));
     expect(counts.map((t) => t.replace('\x1b[K', ''))).toEqual([
       'Redacting secrets  scanning file 1/3',
@@ -373,13 +388,12 @@ describe('redact progress', () => {
     expect(idx((e) => e.includes(warning))).toBeGreaterThan(-1);
   });
 
-  it('shows no check mark when the copy to the staged tree fails', async () => {
+  it('shows no check mark when redacting the staged copy fails', async () => {
     useAnimatedSpinner();
     const { transcript } = makeSession();
-    mkdirSync(join(testHome, 'shared', 'projects'), { recursive: true });
-    writeFileSync(join(testHome, 'shared', 'projects', 'myproject'), 'a file, not a folder');
     const { applyRedact } = await import('./redact.ts');
-    expect(() => applyRedact(makeFinding(), 'ts', map, farFuture, scanHit(transcript))).toThrow();
+    const scan = failingOnStaged(scanHit(transcript));
+    expect(() => applyRedact(makeFinding(), 'ts', map, farFuture, scan)).toThrow('disk full');
     expect(doneIdx('Redacting secrets')).toBe(-1);
     expect(idx((e) => e === `out:${ERASE_LINE}`)).toBeGreaterThan(-1);
   });
@@ -387,11 +401,9 @@ describe('redact progress', () => {
   it('still prints a held warning when a later write fails', async () => {
     useAnimatedSpinner();
     const { transcript } = makeSession();
-    writeFileSync(join(testHome, 'shared'), 'a file, not a folder');
     const { applyRedact } = await import('./redact.ts');
-    expect(() =>
-      applyRedact(makeFinding(), 'ts', map, farFuture, scanHit(transcript, 'not-in-file')),
-    ).toThrow();
+    const scan = failingOnStaged(scanHit(transcript, 'not-in-file'));
+    expect(() => applyRedact(makeFinding(), 'ts', map, farFuture, scan)).toThrow('disk full');
     expect(idx((e) => e.includes('no redaction applied'))).toBeGreaterThan(-1);
     expect(doneIdx('Redacting secrets')).toBe(-1);
   });
@@ -431,7 +443,7 @@ describe('redact progress', () => {
       return { local, call: (scan) => applySkillRedact(f, 'ts', scan) };
     }
 
-    it('shows no check mark when the copy to the staged tree fails', async () => {
+    it('shows no check mark when redacting the staged copy fails', async () => {
       useAnimatedSpinner();
       const { local, call } = await setup();
       writeFileSync(join(testHome, 'shared'), 'a file, not a folder');

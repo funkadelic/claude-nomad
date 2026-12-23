@@ -169,6 +169,7 @@ export function cmdRedact(
       total: totalCount,
       dirty,
       failed,
+      changed,
     } = applySubtreeRedactions(localPath, mainFindings, subtreeFiles, {
       rule,
       ts,
@@ -196,6 +197,12 @@ export function cmdRedact(
         .flatMap((e) => e.findings.map((f) => `  ${e.path}  line ${f.StartLine} [${f.RuleID}]`))
         .join('\n');
       log(`dry-run: would redact ${totalCount} finding(s) in session ${id}\n${lines}`);
+      return;
+    }
+
+    if (changed.length > 0) {
+      fail(`${changed.length} file(s) in session ${id} still hold a secret (backup: ${ts})`);
+      process.exitCode = EXIT.GENERIC_FAILURE;
       return;
     }
 

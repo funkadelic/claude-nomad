@@ -14,6 +14,7 @@ import type { PathMap } from '../../../core/config.ts';
 import { repoHome } from '../../../core/config.ts';
 import { appendGitleaksIgnore } from '../../redact/core.ts';
 import { applyDeferredAllows } from './allow-gate.ts';
+import type { Rewrites } from '../../../sync/remap.base.ts';
 import { applyRedact } from './redact.ts';
 import { dropSessionFromStaged } from './drop.ts';
 import { applyMemoryRedact, isMemoryFindingPath, memoryFileFromFinding } from './memory.ts';
@@ -169,6 +170,7 @@ type DispatchCtx = {
   repo: string;
   scan: ScanFn;
   drop: (sid: string, map: PathMap) => boolean;
+  rewrites?: Rewrites;
   redactedSids: Set<string>;
   droppedSids: Set<string>;
   redactedMemory: Set<string>;
@@ -296,7 +298,8 @@ function dispatchOne(f: Finding, ctx: DispatchCtx): void {
     return;
   }
   if (action === 'redact' && !ctx.redactedSids.has(sid)) {
-    if (applyRedact(f, ctx.ts, ctx.map, ctx.nowMs, ctx.scan)) ctx.redactedSids.add(sid);
+    if (applyRedact(f, ctx.ts, ctx.map, ctx.nowMs, ctx.scan, ctx.rewrites))
+      ctx.redactedSids.add(sid);
   }
 }
 
@@ -315,6 +318,7 @@ function dispatchOne(f: Finding, ctx: DispatchCtx): void {
  * @param opts.repo Repo root resolved once by the calling command.
  * @param opts.scan Injectable scan function for `applyRedact` (default: `scanFile`).
  * @param opts.drop Injectable staged-copy remover for the Drop action (default: `dropSessionFromStaged`).
+ * @param opts.rewrites Collects the local session files Redact rewrites.
  */
 export function dispatchActions(
   findings: Finding[],
@@ -326,9 +330,10 @@ export function dispatchActions(
     repo: string;
     scan?: ScanFn;
     drop?: (sid: string, map: PathMap) => boolean;
+    rewrites?: Rewrites;
   },
 ): void {
-  const { ts, map, nowMs, repo, scan = scanFile, drop = dropSessionFromStaged } = opts;
+  const { ts, map, nowMs, repo, scan = scanFile, drop = dropSessionFromStaged, rewrites } = opts;
   const ctx: DispatchCtx = {
     actions,
     ts,
@@ -337,6 +342,7 @@ export function dispatchActions(
     repo,
     scan,
     drop,
+    rewrites,
     redactedSids: new Set<string>(),
     droppedSids: new Set<string>(),
     redactedMemory: new Set<string>(),

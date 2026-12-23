@@ -43,6 +43,7 @@ import { buildSessionAwareFatal, partitionFindings } from '../gitleaks.ts';
 import type { LeakVerdict } from '../leak-verdict.ts';
 import { NomadFatal, log } from '../../../core/utils.ts';
 import { isTTY } from '../../../core/tty.ts';
+import type { Rewrites } from '../../../sync/remap.base.ts';
 import { withSpinner } from '../../../render/spinner.ts';
 
 export type { FindingAction };
@@ -69,6 +70,8 @@ export type RecoveryDeps = {
   makePrompt?: () => PromptFn;
   /** Injectable single-file scan for redaction (default: `scanFile`). */
   scan?: ScanFn;
+  /** Collects the local session files Redact rewrites. */
+  rewrites?: Rewrites;
   /** Injectable legend printer for tests (default: `printRecoveryLegend`). */
   printLegend?: () => void;
 };
@@ -246,6 +249,7 @@ export async function resolveLeakFindings(
     allowRule,
     makePrompt: makePromptFn = makeRealPrompt,
     scan = scanFile,
+    rewrites,
     printLegend = printRecoveryLegend,
   } = deps;
 
@@ -258,7 +262,7 @@ export async function resolveLeakFindings(
   let current = verdict;
 
   if (redactAll) {
-    redactAllFindings(current.findings, ts, map, nowMs, scan);
+    redactAllFindings(current.findings, ts, map, nowMs, scan, rewrites);
     return applyThenRescan(scanVerdict, repo);
   }
 
@@ -306,7 +310,7 @@ export async function resolveLeakFindings(
       throw new NomadFatal(buildSessionAwareFatal(bySession, other), { code: EXIT.LEAK_BLOCKED });
     }
 
-    dispatchActions(current.findings, actions, { ts, map, nowMs, repo, scan });
+    dispatchActions(current.findings, actions, { ts, map, nowMs, repo, scan, rewrites });
     current = restageAndScan(scanVerdict, repo);
   }
   // The post-action re-scan above can itself crash, yielding another leak

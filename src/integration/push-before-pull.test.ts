@@ -10,6 +10,7 @@ import {
   renameSync,
   rmSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -196,11 +197,8 @@ describe.skipIf(!hasBinary('git', '--version') || !hasBinary('gitleaks', 'versio
         // Nothing here is newer, so the dry run has nothing to list or scan either.
         const dry = push('--dry-run');
         expect(dry).toContain('nothing to scan');
-        expect(dry).toContain('would keep 1 session file in the sync repo');
         expect(dry).not.toMatch(/^\W*p\W*$/m);
-        const real = push();
-        expect(real).toContain('nothing to commit');
-        expect(real).toContain('kept 1 session file in the sync repo');
+        expect(push()).toContain('nothing to commit');
         expect(synced()).toBe(NEW.trim());
       });
 
@@ -235,7 +233,7 @@ describe.skipIf(!hasBinary('git', '--version') || !hasBinary('gitleaks', 'versio
         push();
         rmSync(manifest);
         writeFileSync(join(local, 'one.jsonl'), OLD);
-        expect(push()).toContain('If you cut those lines here yourself');
+        expect(push()).toContain('If you did change it, change it again after the pull.');
         expect(synced()).toBe(NEW.trim());
       });
 
@@ -253,6 +251,81 @@ describe.skipIf(!hasBinary('git', '--version') || !hasBinary('gitleaks', 'versio
           expect(synced()).toBe(NEW.trim());
         },
       );
+    });
+
+    describe('a file changed on both machines', () => {
+      const path = `${SESSIONS}/one.jsonl`;
+      const OLD = '{"a":1}\n';
+      const THEIRS = `${OLD}{"by":"b"}\n`;
+      const changeThere = (): void => pushUpstreamChange(origin, tmp, path, THEIRS, 'continue');
+      const synced = (p = path): string => gitOut(['show', `main:${p}`], origin);
+
+      it('sends the version here, names it, and gives a command that saves the other one', () => {
+        push();
+        changeThere();
+        appendFileSync(join(local, 'one.jsonl'), '{"by":"a"}\n');
+        const text = 'that another machine may have changed too: shared/projects/p/one.jsonl.';
+        const run = (...args: string[]) => runNomad(a, ['push', ...args]);
+        expect(run('--dry-run').stderr).toContain(`would replace 1 session file ${text}`);
+        // Refused by the remote, so nothing is replaced yet, also when it is tried again.
+        g(['remote', 'set-url', '--push', 'origin', join(tmp, 'nowhere')], a.repo);
+        const refused = run();
+        expect(refused.status).not.toBe(0);
+        expect(refused.stderr).not.toContain('another machine');
+        expect(run().stderr).toContain(`would replace 1 session file ${text}`);
+        g(['remote', 'set-url', '--push', 'origin', origin], a.repo);
+        appendFileSync(join(local, 'one.jsonl'), '{"by":"a2"}\n');
+        const sent = run();
+        expect(sent.status).toBe(0);
+        expect(sent.stderr).toContain(`replaced 1 session file ${text}`);
+        expect(synced()).toBe(`${OLD}{"by":"a"}\n{"by":"a2"}`);
+        const command = /run `(git -C .* > 'other-version\.jsonl')`/.exec(sent.stderr)![1];
+        // Git Bash on Windows; `cmd` does not know single quotes.
+        execFileSync('bash', ['-c', command], { cwd: tmp });
+        expect(readFileSync(join(tmp, 'other-version.jsonl'), 'utf8')).toBe(THEIRS);
+      });
+
+      it('keeps a session deleted here until a pull brought it back and it is deleted again', () => {
+        push();
+        changeThere();
+        rmSync(join(local, 'one.jsonl'));
+        expect(push('--dry-run')).toContain('would keep 1 session file in the sync repo that you');
+        writeFileSync(join(local, 'new.jsonl'), '{}\n');
+        expect(push()).toContain(`because another machine changed it too: ${path}.`);
+        expect(synced()).toBe(THEIRS.trim());
+        expect(runNomad(a, ['pull']).status).toBe(0);
+        expect(readFileSync(join(local, 'one.jsonl'), 'utf8')).toBe(THEIRS);
+        rmSync(join(local, 'one.jsonl'));
+        expect(push()).not.toContain('kept');
+        expect(inOrigin()).toEqual(['gone.jsonl', 'new.jsonl']);
+      });
+
+      it('redacting a session leaves its newer files in the sync repo', () => {
+        // Built at runtime so no secret sits in this file.
+        const token = (tail: string): string => ['gh', 'p_', tail].join('');
+        const [older, newer] = [
+          token('BCcU4rgWmX3aPlSt9bN6yKzD7vH2eF8oG1qZ'),
+          token('Zz9Yy8Xx7Ww6Vv5Uu4Tt3Ss2Rr1Qq0Pp9Oo8'),
+        ];
+        const [sub, notes] = ['sub.jsonl', 'notes.txt'].map((f) => join(local, 'one', f));
+        const [subPath, notesPath] = ['sub.jsonl', 'notes.txt'].map((f) => `${SESSIONS}/one/${f}`);
+        push();
+        // In the sync repo from before gitleaks knew it.
+        pushUpstreamChange(origin, tmp, notesPath, `${older}\n`, 'notes');
+        expect(runNomad(a, ['pull']).status).toBe(0);
+        changeThere();
+        pushUpstreamChange(origin, tmp, notesPath, `${older}\nfrom b\n`, 'more notes');
+        writeFileSync(sub, `{"text":"tok=${newer}"}\n`);
+        const before = new Date(Date.now() - 3_600_000);
+        for (const f of [sub, notes, join(local, 'one.jsonl')]) utimesSync(f, before, before);
+        push('--redact-all');
+        expect(synced()).toBe(THEIRS.trim());
+        expect(synced(subPath)).toContain('REDACTED');
+        expect(synced(notesPath)).toMatch(/^\[REDACTED:.*\]\nfrom b$/);
+        expect(readFileSync(notes, 'utf8')).not.toContain(older);
+        // What was recorded is what went out, so nothing is left to send.
+        expect(push()).toContain('nothing to commit');
+      });
     });
 
     it('refuses a project folder here that is a link, before changing anything', () => {

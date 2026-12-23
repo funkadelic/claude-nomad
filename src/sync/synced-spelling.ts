@@ -2,10 +2,10 @@
 
 import { join } from 'node:path';
 
-import { looseKey } from './remap.head.ts';
+import { isOneFile, looseKey } from './remap.head.ts';
 import { parentsOf } from './remap.mirror.ts';
 import type { SyncedRow } from './synced-decide.ts';
-import { isIn, isOneFile, recordKey, skillOf, type SyncedRoot } from './synced-roots.ts';
+import { isIn, recordKey, skillOf, type SyncedRoot } from './synced-roots.ts';
 import type { SyncedState } from './synced-state.ts';
 
 /**
