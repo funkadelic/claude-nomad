@@ -284,9 +284,13 @@ function report(repo: string, saved: Saved, isDone: boolean): void {
     if (gone.length === 0) continue;
     const which = `${fileCount(gone.length)}: ${nameList(gone)}`;
     const place = escapeUnsafe(copies);
+    const dropped =
+      files.aside === undefined
+        ? `git dropped what was staged for ${which}. That was not the version on disk. It was staged with \`git add\` or by an earlier run of nomad.`
+        : `git put changes that it had set aside earlier back on disk or in its stash. That leaves out what was staged for ${which}, also after a \`git stash pop\`.`;
     warn(
       isDone
-        ? `git dropped what was staged for ${which}. That was not the version on disk. It was staged with \`git add\` or by an earlier run of nomad. The staged version is in ${place}. ${PUT_BACK}`
+        ? `${dropped} The staged version is in ${place}. ${PUT_BACK}`
         : `git stopped before it finished, and may still have what was staged for ${which}. That is not the version on disk. nomad saved a copy of the staged version in ${place}`,
     );
   }

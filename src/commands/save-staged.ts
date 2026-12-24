@@ -14,9 +14,12 @@ import { bytes, commitsOf, gitPath, listBytes, LONG_PATHS, textOf } from './repo
 /** Backup folders for versions staged now, and for those git set aside before the pull. */
 export const STAGED_FOLDERS = ['repo-staged', 'repo-staged-before-pull'] as const;
 
+/** Git's note of what a merge set aside, which can stay behind after the merge. */
+const OLD_NOTE = 'MERGE_AUTOSTASH';
+
 /**
  * The files saved in one folder, and what the index had for each, see {@link entriesOf}. `aside` is
- * the commit they are from, if not from the index of now.
+ * the commit they are from, if that is an old note of git.
  */
 export type SavedFiles = { copies: string; paths: string[]; entries: string[]; aside?: string };
 
@@ -89,18 +92,11 @@ export function notingStaged(repo: string, step: () => void, env?: NodeJS.Proces
   }
 }
 
-/** Whether git still has what it set aside as commit `id`, in its note or in the stash. */
-const isKept = (repo: string, id: string): boolean =>
-  attempt(() =>
-    [
-      ...commitsOf(repo, 'MERGE_AUTOSTASH'),
-      ...listBytes(repo, ['stash', 'list', '-z', '--format=%H']),
-    ].includes(id),
-  ) === true;
-
-/** Those of the saved files whose version git still has staged or set aside. None if it cannot say. */
+/** Those of the saved files whose version git still has staged or in its old note. None if it cannot say. */
 export function stillStaged(repo: string, { paths, entries, aside }: SavedFiles): Set<string> {
-  if (aside !== undefined && isKept(repo, aside)) return new Set(paths);
+  // Not when git moved it to the stash: a `git stash pop` drops what was staged.
+  const isKept = aside !== undefined && attempt(() => commitsOf(repo, OLD_NOTE)[0]) === aside;
+  if (isKept) return new Set(paths);
   const index = attempt(() => listBytes(repo, ['ls-files', '--stage', '-z'])) ?? [];
   const now = new Set(index.map((line) => line.replace(/ 0\t/, '\t')));
   return new Set(paths.filter((_, i) => now.has(entries[i])));
@@ -170,11 +166,13 @@ export function saveStaged(
   const saved = saveEntries(repo, now, trees, staged);
   // Without a stuck repo, this can be an old note. A pull with new commits applies and deletes it, and
   // one without moves it to the stash.
-  const notes = ['rebase-merge/autostash', 'rebase-apply/autostash', 'MERGE_AUTOSTASH'];
-  const [aside] = notes.flatMap((note) => commitsOf(repo, note));
+  const notes = ['rebase-merge/autostash', 'rebase-apply/autostash', OLD_NOTE];
+  const find = (): string[] => notes.flatMap((note) => commitsOf(repo, note));
+  // Git can have deleted the commit of an old note, and then there is nothing to save.
+  const [aside] = isStuck ? find() : (attempt(find) ?? []);
   if (aside === undefined) return saved;
   // The second parent of what git set aside is a commit of the index, the first the commit before.
   const known = [...trees, aside, `${aside}^1`];
   const old = saveEntries(repo, before, known, entriesOf(repo, [`${aside}^1`, `${aside}^2`]));
-  return [...saved, ...old.map((files) => ({ ...files, aside }))];
+  return [...saved, ...old.map((files) => (isStuck ? files : { ...files, aside }))];
 }

@@ -194,10 +194,8 @@ describe.skipIf(!canPush)('a staged version that is not on disk', () => {
     const before = readdirSync(backups()).map((ts) =>
       join(backups(), ts, 'repo-staged-before-pull', DIR, 'a.json'),
     );
-    // Git either puts the change back or keeps it in the stash, depending on its version.
-    const isKept = gitOut(['stash', 'list'], a.repo) !== '';
-    expect(before.filter((path) => existsSync(path))).toHaveLength(isKept ? 0 : 1);
-    expect(times(said)).toBe(isKept ? 0 : 1);
+    expect(before.filter((path) => existsSync(path))).toHaveLength(1);
+    expect(said).toContain(`That leaves out what was staged for 1 file: ${DIR}/a.json`);
   });
 
   it('is saved when the pull stops at a conflict', () => {

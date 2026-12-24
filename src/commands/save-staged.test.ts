@@ -171,16 +171,32 @@ describe('staged versions that are not on disk', () => {
         g(['update-ref', '-d', NOTE], repo);
       });
       expect(inNote()).toEqual(['a']);
-      expect(said()).toContain('git dropped what was staged for 1 file: a.');
+      expect(said()).toContain('That leaves out what was staged for 1 file: a,');
     });
 
-    it.each(['leaves the note', 'moves it to the stash'])('are not named when git %s', (what) => {
+    it('are saved and named when git moves it to the stash, as a pop would drop them', () => {
       savingReplaced(repo, TS, ['HEAD'], () => {
-        if (what === 'leaves the note') return;
         g(['stash', 'store', '-m', 'autostash', id], repo);
         g(['update-ref', '-d', NOTE], repo);
       });
+      g(['stash', 'pop', '-q'], repo);
+      expect(gitOut(['show', ':a'], repo)).toBe('old');
+      expect(inNote()).toEqual(['a']);
+      expect(said()).toContain('also after a `git stash pop`');
+    });
+
+    it('are not named when git leaves the note', () => {
+      savingReplaced(repo, TS, ['HEAD'], () => undefined);
       expect(existsSync(join(backups(), TS))).toBe(false);
+      expect(said()).toBe('');
+    });
+
+    it('do not stop anything when git no longer has the commit', () => {
+      writeFileSync(join(repo, '.git', NOTE), `${'1'.repeat(40)}\n`);
+      const step = vi.fn();
+      savingReplaced(repo, TS, ['HEAD'], step);
+      savingStaged(repo, TS, false)();
+      expect(step).toHaveBeenCalledOnce();
       expect(said()).toBe('');
     });
   });

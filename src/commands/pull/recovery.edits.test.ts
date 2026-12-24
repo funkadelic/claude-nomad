@@ -426,6 +426,20 @@ describe('uncommitted changes when a forced pull recovers the sync repo', () => 
       expect(saved()).toEqual([inDir({ a: 'v4\n' }), inDir({ a: 'v2\n' })]);
     });
 
+    it('save and name what git set aside when it can only move that to the stash', () => {
+      stage({ a: 'v1\n', new: 'before\n' }, { a: 'v2\n' });
+      getStuck();
+      mine({ new: 'in the way\n' });
+      recoverForceRemote('rebase', w.repo, TS);
+      expect(gitOut(['stash', 'list'], w.repo)).toContain('autostash');
+      expect(saved(BEFORE)).toEqual([expect.objectContaining(inDir({ a: 'v1\n' }))]);
+      expect(said()).toContain(join(backups(), TS, BEFORE));
+      expect(said()).toContain(`${DIR}/a`);
+      mine({ new: null });
+      g(['stash', 'pop', '-q', 'stash@{0}'], w.repo);
+      expect(gitOut(['show', `:${DIR}/a`], w.repo)).toBe('old');
+    });
+
     it('save it also when a refused push staged the same content before', () => {
       mine({ a: 'v1\n' });
       stageAll(w.repo);
