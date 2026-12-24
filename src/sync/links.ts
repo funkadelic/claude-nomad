@@ -23,6 +23,7 @@ import {
 import { preRebaseSettingsMerge } from './settings-upstream.ts';
 import {
   backfillWrittenEntryIds,
+  isObject,
   readWrittenEntryIds,
   readWrittenHookIds,
   readWrittenSettingsKeys,
@@ -30,6 +31,8 @@ import {
 } from './settings-written.ts';
 import { applySharedLinksWin32 } from './links.win32.ts';
 import { keepsOwnFiles } from './starter-content.ts';
+import { errorText } from '../core/error-text.ts';
+import { escapeUnsafe } from '../core/escape-unsafe.ts';
 import { die, fail, log, warn } from '../core/utils.ts';
 import { backupBeforeWrite, ensureSymlink, writeJsonAtomic } from '../core/utils.fs.ts';
 import { deepMerge, readJson } from '../core/utils.json.ts';
@@ -235,6 +238,20 @@ function readExistingSettings(settingsPath: string): {
   }
 }
 
+/** Read one of the sync repo's settings files, with a clear message when it is damaged. */
+function readSource(path: string): Record<string, unknown> {
+  let why = 'it must hold settings in braces, like {"model": "opus"}';
+  try {
+    const parsed = readJson<unknown>(path);
+    if (isObject(parsed)) return parsed;
+  } catch (err) {
+    why = errorText(err);
+  }
+  return die(
+    `could not read ${escapeUnsafe(path)}: ${escapeUnsafe(why)}. Repair that file, then run \`nomad pull\` again.`,
+  );
+}
+
 /**
  * Report drift between the live `existing` settings and the freshly `merged`
  * result: a promotable ahead-drift key, or a live-only hook entry under a
@@ -333,9 +350,9 @@ export function regenerateSettings(
     die("repo not initialized; run 'nomad init' to scaffold");
   }
 
-  const base = readJson<Record<string, unknown>>(basePath);
+  const base = readSource(basePath);
   const hasOverrides = existsSync(hostPath);
-  const overrides = hasOverrides ? readJson<Record<string, unknown>>(hostPath) : {};
+  const overrides = hasOverrides ? readSource(hostPath) : {};
   const merged = deepMerge(base, overrides);
 
   const settingsPath = join(claude, 'settings.json');

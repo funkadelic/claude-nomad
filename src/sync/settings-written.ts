@@ -23,7 +23,7 @@ import { nestedEntryId, settingValueHash, type WrittenSettings } from './setting
 export const SETTINGS_WRITTEN_KIND = 'settings-written/2';
 
 /** True for a non-null, non-array object. */
-function isObject(v: unknown): v is Record<string, unknown> {
+export function isObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
 
