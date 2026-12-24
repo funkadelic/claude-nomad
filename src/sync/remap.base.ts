@@ -21,7 +21,7 @@ import {
 } from './manifest.ts';
 import { isOneFile, looseKey, upstreamReader } from './remap.head.ts';
 import { type ProjectPush } from './remap.mirror.ts';
-import { blobsHere, SYNCED_REF, type Theirs } from './remap.theirs.ts';
+import { blobInRepo, blobsHere, SYNCED_REF, type Theirs } from './remap.theirs.ts';
 import { escapeUnsafe } from './settings-classify.ts';
 import { lsTree } from './synced-state.ts';
 
@@ -43,10 +43,14 @@ function hasUpstream(repo: string): boolean {
 /** How a file looked at one moment. */
 export type Look = { size: number; mtimeMs: number };
 
-/** How Redact found and left each local file it rewrote, by absolute path. */
-export type Rewrites = Map<string, { before: Look; after: Look }>;
+/** Git blobs of a file before and after nomad changed it. */
+export type Change = { from: string; to: string };
 
-const isSameLook = (a: Look | undefined, b: Look): boolean =>
+/** How Redact found and left each local file it rewrote, and its copy in the sync repo, by local path. */
+export type Rewrites = Map<string, { before: Look; after: Look; staged?: Change }>;
+
+/** Whether a file still looks as it did. */
+export const isSameLook = (a: Look | undefined, b: Look): boolean =>
   a?.size === b.size && a.mtimeMs === b.mtimeMs;
 
 /** Add one rewrite of `src`. A file rewritten twice keeps its first look if nothing came between. */
@@ -55,7 +59,15 @@ export function noteRewrite(rewrites: Rewrites, src: string, before: Look, after
   rewrites.set(src, {
     before: prev !== undefined && isSameLook(prev.after, before) ? prev.before : before,
     after,
+    staged: prev?.staged,
   });
+}
+
+/** Add what Redact did to the sync repo's copy of `src`. Two changes with nothing between are one. */
+export function noteStaged(rewrites: Rewrites, src: string, { from, to }: Change): void {
+  const rewrite = rewrites.get(src);
+  if (rewrite === undefined) return;
+  rewrite.staged = { from: rewrite.staged?.to === from ? rewrite.staged.from : from, to };
 }
 
 /** What a pull copied. */
@@ -88,7 +100,9 @@ function copiedFiles(
     const isSynced = same.has(path) && statSync(join(repo, path)).size === look?.size;
     const old = known[src];
     // Where the sync repo still has an unsent copy from here, upstream's version never came here.
-    const base = same.has(path) ? blob : old?.blob;
+    // Unless Redact made that copy from it, and changed nothing else.
+    const isTheirs = old?.theirs?.from === blob && old.theirs.to === blobInRepo(repo, path);
+    const base = same.has(path) || isTheirs ? blob : old?.blob;
     const hash = old !== undefined && old.blob === base ? old.hash : '';
     files[src] = { size: isSynced ? look.size : -1, mtime: look?.mtimeMs ?? 0, hash, blob: base };
   }

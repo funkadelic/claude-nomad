@@ -37,6 +37,13 @@ export type ManifestEntry = {
   mine?: string;
   /** Session files only: git blob of the version that was last in sync here. */
   blob?: string;
+  /** Session files only: git blob of the local file after Redact changed nothing but its secrets. */
+  redacted?: string;
+  /**
+   * Session files only: git blobs of the upstream version, and of its copy in the sync repo after
+   * Redact changed nothing but its secrets.
+   */
+  theirs?: { from: string; to: string };
 };
 
 /**

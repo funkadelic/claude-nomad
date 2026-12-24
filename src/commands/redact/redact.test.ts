@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type * as fsModule from 'node:fs';
 import type * as utilsFsModule from '../../core/utils.fs.ts';
 import type * as lockfileModule from '../../core/utils.lockfile.ts';
-import type { Finding, ScanFileOptions } from '../push/gitleaks.scan.ts';
+import type { Finding, ScanFileOptions, ScanFn } from '../push/gitleaks.scan.ts';
 
 /**
  * Unit tests for the pure TDD seams in `commands.redact.core.ts` and the
@@ -476,6 +476,7 @@ describe('cmdRedact', () => {
   });
 
   afterEach(() => {
+    process.exitCode = undefined;
     vi.restoreAllMocks();
     vi.doUnmock('node:fs');
     vi.doUnmock('../../core/utils.fs.ts');
@@ -607,6 +608,7 @@ describe('cmdRedact', () => {
       },
       () => nowMs + 1000,
     );
+    expect(process.exitCode).toBe(1);
     // File must be unchanged (refusal, no write)
     const { readFileSync: realRead } = await import('node:fs');
     expect(realRead(transcriptPath, 'utf8')).toBe(originalContent);
@@ -807,6 +809,12 @@ function makeTestTranscript(
   return { transcriptPath, farFuture: Date.now() + 10 * 60 * 1000 };
 }
 
+/** `scan` without the findings that are no longer in the file, as a real scanner reports them. */
+const onlyPresent =
+  (scan: ScanFn): ScanFn =>
+  (path, opts) =>
+    scan(path, opts)?.filter((f) => readFileSync(path, 'utf8').includes(f.Match)) ?? null;
+
 describe('cmdRedact standalone (scan DI)', () => {
   let testHome: string;
   let originalNomadRepo: string | undefined;
@@ -864,7 +872,7 @@ describe('cmdRedact standalone (scan DI)', () => {
         Fingerprint: 'fp1',
       },
     ];
-    cmdRedact({ id: 'sess-scan1' }, () => farFuture, fakeScan);
+    cmdRedact({ id: 'sess-scan1' }, () => farFuture, onlyPresent(fakeScan));
 
     expect(backupSpy).toHaveBeenCalledOnce();
     const { readFileSync: realRead } = await import('node:fs');
@@ -944,7 +952,7 @@ describe('cmdRedact standalone (scan DI)', () => {
         Fingerprint: 'fp-b',
       },
     ];
-    cmdRedact({ id: 'sess-scan4', rule: 'rule-a' }, () => farFuture, fakeScan);
+    cmdRedact({ id: 'sess-scan4', rule: 'rule-a' }, () => farFuture, onlyPresent(fakeScan));
 
     const { readFileSync: realRead } = await import('node:fs');
     const written = realRead(transcriptPath, 'utf8');
@@ -1312,6 +1320,7 @@ describe('cmdRedact: subagent-only secret is redacted', () => {
   });
 
   afterEach(() => {
+    process.exitCode = undefined;
     vi.restoreAllMocks();
     vi.doUnmock('../../core/utils.fs.ts');
     rmSync(testHome, { recursive: true, force: true });
@@ -1371,7 +1380,7 @@ describe('cmdRedact: subagent-only secret is redacted', () => {
       return [];
     };
 
-    cmdRedact({ id: 'sess-agent' }, () => farFuture, fakeScan);
+    cmdRedact({ id: 'sess-agent' }, () => farFuture, onlyPresent(fakeScan));
     const stagedBase = join('shared', 'projects', 'myproject');
     expect(stagedRels.get(transcriptPath)).toBe(join(stagedBase, 'sess-agent.jsonl'));
     expect(stagedRels.get(agentPath)).toBe(
@@ -1522,6 +1531,7 @@ describe('cmdRedact: subagent-only secret is redacted', () => {
       liveClock,
     );
 
+    expect(process.exitCode).toBe(1);
     // File must be unchanged (refusal, no write).
     const { readFileSync: realRead } = await import('node:fs');
     expect(realRead(transcriptPath, 'utf8')).toBe('{"text":"main"}\n');
@@ -1580,7 +1590,7 @@ describe('cmdRedact: subagent-only secret is redacted', () => {
       return [];
     };
 
-    cmdRedact({ id: 'sess-rule-agent', rule: 'rule-a' }, () => farFuture, fakeScan);
+    cmdRedact({ id: 'sess-rule-agent', rule: 'rule-a' }, () => farFuture, onlyPresent(fakeScan));
 
     const { readFileSync: realRead } = await import('node:fs');
     const agentContent = realRead(agentPath, 'utf8');
@@ -1637,7 +1647,7 @@ describe('cmdRedact: subagent-only secret is redacted', () => {
       return [];
     };
 
-    cmdRedact({ id: 'sess-clean-agent' }, () => farFuture, fakeScan);
+    cmdRedact({ id: 'sess-clean-agent' }, () => farFuture, onlyPresent(fakeScan));
 
     const { readFileSync: realRead } = await import('node:fs');
     // Main is rewritten.
@@ -1694,7 +1704,7 @@ describe('cmdRedact: subagent-only secret is redacted', () => {
       return [];
     };
 
-    cmdRedact({ id: 'sess-toolresult' }, () => farFuture, fakeScan);
+    cmdRedact({ id: 'sess-toolresult' }, () => farFuture, onlyPresent(fakeScan));
 
     const { readFileSync: realRead } = await import('node:fs');
     const toolContent = realRead(toolFilePath, 'utf8');

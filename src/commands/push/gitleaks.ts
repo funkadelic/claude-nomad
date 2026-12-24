@@ -17,12 +17,15 @@
  * this scan (defense-in-depth mid-flow).
  */
 
-import { repoHome } from '../../core/config.ts';
+import { type PathMap, repoHome } from '../../core/config.ts';
 import { escapeUnsafe } from '../../core/escape-unsafe.ts';
 import { EXIT } from '../../core/exit-codes.ts';
 import { gitleaksInstallHint } from './checks.ts';
 import { type Finding, scanStagedTree } from './gitleaks.scan.ts';
 import { NomadFatal } from '../../core/utils.ts';
+import { tolerantMap } from './gitlink-lines.ts';
+import { fileToEdit, thenPush } from './source-file.ts';
+import { canRedact } from '../redact/redact.ts';
 
 // Re-export the staged-scan primitives (moved to commands/push/gitleaks.scan.ts to
 // keep both this module and commands/doctor/checks/shared.ts under the 200-line
@@ -41,19 +44,10 @@ export { type Finding, scanStagedTree };
 export const SESSION_PATH = /^shared\/projects\/[^/]+\/([^/]+)\.jsonl$/;
 
 /**
- * Extracts the session id from a subagent TRANSCRIPT path of the form
- * `shared/projects/<logical>/<id>/.../<file>.jsonl`. The nested entry MUST end
- * in `.jsonl` to distinguish a genuine subagent transcript from non-transcript
- * paths under the same directory (e.g. `memory/notes.md`, `README`).
- * Requiring `.jsonl` prevents "memory" from being captured as a session id when
- * the path is `shared/projects/<logical>/memory/notes.md`.
- *
- * Exported: `sessionIdFromFinding` in `commands/push/recovery/seams.ts` also
- * depends on the `.jsonl` anchor here (it previously carried a divergent,
- * unanchored copy that mis-captured `"memory"` as a session id). Do not drop
- * the `.jsonl` requirement in a future edit; both consumers rely on it.
+ * Captures the session id in the path of a file below a session's folder, such as a subagent
+ * transcript or a tool output. `memory/` is no session but sits next to them.
  */
-export const SUBAGENT_SESSION_PATH = /^shared\/projects\/[^/]+\/([^/]+)\/.*\.jsonl$/;
+export const SESSION_FILE_PATH = /^shared\/projects\/[^/]+\/(?!memory\/)([\w-]+)\/.+$/;
 
 /**
  * Legacy fallback FATAL emitted when no finding's File matches the session
@@ -158,49 +152,56 @@ export function formatOtherFinding(f: Finding): string {
   return `  ${escapeUnsafe(f.File)}${loc}  ${f.RuleID}`;
 }
 
+/** The files outside a session that the push menu can redact. */
+const REDACTABLE_PATH = /^shared\/(?:extras\/|skills\/[^/]+\/|projects\/[^/]+\/memory\/)/;
+
 /**
- * Build the per-finding hint line for an `Also found:` entry. When the
- * File path matches the subagent bucket pattern
- * `shared/projects/<logical>/<id>/...`, the session id is recovered and a
- * `nomad drop-session`/`nomad redact` hint names it explicitly. A project file
- * is copied in again by every push, so its hint points at the project. For any
- * other path, a manual-review fallback line is returned instead. Pure.
+ * Build the hint for an `Also found:` entry. It names the file to edit: this
+ * machine's own copy when push copies the file again, else the one in the sync
+ * repo. A file below a session's folder also gets the commands for that session.
  *
  * @param f The other-bucket finding.
- * @returns A hint line ready for inclusion in the FATAL message.
+ * @param map Parsed `path-map.json`.
+ * @param isMenuNew Whether the user has not been in the push menu yet, so it is worth naming.
+ * @returns The hint, ready for inclusion in the FATAL message.
  */
 // Exported only for direct unit tests (dynamic import in commands/push/gitleaks.test.ts).
 // fallow-ignore-next-line unused-export
-export function otherFindingHint(f: Finding): string {
-  const m = SUBAGENT_SESSION_PATH.exec(f.File);
-  if (m !== null) {
-    const sid = m[1];
-    // Defensive: regex guarantees group 1 when m !== null; unreachable at runtime.
-    /* c8 ignore next */
-    if (sid === undefined) return '  Review with: git diff --cached, then unstage manually.';
-    const shown = escapeUnsafe(sid);
-    return `  Recover with: nomad drop-session ${shown}  (or: nomad redact ${shown})`;
+export function otherFindingHint(
+  f: Finding,
+  map: PathMap = tolerantMap(repoHome()),
+  isMenuNew = true,
+): string {
+  const { path, isLocal } = fileToEdit(f, map);
+  const edit = `the secret from ${escapeUnsafe(path)} yourself${thenPush(f.File)}.`;
+  const sid = SESSION_FILE_PATH.exec(f.File)?.[1];
+  if (sid !== undefined) {
+    const redact = canRedact(sid) ? `  (or: nomad redact ${sid})` : '';
+    return `  Recover with: nomad drop-session ${sid}${redact}\n  Or remove ${edit}`;
   }
-  if (f.File.startsWith('shared/extras/')) {
-    return '  Run nomad push in a terminal: it offers Redact, or names the file to edit.';
-  }
-  return '  Review with: git diff --cached, then unstage manually.';
+  const menu =
+    isMenuNew && isLocal && REDACTABLE_PATH.test(f.File)
+      ? ' Or run nomad push in a terminal: the menu offers Redact if nomad can change the file.'
+      : '';
+  return `  Remove ${edit}${menu}`;
 }
 
 /**
  * Render the `other`-bucket body rows: one `formatOtherFinding` locator line
- * plus its `otherFindingHint` recovery line per finding. Shared by both
+ * plus its `otherFindingHint` recovery text per finding. Shared by both
  * branches of `buildSessionAwareFatal` (under an `Also found:` header when
  * sessions are also present, or as the primary finding list when they are
- * not). Pure.
+ * not). Reads `path-map.json` to name the files to edit.
  *
  * @param other - Non-session findings.
- * @returns The rendered row lines (two per finding).
+ * @param isMenuNew - See `otherFindingHint`.
+ * @returns The rendered rows (two per finding).
  */
-function renderOtherFindings(other: Finding[]): string[] {
+function renderOtherFindings(other: Finding[], isMenuNew: boolean): string[] {
   const lines: string[] = [];
+  const map = tolerantMap(repoHome());
   for (const f of other) {
-    lines.push(formatOtherFinding(f), otherFindingHint(f));
+    lines.push(formatOtherFinding(f), otherFindingHint(f, map, isMenuNew));
   }
   return lines;
 }
@@ -213,8 +214,8 @@ function renderOtherFindings(other: Finding[]): string[] {
  * When `bySession` is non-empty: a `gitleaks detected secrets in N session
  * transcript(s).` header, one block per affected session with a
  * `Recover with: nomad drop-session <id>` line, an optional `Also found:`
- * block for non-session paths, and a trailing `After recovery, re-run
- * nomad push.` line. The header carries a single clarifying note that the
+ * block for non-session paths, and a trailing `After recovery, run nomad
+ * push` line, with `--full-scan` when a finding is under `shared/projects/`. The header carries a single clarifying note that the
  * drop also clears any sibling subagent transcript directory for the
  * session, since those nested paths route to the `other` bucket and are
  * not listed per-session.
@@ -224,15 +225,17 @@ function renderOtherFindings(other: Finding[]): string[] {
  * reaches `bySession`): a `gitleaks detected secrets in N location(s):`
  * header followed by the same per-finding locator + recovery-hint lines, so
  * the subagent `nomad drop-session`/`nomad redact` hints are surfaced rather
- * than discarded behind the legacy fallback. Pure.
+ * than discarded behind the legacy fallback.
  *
  * @param bySession - Map of session id to per-RuleID counts (from `partitionFindings`).
  * @param other - Non-session findings for the `Also found:` block.
+ * @param isMenuNew - `false` once the user has answered the push menu.
  * @returns The formatted FATAL message string.
  */
 export function buildSessionAwareFatal(
   bySession: Map<string, Map<string, number>>,
   other: Finding[],
+  isMenuNew = true,
 ): string {
   if (bySession.size === 0 && other.length === 0) return LEGACY_FATAL;
   const lines: string[] = [];
@@ -252,15 +255,17 @@ export function buildSessionAwareFatal(
       );
     }
     if (other.length > 0) {
-      lines.push('', 'Also found:', ...renderOtherFindings(other));
+      lines.push('', 'Also found:', ...renderOtherFindings(other, isMenuNew));
     }
   } else {
     lines.push(
       `gitleaks detected secrets in ${other.length} location(s):`,
-      ...renderOtherFindings(other),
+      ...renderOtherFindings(other, isMenuNew),
     );
   }
-  lines.push('', 'After recovery, re-run nomad push.');
+  // Push skips a session file that is back to what it last sent, also in redacted form.
+  const isFull = bySession.size > 0 || other.some((f) => f.File.startsWith('shared/projects/'));
+  lines.push('', `After recovery, run nomad push${isFull ? ' --full-scan' : ' again'}.`);
   return lines.join('\n');
 }
 

@@ -36,10 +36,11 @@ import {
 } from './actions.ts';
 import { noteScanned } from './allow-gate.ts';
 import { redactBlocker } from './by-hand.ts';
+import { assertNoCopies, notingScan, withCopies } from './copies-left.ts';
 import { stageAll } from '../../held-files.ts';
 import { redactAllFindings } from './redact-all.ts';
 import { EXIT } from '../../../core/exit-codes.ts';
-import type { ScanFn } from '../gitleaks.scan.ts';
+import type { Finding, ScanFn } from '../gitleaks.scan.ts';
 import { scanFile } from '../gitleaks.scan.ts';
 import { buildSessionAwareFatal, partitionFindings } from '../gitleaks.ts';
 import type { LeakVerdict } from '../leak-verdict.ts';
@@ -219,6 +220,35 @@ function makeRealPrompt(): PromptFn {
 }
 
 /**
+ * Resolve the findings as {@link recoverFromLeak} does, then look for the values Redact found in the
+ * other files of the push: a copy that gitleaks does not see stops the push, or is added to the
+ * message when it stopped for something else.
+ *
+ * @param verdict The current leak verdict from `scanPushVerdict`.
+ * @param ts Backup timestamp created at the start of this push run.
+ * @param map Parsed `path-map.json` for session path resolution.
+ * @param deps Optional dependency overrides for testing.
+ * @returns The final clean `LeakVerdict` after all findings are resolved.
+ */
+export async function resolveLeakFindings(
+  verdict: LeakVerdict,
+  ts: string,
+  map: PathMap,
+  deps: RecoveryDeps = {},
+): Promise<LeakVerdict> {
+  const redacted = new Map<string, Finding>();
+  const scan = notingScan(deps.scan ?? scanFile, redacted);
+  let clean: LeakVerdict;
+  try {
+    clean = await recoverFromLeak(verdict, ts, map, { ...deps, scan });
+  } catch (err) {
+    throw withCopies(err, repoHome(), map, [...redacted.values()]);
+  }
+  assertNoCopies(repoHome(), map, [...redacted.values()]);
+  return clean;
+}
+
+/**
  * Resolve the gitleaks findings from `verdict` interactively (TTY path) or
  * via `--redact-all` (non-interactive batch path). On a non-TTY context with
  * no `--redact-all` flag, throws `NomadFatal` carrying the existing recovery
@@ -234,14 +264,14 @@ function makeRealPrompt(): PromptFn {
  * @param verdict The current leak verdict from `scanPushVerdict`.
  * @param ts Backup timestamp created at the start of this push run.
  * @param map Parsed `path-map.json` for session path resolution.
- * @param deps Optional dependency overrides for testing.
+ * @param deps The single-file scan, and optional dependency overrides for testing.
  * @returns The final clean `LeakVerdict` after all findings are resolved.
  */
-export async function resolveLeakFindings(
+async function recoverFromLeak(
   verdict: LeakVerdict,
   ts: string,
   map: PathMap,
-  deps: RecoveryDeps = {},
+  deps: RecoveryDeps & { scan: ScanFn },
 ): Promise<LeakVerdict> {
   const {
     isTTYCheck = isTTY,
@@ -250,7 +280,7 @@ export async function resolveLeakFindings(
     allowAll = false,
     allowRule,
     makePrompt: makePromptFn = makeRealPrompt,
-    scan = scanFile,
+    scan,
     rewrites,
     printLegend = printRecoveryLegend,
   } = deps;
@@ -312,7 +342,9 @@ export async function resolveLeakFindings(
       // returns undefined here; an explicit `=== 'skip'` needs no default.
       const unresolved = current.findings.filter((f) => actions.get(findingKey(f)) === 'skip');
       const { bySession, other } = partitionFindings(unresolved);
-      throw new NomadFatal(buildSessionAwareFatal(bySession, other), { code: EXIT.LEAK_BLOCKED });
+      throw new NomadFatal(buildSessionAwareFatal(bySession, other, false), {
+        code: EXIT.LEAK_BLOCKED,
+      });
     }
 
     const opts = { ts, map, nowMs, repo, scan, rewrites, changedFiles };

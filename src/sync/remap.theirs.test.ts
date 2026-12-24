@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import {
   appendFileSync,
   chmodSync,
+  cpSync,
   existsSync,
   linkSync,
   mkdirSync,
@@ -16,18 +17,19 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { dropSessionFromStaged } from '../commands/push/recovery/drop.ts';
 import { loadSelectionForPush } from '../commands/push/selection.ts';
-import { HOST, manifestPath, MAX_SESSION_FILE_BYTES } from '../core/config.ts';
+import { backupBase, HOST, manifestPath, MAX_SESSION_FILE_BYTES } from '../core/config.ts';
 import { encodePath } from '../core/utils.json.ts';
 import { g, gitInit, gitOut, makeBareOrigin } from '../test-support/git.ts';
 import { forgetMissingSessions } from './forget-missing.ts';
 import { knownFiles, readManifest, writeManifest, type Manifest } from './manifest.ts';
-import { noteRewrite, type Rewrites } from './remap.base.ts';
+import { noteRewrite, noteStaged, type Rewrites } from './remap.base.ts';
+import { blobInRepo } from './remap.theirs.ts';
 import { remapPull, remapPush } from './remap.ts';
 
 describe('session files another machine changed', () => {
@@ -109,6 +111,8 @@ describe('session files another machine changed', () => {
     recovery?: (rewrites: Rewrites) => void;
     /** Whether recovery leaves anything to commit. */
     isSent?: boolean;
+    /** Whether the push stops after recovery. */
+    isStopped?: boolean;
   };
   const namesIn = (all: string, re: RegExp): string[] =>
     (re.exec(all)?.[1] ?? '').replaceAll(`${P}/`, '').split(', ').filter(Boolean).sort();
@@ -122,7 +126,7 @@ describe('session files another machine changed', () => {
    * Dry run and real push, as `nomad push` does them but for the leak scan. Both must say the same
    * and list the same projects, and the dry run must change nothing.
    */
-  const push = ({ full = false, meanwhile, recovery, isSent = true }: Opts = {}) => {
+  const push = ({ full = false, meanwhile, recovery, isSent = true, isStopped }: Opts = {}) => {
     const old = readManifest(manifestPath());
     const sel = loadSelectionForPush(join(repo, 'path-map.json'), old, 'v', 'c', full);
     const opts = { selection: sel.selection, deleted: sel.deleted, old };
@@ -139,6 +143,10 @@ describe('session files another machine changed', () => {
         return result;
       }
       recovery?.(rewrites);
+      if (isStopped) {
+        result.recordRedacted!(rewrites, '20261222-000000');
+        return result;
+      }
       if (!isSent) {
         result.reportReplaced!(false);
         return result;
@@ -159,6 +167,8 @@ describe('session files another machine changed', () => {
   const redact = (rewrites: Rewrites, rel: string, body: string): void => {
     const file = join(local, rel);
     const before = statSync(file);
+    const saved = join(backupBase(), '20261222-000000', relative(join(root, '.claude'), file));
+    cpSync(file, saved, { force: false, preserveTimestamps: true });
     writeFileSync(file, body);
     noteRewrite(rewrites, file, before, statSync(file));
   };
@@ -740,6 +750,171 @@ describe('session files another machine changed', () => {
     const mine = readFileSync(join(local, 'n/a.md'), 'utf8');
     expect(push()).toMatchObject({ ...quiet, replaced: ['n/a.md'] });
     expect(inRepo('n/a.md')).toBe(mine);
+  });
+
+  describe('after a push that stopped after Redact', () => {
+    const old = 'token old\n';
+    const mine = '[REDACTED:x] old\n';
+    const redactIt = (rewrites: Rewrites): void => redact(rewrites, 'n/a.md', mine);
+    /** Start a push that redacts `n/a.md` next to a new file, and stops. */
+    const stop = (recovery = redactIt): string => {
+      here('new.jsonl', '1\n');
+      return push({ recovery, isStopped: true }).all;
+    };
+
+    it.each<[string, () => void]>([
+      ['with a record', () => undefined],
+      ['with the record of an older nomad', makeOld],
+      ['without a record', () => rmSync(manifestPath())],
+    ])('keeps a newer version from elsewhere, %s', (_name, prepare) => {
+      sent({ 'n/a.md': old });
+      prepare();
+      there({ 'n/a.md': 'theirs' });
+      stop();
+      expect(push()).toMatchObject({ ...quiet, kept: ['n/a.md'] });
+      expect(inRepo('n/a.md')).toBe('theirs');
+      expect(push()).toMatchObject(quiet);
+    });
+
+    it('keeps a version that came after it stopped, also when it stopped twice', () => {
+      sent({ 'n/a.md': `${old}token\n` });
+      stop((rewrites) => redact(rewrites, 'n/a.md', `${mine}token\n`));
+      rmSync(backupBase(), { recursive: true });
+      stop((rewrites) => redact(rewrites, 'n/a.md', `${mine}${mine}`));
+      there({ 'n/a.md': 'theirs' });
+      expect(push()).toMatchObject({ kept: ['n/a.md'], replaced: [] });
+      expect(inRepo('n/a.md')).toBe('theirs');
+    });
+
+    it('keeps a version that came after it stopped, when there was no record', () => {
+      sent({ 'n/a.md': old });
+      rmSync(manifestPath());
+      stop();
+      there({ 'n/a.md': 'theirs' });
+      expect(push()).toMatchObject({ kept: ['n/a.md'], replaced: [] });
+    });
+
+    it('keeps a newer version when only an earlier push left something to send', () => {
+      sent({ 'n/a.md': old });
+      put(join(repo, P, 'left.jsonl'), '1\n');
+      push({ recovery: redactIt, isStopped: true });
+      there({ 'n/a.md': 'theirs' });
+      expect(push()).toMatchObject({ kept: ['n/a.md'], replaced: [] });
+    });
+
+    it('keeps a newer version of a file that only a pull brought here', () => {
+      sent({ 'o.jsonl': '1\n' });
+      there({ 'n/a.md': old });
+      pull();
+      there({ 'n/a.md': 'theirs' });
+      stop();
+      expect(readManifest(manifestPath())!.files).not.toHaveProperty([join(local, 'n/a.md')]);
+      expect(push()).toMatchObject({ kept: ['n/a.md'], replaced: [] });
+    });
+
+    it('sends the file when no other machine changed it', () => {
+      sent({ 'n/a.md': old });
+      stop();
+      expect(push()).toMatchObject(quiet);
+      expect(inRepo('n/a.md')).toBe(mine);
+    });
+
+    it.each<[string, (rewrites: Rewrites) => void]>([
+      [
+        'before Redact',
+        (rewrites) => {
+          here('n/a.md', `${old}edited`);
+          redact(rewrites, 'n/a.md', `${mine}edited`);
+        },
+      ],
+      [
+        'after Redact',
+        (rewrites) => {
+          redactIt(rewrites);
+          here('n/a.md', `${mine}edited`);
+        },
+      ],
+      [
+        'between two rounds of Redact',
+        (rewrites) => {
+          redactIt(rewrites);
+          here('n/a.md', `${mine}token edited`);
+          redact(rewrites, 'n/a.md', `${mine}[REDACTED:x] edited`);
+        },
+      ],
+    ])('sends a file that was edited here %s', (_name, recovery) => {
+      sent({ 'n/a.md': old });
+      there({ 'n/a.md': 'theirs' });
+      stop(recovery);
+      const edited = readFileSync(join(local, 'n/a.md'), 'utf8');
+      expect(push()).toMatchObject({ kept: [], replaced: ['n/a.md'] });
+      expect(inRepo('n/a.md')).toBe(edited);
+    });
+
+    /** What Redact does to the copy of `n/a.md` in the sync repo, which is `theirs` with a secret. */
+    const redactBoth = (rewrites: Rewrites, body = '[REDACTED:x] theirs'): void => {
+      redactIt(rewrites);
+      const path = `${P}/n/a.md`;
+      const from = blobInRepo(repo, path)!;
+      put(join(repo, path), body);
+      noteStaged(rewrites, join(local, 'n/a.md'), { from, to: blobInRepo(repo, path)! });
+    };
+
+    it.each([
+      ['does not name', () => undefined, []],
+      ['names', () => put(join(repo, P, 'n/a.md'), 'edited by hand'), ['n/a.md']],
+      ['names', () => put(join(repo, P, 'n/a.md'), '[REDACTED:x] theirs, more'), ['n/a.md']],
+    ])(
+      '%s a version from elsewhere that a pull brought here after it stopped (%#)',
+      (_name, meanwhile, replaced) => {
+        sent({ 'n/a.md': old });
+        there({ 'n/a.md': 'token theirs' });
+        stop(redactBoth);
+        meanwhile();
+        pull();
+        expect(push()).toMatchObject({ kept: [], replaced });
+        expect(inRepo('n/a.md')).not.toBe('token theirs');
+      },
+    );
+
+    it('knows a version from elsewhere also after two rounds of Redact', () => {
+      sent({ 'n/a.md': old });
+      there({ 'n/a.md': 'token theirs token' });
+      stop((rewrites) => {
+        redactBoth(rewrites, '[REDACTED:x] theirs token');
+        redactBoth(rewrites, '[REDACTED:x] theirs [REDACTED:x]');
+      });
+      pull();
+      expect(push()).toMatchObject(quiet);
+      expect(inRepo('n/a.md')).toBe('[REDACTED:x] theirs [REDACTED:x]');
+    });
+
+    it.runIf(process.platform !== 'win32')('knows a link to nothing in the sync repo', () => {
+      symlinkSync('nowhere', join(repo, 'dangling'));
+      expect(blobInRepo(repo, 'dangling')).toMatch(/^[0-9a-f]{40}$/);
+      expect(blobInRepo(repo, 'missing')).toBeUndefined();
+    });
+
+    it('notes nothing about a synced copy whose local file Redact left as it was', () => {
+      const rewrites: Rewrites = new Map();
+      noteStaged(rewrites, join(local, 'n/a.md'), { from: 'a', to: 'b' });
+      expect(rewrites.size).toBe(0);
+    });
+
+    it('makes no record for a change made here', () => {
+      sent({ 'n/a.md': old });
+      rmSync(manifestPath());
+      here('n/a.md', `${old}edited`);
+      stop((rewrites) => redact(rewrites, 'n/a.md', `${mine}edited`));
+      expect(existsSync(manifestPath())).toBe(false);
+    });
+
+    it('warns when it cannot be recorded', () => {
+      sent({ 'n/a.md': old });
+      rmSync(manifestPath());
+      mkdirSync(join(manifestPath(), 'in the way'), { recursive: true });
+      expect(stop()).toContain('could not record what Redact changed');
+    });
   });
 
   it('looks again at files that were dropped, also when they were redacted or kept first', () => {

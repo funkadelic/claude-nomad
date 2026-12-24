@@ -192,6 +192,31 @@ function scanSubtreeFiles(
   return failed;
 }
 
+/** The secret of a finding, or all of the matched text when the report has no secret. */
+export const secretOf = ({
+  Secret = '',
+  Match,
+}: Pick<RedactFinding, 'Secret' | 'Match'>): string => (Secret === '' ? Match : Secret);
+
+/**
+ * Scan a rewritten file for the secrets that were to go.
+ *
+ * @param path The rewritten file.
+ * @param stagedRel Repo path push stages it at.
+ * @param targets The findings that were to go.
+ * @param scan Scan function that reports real values.
+ * @returns The findings that are still there, or `null` when the scan failed.
+ */
+export function findLeft(
+  path: string,
+  stagedRel: string | undefined,
+  targets: readonly RedactFinding[],
+  scan: ScanFn,
+): RedactFinding[] | null {
+  const gone = new Set(targets.map(secretOf));
+  return scan(path, { stagedRel })?.filter((f) => gone.has(secretOf(f))) ?? null;
+}
+
 /** Replace all of an open file's content. */
 export function overwrite(fd: number, text: string): void {
   const bytes = Buffer.from(text);

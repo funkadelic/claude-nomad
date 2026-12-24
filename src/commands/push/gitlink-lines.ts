@@ -22,7 +22,7 @@ const COPIED_DEPTH: ReadonlyMap<string, number> = new Map([
 ]);
 
 /** Parsed `path-map.json`, or an empty map when the file is missing or unreadable. */
-function tolerantMap(repo: string): PathMap {
+export function tolerantMap(repo: string): PathMap {
   try {
     return readPathMap(join(repo, 'path-map.json'));
   } catch {

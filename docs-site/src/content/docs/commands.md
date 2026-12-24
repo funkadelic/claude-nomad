@@ -520,7 +520,8 @@ and asks first. Pass `--yes` to skip the question; without a terminal, `--yes` i
 
 Replace secrets in a session's local transcripts, including its subagent transcripts, after backing
 them up. Refuses a session that changed in the last 5 minutes, because Claude Code may still be
-writing to it. Safe to run again. See [Recovery flows](/claude-nomad/recovery/#nomad-redact).
+writing to it. Exits with an error if a secret it was to replace is still there afterwards; a dry run
+only warns. Safe to run again. See [Recovery flows](/claude-nomad/recovery/#nomad-redact).
 
 | Flag | Description |
 | ---- | ----------- |

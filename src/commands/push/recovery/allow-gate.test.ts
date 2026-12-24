@@ -144,7 +144,7 @@ describe('applyDeferredAllows', () => {
 
 it.each([
   ['did not allow every secret', ['allow', 'redact'], true],
-  ['may have changed', ['allow', 'allow'], false],
+  ['git could not check whether the file changed', ['allow', 'allow'], false],
 ] as const)('escapes the file name in the notice that says %s', (part, answers, isKnown) => {
   const file = 'shared/skills/s/a\nfake line.md';
   const found = [sessionFinding(1, file), sessionFinding(51, file)];

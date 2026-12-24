@@ -18,10 +18,11 @@ import { dirname, join, relative, sep } from 'node:path';
 import type { PathMap } from '../../../core/config.ts';
 import { backupBase, claudeHome, HOST, repoHome } from '../../../core/config.ts';
 import { assertSafeLogical } from '../../../core/config.sharedDirs.guard.ts';
-import { noteRewrite, type Rewrites } from '../../../sync/remap.base.ts';
+import { noteRewrite, noteStaged, type Rewrites } from '../../../sync/remap.base.ts';
 import { assertPlainProjectsRoot, obstruction } from '../../../sync/remap.selective.ts';
+import { blobInRepo } from '../../../sync/remap.theirs.ts';
 import { applyRedactions, isEachLocated } from '../../redact/core.ts';
-import { resolveLiveTranscript } from '../../redact/redact.ts';
+import { linkBlocker, resolveLiveTranscript } from '../../redact/redact.ts';
 import {
   applySubtreeRedactions,
   type DirtyFile,
@@ -35,6 +36,7 @@ import { escapeUnsafe } from '../../../core/escape-unsafe.ts';
 import { encodePath } from '../../../core/utils.json.ts';
 import { log, warn } from '../../../core/utils.ts';
 import { isAnyLeft } from './redact-file.ts';
+import { thenPush } from '../source-file.ts';
 import { withRedactProgress } from './progress.ts';
 import { sessionIdFromFinding } from './seams.ts';
 
@@ -93,6 +95,8 @@ export function preflightRedactable(f: Finding, map: PathMap, nowMs: () => numbe
   if (sid === null) return 'a finding has no resolvable session id (not a session transcript)';
   const localPath = resolveLiveTranscript(sid);
   if (localPath === null) return `session ${sid}: local transcript not found`;
+  const blocker = linkBlocker(localPath);
+  if (blocker !== null) return `session ${sid}: ${blocker}`;
   const sessionDir = join(dirname(localPath), sid);
   const subtreeFiles = listSubtreeFiles(sessionDir);
   if (isSubtreeActive(localPath, subtreeFiles, nowMs())) {
@@ -140,12 +144,22 @@ function editRegular(path: string, edit: (text: string) => string | null): boole
   }
 }
 
+/** Git blob of a staged copy; `undefined` when there is none or git cannot tell. */
+function blobOf(staged: string): string | undefined {
+  try {
+    return blobInRepo(repoHome(), relative(repoHome(), staged));
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * Make the same redactions in the staged copies. They are edited, not replaced by the local files:
  * push keeps another machine's newer version of a file in place, and leaves out files that are too
  * large or were dropped. Such a version can hold secrets of its own, so it is scanned too.
  *
  * @param scanStaged - Scans a staged copy; `null` when that fails.
+ * @param rewrites - Gets what changed in each copy.
  * @returns `isDone` is `false` when a staged copy could not be scanned, and so was not changed.
  *   `unlocated` has the copies that can still hold a secret, as one was not in them as reported.
  */
@@ -154,6 +168,7 @@ function redactStaged(
   localDir: string,
   stagedDir: string,
   scanStaged: (path: string) => DirtyFile['findings'] | null,
+  rewrites: Rewrites,
 ): { isDone: boolean; unlocated: DirtyFile[] } {
   let isDone = true;
   const unlocated: DirtyFile[] = [];
@@ -161,6 +176,7 @@ function redactStaged(
     const staged = join(stagedDir, relative(localDir, path));
     if (obstruction(stagedDir, staged) !== undefined) continue;
     const isTranscript = staged.endsWith('.jsonl');
+    const from = blobOf(staged);
     const isEdited = editRegular(staged, (text) => {
       const same = applyRedactions(text, findings, isTranscript);
       if (same === readFileSync(path, 'utf8')) return same;
@@ -170,6 +186,8 @@ function redactStaged(
       return applyRedactions(text, [...findings, ...own], isTranscript);
     });
     isDone &&= isEdited;
+    const to = blobOf(staged);
+    if (from !== undefined && to !== undefined) noteStaged(rewrites, path, { from, to });
   }
   return { isDone, unlocated };
 }
@@ -237,6 +255,13 @@ export function applyRedact(
     );
   }
 
+  const blocker = linkBlocker(localPath);
+  if (blocker !== null) {
+    return refuse(
+      `did not redact session ${sid}: ${escapeUnsafe(blocker)}; choose Skip or Drop session.`,
+    );
+  }
+
   // Derive the session dir (lives alongside the main jsonl) and enumerate the
   // whole subtree so guard and redaction scopes match the push staging scope.
   const sessionDir = join(dirname(localPath), sid);
@@ -287,17 +312,18 @@ export function applyRedact(
       const scanStaged = (path: string): Finding[] | null =>
         scan(path, { stagedRel: relative(repo, path) });
       const localDir = dirname(localPath);
-      const staged = redactStaged(result.dirty, localDir, stagedProjectDir, scanStaged);
+      const staged = redactStaged(result.dirty, localDir, stagedProjectDir, scanStaged, rewrites);
       const leftIn = (dir: string, files: DirtyFile[]): string[] =>
         files
           .filter(({ path, findings }) =>
             isAnyLeft(path, join(stagedDir, relative(dir, path)), findings, scan),
           )
           .map(({ path }) => path);
-      const left = [
-        ...leftIn(localDir, result.unlocated),
-        ...leftIn(stagedProjectDir, staged.unlocated),
-      ];
+      const own = leftIn(localDir, result.unlocated);
+      // Push copies this machine's file again, so where that has the secret too, it is the one to edit.
+      const isOnlyStaged = (path: string): boolean =>
+        !own.includes(join(localDir, relative(stagedProjectDir, path)));
+      const left = [...own, ...leftIn(stagedProjectDir, staged.unlocated).filter(isOnlyStaged)];
       return { ...result, left, failed: staged.isDone ? [] : [stagedProjectDir] };
     },
     redacted,
@@ -312,7 +338,7 @@ export function applyRedact(
   if (outcome.changed.length > 0) return false;
   if (outcome.left.length > 0) {
     return refuse(
-      `could not remove every secret from session ${sid}. Edit ${outcome.left.map(escapeUnsafe).join(', ')} yourself, or choose Drop session. ` +
+      `could not remove every secret from session ${sid}. Edit ${outcome.left.map(escapeUnsafe).join(', ')} yourself${thenPush(stagedDir)}, or choose Drop session. ` +
         `Files that were changed are saved in ${escapeUnsafe(join(backupBase(), ts))}`,
     );
   }

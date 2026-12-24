@@ -7,6 +7,7 @@ export const MINUTES: Record<string, number> = {
   'src/integration/push-before-pull.test.ts': 8.5,
   'src/integration/push-keeps-other-files.test.ts': 8,
   'src/integration/push-keeps-other-files.skills.test.ts': 7.5,
+  'src/integration/push-redact-stops.test.ts': 6.9,
   'src/sync/remap.theirs.test.ts': 6.3,
   'src/integration/push-allow-entries.test.ts': 5.8,
   'src/sync/synced-record.test.ts': 4.6,

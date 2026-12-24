@@ -20,9 +20,11 @@ import { backupBeforeWrite, backupRepoWrite } from '../../../core/utils.fs.ts';
 import { log, warn } from '../../../core/utils.ts';
 import { obstruction } from '../../../sync/remap.selective.ts';
 import { escapeUnsafe } from '../../../sync/settings-classify.ts';
-import { applyRedactions, isEachLocated } from '../../redact/core.ts';
+import { applyRedactions, isEachLocated, type RedactFinding } from '../../redact/core.ts';
+import { findLeft, secretOf } from '../../redact/subtree.ts';
 import { isSystemError } from '../copy-step.ts';
 import type { Finding, ScanFn } from '../gitleaks.scan.ts';
+import { thenPush } from '../source-file.ts';
 import { withRedactProgress } from './progress.ts';
 
 /** One file to redact. */
@@ -96,10 +98,6 @@ export function writeBlocker(path: string, stagedRel: string): string | null {
 const changedMeanwhile = (): Error =>
   Object.assign(new Error('it changed while nomad was redacting it'), { code: 'EBUSY' });
 
-/** The secret of a finding, or all of the matched text when the report has no secret. */
-const secretOf = ({ Secret = '', Match }: Pick<Finding, 'Secret' | 'Match'>): string =>
-  Secret === '' ? Match : Secret;
-
 /**
  * Whether a scan of a rewritten file still finds one of the secrets that were to go, or fails.
  *
@@ -111,12 +109,10 @@ const secretOf = ({ Secret = '', Match }: Pick<Finding, 'Secret' | 'Match'>): st
 export function isAnyLeft(
   path: string,
   stagedRel: string,
-  targets: readonly Pick<Finding, 'Secret' | 'Match'>[],
+  targets: readonly RedactFinding[],
   scan: ScanFn,
 ): boolean {
-  const gone = new Set(targets.map(secretOf));
-  const found = scan(path, { stagedRel });
-  return found === null || found.some((f) => gone.has(secretOf(f)));
+  return findLeft(path, stagedRel, targets, scan)?.length !== 0;
 }
 
 /**
@@ -193,12 +189,14 @@ export function redactLocalFile(
  * @param target - The file.
  * @param outcome - What `redactLocalFile` returned.
  * @param saved - Folder with the original (default: this run's backup folder).
+ * @param toEdit - The file to edit when a secret is left (default: the target).
  * @returns Whether every secret that was to go is gone.
  */
 function reportRedact(
-  { path, label, ts }: RedactTarget,
+  { path, stagedRel, label, ts }: RedactTarget,
   { state, count, isChanged, error }: RedactOutcome,
   saved = join(backupBase(), ts),
+  toEdit = path,
 ): boolean {
   const name = escapeUnsafe(label);
   const where = escapeUnsafe(path);
@@ -209,7 +207,9 @@ function reportRedact(
   } else if (state === 'clean') {
     log(`nothing to redact in ${name}; choose Skip.`);
   } else if (state === 'left') {
-    log(`could not remove every secret from ${name}. ${changed}Edit ${where} yourself.`);
+    log(
+      `could not remove every secret from ${name}. ${changed}Edit ${escapeUnsafe(toEdit)} yourself${thenPush(stagedRel)}.`,
+    );
   } else if (error === undefined) {
     log(`re-scan of ${name} failed; choose Skip.`);
   } else {
@@ -257,8 +257,10 @@ export function redactBoth(
     backup: () => backupRepoWrite(staged, ts, repo),
     copy: false,
   });
-  const isSentDone = reportRedact(theirs, sent, join(backupBase(), ts, 'repo'));
   const own = redactLocalFile(target, scan, { backup, copy: false });
+  // Push copies this machine's file again, so where that has the secret too, it is the one to edit.
+  const toEdit = own.state === 'left' ? path : staged;
+  const isSentDone = reportRedact(theirs, sent, join(backupBase(), ts, 'repo'), toEdit);
   // A local file that is clean already needs no word.
   const isOwnDone = own.state === 'clean' || reportRedact(target, own, saved);
   if (!isSame()) {

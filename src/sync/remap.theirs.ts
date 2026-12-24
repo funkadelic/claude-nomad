@@ -7,6 +7,7 @@ import { cpSync, lstatSync, mkdirSync, mkdtempSync, readlinkSync, rmSync, statSy
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve, sep } from 'node:path';
 
+import { lexists } from '../core/fs-presence.ts';
 import { gitCaptureRaw } from '../core/utils.ts';
 import { hashFile, knownFiles, type Manifest } from './manifest.ts';
 import { isGrownEntry } from './remap.grown.ts';
@@ -138,6 +139,12 @@ export function blobsHere(repo: string, paths: string[]): Map<string, string> {
   return blobs;
 }
 
+/** Git blob of the sync repo's file at a repo path, or `undefined` when there is none. */
+export function blobInRepo(repo: string, path: string): string | undefined {
+  const file = join(repo, path);
+  return lexists(file) ? blobsHere(repo, [file]).get(file) : undefined;
+}
+
 /**
  * Whether the local transcript `src` is still what was last in sync here, and another version took
  * its place at `path` since. `false` when git cannot tell, or upstream never had the local one.
@@ -205,6 +212,7 @@ function isCommit(repo: string, ref: string): boolean {
 /** Whether the local file is the one that was last in sync here, and not a change made here. */
 function isOldCopy(t: Theirs, { src, path, theirs }: Open, blob: string, past: Past): boolean {
   const base = t.record[src];
+  if (blob === base?.redacted) return true;
   if (base?.blob !== undefined) return blob === base.blob || past.isRecent(path, blob);
   if (past.wasSynced(path, blob)) return true;
   const { size } = lstatSync(src);
