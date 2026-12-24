@@ -8,6 +8,7 @@ import {
   openSync,
   renameSync,
   rmdirSync,
+  rmSync,
   statSync,
   symlinkSync,
   writeFileSync,
@@ -251,8 +252,8 @@ export function ensureClaudeHome(dryRun: boolean): void {
 
 /**
  * Create a symlink at `linkPath` pointing to `target`, idempotently. No-op if
- * a symlink already exists at `linkPath`; dies if a non-symlink exists there
- * (caller should pre-scan and back up first; see `applySharedLinks`).
+ * a symlink already exists at `linkPath`, unless its target is gone: then it is
+ * replaced. Dies if a non-symlink exists there (caller should pre-scan and back up first; see `applySharedLinks`).
  */
 export function ensureSymlink(linkPath: string, target: string): void {
   if (existsSync(linkPath)) {
@@ -260,6 +261,8 @@ export function ensureSymlink(linkPath: string, target: string): void {
     die(`${linkPath} exists and is not a symlink. Move it aside first.`);
   }
   mkdirSync(dirname(linkPath), { recursive: true });
+  // Only a link to nowhere can still be here, such as one from a machine with other paths.
+  rmSync(linkPath, { force: true });
   symlinkSync(target, linkPath);
   log(`linked ${linkPath} -> ${target}`);
 }

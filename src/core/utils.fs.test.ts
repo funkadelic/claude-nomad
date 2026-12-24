@@ -5,6 +5,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readlinkSync,
   type renameSync,
   rmSync,
   statSync,
@@ -321,6 +322,16 @@ describe('ensureSymlink', () => {
     writeFileSync(linkPath, 'pre-existing regular file');
     expect(() => ensureSymlink(linkPath, target)).toThrow(NomadFatal);
     expect(() => ensureSymlink(linkPath, target)).toThrow(/exists and is not a symlink/);
+  });
+
+  it.skipIf(process.platform === 'win32')('replaces a link whose target is gone', async () => {
+    const { ensureSymlink } = await import('./utils.fs.ts');
+    const target = join(testDir, 'target.txt');
+    const linkPath = join(testDir, 'link');
+    writeFileSync(target, 'target-content');
+    symlinkSync(join(testDir, 'gone'), linkPath);
+    ensureSymlink(linkPath, target);
+    expect(readlinkSync(linkPath)).toBe(target);
   });
 
   it('creates the symlink when linkPath does not exist yet', async () => {
