@@ -34,6 +34,13 @@ or someone breaks into it, these become risks:
   themselves. Nomad checks the overlay for patterns that are too broad, but that only catches
   mistakes. Someone can still write a pattern that gets past it.
 
+- **An allow entry has a hash of the lines you allowed.** Those lines are usually in the same repo,
+  so the hash adds nothing for someone who can read it. If you allow a line and then redact it
+  before the push goes through, the entry and its hash are sent, but not the text. The hash also
+  stays in the Git history if you later remove the secret there. A long random token cannot be
+  worked out from the hash, but a short password could be guessed. If you make the repo public,
+  change every real secret that was ever in it.
+
 - **`nomad update` installs from npm.** It runs `npm update -g claude-nomad`, so a compromised
   release or dependency could run code on your machine. That is the same trust you give any tool you
   install from npm.

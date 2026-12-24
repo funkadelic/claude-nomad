@@ -547,7 +547,11 @@ describe('resolveLeakFindings - TTY Allow action -> re-scan clean -> returns', (
 
     expect(appendMock).toHaveBeenCalledOnce();
     expect(appendMock).toHaveBeenCalledWith(
-      'shared/projects/my-proj/abc123.jsonl:github-pat:1',
+      [
+        expect.objectContaining({
+          Fingerprint: 'shared/projects/my-proj/abc123.jsonl:github-pat:1',
+        }),
+      ],
       expect.any(String),
     );
     expect(result.leak).toBe(false);

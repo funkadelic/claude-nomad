@@ -1488,9 +1488,8 @@ describe.skipIf(!hasGitleaks)('previewPushLeaks: real gitleaks integration', () 
   });
 
   it('.gitleaksignore suppresses a finding in delta scan (fingerprint honored)', async () => {
-    // Write a secret into memory/notes.md, run a full scan to capture the
-    // fingerprint, write it to .gitleaksignore, then verify the delta scan
-    // returns clean.
+    // Write a secret into memory/notes.md, run a full scan, allow what it finds,
+    // then verify the delta scan returns clean.
     const logical = 'my-project';
     const localPath = join(env.testHome, 'my-project');
     const encoded = encodePath(localPath);
@@ -1512,9 +1511,8 @@ describe.skipIf(!hasGitleaks)('previewPushLeaks: real gitleaks integration', () 
     process.exitCode = env.originalExitCode;
     expect(fullVerdict.findings.length).toBeGreaterThan(0);
 
-    // Write all fingerprints to .gitleaksignore so the delta scan suppresses them.
-    const ignoreContent = fullVerdict.findings.map((f) => f.Fingerprint).join('\n') + '\n';
-    writeFileSync(join(env.repoUnderHome, '.gitleaksignore'), ignoreContent);
+    const { appendGitleaksIgnore } = await import('../redact/core.ts');
+    appendGitleaksIgnore(fullVerdict.findings, env.repoUnderHome);
 
     vi.resetModules();
     const { previewPushLeaks: plDelta } = await import('./preview.ts');

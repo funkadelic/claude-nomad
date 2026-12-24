@@ -128,9 +128,6 @@ Good to know on native Windows (WSL2 behaves like Linux):
 - **This copy step skips your secrets:** your Claude login and credential files, per-host settings,
   prompt history, stats cache, and files named like a credential, such as `.env` or a private key.
   Session transcripts are synced separately.
-- **Allowed findings may not carry over.** gitleaks records the file path with backslashes on native
-  Windows and forward slashes elsewhere. A finding you allowed on native Windows can come up again
-  on macOS, Linux or WSL2, and the reverse. Allow it again there.
 - **Long paths.** Session folders can go past the 260-character path limit. `nomad doctor` warns if
   `git config core.longpaths` or the `LongPathsEnabled` registry value is off. Turn both on.
 - **Line endings.** `nomad init` writes a `.gitattributes` with `* -text`, so Git never converts

@@ -85,8 +85,8 @@ Good to know:
 - If the flagged text is not in the file as reported, nothing is changed and you see
   `no redaction applied`. Check the file by hand. Push still blocks a real leak.
 - If any file in the session cannot be scanned, nothing is changed and redact exits with an error.
-- Values you allowed in `.gitleaksignore` are left alone. To redact one, delete its line there and
-  run redact again.
+- Values you allowed in `.gitleaksignore` are left alone. To redact one, delete its lines there
+  and run redact again.
 
 ## Recovery flow: gitleaks FATAL on a session JSONL
 
@@ -118,7 +118,8 @@ What to do:
    `~/.claude/projects/<encoded>/<sid-aaaa>.jsonl` and the `<sid-aaaa>/` folder next to it and run
    `nomad drop-session <sid-aaaa>`. `nomad drop-session` alone is not enough, because the next push
    copies the local file again.
-2. **A false positive.** Allow it with `nomad allow <fingerprint>` or `nomad push --allow <rule>`.
+2. **A false positive.** Allow it with `nomad push --allow <rule>`, or with
+   `nomad allow <fingerprint>` after a push that stopped on it.
    For a pattern that keeps coming back, add it to an
    [overlay](#customizing-the-allowlist-with-an-overlay).
 
@@ -166,9 +167,10 @@ What the choices do:
   that changed in the last 5 minutes or that cannot be scanned; choose Drop or Skip.
   If you edit the file while the menu is open, your new version is not sent. Nomad says so; run
   `nomad push` again before the next pull or sync, which can replace it.
-- **Allow** adds the finding to `.gitleaksignore`. Use it for false positives only. The entry is
-  tied to the line number, so you are asked again if the text moves. An entry made on native Windows
-  does not work on macOS, Linux or WSL2, or the reverse; allow it again there.
+- **Allow** adds the finding to `.gitleaksignore`. Use it for false positives only. It covers only
+  the text that nomad scanned, on the lines it was found on. If those lines change to something you
+  have not allowed, for example because a real token replaces an example, nomad asks again. It also
+  asks again if the lines move and are scanned again.
 - **Drop session** takes this machine's changes to the session out of this push. If the session was
   synced before, the synced copy stays as it was. Your local file stays too, so the next push finds
   the secret again, unless you redact or delete it, or a pull replaces the file first. Drop does not
@@ -192,11 +194,32 @@ Without a terminal there is no menu, and the push stops. These flags work withou
 - `nomad push --allow <rule>` allows every finding of one gitleaks rule, such as `generic-api-key`.
 - `nomad push --allow-all` allows every current finding.
 
-You can also allow a finding before you push with `nomad allow <fingerprint>...`.
+You can also run `nomad allow <fingerprint>...` after a push that stopped, and then push again.
 
 After `--redact-all`, `--allow` or `--allow-all`, push scans again and stops if a finding is left.
 The allow entries from that run are then removed again. You can use only one of these flags at a
 time, and not with `--dry-run`.
+
+### What an allow entry looks like
+
+```text
+# nomad-allow <hash> shared/skills/my-skill/SKILL.md:github-pat:12
+shared/skills/my-skill/SKILL.md:github-pat:12
+```
+
+The hash is made from the file name, the rule and the text of the allowed lines. A second Allow for
+the same line adds another comment, and both texts are then allowed. Nomad never removes an entry
+from an earlier push. To take one back, delete its lines.
+
+An entry without the comment, from an older nomad or written by hand, counts only while the line is
+the same as in the last commit of the sync repo. If the line changed, nomad asks once and adds the
+comment when you allow it.
+
+Older versions of nomad, and gitleaks when you run it yourself in the sync repo, skip the comment.
+They still hide anything that the rule finds on that line, so update nomad on every machine.
+
+If two machines allow findings before either one has the other's entries, the next push or pull can
+stop on a Git conflict in `.gitleaksignore`. Keep the lines of both sides.
 
 ## Recovery flow: a secret in a memory note
 

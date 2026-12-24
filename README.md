@@ -190,8 +190,7 @@ at its permissions in the sync repo rather than to restore anything.
 ```
 
 See the full explainer at <https://funkadelic.github.io/claude-nomad/quickstart/#windows> for how
-the copy-sync behaves on pull and push, why a `.gitleaksignore` allow entry may not travel to a
-macOS, Linux, or WSL2 host, the 260-character path limit, and the line-endings setting.
+the copy-sync behaves on pull and push, the 260-character path limit, and the line-endings setting.
 
 ### Make your sessions follow you
 
@@ -311,8 +310,11 @@ a recovery hint (non-TTY/CI). These non-interactive recovery paths are available
 - `nomad push --allow <rule>`: record findings matching one gitleaks rule id as false positives
   (appends their fingerprints to `.gitleaksignore`), then re-scan and push.
 - `nomad push --allow-all`: record every current finding as a false positive, then re-scan and push.
-- `nomad allow <fingerprint>...`: pre-record specific fingerprints in `.gitleaksignore` without
-  going through a push cycle.
+- `nomad allow <fingerprint>...`: after a push that stopped, record specific findings in
+  `.gitleaksignore`. Then push again.
+
+An allow entry covers only the text that was scanned. If the line changes, nomad asks again. Older
+versions still go by the line number alone, so update nomad on every machine.
 
 All allow paths always re-scan after writing the allowlist; a surviving finding still aborts the
 push. See [Recovery flows](https://funkadelic.github.io/claude-nomad/recovery/) for the full

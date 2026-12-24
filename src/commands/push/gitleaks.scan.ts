@@ -11,24 +11,16 @@
  * `gitleaks.filtered.ts` for the clean-filter re-scan, which imports only types back); no cycle.
  */
 
-import { execFileSync, type ExecFileSyncOptions } from 'node:child_process';
-import {
-  closeSync,
-  copyFileSync,
-  fstatSync,
-  mkdirSync,
-  mkdtempSync,
-  openSync,
-  readFileSync,
-  readSync,
-  rmSync,
-} from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 
 import { GITLEAKS_SCAN_TIMEOUT_MS, repoHome } from '../../core/config.ts';
+import { type TextsOf, textsFrom, textsInGit, withoutAllowed } from './allow-entries.ts';
 import { resolveTomlConfig } from './gitleaks.config.ts';
 import { withFilteredFindings } from './gitleaks.filtered.ts';
+import { runOnIndex } from './gitleaks.run.ts';
 import {
   forceTextDiff,
   removeScratch,
@@ -81,6 +73,8 @@ export type Finding = {
    * when `Secret`/`Match` are redacted. Absent on older gitleaks reports.
    */
   Entropy?: number;
+  /** Hash of the lines the finding is on, added by nomad (`allow-entries.ts`). Absent when they could not be read. */
+  TextHash?: string;
 };
 
 /**
@@ -178,55 +172,7 @@ function resolveScanFailure(
   return report;
 }
 
-/**
- * Env for the gitleaks process. gitleaks runs its own `git diff` and reports
- * "no leaks" when that diff fails or is colored, so it skips the global and
- * system git config (`noGlobal` is a path that never exists) and forces color
- * off over the repo's own config.
- */
-function gitleaksEnv(opts: ExecFileSyncOptions, noGlobal: string): NodeJS.ProcessEnv {
-  return {
-    ...opts.env,
-    GIT_CONFIG_GLOBAL: noGlobal,
-    GIT_CONFIG_NOSYSTEM: '1',
-    GIT_CONFIG_COUNT: '1',
-    GIT_CONFIG_KEY_0: 'color.diff',
-    GIT_CONFIG_VALUE_0: 'never',
-  };
-}
-
-/** A `--no-color` gitleaks log line at ERR level, e.g. `11:47AM ERR [git] fatal: ...`. */
-const ERR_LOG_LINE = /^\S+ ERR /m;
-
-/**
- * Run gitleaks with its log written to `logPath`, returning the log when it holds an
- * ERR line and null otherwise. gitleaks logs ERR and still exits 0 when its own
- * `git diff` fails (a bad `diff.orderFile` in the repo config, say), having scanned
- * nothing, so a clean exit with an ERR line must not count as clean.
- */
-function runGitleaks(args: string[], opts: ExecFileSyncOptions, logPath: string): string | null {
-  const fd = openSync(logPath, 'w+', 0o600);
-  try {
-    execFileSync('gitleaks', [...args, '--no-color'], { ...opts, stdio: ['ignore', 'pipe', fd] });
-    const log = readFd(fd).toString('utf8');
-    return ERR_LOG_LINE.test(log) ? log : null;
-  } catch (err) {
-    // stderr goes to the log, so restore it for the crash diagnostic.
-    (err as { stderr?: Buffer | null }).stderr ??= readFd(fd);
-    throw err;
-  } finally {
-    closeSync(fd);
-  }
-}
-
-/** The whole file behind `fd`, read through the fd so the path cannot be swapped in between. */
-function readFd(fd: number): Buffer {
-  const buf = Buffer.alloc(fstatSync(fd).size);
-  readSync(fd, buf, 0, buf.length, 0);
-  return buf;
-}
-
-/** Scan-failed result for a clean gitleaks exit that logged an error (see `runGitleaks`). */
+/** Scan-failed result for a clean gitleaks exit that logged an error (see `runOnIndex`). */
 function loggedErrorFailure(log: string, forwardStreams: boolean): Finding[] | null {
   const e = { message: 'gitleaks logged an error, so a clean result cannot be trusted' };
   return resolveScanFailure(undefined, { ...e, stderr: Buffer.from(log) }, forwardStreams);
@@ -273,15 +219,30 @@ function loggedErrorFailure(log: string, forwardStreams: boolean): Finding[] | n
  * Changed files with a clean filter (git-lfs, say) or a `working-tree-encoding`
  * hold only a transform in the index, so their working-tree files are re-scanned
  * via `scanFile` and merged in; any failure there also returns `null`.
+ *
+ * `isLastPush` (default `false`) scans what the last push staged in the same way, but stages nothing,
+ * so an edit made since is not taken for what that push asked about.
  */
-export function scanStagedTree(repoDir: string, forwardStreams = false): Finding[] | null {
-  const staged = scanStagedIndex(repoDir, forwardStreams);
-  if (staged === null) return null;
-  return withFilteredFindings(repoDir, staged, scanFile, forwardStreams);
+export function scanStagedTree(
+  repoDir: string,
+  forwardStreams = false,
+  isLastPush = false,
+): Finding[] | null {
+  const found = scanStagedIndex(repoDir, forwardStreams, isLastPush);
+  if (found === null) return null;
+  const staged = withoutAllowed(found, repoDir, textsInGit(repoDir, ':0'), syncedHead());
+  return withFilteredFindings(repoDir, staged, scanFile, forwardStreams, isLastPush);
 }
 
+/** What the sync repo has committed, which entries without a hash are compared with. */
+const syncedHead = (): TextsOf => textsInGit(repoHome(), 'HEAD');
+
 /** The `gitleaks protect --staged` scan of the index in `repoDir`, as described on `scanStagedTree`. */
-function scanStagedIndex(repoDir: string, forwardStreams: boolean): Finding[] | null {
+function scanStagedIndex(
+  repoDir: string,
+  forwardStreams: boolean,
+  isLastPush: boolean,
+): Finding[] | null {
   const cacheDir = join(homedir(), '.cache', 'claude-nomad');
   mkdirSync(cacheDir, { recursive: true });
   const reportPath = join(cacheDir, `gitleaks-${nowTimestamp()}-${process.pid}.json`);
@@ -297,17 +258,14 @@ function scanStagedIndex(repoDir: string, forwardStreams: boolean): Finding[] | 
   ];
   if (toml !== null) args.push('--config', toml);
   const opts = repoExecOpts(repoDir);
-  const gitleaksOpts: ExecFileSyncOptions = {
-    ...opts,
-    env: gitleaksEnv(opts, `${reportPath}.no-gitconfig`),
-    timeout: GITLEAKS_SCAN_TIMEOUT_MS,
-  };
   let restore = (): void => undefined;
   try {
-    execFileSync('git', ['init', '-q'], opts);
+    if (!isLastPush) execFileSync('git', ['init', '-q'], opts);
     restore = forceTextDiff(opts);
-    stageForScan(opts);
-    const errLog = runGitleaks(args, gitleaksOpts, `${reportPath}.log`);
+    if (!isLastPush) stageForScan(opts);
+    const gitDir = String(execFileSync('git', ['rev-parse', '--absolute-git-dir'], opts)).trim();
+    const timed = { ...opts, timeout: GITLEAKS_SCAN_TIMEOUT_MS };
+    const errLog = runOnIndex(args, timed, gitDir, reportPath);
     return errLog === null ? [] : loggedErrorFailure(errLog, forwardStreams);
   } catch (err) {
     const e = err as NodeJS.ErrnoException & { stderr?: Buffer; stdout?: Buffer };
@@ -347,7 +305,7 @@ export type ScanFn = (filePath: string, opts?: ScanFileOptions) => Finding[] | n
  * its push-layout path and running `gitleaks protect --staged` with the same
  * `resolveTomlConfig` config as the push gate, plus the `.gitleaksignore` of
  * `repoDir` (default the sync repo) when `stagedRel` is given, so the same allowlists and
- * Allowed fingerprints apply (`detect --no-git`
+ * allow entries apply (`detect --no-git`
  * chunks large files and misses a keyword-gated match whose keyword is far
  * away). Omits `--config` when no base config exists.
  *
@@ -414,18 +372,16 @@ export function scanFile(filePath: string, opts: ScanFileOptions = {}): Finding[
     ];
     if (toml !== null) args.push('--config', toml);
     if (opts.redact === true) args.push('--redact');
-    // Push-layout files only: the push gate's ignore file, so Redact leaves Allowed values alone.
-    // Resolved because gitleaks runs inside the scratch repo, where a relative NOMAD_REPO breaks.
-    if (opts.stagedRel !== undefined) {
-      args.push(`--gitleaks-ignore-path=${resolve(opts.repoDir ?? repoHome(), '.gitleaksignore')}`);
-    }
-    const env = gitleaksEnv(execOpts, join(reportDir, 'no-gitconfig'));
-    const errLog = runGitleaks(args, { ...until(execOpts, deadline), env }, `${reportPath}.log`);
+    const errLog = runOnIndex(args, until(execOpts, deadline), join(repo, '.git'), reportPath);
     return errLog === null ? [] : loggedErrorFailure(errLog, forwardStreams);
   } catch (err) {
     const e = err as NodeJS.ErrnoException & { stderr?: Buffer; stdout?: Buffer };
     if (e.code === 'ENOENT') return null;
-    return resolveScanFailure(reportPath, e, forwardStreams);
+    const found = resolveScanFailure(reportPath, e, forwardStreams);
+    // Push-layout files only: what push would ask about, so Redact leaves allowed values alone.
+    if (found === null || opts.stagedRel === undefined) return found;
+    const scanned = textsFrom(() => readFileSync(join(String(reportDir), 'repo', rel)));
+    return withoutAllowed(found, opts.repoDir ?? repoHome(), scanned, syncedHead());
   } finally {
     if (tempPath !== null) rmSync(tempPath, { recursive: true, force: true });
     if (reportDir !== undefined) removeScratch(reportDir);

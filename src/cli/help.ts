@@ -158,9 +158,10 @@ export const DEFAULT_HELP = [
   '',
   row(
     '  allow <fingerprint>...',
-    'Record a gitleaks false positive: append one or more fingerprints to',
+    'After a push that stopped, record a gitleaks false positive: append one or',
   ),
-  cont('REPO_HOME/.gitleaksignore without the interactive recovery menu.'),
+  cont('more fingerprints to REPO_HOME/.gitleaksignore without the interactive menu.'),
+  cont('Covers only the text that push scanned; a changed line is asked about again.'),
   cont('Idempotent: a fingerprint already present is silently skipped.'),
   '',
   row('  update', 'Update the claude-nomad CLI to the latest npm release.'),
