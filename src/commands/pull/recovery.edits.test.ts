@@ -536,7 +536,7 @@ describe('uncommitted changes when a forced pull recovers the sync repo', () => 
       expect(gitOut(['show', `:${DIR}/a`], w.repo)).toBe('v1');
       expect(said()).toContain(`may still have what was staged for 1 file: ${DIR}/a`);
       expect(said()).toContain(join(backups(), TS, NOW));
-      expect(said()).not.toContain('After the pull');
+      expect(said()).not.toContain('When this command is done');
       // What the docs say to do.
       g(['add', `${DIR}/a`], w.repo);
       recoverForceRemote('merge', w.repo, TS);

@@ -2,8 +2,8 @@
  * Saves files that are not in git before git replaces them. Git overwrites an ignored file without
  * a word when another machine's commit has something at that path, and clears any file out of the way
  * when it sets uncommitted changes aside. A shared folder is a link into the sync repo, so that file
- * can be the only copy. `nomad pull --force-remote` also saves uncommitted changes to files in git,
- * and staged versions of them.
+ * can be the only copy. It also saves staged versions that are not on disk, and for
+ * `nomad pull --force-remote` uncommitted changes to files in git.
  */
 
 import { isUtf8 } from 'node:buffer';
@@ -22,7 +22,13 @@ import { isSameContent } from '../sync/synced-clean.ts';
 import { fileCount, nameList } from '../sync/synced-report.ts';
 import { detectWedge, unmergedIndexPresent } from './pull/wedge.ts';
 import { bytes, commitsOf, listBytes, textOf } from './repo-names.ts';
-import { saveStaged, STAGED_FOLDERS, type SavedFiles } from './save-staged.ts';
+import {
+  notingStaged,
+  saveStaged,
+  STAGED_FOLDERS,
+  stillStaged,
+  type SavedFiles,
+} from './save-staged.ts';
 
 /** Where a name from {@link listBytes} is on disk. */
 const diskPath = (repo: string, name: string): Buffer =>
@@ -71,6 +77,7 @@ function finder(paths: string[]): (path: string) => boolean {
 
 /** Files not in git, hidden or not, that are in the way of what git may write. */
 function inTheWay(repo: string, refs: string[]): string[] {
+  if (refs.length === 0) return [];
   const flags = ['--untracked-files=all', '--no-renames', '--ignored=matching'];
   const own = listBytes(repo, ['status', '--porcelain=v1', '-z', ...flags])
     .filter((record) => /^(!!|\?\?)/.test(record))
@@ -134,6 +141,7 @@ type Saved = {
   own: string[];
   edits: string[];
   staged: SavedFiles[];
+  withEdits: boolean;
 };
 
 /**
@@ -150,11 +158,11 @@ export function saveFirst(repo: string, ts: string, refs: string[], withEdits: b
   const root = join(backupBase(), stamp);
   try {
     const own = inTheWay(repo, refs);
-    const trees = withEdits ? knownTrees(repo) : [];
+    const trees = knownTrees(repo);
     const edits = withEdits ? editsIn(repo, trees) : [];
     for (const path of [...own, ...edits]) backUp(join(repo, path), stamp, repo);
-    const staged = withEdits ? saveStaged(repo, root, trees) : [];
-    return { root, copies: join(root, 'repo'), own, edits, staged };
+    const staged = saveStaged(repo, root, trees);
+    return { root, copies: join(root, 'repo'), own, edits, staged, withEdits };
   } catch (err) {
     // Of a failed command, only the last line says why.
     const why = errorText(err).trim().replace(/^.*\n/s, '');
@@ -193,8 +201,9 @@ function drop(copy: string): false {
 }
 
 /**
- * Run a git command that writes files in the sync repo. First save each file it may replace that is
- * not in git, and afterwards, also when it fails, name those it did replace.
+ * Run a git command that writes files in the sync repo or clears its index. First save each file it
+ * may replace that is not in git, and each staged version that is not on disk. Afterwards, also when
+ * it fails, name those it did replace or drop.
  *
  * @param ts - Backup timestamp of this run.
  * @param refs - Commits whose files git may write, first the one whose own commits a rebase applies
@@ -213,16 +222,30 @@ export function savingReplaced(
   const saved = saveFirst(repo, ts, refs, withEdits);
   let isDone = false;
   try {
-    step();
+    notingStaged(repo, step);
     isDone = true;
   } finally {
     report(repo, saved, isDone);
   }
 }
 
+/**
+ * Save the staged versions that are not on disk, for a command that later stages other versions.
+ *
+ * @param ts - Backup timestamp of this run.
+ * @param dryRun - When `true`, do nothing, as nothing is staged later.
+ * @returns Call it at the end, also after a failure: it names the versions that git dropped.
+ * @throws {NomadFatal} When a copy cannot be saved.
+ */
+export function savingStaged(repo: string, ts: string, dryRun: boolean): () => void {
+  if (dryRun || !existsSync(join(repo, '.git'))) return () => undefined;
+  const saved = saveFirst(repo, ts, [], false);
+  return () => report(repo, saved, true);
+}
+
 /** What to do with a saved version of a file in git. */
 const PUT_BACK =
-  'After the pull, compare it with the file that is there now and put back what you still need. ' +
+  'When this command is done, compare it with the file that is there and put back what you still need. ' +
   'For a file in shared/extras or shared/projects, change the original in your project or in ~/.claude, as a push copies it from there';
 
 /**
@@ -231,11 +254,12 @@ const PUT_BACK =
  * @param isDone - Whether the git command finished. If not, git can still have the staged versions.
  */
 function report(repo: string, saved: Saved, isDone: boolean): void {
-  const { root, copies, own, edits, staged } = saved;
-  const goneOf = ({ copies, paths }: SavedFiles): string[] => {
+  const { root, copies, own, edits, staged, withEdits } = saved;
+  const goneOf = (copies: string, paths: string[], still?: Set<string>): string[] => {
     const gone = paths.filter((path) => {
       const copy = join(copies, path);
-      return isReplaced(join(repo, path), copy) || drop(copy);
+      const isGone = still?.has(path) !== true && isReplaced(join(repo, path), copy);
+      return isGone || drop(copy);
     });
     if (gone.length < paths.length) {
       pruneEmptyDirs(copies);
@@ -243,9 +267,12 @@ function report(repo: string, saved: Saved, isDone: boolean): void {
     }
     return gone;
   };
-  const [replaced, undone] = [own, edits].map((paths) => goneOf({ copies, paths }));
-  for (const { copies, paths } of staged) {
-    const gone = goneOf({ copies, paths });
+  const [replaced, undone] = [own, edits].map((paths) => goneOf(copies, paths));
+  for (const files of staged) {
+    const { copies, paths } = files;
+    // When git refuses to abort, the user has to drop a version by hand, so its copy stays.
+    const still = isDone || !withEdits ? stillStaged(repo, files) : undefined;
+    const gone = goneOf(copies, paths, still);
     if (gone.length === 0) continue;
     const which = `${fileCount(gone.length)}: ${nameList(gone)}`;
     const place = escapeUnsafe(copies);

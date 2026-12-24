@@ -210,7 +210,8 @@ $ git stash list   # look for a line containing "autostash"
 
 **Automatic recovery (recommended):** `nomad pull --force-remote`. It clears the unmerged state with
 `git reset --mixed HEAD`, which keeps your files, tells you about a leftover autostash, and pulls
-again.
+again. The reset drops staged versions. Nomad first saves those that differ from the file on disk to
+`~/.cache/claude-nomad/backup/<ts>/repo-staged/`, and names them.
 
 If a file from the conflict still differs from your last commit, it stops before pulling, so
 conflict markers do not reach `~/.claude/`. Clean up the files it names (remove `<<<<<<<`, `=======`
@@ -220,7 +221,9 @@ and `>>>>>>>`), commit them or check them out, then run `nomad pull`.
 
 ```bash
 $ cd ~/claude-nomad
-$ git reset --mixed HEAD    # clear the stuck index; your working-tree edits are preserved
+# This keeps the files on disk, but drops staged versions. To keep one that differs from the file
+# on disk, first run: git show :<file> > <copy outside the repo>
+$ git reset --mixed HEAD    # clear the stuck index
 
 # Review working-tree files for leftover conflict markers (<<<<<<<, =======, >>>>>>>):
 $ git status --short        # modified and untracked files can both still carry markers

@@ -55,6 +55,10 @@ project's `.claude`, and you pushed before pulling, pull names up to ten of the 
 counts the rest. It leaves such a skill alone if you changed or added a file in it. `nomad diff` and
 `--dry-run` do not list removals.
 
+If you ran `git add` in the sync repo and then changed or deleted the file, Git has a second, staged
+version of it. Git drops that version when the pull brings new commits, also with `--dry-run`. Pull
+first saves it to `~/.cache/claude-nomad/backup/<timestamp>/repo-staged/`, and names the file.
+
 If a pull stops early, files you had deleted before it can come back. Delete them again after a pull
 that finished.
 
@@ -66,7 +70,7 @@ it concerns. To take the new version, move or delete those files and pull again.
 | Flag | Description |
 | ---- | ----------- |
 | `--dry-run` | Preview symlinks, the `settings.json` diff, sessions that would be overwritten or kept, extras and warnings. Takes the lock and updates the sync repo first, so the preview matches the remote. Writes nothing to `~/.claude/`, apart from what that update changes in [linked shared folders](#private-files-in-shared-folders). Exits 0 even when a real pull would stop because of your settings. |
-| `--force-remote` | Recover a stuck sync repo, then pull. **Stuck mid-rebase or mid-merge:** aborts it, parks your unsent commits on a `nomad/stranded-<ts>` branch and resets to `origin/main`. This undoes uncommitted changes, including edits in your own `sharedDirs` folders. Pull saves those files to the backup folder first, and names the ones that git changed or removed. It also saves and names staged versions that differ from the file on disk. Refuses if most other shared config differs from the remote. **Unmerged files with nothing in progress:** clears the index and keeps your files. If any of them still hold conflict content, it stops with exit code 4 and names them; resolve them, then pull again. If the repo is not stuck, or nomad cannot tell, it says so and pulls normally. Cannot be combined with `--dry-run`. See the [FAQ](/claude-nomad/faq/#state-1-stuck-mid-rebase-or-mid-merge). |
+| `--force-remote` | Recover a stuck sync repo, then pull. **Stuck mid-rebase or mid-merge:** aborts it, parks your unsent commits on a `nomad/stranded-<ts>` branch and resets to `origin/main`. This undoes uncommitted changes, including edits in your own `sharedDirs` folders. Pull saves those files to the backup folder first, and names the ones that git changed or removed. It also saves and names staged versions that differ from the file on disk. Refuses if most other shared config differs from the remote. **Unmerged files with nothing in progress:** clears the index and keeps your files. Staged versions that differ from the file on disk are saved and named. If any of them still hold conflict content, it stops with exit code 4 and names them; resolve them, then pull again. If the repo is not stuck, or nomad cannot tell, it says so and pulls normally. Cannot be combined with `--dry-run`. See the [FAQ](/claude-nomad/faq/#state-1-stuck-mid-rebase-or-mid-merge). |
 
 ### Shared config on native Windows
 
@@ -274,6 +278,10 @@ than 14 days, and `--keep 0` all of them.
 `nomad sync` pulls first, so it copies such changes to this machine and then sends them. The
 exception is a file in a shared folder on native Windows: if you have it here, the pull puts your
 version back in the sync repo, after saving a copy.
+
+If you ran `git add` in the sync repo and then changed or deleted the file, Git also has the older,
+staged version. Push never sends that one. It saves it to
+`~/.cache/claude-nomad/backup/<timestamp>/repo-staged/` before Git drops it, and names the file.
 
 If `~/.claude/skills`, a project's `.claude` or, on native Windows, a shared name is missing or is a
 link on this machine, push sends nothing from it and undoes unsent changes to its copy in the sync

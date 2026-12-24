@@ -1,9 +1,10 @@
 /**
- * Saves the staged versions of files in the sync repo that `nomad pull --force-remote` would lose: a
- * file can have one version staged and another, or none, on disk.
+ * Saves the staged versions of files in the sync repo that git would drop: a file can have one
+ * version staged and another, or none, on disk. What nomad or its git commands staged is not saved,
+ * as it was on disk. A list in the repo's git folder remembers those versions.
  */
 
-import { copyFileSync, lstatSync, mkdirSync, mkdtempSync, rmSync, utimesSync } from 'node:fs';
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, sep } from 'node:path';
 
@@ -13,51 +14,105 @@ import { bytes, commitsOf, gitPath, listBytes, textOf } from './repo-names.ts';
 /** Backup folders for versions staged now, and for those git set aside before the pull. */
 export const STAGED_FOLDERS = ['repo-staged', 'repo-staged-before-pull'] as const;
 
-/** The files saved in one folder. */
-export type SavedFiles = { copies: string; paths: string[] };
+/** The files saved in one folder, and what the index had for each, see {@link entriesOf}. */
+export type SavedFiles = { copies: string; paths: string[]; entries: string[] };
 
-/** Files with a version in the index that is not on disk and not in any of `trees`. */
-function stagedOnly(repo: string, trees: string[], env: NodeJS.ProcessEnv): string[] {
-  const flags = ['--name-only', '-z', '--no-renames', '--ignore-submodules=all'];
-  const diff = (args: string[]): Set<string> =>
-    new Set(listBytes(repo, ['diff', ...flags, ...args, '--'], env));
-  // Added, changed or of another type: a conflict or a deletion has no staged version.
-  const lists = trees.map((tree) => diff(['--cached', '--diff-filter=AMT', tree]));
-  return [...diff([])].filter((path) => lists.every((paths) => paths.has(path))).map(textOf);
+/** The name in an entry of {@link entriesOf}. */
+const nameOf = (entry: string): string => entry.slice(entry.indexOf('\t') + 1);
+
+/**
+ * What a `git diff` of `args` finds added, changed or of another type, as `<mode> <id>\t<name>`. A
+ * conflict or a deletion has no staged version.
+ */
+function entriesOf(repo: string, args: string[]): string[] {
+  const flags = ['--raw', '-z', '--no-abbrev', '--no-renames', '--ignore-submodules=all'];
+  const out = listBytes(repo, ['diff', ...flags, '--diff-filter=AMT', ...args, '--']);
+  // Two fields per file: `:<old mode> <mode> <old id> <id> <letter>` and the name.
+  return out.flatMap((field, i) => {
+    if (i % 2 === 1) return [];
+    const [, mode, , id] = field.split(' ');
+    return `${mode} ${id}\t${out[i + 1]}`;
+  });
 }
 
-/** Make `index` a copy of the repo's own, without the marks that make git skip a file on disk. */
-function copyIndex(repo: string, index: string, env: NodeJS.ProcessEnv): void {
-  copyFileSync(gitPath(repo, 'index'), index);
-  // Git trusts the time and size of a file older than the index. This makes it compare the content.
-  utimesSync(index, 1, 1);
-  const marked = listBytes(repo, ['ls-files', '-v', '-z'], env).filter((line) =>
-    /^[a-zS]/.test(line),
-  );
-  const names = bytes(marked.map((line) => `${line.slice(2)}\0`).join(''));
-  for (const mark of ['--no-assume-unchanged', '--no-skip-worktree']) {
-    gitCaptureRaw(['update-index', mark, '-z', '--stdin'], repo, env, names);
+/** Where the list of versions that nomad staged is. Git's own folder is never pushed. */
+const listPath = (repo: string): string => gitPath(repo, 'info/nomad-staged');
+
+/** The versions that nomad staged. Without a list, too much is saved, never too little. */
+function ownEntries(repo: string): Set<string> {
+  try {
+    return new Set(readFileSync(listPath(repo), 'latin1').split('\0').filter(Boolean));
+  } catch {
+    return new Set();
+  }
+}
+
+/** The result of `step`, `undefined` if it fails. */
+function attempt<T>(step: () => T): T | undefined {
+  try {
+    return step();
+  } catch {
+    return undefined;
   }
 }
 
 /**
- * Write those versions to the new folder `copies`, as git would write them in the repo.
+ * Run a step that stages files, and remember what it staged as not the user's. A failure to do so
+ * does not stop anything: a later run then saves a copy that nobody needs.
  *
- * @param fill - Makes the index to read them from.
+ * @param isFull - Whether the step stages everything, so that older versions can be forgotten.
  */
-function saveIndex(
-  repo: string,
-  copies: string,
-  trees: string[],
-  fill: (index: string, env: NodeJS.ProcessEnv) => void,
-): SavedFiles[] {
+export function notingStaged(repo: string, step: () => void, isFull = false): void {
+  const before = attempt(() => new Set(entriesOf(repo, ['--cached'])));
+  try {
+    step();
+  } finally {
+    attempt(() => {
+      if (before === undefined) return;
+      const now = entriesOf(repo, ['--cached']);
+      const old = ownEntries(repo);
+      const kept = isFull ? now.filter((entry) => old.has(entry)) : [...old];
+      const own = new Set([...kept, ...now.filter((entry) => !before.has(entry))]);
+      if (own.size === old.size && [...own].every((entry) => old.has(entry))) return;
+      const path = listPath(repo);
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, bytes([...own].join('\0')));
+    });
+  }
+}
+
+/** Those of the `saved` files that still have that version staged. None if git cannot say. */
+export function stillStaged(repo: string, { paths, entries }: SavedFiles): Set<string> {
+  const index = attempt(() => listBytes(repo, ['ls-files', '--stage', '-z'])) ?? [];
+  const now = new Set(index.map((line) => line.replace(/ 0\t/, '\t')));
+  return new Set(paths.filter((_, i) => now.has(entries[i])));
+}
+
+/** Files with a version in the index that is not on disk and not in any of `trees`. */
+function stagedOnly(repo: string, trees: string[], env: NodeJS.ProcessEnv): Set<string> {
+  const flags = ['--name-only', '-z', '--no-renames', '--ignore-submodules=all'];
+  const diff = (args: string[]): Set<string> =>
+    new Set(listBytes(repo, ['diff', ...flags, ...args, '--'], env));
+  const lists = trees.map((tree) => diff(['--cached', '--diff-filter=AMT', tree]));
+  return new Set([...diff([])].filter((path) => lists.every((paths) => paths.has(path))));
+}
+
+/**
+ * Write those of the `found` versions that need a copy to the new folder `copies`, as git would
+ * write them in the repo.
+ */
+function saveEntries(repo: string, copies: string, trees: string[], found: string[]): SavedFiles[] {
+  if (found.length === 0) return [];
   const tmp = mkdtempSync(join(tmpdir(), 'nomad-index-'));
   try {
-    const index = join(tmp, 'index');
-    const env = { ...process.env, GIT_INDEX_FILE: index };
-    fill(index, env);
-    const paths = stagedOnly(repo, trees, env);
-    if (paths.length === 0) return [];
+    // In a new index, git knows no times or marks of the files on disk, so it compares the content.
+    const env = { ...process.env, GIT_INDEX_FILE: join(tmp, 'index') };
+    const lines = bytes(found.map((entry) => `${entry}\0`).join(''));
+    gitCaptureRaw(['update-index', '-z', '--index-info'], repo, env, lines);
+    const needed = stagedOnly(repo, trees, env);
+    const entries = found.filter((entry) => needed.has(nameOf(entry)));
+    if (entries.length === 0) return [];
+    const paths = entries.map((entry) => textOf(nameOf(entry)));
     mkdirSync(dirname(copies), { recursive: true });
     // Git does not know who could read the file on disk, so only this user can open the folder. The
     // mode has no effect on native Windows.
@@ -67,7 +122,7 @@ function saveIndex(
     gitCaptureRaw(['checkout-index', '-z', '--stdin', `--prefix=${prefix}`], repo, env, names);
     // Older versions of git exit 0 when they could not write a file.
     for (const path of paths) lstatSync(join(copies, path));
-    return [{ copies, paths }];
+    return [{ copies, paths, entries }];
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
@@ -82,13 +137,13 @@ function saveIndex(
  */
 export function saveStaged(repo: string, root: string, trees: string[]): SavedFiles[] {
   const [now, before] = STAGED_FOLDERS.map((name) => join(root, name));
+  const own = ownEntries(repo);
+  const find = (args: string[]): string[] => entriesOf(repo, args).filter((e) => !own.has(e));
   const notes = ['rebase-merge/autostash', 'rebase-apply/autostash', 'MERGE_AUTOSTASH'];
   const [aside] = notes.flatMap((note) => commitsOf(repo, note));
-  const saved = saveIndex(repo, now, trees, (index, env) => copyIndex(repo, index, env));
+  const saved = saveEntries(repo, now, trees, find(['--cached']));
   if (aside === undefined) return saved;
   // The second parent of what git set aside is a commit of the index, the first the commit before.
   const known = [...trees, aside, `${aside}^1`];
-  const fill = (_: string, env: NodeJS.ProcessEnv): string =>
-    gitCaptureRaw(['read-tree', `${aside}^2`], repo, env);
-  return [...saved, ...saveIndex(repo, before, known, fill)];
+  return [...saved, ...saveEntries(repo, before, known, find([`${aside}^1`, `${aside}^2`]))];
 }

@@ -125,7 +125,7 @@ function handleWedge(repo: string, forceRemote: boolean, ts: string): boolean {
   }
   if (wedge === 'unmerged-index') {
     if (forceRemote) {
-      recoverUnmergedIndex(repo);
+      recoverUnmergedIndex(repo, ts);
       return false;
     }
     return die(unmergedIndexRunbookText('nomad pull'), { code: EXIT.CONFLICT });

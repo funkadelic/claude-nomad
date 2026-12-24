@@ -1,6 +1,9 @@
 import { EXIT } from '../../core/exit-codes.ts';
 import { orphanedAutostashPresent } from './wedge.ts';
+import { backupBase } from '../../core/config.ts';
+import { freshBackupTs } from '../../core/utils.fs.ts';
 import { die, gitOrFatal, log } from '../../core/utils.ts';
+import { savingReplaced } from '../save-replaced.ts';
 import { gitCapture, parseDirtyPaths } from './recovery.git.ts';
 
 /**
@@ -17,7 +20,8 @@ import { gitCapture, parseDirtyPaths } from './recovery.git.ts';
  *    so this is the only point at which they can be identified.
  * 2. `git reset --mixed HEAD` - clears the unmerged stage-2/3 entries while
  *    preserving working-tree content. NOT `--hard` (would discard edits) and
- *    NOT `--merge` (unpredictable for the pure stuck-index case).
+ *    NOT `--merge` (unpredictable for the pure stuck-index case). Staged
+ *    versions that are not on disk are saved first, and named.
  * 3. If an orphaned autostash entry is present in `git stash list`, emit a
  *    note with `git stash pop` (restore) / `git stash drop` (discard) hints.
  *    Never auto-pop: auto-popping risks re-introducing the original
@@ -42,8 +46,9 @@ import { gitCapture, parseDirtyPaths } from './recovery.git.ts';
  * the unresolved file sits on disk waiting to be published.
  *
  * @param repo Absolute path to REPO_HOME.
+ * @param ts Backup timestamp for the staged versions.
  */
-export function recoverUnmergedIndex(repo: string): void {
+export function recoverUnmergedIndex(repo: string, ts = freshBackupTs(backupBase())): void {
   // Step 1: the unmerged set is only observable while the index is still stuck.
   // Scoping the residual check to these paths keeps unrelated local edits in
   // the sync repo (which pull handles fine) from blocking the recovery.
@@ -51,7 +56,9 @@ export function recoverUnmergedIndex(repo: string): void {
     gitCapture(['diff', '--diff-filter=U', '--name-only', '-z'], repo).split('\0').filter(Boolean),
   );
   // Step 2: clear the stuck index (--mixed preserves working-tree content).
-  gitOrFatal(['reset', '--mixed', 'HEAD'], 'git reset --mixed HEAD', repo);
+  savingReplaced(repo, ts, [], () =>
+    gitOrFatal(['reset', '--mixed', 'HEAD'], 'git reset --mixed HEAD', repo),
+  );
   // Porcelain, NOT `git diff --name-only`: a conflicted path that HEAD does not
   // contain (modify/delete, where the delete side won) becomes UNTRACKED after
   // the reset, and an unstaged-tracked-only diff cannot see it. Its unresolved
