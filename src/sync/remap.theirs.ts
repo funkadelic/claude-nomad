@@ -205,6 +205,7 @@ function isCommit(repo: string, ref: string): boolean {
 /** Whether the local file is the one that was last in sync here, and not a change made here. */
 function isOldCopy(t: Theirs, { src, path, theirs }: Open, blob: string, past: Past): boolean {
   const base = t.record[src];
+  if (blob === base?.redacted) return true;
   if (base?.blob !== undefined) return blob === base.blob || past.isRecent(path, blob);
   if (past.wasSynced(path, blob)) return true;
   const { size } = lstatSync(src);

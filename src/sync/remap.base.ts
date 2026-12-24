@@ -46,7 +46,8 @@ export type Look = { size: number; mtimeMs: number };
 /** How Redact found and left each local file it rewrote, by absolute path. */
 export type Rewrites = Map<string, { before: Look; after: Look }>;
 
-const isSameLook = (a: Look | undefined, b: Look): boolean =>
+/** Whether a file still looks as it did. */
+export const isSameLook = (a: Look | undefined, b: Look): boolean =>
   a?.size === b.size && a.mtimeMs === b.mtimeMs;
 
 /** Add one rewrite of `src`. A file rewritten twice keeps its first look if nothing came between. */
@@ -141,7 +142,7 @@ function isOnlyRedacted(rewrites: Rewrites, src: string, looked: Look): boolean 
 }
 
 /** Whether the file at `path` still has the content that `entry` was made from. */
-const isSameFile = (path: string, { size, hash }: ManifestEntry): boolean =>
+export const isSameFile = (path: string, { size, hash }: ManifestEntry): boolean =>
   existsSync(path) && statSync(path).size === size && hashFile(path) === hash;
 
 /** Where the link at `path` leads, or `undefined` when it is no link. */

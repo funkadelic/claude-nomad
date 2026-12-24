@@ -83,6 +83,90 @@ function forgetManifest(err: unknown): void {
 }
 
 /**
+ * What `commitAndPush` does. `rewrites` collects what Redact changed, and is empty again once the push
+ * went out.
+ */
+async function sendStaged(
+  st: PushState,
+  ts: string,
+  map: PathMap,
+  resolution: { redactAll: boolean; allowAll: boolean; allowRule: string | undefined },
+  repo: string,
+  newManifest: Manifest,
+  render: boolean,
+  rewrites: Rewrites,
+): Promise<{ outcome: 'pushed' | 'nothing'; sections: DoctorSection[] }> {
+  stageAll(repo);
+  // gsd reinstalls these per host, so they must never enter the shared commit.
+  // If the gsd payload was the only staged change, the index is now empty and a
+  // commit would fail with "nothing to commit". This is the pure issue #294 case
+  // (a host whose sole pending change is gsd's per-host reinstall): render the
+  // no-scan tree and return a clean no-op push instead of dying.
+  if (unstageGsdDropped(repo, { report: true })) {
+    const sections = buildNoScanSections(st);
+    if (render) {
+      log('nothing to commit');
+      renderTree(sections);
+    }
+    return { outcome: 'nothing', sections };
+  }
+  // Collect staged shared-config changes AFTER staging so the index reflects
+  // the full staged tree. Assigned onto st so renderPushTree sees the section.
+  st.globalConfig = collectGlobalConfigChanges(repo, HOST, { staged: true, map });
+  let verdict = withSpinner('Scanning for secrets', () => scanPushVerdict(repo));
+  const hadLeak = verdict.leak;
+  if (verdict.leak) {
+    // A composing caller has not printed any push context yet, so name the
+    // flow the detached inline trees below belong to.
+    if (!render) log('push (leak recovery)');
+    // Unconditional regardless of `render`: the interactive recovery menu /
+    // recovery body needs the tree already visible before it prints.
+    renderPushTree(st, verdict);
+    verdict = await resolveLeakFindings(verdict, ts, map, { ...resolution, rewrites });
+    // Backstop: every recovery path is expected to throw on an unresolved
+    // leak, but the value being guarded here is the entire reason the push
+    // pipeline exists, so it is re-asserted at the one place that matters,
+    // the statement before `git commit`, rather than trusted on the strength
+    // of that expectation alone.
+    if (verdict.leak) throw leakBlockedFatal(verdict.recovery);
+  }
+  // The scan and recovery both stage again, held files left out, and that takes in gsd files.
+  // Recovery can also drop the only session there was to push.
+  if (unstageGsdDropped(repo)) {
+    if (render) log('nothing to commit');
+    return { outcome: 'nothing', sections: [] };
+  }
+  // After recovery too: Redact can copy session files back into the index.
+  assertStagedUnderCap(repo);
+  const commit = ['commit', '-m', `chore: sync from ${HOST}`];
+  notingStaged(repo, () => gitOrFatal(commit, 'git commit', repo));
+  withSpinner('Pushing', () => gitOrFatal(['push'], 'git push', repo));
+  const redacted = new Map(rewrites);
+  rewrites.clear();
+  // Persist the manifest only after the push succeeds so a failed or aborted
+  // push never marks unscanned files as scanned. The push has already landed
+  // remotely, so a failure here only warns. The old manifest goes: it would take a file put back to
+  // its earlier version for unchanged. Without one, the next push scans, names and keeps more.
+  try {
+    st.remap.settle?.(newManifest, redacted);
+    writeManifest(manifestPath(), newManifest);
+  } catch (err) {
+    forgetManifest(err);
+  }
+  if (hadLeak) {
+    // Already rendered the leak tree inline above; render the resolved
+    // (post-recovery) tree inline too, unconditionally, so the recovery
+    // block still follows it. Return no sections: a composing caller must
+    // not render this tree a second time.
+    renderPushTree(st, verdict);
+    return { outcome: 'pushed', sections: [] };
+  }
+  const sections = buildPushTreeSections(st, verdict);
+  if (render) renderTree(sections);
+  return { outcome: 'pushed', sections };
+}
+
+/**
  * Staged-tree leak gate + commit/push. Stages everything but held files, scans, and
  * on a leak renders the ✗ tree row then delegates to `resolveLeakFindings`
  * (TTY interactive menu or non-TTY FATAL throw). On a clean
@@ -125,73 +209,13 @@ export async function commitAndPush(
   newManifest: Manifest,
   render: boolean,
 ): Promise<{ outcome: 'pushed' | 'nothing'; sections: DoctorSection[] }> {
-  stageAll(repo);
-  // gsd reinstalls these per host, so they must never enter the shared commit.
-  // If the gsd payload was the only staged change, the index is now empty and a
-  // commit would fail with "nothing to commit". This is the pure issue #294 case
-  // (a host whose sole pending change is gsd's per-host reinstall): render the
-  // no-scan tree and return a clean no-op push instead of dying.
-  if (unstageGsdDropped(repo, { report: true })) {
-    const sections = buildNoScanSections(st);
-    if (render) {
-      log('nothing to commit');
-      renderTree(sections);
-    }
-    return { outcome: 'nothing', sections };
-  }
-  // Collect staged shared-config changes AFTER staging so the index reflects
-  // the full staged tree. Assigned onto st so renderPushTree sees the section.
-  st.globalConfig = collectGlobalConfigChanges(repo, HOST, { staged: true, map });
-  let verdict = withSpinner('Scanning for secrets', () => scanPushVerdict(repo));
-  const hadLeak = verdict.leak;
   const rewrites: Rewrites = new Map();
-  if (verdict.leak) {
-    // A composing caller has not printed any push context yet, so name the
-    // flow the detached inline trees below belong to.
-    if (!render) log('push (leak recovery)');
-    // Unconditional regardless of `render`: the interactive recovery menu /
-    // recovery body needs the tree already visible before it prints.
-    renderPushTree(st, verdict);
-    verdict = await resolveLeakFindings(verdict, ts, map, { ...resolution, rewrites });
-    // Backstop: every recovery path is expected to throw on an unresolved
-    // leak, but the value being guarded here is the entire reason the push
-    // pipeline exists, so it is re-asserted at the one place that matters,
-    // the statement before `git commit`, rather than trusted on the strength
-    // of that expectation alone.
-    if (verdict.leak) throw leakBlockedFatal(verdict.recovery);
-  }
-  // The scan and recovery both stage again, held files left out, and that takes in gsd files.
-  // Recovery can also drop the only session there was to push.
-  if (unstageGsdDropped(repo)) {
-    if (render) log('nothing to commit');
-    return { outcome: 'nothing', sections: [] };
-  }
-  // After recovery too: Redact can copy session files back into the index.
-  assertStagedUnderCap(repo);
-  const commit = ['commit', '-m', `chore: sync from ${HOST}`];
-  notingStaged(repo, () => gitOrFatal(commit, 'git commit', repo));
-  withSpinner('Pushing', () => gitOrFatal(['push'], 'git push', repo));
-  // Persist the manifest only after the push succeeds so a failed or aborted
-  // push never marks unscanned files as scanned. The push has already landed
-  // remotely, so a failure here only warns. The old manifest goes: it would take a file put back to
-  // its earlier version for unchanged. Without one, the next push scans, names and keeps more.
   try {
-    st.remap.settle?.(newManifest, rewrites);
-    writeManifest(manifestPath(), newManifest);
-  } catch (err) {
-    forgetManifest(err);
+    return await sendStaged(st, ts, map, resolution, repo, newManifest, render, rewrites);
+  } finally {
+    // The push stopped, and the next one must not take an old copy without its secret for a change.
+    if (rewrites.size > 0) st.remap.recordRedacted?.(rewrites, ts);
   }
-  if (hadLeak) {
-    // Already rendered the leak tree inline above; render the resolved
-    // (post-recovery) tree inline too, unconditionally, so the recovery
-    // block still follows it. Return no sections: a composing caller must
-    // not render this tree a second time.
-    renderPushTree(st, verdict);
-    return { outcome: 'pushed', sections: [] };
-  }
-  const sections = buildPushTreeSections(st, verdict);
-  if (render) renderTree(sections);
-  return { outcome: 'pushed', sections };
 }
 
 /**

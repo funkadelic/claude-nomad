@@ -53,6 +53,8 @@ function makeState(): PushState {
   };
 }
 
+type ResolveLeakFindings = typeof recoveryModule.resolveLeakFindings;
+
 /** An empty manifest fixture for `commitAndPush`'s post-push persist step. */
 const EMPTY_MANIFEST = { files: {} } as unknown as Manifest;
 
@@ -204,6 +206,60 @@ describe('commitAndPush render flag', () => {
       );
     },
   );
+
+  describe('what Redact changed', () => {
+    const LEAK: TestVerdict = { leak: true, verdictRow: '✗ leak', recovery: 'leak', findings: [] };
+    const look = { size: 1, mtimeMs: 1 };
+
+    /** Push with a recovery that rewrites a file and then does `then`. */
+    async function pushAfterRedact(
+      then: () => TestVerdict,
+      opts: Partial<Parameters<typeof mockCommitDeps>[0]> = {},
+      recordRedacted?: PushState['remap']['recordRedacted'],
+    ): Promise<unknown> {
+      const resolveSpy = vi.fn((...[, , , deps]: Parameters<ResolveLeakFindings>) => {
+        deps!.rewrites!.set('/s1.jsonl', { before: look, after: look });
+        return Promise.resolve().then(then);
+      });
+      mockCommitDeps({ statusLine: 'M  a\0', verdict: LEAK, resolveSpy, ...opts });
+      const { commitAndPush } = await import('./steps.ts');
+      const state = makeState();
+      state.remap.recordRedacted = recordRedacted;
+      const args = [NO_RESOLUTION, env.repoUnderHome, EMPTY_MANIFEST, true] as const;
+      return commitAndPush(state, 'ts', { projects: {} }, ...args).catch((err: unknown) => err);
+    }
+
+    const stop = (): never => {
+      throw new Error('stopped');
+    };
+    const refusePush = vi.fn((args: string[]) => {
+      if (args[0] === 'push') stop();
+    });
+
+    it.each<[string, () => TestVerdict, Partial<Parameters<typeof mockCommitDeps>[0]>]>([
+      ['recovery stops', stop, {}],
+      ['the push itself fails', () => CLEAN_VERDICT, { gitOrFatalSpy: refusePush }],
+      ['nothing is left to commit', () => CLEAN_VERDICT, { statusLine: ['M  a\0', ''] }],
+    ])('is remembered when %s', async (_name, then, opts) => {
+      const recordRedacted = vi.fn();
+      await pushAfterRedact(then, opts, recordRedacted);
+      expect(recordRedacted).toHaveBeenCalledExactlyOnceWith(
+        new Map([['/s1.jsonl', { before: look, after: look }]]),
+        'ts',
+      );
+    });
+
+    it('does not hide why the push stopped when there are no sessions to record', async () => {
+      expect(await pushAfterRedact(stop)).toMatchObject({ message: 'stopped' });
+    });
+
+    it('goes into the new manifest when the push went out', async () => {
+      const recordRedacted = vi.fn();
+      const result = await pushAfterRedact(() => CLEAN_VERDICT, {}, recordRedacted);
+      expect(result).toMatchObject({ outcome: 'pushed' });
+      expect(recordRedacted).not.toHaveBeenCalled();
+    });
+  });
 
   it('names a deleted gsd file that stays in the repo, with the commands to remove it', async () => {
     mockCommitDeps({ statusLine: 'D  shared/hooks/gsd-old.js\0A  shared/hooks/gsd-new.js\0' });

@@ -8,6 +8,7 @@ import { claudeHome, manifestPath, repoHome, HOST, type PathMap } from '../core/
 import { escapeUnsafe } from '../core/escape-unsafe.ts';
 import { knownFiles, readManifest, type Manifest, type ManifestDiff } from './manifest.ts';
 import { recordPulled, settleManifest, type Look, type Rewrites } from './remap.base.ts';
+import { recordRedacted } from './remap.redacted.ts';
 import { isGrownEntry, listGrownLocally } from './remap.grown.ts';
 import { headReader } from './remap.head.ts';
 import {
@@ -350,6 +351,8 @@ type RemapPushResult = {
   withheld?: ReadonlySet<string>;
   /** Make the new manifest say what really went out (`settleManifest`). */
   settle?: (next: Manifest, rewrites: Rewrites) => void;
+  /** Remember what Redact changed when the push stops after it (`recordRedacted`). */
+  recordRedacted?: (rewrites: Rewrites, ts: string) => void;
   /** Name the versions this machine's replace (`replacedReporter`). */
   reportReplaced?: (isSent: boolean) => void;
 };
@@ -484,6 +487,7 @@ export function remapPush(
         projects.flatMap((p) => [...p.judged.keep.keys()].map((rel) => join(p.localDir, rel))),
       ),
       settle: (next, rewrites) => settleManifest(next, projects, theirs, rewrites),
+      recordRedacted: (rewrites, at) => recordRedacted(projects, theirs, rewrites, at),
       reportReplaced,
     };
   } finally {
