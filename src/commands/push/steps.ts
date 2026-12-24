@@ -67,6 +67,27 @@ function unstageGsdDropped(repo: string, opts: { report?: boolean } = {}): boole
   return staged.length === toDrop.length;
 }
 
+/**
+ * Commit what is staged and push it.
+ *
+ * @param isRedacted - Whether Redact changed session files. The commit can then have another machine's
+ *   session without its secret, which the next push would undo, and find the secret again. So when git
+ *   refuses the push, the commit is taken back and its files stay staged.
+ */
+function commitAndSend(repo: string, isRedacted: boolean): void {
+  const commit = ['commit', '-m', `chore: sync from ${HOST}`];
+  notingStaged(repo, () => gitOrFatal(commit, 'git commit', repo));
+  try {
+    withSpinner('Pushing', () => gitOrFatal(['push'], 'git push', repo));
+  } catch (err) {
+    // The first commit has nothing before it, and no other machine's files either.
+    if (isRedacted && headResolves(repo, 'HEAD~1')) {
+      gitOrFatal(['reset', '-q', '--soft', 'HEAD~1'], 'git reset', repo);
+    }
+    throw err;
+  }
+}
+
 /** Remove the manifest after a push that could not be recorded, and say what that means. */
 function forgetManifest(err: unknown): void {
   const path = manifestPath();
@@ -138,9 +159,7 @@ async function sendStaged(
   }
   // After recovery too: Redact can copy session files back into the index.
   assertStagedUnderCap(repo);
-  const commit = ['commit', '-m', `chore: sync from ${HOST}`];
-  notingStaged(repo, () => gitOrFatal(commit, 'git commit', repo));
-  withSpinner('Pushing', () => gitOrFatal(['push'], 'git push', repo));
+  commitAndSend(repo, rewrites.size > 0);
   const redacted = new Map(rewrites);
   rewrites.clear();
   // Persist the manifest only after the push succeeds so a failed or aborted

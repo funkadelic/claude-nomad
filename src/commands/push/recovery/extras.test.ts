@@ -22,6 +22,7 @@ import { encodePath } from '../../../core/utils.json.ts';
 import { EXIT } from '../../../core/exit-codes.ts';
 import type { Finding, ScanFn } from '../gitleaks.scan.ts';
 import type { LeakVerdict } from '../leak-verdict.ts';
+import type { Rewrites } from '../../../sync/remap.base.ts';
 import type { RecoveryDeps } from './recovery.ts';
 import { findingKey, type FindingAction } from './seams.ts';
 
@@ -635,6 +636,20 @@ describe('Redact for files outside a session', () => {
       const check = (): void => assertNoCopies(join(root, 'none'), map, scanText(SECRET, 'x'));
       expect(check).toThrow('nomad could not check the files');
     });
+  });
+
+  it('redacts both copies of a session, and notes the change to the staged one if git can tell', async () => {
+    const { applyRedact } = await import('./redact.ts');
+    const file = 'shared/projects/p/sid1.jsonl';
+    for (const hasGit of [true, false]) {
+      const [local, staged] = putKind('session', `x ${SECRET}\n`);
+      const rewrites: Rewrites = new Map();
+      if (!hasGit) vi.stubEnv('PATH', '');
+      const later = (): number => Date.now() + 3_600_000;
+      expect(applyRedact(scanText(SECRET, file)[0], 'ts-1', map, later, scan, rewrites)).toBe(true);
+      expect(readFileSync(staged, 'utf8')).toBe('x [REDACTED:fake-rule]\n');
+      expect(rewrites.get(local)?.staged !== undefined).toBe(hasGit);
+    }
   });
 
   it.runIf(isPosix).each([false, true])(

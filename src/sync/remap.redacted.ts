@@ -6,8 +6,14 @@ import { join, relative, sep } from 'node:path';
 import { backupBase, claudeHome, manifestPath } from '../core/config.ts';
 import { errorText } from '../core/error-text.ts';
 import { warn } from '../core/utils.ts';
-import { buildManifest, readManifest, writeManifest, type ManifestEntry } from './manifest.ts';
-import { isSameFile, isSameLook, type Look, type Rewrites } from './remap.base.ts';
+import {
+  buildManifest,
+  hashFile,
+  readManifest,
+  writeManifest,
+  type ManifestEntry,
+} from './manifest.ts';
+import { isSameLook, type Look, type Rewrites } from './remap.base.ts';
 import type { ProjectPush } from './remap.mirror.ts';
 import { blobsHere, type Theirs } from './remap.theirs.ts';
 import { escapeUnsafe } from './settings-classify.ts';
@@ -43,16 +49,16 @@ export function recordRedacted(
       const project = projects.find(({ localDir }) => src.startsWith(`${localDir}${sep}`));
       const rel = relative(project?.localDir ?? '', src);
       const kept = project?.judged.keep.get(rel);
-      const theirs = sessions.get(
-        `shared/projects/${project?.logical}/${rel.split(sep).join('/')}`,
-      );
+      const path = `shared/projects/${project?.logical}/${rel.split(sep).join('/')}`;
+      const upstream = sessions.get(path);
       const old = record[src] as ManifestEntry | undefined;
       const blobs = blobsHere(repo, [saved, src]);
-      const synced = [kept, theirs, old?.blob, old?.redacted];
-      if (!synced.includes(blobs.get(saved)) && !(old && isSameFile(saved, old))) continue;
+      const synced = [kept, upstream, old?.blob, old?.redacted];
+      if (!synced.includes(blobs.get(saved)) && hashFile(saved) !== old?.hash) continue;
       const files = src in next.files ? next.files : pulled;
-      const entry = old ?? { size: -1, mtime: 0, hash: '', blob: kept ?? theirs };
-      files[src] = { ...entry, redacted: blobs.get(src) };
+      const entry = old ?? { size: -1, mtime: 0, hash: '', blob: kept ?? upstream };
+      const theirs = rewrite.staged?.from === upstream ? rewrite.staged : undefined;
+      files[src] = { ...entry, redacted: blobs.get(src), theirs };
       isAnyOld = true;
     }
     if (isAnyOld) writeManifest(manifestPath(), { ...next, pulled });

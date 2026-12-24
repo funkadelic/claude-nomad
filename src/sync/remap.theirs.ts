@@ -3,7 +3,16 @@
  * changed in the sync repo since this machine last had them.
  */
 
-import { cpSync, lstatSync, mkdirSync, mkdtempSync, readlinkSync, rmSync, statSync } from 'node:fs';
+import {
+  cpSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readlinkSync,
+  rmSync,
+  statSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve, sep } from 'node:path';
 
@@ -136,6 +145,12 @@ export function blobsHere(repo: string, paths: string[]): Map<string, string> {
   const ids = ask(['--stdin-paths'], files.map(quote).join(''));
   files.forEach((src, i) => blobs.set(src, ids[i]));
   return blobs;
+}
+
+/** Git blob of the sync repo's file at a repo path, or `undefined` when there is none. */
+export function blobInRepo(repo: string, path: string): string | undefined {
+  const file = join(repo, path);
+  return existsSync(file) ? blobsHere(repo, [file]).get(file) : undefined;
 }
 
 /**

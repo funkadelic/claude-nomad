@@ -6,7 +6,16 @@ import { describe, expect, it, vi } from 'vitest';
 import { EXIT } from '../core/exit-codes.ts';
 import { encodePath } from '../core/utils.json.ts';
 import { gitOut, pushUpstreamChange } from '../test-support/git.ts';
-import { b, canPush, nomad, origin, projOf, tmp, useTwoHosts } from '../test-support/two-hosts.ts';
+import {
+  b,
+  canPush,
+  nomad,
+  origin,
+  projOf,
+  refusePushes,
+  tmp,
+  useTwoHosts,
+} from '../test-support/two-hosts.ts';
 
 // Spawns real nomad, git and gitleaks: the word execFileSync keeps this file in the subprocess project.
 vi.setConfig({ testTimeout: 90_000, hookTimeout: 90_000 });
@@ -60,6 +69,43 @@ describe.skipIf(!canPush)('a push that stops after Redact', () => {
       writeFileSync(output, 'clean\n');
       nomad(b, ['push']);
       expect(inOriginNow()).toContain('"from":"other"');
+    },
+  );
+
+  it('can push again after git refused the push, and keeps the newer session', () => {
+    shareSession();
+    continueElsewhere();
+    put('s1/tool-results/o.txt', `${token}\n`);
+    const allow = refusePushes();
+    nomad(b, ['push', '--redact-all'], EXIT.GENERIC_FAILURE);
+    allow();
+    nomad(b, ['push']);
+    expect(inOriginNow()).toContain('"from":"other"');
+    const output = gitOut(['show', 'main:shared/projects/p/s1/tool-results/o.txt'], origin);
+    expect(output).toBe('[REDACTED:github-pat]');
+  });
+
+  it.each([true, false])(
+    'names no replaced session when only its secret went (sent from here: %s)',
+    (isOwn) => {
+      const s1 = shareSession();
+      if (isOwn) {
+        // Without the token, so that this push goes out.
+        writeFileSync(s1, '{"x":0}\n');
+        nomad(b, ['push']);
+        pushUpstreamChange(origin, tmp, S1, session, 'back');
+        nomad(b, ['pull']);
+        age(s1);
+      }
+      continueElsewhere();
+      const output = put('s1/tool-results/o.txt', `${token}\n${encoded}\n`);
+      nomad(b, ['push', '--redact-all'], EXIT.LEAK_BLOCKED);
+      writeFileSync(output, 'clean\n');
+      nomad(b, ['pull']);
+      // The pull brought back the output with the encoded secret.
+      writeFileSync(output, 'clean\n');
+      expect(nomad(b, ['push'])).not.toContain('replaced');
+      expect(inOriginNow()).toMatch(/^\{"t":"\[REDACTED:github-pat\]"\}[^]*"from":"other"/);
     },
   );
 

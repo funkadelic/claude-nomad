@@ -28,7 +28,8 @@ import { encodePath } from '../core/utils.json.ts';
 import { g, gitInit, gitOut, makeBareOrigin } from '../test-support/git.ts';
 import { forgetMissingSessions } from './forget-missing.ts';
 import { knownFiles, readManifest, writeManifest, type Manifest } from './manifest.ts';
-import { noteRewrite, type Rewrites } from './remap.base.ts';
+import { noteRewrite, noteStaged, type Rewrites } from './remap.base.ts';
+import { blobInRepo } from './remap.theirs.ts';
 import { remapPull, remapPush } from './remap.ts';
 
 describe('session files another machine changed', () => {
@@ -848,6 +849,50 @@ describe('session files another machine changed', () => {
       const edited = readFileSync(join(local, 'n/a.md'), 'utf8');
       expect(push()).toMatchObject({ kept: [], replaced: ['n/a.md'] });
       expect(inRepo('n/a.md')).toBe(edited);
+    });
+
+    /** What Redact does to the copy of `n/a.md` in the sync repo, which is `theirs` with a secret. */
+    const redactBoth = (rewrites: Rewrites, body = '[REDACTED:x] theirs'): void => {
+      redactIt(rewrites);
+      const path = `${P}/n/a.md`;
+      const from = blobInRepo(repo, path)!;
+      put(join(repo, path), body);
+      noteStaged(rewrites, join(local, 'n/a.md'), { from, to: blobInRepo(repo, path)! });
+    };
+
+    it.each([
+      ['does not name', () => undefined, []],
+      ['names', () => put(join(repo, P, 'n/a.md'), 'edited by hand'), ['n/a.md']],
+      ['names', () => put(join(repo, P, 'n/a.md'), '[REDACTED:x] theirs, more'), ['n/a.md']],
+    ])(
+      '%s a version from elsewhere that a pull brought here after it stopped (%#)',
+      (_name, meanwhile, replaced) => {
+        sent({ 'n/a.md': old });
+        there({ 'n/a.md': 'token theirs' });
+        stop(redactBoth);
+        meanwhile();
+        pull();
+        expect(push()).toMatchObject({ kept: [], replaced });
+        expect(inRepo('n/a.md')).not.toBe('token theirs');
+      },
+    );
+
+    it('knows a version from elsewhere also after two rounds of Redact', () => {
+      sent({ 'n/a.md': old });
+      there({ 'n/a.md': 'token theirs token' });
+      stop((rewrites) => {
+        redactBoth(rewrites, '[REDACTED:x] theirs token');
+        redactBoth(rewrites, '[REDACTED:x] theirs [REDACTED:x]');
+      });
+      pull();
+      expect(push()).toMatchObject(quiet);
+      expect(inRepo('n/a.md')).toBe('[REDACTED:x] theirs [REDACTED:x]');
+    });
+
+    it('notes nothing about a synced copy whose local file Redact left as it was', () => {
+      const rewrites: Rewrites = new Map();
+      noteStaged(rewrites, join(local, 'n/a.md'), { from: 'a', to: 'b' });
+      expect(rewrites.size).toBe(0);
     });
 
     it('makes no record for a change made here', () => {

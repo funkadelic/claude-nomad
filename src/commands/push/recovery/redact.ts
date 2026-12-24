@@ -18,8 +18,9 @@ import { dirname, join, relative, sep } from 'node:path';
 import type { PathMap } from '../../../core/config.ts';
 import { backupBase, claudeHome, HOST, repoHome } from '../../../core/config.ts';
 import { assertSafeLogical } from '../../../core/config.sharedDirs.guard.ts';
-import { noteRewrite, type Rewrites } from '../../../sync/remap.base.ts';
+import { noteRewrite, noteStaged, type Rewrites } from '../../../sync/remap.base.ts';
 import { assertPlainProjectsRoot, obstruction } from '../../../sync/remap.selective.ts';
+import { blobInRepo } from '../../../sync/remap.theirs.ts';
 import { applyRedactions, isEachLocated } from '../../redact/core.ts';
 import { linkBlocker, resolveLiveTranscript } from '../../redact/redact.ts';
 import {
@@ -143,12 +144,22 @@ function editRegular(path: string, edit: (text: string) => string | null): boole
   }
 }
 
+/** Git blob of a staged copy; `undefined` when there is none or git cannot tell. */
+function blobOf(staged: string): string | undefined {
+  try {
+    return blobInRepo(repoHome(), relative(repoHome(), staged));
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * Make the same redactions in the staged copies. They are edited, not replaced by the local files:
  * push keeps another machine's newer version of a file in place, and leaves out files that are too
  * large or were dropped. Such a version can hold secrets of its own, so it is scanned too.
  *
  * @param scanStaged - Scans a staged copy; `null` when that fails.
+ * @param rewrites - Gets what changed in each copy.
  * @returns `isDone` is `false` when a staged copy could not be scanned, and so was not changed.
  *   `unlocated` has the copies that can still hold a secret, as one was not in them as reported.
  */
@@ -157,6 +168,7 @@ function redactStaged(
   localDir: string,
   stagedDir: string,
   scanStaged: (path: string) => DirtyFile['findings'] | null,
+  rewrites: Rewrites,
 ): { isDone: boolean; unlocated: DirtyFile[] } {
   let isDone = true;
   const unlocated: DirtyFile[] = [];
@@ -164,6 +176,7 @@ function redactStaged(
     const staged = join(stagedDir, relative(localDir, path));
     if (obstruction(stagedDir, staged) !== undefined) continue;
     const isTranscript = staged.endsWith('.jsonl');
+    const from = blobOf(staged);
     const isEdited = editRegular(staged, (text) => {
       const same = applyRedactions(text, findings, isTranscript);
       if (same === readFileSync(path, 'utf8')) return same;
@@ -173,6 +186,8 @@ function redactStaged(
       return applyRedactions(text, [...findings, ...own], isTranscript);
     });
     isDone &&= isEdited;
+    const to = blobOf(staged);
+    if (from !== undefined && to !== undefined) noteStaged(rewrites, path, { from, to });
   }
   return { isDone, unlocated };
 }
@@ -297,7 +312,7 @@ export function applyRedact(
       const scanStaged = (path: string): Finding[] | null =>
         scan(path, { stagedRel: relative(repo, path) });
       const localDir = dirname(localPath);
-      const staged = redactStaged(result.dirty, localDir, stagedProjectDir, scanStaged);
+      const staged = redactStaged(result.dirty, localDir, stagedProjectDir, scanStaged, rewrites);
       const leftIn = (dir: string, files: DirtyFile[]): string[] =>
         files
           .filter(({ path, findings }) =>

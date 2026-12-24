@@ -84,10 +84,11 @@ export function prepareFirstPush(repo: string, dryRun: boolean): boolean {
  * `git diff HEAD` and `git restore --staged` fail.
  *
  * @param repo - Sync repo root.
+ * @param ref - Another commit to ask about instead.
  */
-export function headResolves(repo: string): boolean {
+export function headResolves(repo: string, ref = 'HEAD'): boolean {
   try {
-    git(['rev-parse', '--verify', '-q', 'HEAD'], repo);
+    git(['rev-parse', '--verify', '-q', ref], repo);
     return true;
   } catch {
     return false;

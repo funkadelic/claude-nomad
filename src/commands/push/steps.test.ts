@@ -253,6 +253,22 @@ describe('commitAndPush render flag', () => {
       expect(await pushAfterRedact(stop)).toMatchObject({ message: 'stopped' });
     });
 
+    it.each([true, false])(
+      'takes back the commit when git refuses the push, unless it is the first (has one before: %s)',
+      async (resolves) => {
+        vi.doMock('./first-push.ts', async (importOriginal) => {
+          const actual = await importOriginal<typeof firstPushModule>();
+          return { ...actual, headResolves: vi.fn(() => resolves) };
+        });
+        refusePush.mockClear();
+        const err = await pushAfterRedact(() => CLEAN_VERDICT, { gitOrFatalSpy: refusePush });
+        vi.doUnmock('./first-push.ts');
+        expect(err).toMatchObject({ message: 'stopped' });
+        const resets = refusePush.mock.calls.filter(([args]) => args[0] === 'reset');
+        expect(resets).toHaveLength(resolves ? 1 : 0);
+      },
+    );
+
     it('goes into the new manifest when the push went out', async () => {
       const recordRedacted = vi.fn();
       const result = await pushAfterRedact(() => CLEAN_VERDICT, {}, recordRedacted);
