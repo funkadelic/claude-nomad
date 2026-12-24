@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.70.5](https://github.com/funkadelic/claude-nomad/compare/v0.70.4...v0.70.5) (2026-12-24)
+
+
+### Fixed
+
+* **extras:** keep a project CLAUDE.md that links to its synced copy ([#836](https://github.com/funkadelic/claude-nomad/issues/836)) ([98b570a](https://github.com/funkadelic/claude-nomad/commit/98b570a7699844c660e13e62e9a9f7ea59849fd7))
+* **pull:** keep synced files safe after a pull that failed halfway ([#838](https://github.com/funkadelic/claude-nomad/issues/838)) ([8bcfb95](https://github.com/funkadelic/claude-nomad/commit/8bcfb95d59f24d373d24e612edd29a8bbeeb3e2d))
+* **push:** name the files it replaces after a stopped push and a pull ([#839](https://github.com/funkadelic/claude-nomad/issues/839)) ([cc86e21](https://github.com/funkadelic/claude-nomad/commit/cc86e21beea587ca28651919d3ab770712954a89))
+* **push:** save and name unsent changes in the sync repo before undoing them ([#835](https://github.com/funkadelic/claude-nomad/issues/835)) ([38bc6b9](https://github.com/funkadelic/claude-nomad/commit/38bc6b9cec0385e009d27c215aa0dd4352617e77))
+* **redact:** exit with an error when a secret is still there ([#841](https://github.com/funkadelic/claude-nomad/issues/841)) ([d9bc322](https://github.com/funkadelic/claude-nomad/commit/d9bc322a94195baa6f56fe4815fc5a3c0d414f93))
+* save staged versions before a pull or push drops them ([#840](https://github.com/funkadelic/claude-nomad/issues/840)) ([1950dfa](https://github.com/funkadelic/claude-nomad/commit/1950dfa77fd10a1f57ae9c8ee869d940cca0531d))
+
+
+### Changed
+
+* split the native Windows tests into four jobs ([#842](https://github.com/funkadelic/claude-nomad/issues/842)) ([3b39d46](https://github.com/funkadelic/claude-nomad/commit/3b39d4681cc4b5701ef25733103136194976f125))
+
 ## [0.70.4](https://github.com/funkadelic/claude-nomad/compare/v0.70.3...v0.70.4) (2026-12-24)
 
 ### What's new
