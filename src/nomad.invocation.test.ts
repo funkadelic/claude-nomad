@@ -57,6 +57,17 @@ describe('nomad bin distribution', () => {
     expect(lines[0]).toMatch(/^\d+\.\d+\.\d+$/);
   });
 
+  // A usage error exits before the command touches any state.
+  it('prints the version to stderr, not stdout, before a command runs', () => {
+    const result = spawnSync(process.execPath, [nomadEntry(), 'diff', '--bogus'], {
+      encoding: 'utf8',
+      env: { ...process.env, NODE_OPTIONS: '--disable-warning=ExperimentalWarning' },
+    });
+    expect(result.status).toBe(2);
+    expect(result.stdout).toBe('');
+    expect(result.stderr).toMatch(/^claude-nomad v\d+\.\d+\.\d+\S*\r?\nusage: nomad diff/);
+  });
+
   // Faithful end-to-end guard: bundle the entry exactly as scripts/build.mjs
   // does, then run the artifact as plain JS. This is the contract a published
   // `npm i -g` install relies on, and it would have caught the raw-.ts bin ship.

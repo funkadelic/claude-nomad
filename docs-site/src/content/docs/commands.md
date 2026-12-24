@@ -649,6 +649,9 @@ entries in `settings.base.json` goes away after your next push; see
 
 Print the installed version and exit 0.
 
+Other commands print a line such as `claude-nomad v0.70.5` to stderr when they start. `nomad doctor`
+and `nomad update` show the version in their own output instead.
+
 ## Exit codes
 
 Every `nomad` subcommand exits with one of a small set of codes, so a script or cron wrapper can
