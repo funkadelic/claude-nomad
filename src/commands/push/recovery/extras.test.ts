@@ -22,6 +22,7 @@ import { encodePath } from '../../../core/utils.json.ts';
 import { EXIT } from '../../../core/exit-codes.ts';
 import type { Finding, ScanFn } from '../gitleaks.scan.ts';
 import type { LeakVerdict } from '../leak-verdict.ts';
+import type { RecoveryDeps } from './recovery.ts';
 import { findingKey, type FindingAction } from './seams.ts';
 
 /** What the fake scanner below takes for a secret. */
@@ -517,6 +518,13 @@ describe('Redact for files outside a session', () => {
       return { ...all, leak: findings.length > 0, findings };
     };
 
+    /** The match has the key in it, so a bare value is not replaced. */
+    const keyedScan: ScanFn = (path) =>
+      onlyKeyed(scan(path), () => readFileSync(path, 'utf8')).map((f) => ({
+        ...f,
+        Match: `key=${f.Match}`,
+      }));
+
     /** Recover from a leak with Redact: in the menu, or with `--redact-all`. */
     async function redactAndPush(redactAll: boolean): Promise<void> {
       const { resolveLeakFindings } = await import('./recovery.ts');
@@ -526,12 +534,7 @@ describe('Redact for files outside a session', () => {
         printLegend: () => undefined,
         redactAll,
         nowMs: () => Date.now() + 3_600_000,
-        // The match has the key in it, so a bare value is not replaced.
-        scan: (path) =>
-          onlyKeyed(scan(path), () => readFileSync(path, 'utf8')).map((f) => ({
-            ...f,
-            Match: `key=${f.Match}`,
-          })),
+        scan: keyedScan,
         scanVerdict: keyedVerdict,
       });
     }
@@ -563,6 +566,63 @@ describe('Redact for files outside a session', () => {
       putKind('skill', `key=${SECRET}\n`);
       const other = put(join(repo, 'hosts/h.json'), SECRET);
       await expect(redactAndPush(true)).rejects.toThrow(`${other}  line 1 [fake-rule]`);
+    });
+
+    /** Answer the menu with `keys` about the two secrets below; returns what stopped the push. */
+    async function stopAfterRedact(keys: string[], opts: RecoveryDeps = {}): Promise<unknown> {
+      const { resolveLeakFindings } = await import('./recovery.ts');
+      return resolveLeakFindings(keyedVerdict(), 'ts-1', map, {
+        isTTYCheck: () => true,
+        makePrompt: () => () => Promise.resolve(keys.shift() ?? ''),
+        printLegend: () => undefined,
+        scan: keyedScan,
+        scanVerdict: keyedVerdict,
+        ...opts,
+      }).catch((err: unknown) => err);
+    }
+
+    const left = `key=${SECRET}\nwas ${SECRET} ok\nkey= ${encoded('SECRET-two')}\n`;
+
+    it.each([
+      ['Skip', false],
+      ['a leak that is left', true],
+    ])('names it when the push stops for %s', async (_name, redactAll) => {
+      const [local] = putKind('skill', left);
+      const stopped = await stopAfterRedact(['r', 'r', 's'], { redactAll });
+      expect(stopped).toMatchObject({ code: EXIT.LEAK_BLOCKED });
+      const { message } = stopped as Error;
+      expect(message).toMatch(/^gitleaks detected secrets in 1 location/);
+      expect(message).toContain('After recovery, run nomad push again.');
+      expect(message).toContain(`${local}  line 2 [fake-rule]`);
+      expect(message).toContain('The next push sends any copy that gitleaks does not see');
+      expect(message).not.toMatch(/SECRET-/);
+    });
+
+    it('names it when the scan after Redact fails', async () => {
+      const [local] = putKind('skill', left);
+      const crashed: LeakVerdict = { leak: true, verdictRow: '', recovery: 'crash', findings: [] };
+      const stopped = await stopAfterRedact(['r', 'r'], { scanVerdict: () => crashed });
+      expect((stopped as Error).message).toMatch(/^crash\n/);
+      expect((stopped as Error).message).toContain(`${local}  line 2 [fake-rule]`);
+    });
+
+    it('names it when an unexpected error ends the push, and passes the error on', async () => {
+      const [local] = putKind('skill', left);
+      const bug = new TypeError('bug');
+      const scanVerdict = (): LeakVerdict => {
+        throw bug;
+      };
+      expect(await stopAfterRedact(['r', 'r'], { scanVerdict })).toBe(bug);
+      expect(printed.join('\n')).toContain(`${local}  line 2 [fake-rule]`);
+    });
+
+    it('says so when it cannot check, and keeps the reason the push stopped', async () => {
+      const { withCopies } = await import('./copies-left.ts');
+      const { NomadFatal } = await import('../../../core/utils.ts');
+      const reason = new NomadFatal('leak', { code: EXIT.LEAK_BLOCKED });
+      const err = withCopies(reason, join(root, 'none'), map, scanText(SECRET, 'x'));
+      expect(err).toMatchObject({ code: EXIT.LEAK_BLOCKED });
+      expect((err as Error).message).toMatch(/^leak\n\n.*nomad could not check the files/);
     });
 
     it('passes on that a scan failed', async () => {

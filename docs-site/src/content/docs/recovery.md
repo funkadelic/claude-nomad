@@ -82,11 +82,11 @@ Good to know:
   text. That can break the line's JSON. The backup has the original.
 - A secret of several lines, such as a private key, leaves empty lines behind. The lines after it
   keep their numbers, so your allow entries for them still work.
-- Afterwards nomad scans each file it redacted again, and searches the whole session for the values it
-  replaced. If one is still there, for example encoded, or an API key without its name next to it,
-  redact exits with an error and lists the file, line and rule. Remove those yourself, then run
-  `nomad push --full-scan`. A copy that gitleaks does not see is listed only this once. Values shorter
-  than 8 characters are not searched for.
+- Afterwards nomad scans each file it redacted again, and searches the whole session for the values
+  it replaced. If one is still there, for example encoded, or an API key without its name next to
+  it, redact exits with an error and lists the file, line and rule. Remove those yourself, then run
+  `nomad push --full-scan`. **The next push sends any copy that gitleaks does not see, if it is
+  still there.** Values shorter than 8 characters are not searched for.
 - It also exits with an error if that second scan fails. To redact again, wait 5 minutes first.
 - Redact refuses a transcript that is a symbolic link, because the backup would hold only the link.
 - With `--rule`, only secrets of that rule count. Others stay in the file, and push still stops on
@@ -112,7 +112,7 @@ Session <sid-aaaa>:
   generic-api-key (14), aws-access-token (1)
   Recover with: nomad drop-session <sid-aaaa>
 
-After recovery, re-run nomad push.
+After recovery, run nomad push --full-scan.
 ```
 
 For a finding outside a session's main transcript, the report names the file to edit. For a memory
@@ -120,9 +120,9 @@ note, a skill, a project file, a tool result or a subagent transcript that is th
 machine, because push copies it to the sync repo again. The same goes for shared files such as
 `CLAUDE.md` on native Windows.
 
-If you remove a secret from a transcript, tool result or memory note by hand, run
-`nomad push --full-scan` afterwards. A plain push skips a file that is back to what it last sent, and
-the sync repo keeps the copy with the secret. For other files a plain push is enough.
+If you remove a secret from a transcript, tool result or memory note by hand, then run
+`nomad push --full-scan`. A plain push skips a file that is back to what it last sent, and the sync
+repo keeps the copy with the secret. For other files a plain push is enough.
 
 Files behind a Git filter (Git LFS, git-crypt) are scanned as they
 are on disk, so a file the repo stores encrypted can be flagged too.
@@ -139,7 +139,8 @@ What to do:
    For a pattern that keeps coming back, add it to an
    [overlay](#customizing-the-allowlist-with-an-overlay).
 
-Then run `nomad push` again.
+Then run `nomad push --full-scan`. A plain push skips a session file that is back to what it last
+sent.
 
 ## Recovery flow: push-time interactive menu
 
@@ -201,9 +202,12 @@ too. Anything it replaces is in `~/.cache/claude-nomad/backup/<timestamp>/`.
 Otherwise nomad scans again, and pushes when the scan is clean. If it finds something new, it asks
 again.
 
-After Redact, also with `--redact-all`, push searches the files it is about to send for the values it
-replaced. If a copy is left that gitleaks does not see, push stops once with exit code 5 and names the
-file and line. Remove it there. The next push does not stop on it, even if it is still there.
+After Redact, also with `--redact-all`, push searches the files it is about to send for the values
+it replaced. If a copy is left that gitleaks does not see, push stops with exit code 5 and names the
+file and line. If push stops for another reason, it adds this to the message. Remove the copies.
+
+**The next push does not know these values any more, and sends the copies that are still there.** So
+a script must not just run `nomad push --redact-all` again when it exits with 5.
 
 Without a terminal there is no menu, and the push stops. These flags work without one:
 

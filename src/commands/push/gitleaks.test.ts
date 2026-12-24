@@ -689,7 +689,7 @@ describe('buildSessionAwareFatal (pure)', () => {
     expect(msg).toContain('generic-api-key');
     expect(msg).toContain('(2)');
     expect(msg).toContain('nomad drop-session sid-A');
-    expect(msg).toContain('After recovery, re-run nomad push.');
+    expect(msg).toContain('After recovery, run nomad push --full-scan.');
   });
 
   it('multi-session message emits one drop-session line per affected session', async () => {
@@ -930,7 +930,7 @@ describe('buildSessionAwareFatal (pure)', () => {
     expect(msg).toContain('gitleaks detected secrets in 1 location(s):');
     expect(msg).toContain('shared/CLAUDE.md:1');
     expect(msg).toContain('Remove the secret from ');
-    expect(msg).toContain('After recovery, re-run nomad push.');
+    expect(msg).toContain('After recovery, run nomad push again.');
     expect(msg).not.toBe(
       'gitleaks detected secrets; review staged changes with git diff --cached and unstage offending files before retry',
     );

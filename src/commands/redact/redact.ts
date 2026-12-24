@@ -2,7 +2,7 @@ import { existsSync, lstatSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 import { backupBase, claudeHome, HOST, repoHome, type PathMap } from '../../core/config.ts';
-import { copiesIn, recheckSession } from './copies.ts';
+import { copiesIn, listPlaces, NEXT_PUSH, recheckSession } from './copies.ts';
 import { applyRedactions, isEachLocated } from './core.ts';
 import {
   applySubtreeRedactions,
@@ -142,13 +142,9 @@ function resolveRedactFindings(
   return source.filter((f) => rule === undefined || f.RuleID === rule);
 }
 
-/** One line for each finding: its file, line and rule, never the secret. */
+/** The findings of `files`, one line each. */
 const listFindings = (files: readonly DirtyFile[]): string =>
-  files
-    .flatMap((e) =>
-      e.findings.map((f) => `  ${escapeUnsafe(e.path)}  line ${f.StartLine} [${f.RuleID}]`),
-    )
-    .join('\n');
+  files.map((e) => listPlaces(e.path, e.findings)).join('\n');
 
 /** What a dry run would do, and the files where a secret can be left. */
 function reportDryRun(
@@ -192,7 +188,7 @@ function reportResult(
     fail(
       `could not remove every secret from session ${id}. ${count} left:\n${listFindings(left)}\n` +
         `  Remove them yourself${thenPush(stagedDir)}. nomad cannot replace an encoded secret, or a copy that ` +
-        `gitleaks does not see, and does not name such a copy again. The originals are in ${saved}`,
+        `gitleaks does not see. ${NEXT_PUSH} The originals are in ${saved}`,
     );
   }
   if (unchecked.length > 0) {

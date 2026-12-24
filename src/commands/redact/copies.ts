@@ -7,6 +7,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 
 import { repoHome } from '../../core/config.ts';
+import { escapeUnsafe } from '../../core/escape-unsafe.ts';
 import { textsFrom, textsInGit, withoutAllowed } from '../push/allow-entries.ts';
 import type { Finding, ScanFn } from '../push/gitleaks.scan.ts';
 import type { RedactFinding } from './core.ts';
@@ -14,6 +15,23 @@ import { type DirtyFile, findLeft, secretOf } from './subtree.ts';
 
 /** Shorter values also turn up as ordinary text. */
 const MIN_LENGTH = 8;
+
+/** How many lines a message names for one file. */
+const MAX_LISTED = 10;
+
+/** What to know before the next push when a copy is left. */
+export const NEXT_PUSH =
+  'The next push sends any copy that gitleaks does not see, if it is still there.';
+
+/** One line for each finding: its file, line and rule, never the secret. */
+export function listPlaces(path: string, findings: readonly RedactFinding[]): string {
+  const name = escapeUnsafe(path);
+  const rows = findings
+    .slice(0, MAX_LISTED)
+    .map((f) => `  ${name}  line ${f.StartLine} [${f.RuleID}]`);
+  const more = findings.length - rows.length;
+  return [...rows, ...(more > 0 ? [`  ${name}  and ${more} more`] : [])].join('\n');
+}
 
 /** A value as it can stand in a file: as reported, and with one level of JSON escapes more or less. */
 function formsOf(value: string): Set<string> {

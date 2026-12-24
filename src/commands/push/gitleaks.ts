@@ -214,8 +214,8 @@ function renderOtherFindings(other: Finding[], isMenuNew: boolean): string[] {
  * When `bySession` is non-empty: a `gitleaks detected secrets in N session
  * transcript(s).` header, one block per affected session with a
  * `Recover with: nomad drop-session <id>` line, an optional `Also found:`
- * block for non-session paths, and a trailing `After recovery, re-run
- * nomad push.` line. The header carries a single clarifying note that the
+ * block for non-session paths, and a trailing `After recovery, run nomad
+ * push` line, with `--full-scan` when a finding is under `shared/projects/`. The header carries a single clarifying note that the
  * drop also clears any sibling subagent transcript directory for the
  * session, since those nested paths route to the `other` bucket and are
  * not listed per-session.
@@ -263,7 +263,9 @@ export function buildSessionAwareFatal(
       ...renderOtherFindings(other, isMenuNew),
     );
   }
-  lines.push('', 'After recovery, re-run nomad push.');
+  // Push skips a session file that is back to what it last sent, also in redacted form.
+  const isFull = bySession.size > 0 || other.some((f) => f.File.startsWith('shared/projects/'));
+  lines.push('', `After recovery, run nomad push${isFull ? ' --full-scan' : ' again'}.`);
   return lines.join('\n');
 }
 

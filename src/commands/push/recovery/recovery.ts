@@ -36,7 +36,7 @@ import {
 } from './actions.ts';
 import { noteScanned } from './allow-gate.ts';
 import { redactBlocker } from './by-hand.ts';
-import { assertNoCopies, notingScan } from './copies-left.ts';
+import { assertNoCopies, notingScan, withCopies } from './copies-left.ts';
 import { stageAll } from '../../held-files.ts';
 import { redactAllFindings } from './redact-all.ts';
 import { EXIT } from '../../../core/exit-codes.ts';
@@ -220,6 +220,35 @@ function makeRealPrompt(): PromptFn {
 }
 
 /**
+ * Resolve the findings as {@link recoverFromLeak} does, then look for the values Redact found in the
+ * other files of the push: a copy that gitleaks does not see stops the push, or is added to the
+ * message when it stopped for something else.
+ *
+ * @param verdict The current leak verdict from `scanPushVerdict`.
+ * @param ts Backup timestamp created at the start of this push run.
+ * @param map Parsed `path-map.json` for session path resolution.
+ * @param deps Optional dependency overrides for testing.
+ * @returns The final clean `LeakVerdict` after all findings are resolved.
+ */
+export async function resolveLeakFindings(
+  verdict: LeakVerdict,
+  ts: string,
+  map: PathMap,
+  deps: RecoveryDeps = {},
+): Promise<LeakVerdict> {
+  const redacted = new Map<string, Finding>();
+  const scan = notingScan(deps.scan ?? scanFile, redacted);
+  let clean: LeakVerdict;
+  try {
+    clean = await recoverFromLeak(verdict, ts, map, { ...deps, scan });
+  } catch (err) {
+    throw withCopies(err, repoHome(), map, [...redacted.values()]);
+  }
+  assertNoCopies(repoHome(), map, [...redacted.values()]);
+  return clean;
+}
+
+/**
  * Resolve the gitleaks findings from `verdict` interactively (TTY path) or
  * via `--redact-all` (non-interactive batch path). On a non-TTY context with
  * no `--redact-all` flag, throws `NomadFatal` carrying the existing recovery
@@ -235,14 +264,14 @@ function makeRealPrompt(): PromptFn {
  * @param verdict The current leak verdict from `scanPushVerdict`.
  * @param ts Backup timestamp created at the start of this push run.
  * @param map Parsed `path-map.json` for session path resolution.
- * @param deps Optional dependency overrides for testing.
+ * @param deps The single-file scan, and optional dependency overrides for testing.
  * @returns The final clean `LeakVerdict` after all findings are resolved.
  */
-export async function resolveLeakFindings(
+async function recoverFromLeak(
   verdict: LeakVerdict,
   ts: string,
   map: PathMap,
-  deps: RecoveryDeps = {},
+  deps: RecoveryDeps & { scan: ScanFn },
 ): Promise<LeakVerdict> {
   const {
     isTTYCheck = isTTY,
@@ -251,7 +280,7 @@ export async function resolveLeakFindings(
     allowAll = false,
     allowRule,
     makePrompt: makePromptFn = makeRealPrompt,
-    scan = scanFile,
+    scan,
     rewrites,
     printLegend = printRecoveryLegend,
   } = deps;
@@ -263,14 +292,10 @@ export async function resolveLeakFindings(
   const repo = repoHome();
 
   let current = verdict;
-  const redacted = new Map<string, Finding>();
-  const noting = notingScan(scan, redacted);
 
   if (redactAll) {
-    redactAllFindings(current.findings, ts, map, nowMs, noting, rewrites);
-    const clean = applyThenRescan(scanVerdict, repo);
-    assertNoCopies(repo, map, [...redacted.values()]);
-    return clean;
+    redactAllFindings(current.findings, ts, map, nowMs, scan, rewrites);
+    return applyThenRescan(scanVerdict, repo);
   }
 
   if (allowAll) {
@@ -322,7 +347,7 @@ export async function resolveLeakFindings(
       });
     }
 
-    const opts = { ts, map, nowMs, repo, scan: noting, rewrites, changedFiles };
+    const opts = { ts, map, nowMs, repo, scan, rewrites, changedFiles };
     dispatchActions(current.findings, actions, opts);
     current = restageAndScan(scanVerdict, repo);
   }
@@ -332,6 +357,5 @@ export async function resolveLeakFindings(
   // verdict to a caller. Re-assert the invariant on the way out: this function
   // never returns a verdict that still reports a leak.
   if (current.leak) throw leakBlockedFatal(current.recovery);
-  assertNoCopies(repo, map, [...redacted.values()]);
   return current;
 }

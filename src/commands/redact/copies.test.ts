@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { copiesIn } from './copies.ts';
+import { copiesIn, listPlaces } from './copies.ts';
 import type { RedactFinding } from './core.ts';
 
 const target = (Match: string, Secret?: string): RedactFinding => ({
@@ -34,5 +34,21 @@ describe('copiesIn', () => {
     ['of several lines, reported in JSON', 'BEGIN\nkey\nEND', 'BEGIN\\nkey\\nEND'],
   ])('finds a value %s', (_name, text, value) => {
     expect(linesOf(`first\n${text}\n`, target(value))).toEqual([2]);
+  });
+});
+
+describe('listPlaces', () => {
+  const places = (n: number): RedactFinding[] =>
+    Array.from({ length: n }, (_, i) => ({ ...target('x'), StartLine: i + 1 }));
+
+  it('names every place up to the limit', () => {
+    expect(listPlaces('f', places(10)).split('\n')).toHaveLength(10);
+  });
+
+  it('counts the places beyond it', () => {
+    const rows = listPlaces('f', places(12)).split('\n');
+    expect(rows).toHaveLength(11);
+    expect(rows.at(-2)).toBe('  f  line 10 [r]');
+    expect(rows.at(-1)).toBe('  f  and 2 more');
   });
 });
