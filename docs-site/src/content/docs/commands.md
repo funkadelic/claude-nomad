@@ -265,10 +265,11 @@ push, so upgrade all of your machines.
 
 Edit these files in their own folders, not in the sync repo. The next push undoes a commit you made
 there by hand and have not sent. It also undoes changes there that you did not commit. Push first
-saves the files whose content is not on this machine or in the last synced version, and says where
-the copies are. It names only files that are not committed and that Git does not ignore, and saves
-the others without a word. After a push that stopped on a secret, such a copy can hold that secret;
-`nomad clean --backups` deletes copies older than 14 days, and `--keep 0` all of them.
+saves the files whose content is not on this machine or in the last synced version, except the
+placeholders from `nomad init`, and says where the copies are. It names only files that are not
+committed and that Git does not ignore, and saves the others without a word. After a push that
+stopped on a secret, such a copy can hold that secret; `nomad clean --backups` deletes copies older
+than 14 days, and `--keep 0` all of them.
 
 `nomad sync` pulls first, so it copies such changes to this machine and then sends them. The
 exception is a file in a shared folder on native Windows: if you have it here, the pull puts your
