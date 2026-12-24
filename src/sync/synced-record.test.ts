@@ -1,3 +1,4 @@
+import type * as nodeFs from 'node:fs';
 import {
   chmodSync,
   mkdirSync,
@@ -16,6 +17,7 @@ import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import type { PathMap } from '../core/config.ts';
 import type { SyncedState } from './synced-state.ts';
 import { g, gitOut } from '../test-support/git.ts';
 import {
@@ -400,6 +402,129 @@ describe('recordSynced', () => {
     await send();
     expect(Object.keys(recorded())).toEqual(['shared/extras/p/.claude/a.md']);
   });
+});
+
+describe('a pull that fails halfway through a folder', () => {
+  const CLAUDE = 'shared/extras/p/.claude';
+  const claude = (): string => join(w.proj, '.claude');
+
+  /** Make a copy into the folder `to` fail once its files are there. */
+  const failAfterCopy = (to: string): void => {
+    vi.doMock('node:fs', async (importOriginal: <T>() => Promise<T>) => {
+      const actual = await importOriginal<typeof nodeFs>();
+      const cpSync: typeof actual.cpSync = (src, dst, opts) => {
+        actual.cpSync(src, dst, opts);
+        if (dst === to) throw new Error('disk full');
+      };
+      return { ...actual, cpSync };
+    });
+  };
+
+  /** Take in the other machine's commits, then run `apply` as the pull step for `.claude`. */
+  const failIn = async (apply: () => void): Promise<void> => {
+    w.rebase();
+    const { readSynced } = await import('./synced-state.ts');
+    const { recordApplied } = await import('./synced-record.ts');
+    const { claudeExtraRoot } = await import('./extras/core.ts');
+    const root = claudeExtraRoot('p', w.proj, { projects: {} });
+    const step = (): void => {
+      apply();
+      throw new Error('disk full');
+    };
+    expect(() => recordApplied(root, readSynced(w.repo), step)).toThrow('disk full');
+  };
+
+  it.each([
+    { repo: CLAUDE, local: claude },
+    { repo: `${SKILLS}/x`, local: (): string => join(skills(), 'x') },
+  ])('does not take the files it applied in $repo for changed here', async ({ repo, local }) => {
+    applyFiles(local(), { 'SKILL.md': '1\n', 'a.md': '1\n' });
+    mkdirSync(join(w.home, '.claude'), { recursive: true });
+    await send();
+    w.upstream({ [`${repo}/a.md`]: '2\n' });
+    w.rebase();
+    const map = JSON.parse(readFileSync(join(w.repo, 'path-map.json'), 'utf8')) as PathMap;
+    failAfterCopy(repo === CLAUDE ? local() : skills());
+    vi.resetModules();
+    const { buildWetPullSections } = await import('../commands/pull/wet-sections.ts');
+    expect(() => buildWetPullSections('pull', map)).toThrow('disk full');
+    vi.doUnmock('node:fs');
+    vi.resetModules();
+    expect(readFileSync(join(local(), 'a.md'), 'utf8')).toBe('2\n');
+    w.upstream({ [`${repo}/a.md`]: '3\n' });
+    const { replaced, unsent } = await send();
+    expect([replaced, unsent]).toEqual([[], []]);
+    expect(w.inOrigin(repo)).toEqual({ 'SKILL.md': '1', 'a.md': '3' });
+  });
+
+  it('does not take a file it removed and could not write again for one deleted here', async () => {
+    applyFiles(claude(), { 'a.md': '1\n', 'b.md': '1\n' });
+    await send();
+    await failIn(() => rmSync(join(claude(), 'a.md')));
+    await send();
+    expect(w.inOrigin(CLAUDE)).toEqual({ 'a.md': '1', 'b.md': '1' });
+  });
+
+  it('records a .gitignore it kept, also when a later step fails', async () => {
+    applyFiles(claude(), { '.gitignore': 'a\nnotes.md\n', 'notes.md': 'n\n' });
+    await send();
+    w.upstream({ [`${CLAUDE}/.gitignore`]: 'a\n' });
+    w.rebase();
+    const { readForPull } = await import('./synced-state.ts');
+    const { remapExtrasPull } = await import('./extras/extras.ts');
+    remapExtrasPull('pull', { synced: readForPull(w.repo) });
+    const recorded = JSON.parse(readFileSync(recordPath(), 'utf8')) as {
+      files: Record<string, { hash: string; mine?: string }>;
+    };
+    const [, kept] = Object.entries(recorded.files).find(([key]) => key.includes('.gitignore\0'))!;
+    expect(kept.hash).toContain(blobOf('a\n'));
+    expect(kept.mine).toContain(blobOf('a\nnotes.md\n'));
+  });
+
+  it('still removes a file another machine deleted once a pull succeeds', async () => {
+    applyFiles(claude(), { 'a.md': '1\n', 'b.md': '1\n' });
+    await send();
+    w.upstream({ [`${CLAUDE}/a.md`]: null });
+    await failIn(() => undefined);
+    await send();
+    expect(w.inOrigin(CLAUDE)).toEqual({ 'b.md': '1' });
+    await record('pull');
+    expect(readdirSync(claude())).toEqual(['b.md']);
+  });
+
+  it.skipIf(process.platform === 'win32')(
+    'takes a new exec bit for one the disk adds when the pull did not fail',
+    async () => {
+      applyFiles(claude(), { 'a.md': '1\n' });
+      await send();
+      const { readSynced } = await import('./synced-state.ts');
+      const { recordApplied } = await import('./synced-record.ts');
+      const { claudeExtraRoot } = await import('./extras/core.ts');
+      const root = claudeExtraRoot('p', w.proj, { projects: {} });
+      recordApplied(root, readSynced(w.repo), () => chmodSync(join(claude(), 'a.md'), 0o755));
+      w.upstream({ [`${CLAUDE}/a.md`]: '2\n' });
+      expect((await send()).replaced).toEqual([]);
+      expect(w.inOrigin(CLAUDE)).toEqual({ 'a.md': '2' });
+    },
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'tells an exec bit set here from one the disk adds to an applied file',
+    async () => {
+      applyFiles(claude(), { 'mine.sh': '1\n', 'a.md': '1\n' });
+      await send();
+      chmodSync(join(claude(), 'mine.sh'), 0o755);
+      w.upstream({ [`${CLAUDE}/a.md`]: '2\n' });
+      await failIn(() => {
+        applyFiles(claude(), { 'a.md': '2\n' });
+        chmodSync(join(claude(), 'a.md'), 0o755);
+      });
+      w.upstream({ [`${CLAUDE}/a.md`]: '3\n' });
+      expect((await send()).replaced).toEqual([]);
+      expect(w.inOrigin(CLAUDE)['a.md']).toBe('3');
+      expect(gitOut(['ls-tree', 'main', `${CLAUDE}/mine.sh`], w.origin)).toMatch(/^100755 /);
+    },
+  );
 });
 
 describe('a record that is not about these files', () => {

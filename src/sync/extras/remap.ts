@@ -27,7 +27,7 @@ import { escapeUnsafe } from '../settings-classify.ts';
 import { isLiveLink, keepUpstream, pushFiles, unsentRemovals } from '../synced-apply.ts';
 import { blobsEver } from '../synced-history.ts';
 import { reportRemovals } from '../synced-report.ts';
-import { recordSynced } from '../synced-record.ts';
+import { recordApplied } from '../synced-record.ts';
 import { hasRealFolder, pullRoot, type SyncedRoot } from '../synced-roots.ts';
 import { keepPrivate } from '../synced-private.ts';
 import { idsOnDisk, readForPull, readSynced, type SyncedState } from '../synced-state.ts';
@@ -286,10 +286,10 @@ export function remapExtrasPull(
       if (root !== undefined) {
         const keep = keepPrivate(pullRoot(root), synced);
         const removals = unsentRemovals(root, synced);
-        copyExtrasFilteredPreserving(src, dst, extrasDenySet(dirname), isRootExcluded, keep);
+        recordApplied(root, synced, () =>
+          copyExtrasFilteredPreserving(src, dst, extrasDenySet(dirname), isRootExcluded, keep),
+        );
         reportRemovals(removals, ts);
-        // Right away, so a later project that fails leaves no old record of this one.
-        recordSynced(null, { synced, only: root });
         return true;
       }
       if (dirname === '.planning') {

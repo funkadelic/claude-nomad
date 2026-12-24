@@ -36,6 +36,7 @@ const state = (replaced: string[], left: number, more: Partial<SyncedState> = {}
   sent: new Set(),
   keptIgnores: new Map(),
   unsure: new Set(),
+  partial: new Set(),
   isFailed: false,
   ...more,
 });
