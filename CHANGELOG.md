@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.70.4](https://github.com/funkadelic/claude-nomad/compare/v0.70.3...v0.70.4) (2026-12-24)
+
+### What's new
+
+This release fixes cases where `nomad push` could delete your files or send a secret you didn't mean to share. Run `nomad update` on every machine, because an older version can still cause some of them.
+
+* If a pull stops partway, or a synced folder on this machine is emptied, the next `nomad push` keeps your synced files. Before, it deleted them everywhere.
+* If your home folder is mapped as a project and syncs its `.claude`, nomad no longer syncs your skills, settings and shared folders twice, which could delete them on every machine.
+* Redact now works for secrets in a project's synced `.planning`, `.claude` and `CLAUDE.md` files. It replaces every secret in the file, after a backup. If nomad can't change a file, it tells you which one to edit yourself. `nomad push --redact-all` changes these files too, where it used to stop without changing anything.
+* Redact now tells you when a secret is still there, such as an encoded one. Before, it could report success and the secret was pushed.
+* Allow covers only the text you allowed. If a different secret lands on that line later, nomad asks again. Entries you already have keep working while their line stays the same.
+
+
+### Fixed
+
+* **extras:** keep skills, settings and shared folders when a project is the home folder ([#833](https://github.com/funkadelic/claude-nomad/issues/833)) ([f76bf9e](https://github.com/funkadelic/claude-nomad/commit/f76bf9eebc3a688219bbd430b9a090c80919918f))
+* **push:** ask again when the text behind an allow entry changes ([#834](https://github.com/funkadelic/claude-nomad/issues/834)) ([de802c8](https://github.com/funkadelic/claude-nomad/commit/de802c8e45255a5ba0876aec7c75615f848b0c53))
+* **push:** keep synced files after a stopped pull or when their folder was emptied ([#830](https://github.com/funkadelic/claude-nomad/issues/830)) ([dfad71c](https://github.com/funkadelic/claude-nomad/commit/dfad71c06d87ee52c919a38df984bf0635b785f0))
+* **push:** redact secrets in synced project files ([#832](https://github.com/funkadelic/claude-nomad/issues/832)) ([ed9a41e](https://github.com/funkadelic/claude-nomad/commit/ed9a41e3b59107e32cea6e91656e3040e8f33b75))
+
 ## [0.70.3](https://github.com/funkadelic/claude-nomad/compare/v0.70.2...v0.70.3) (2026-12-23)
 
 ### What's new
