@@ -12,6 +12,7 @@ import { type KeptPaths } from './extras/collision.ts';
 import { copyExtrasFilteredPreservingBy } from './extras/core.ts';
 import { sharedNameRoot } from './links.mirror.ts';
 import { planPrivate, previewPrivate } from './synced-private.ts';
+import { recordApplied } from './synced-record.ts';
 import { readForPull, type SyncedState } from './synced-state.ts';
 import { log, warn, NomadFatal } from '../core/utils.ts';
 import { backupBeforeWrite } from '../core/utils.fs.ts';
@@ -116,7 +117,9 @@ function applyOneSharedLinkWin32(
         rmSync(linkPath, { recursive: true, force: true });
       }
     }
-    copySharedLinkPull(target, linkPath, planPrivate(sharedNameRoot(name), synced));
+    const root = sharedNameRoot(name);
+    const keep = planPrivate(root, synced);
+    recordApplied(root, synced, () => copySharedLinkPull(target, linkPath, keep));
   } catch (err) {
     if (err instanceof NomadFatal) throw err;
     warnWin32ApplyFailed(linkPath, ts, err, snapshotted);

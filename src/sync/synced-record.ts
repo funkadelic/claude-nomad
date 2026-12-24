@@ -91,7 +91,12 @@ function removeGone(
 function entryOf(
   row: SyncedRow,
   state: SyncedState,
-  { sent, isPull, hasRecord }: { sent: ReadonlySet<string>; isPull: boolean; hasRecord: boolean },
+  {
+    sent,
+    isPull,
+    isPartial,
+    hasRecord,
+  }: { sent: ReadonlySet<string>; isPull: boolean; isPartial: boolean; hasRecord: boolean },
 ): ManifestEntry | undefined {
   const { theirs, ids } = row;
   // Size and time are for the push manifest, which has the same format; nothing reads them here.
@@ -105,13 +110,18 @@ function entryOf(
   if (theirs !== undefined && (row.verdict === 'same' || sent.has(recordKey(row)))) {
     return entry(theirs);
   }
+  // The pull would have put this file here, so that it is missing is no deletion made here.
+  if (isPartial && ids.length === 0 && theirs !== undefined) return undefined;
   // A difference the pull left on purpose: its disk cannot store the exec bit, or private files
   // need the old .gitignore. One that was edited or added here is still to be sent.
   // Without a record of the folder that cannot be told, but for skills, where `isOld` says it.
   const isUnknown = !hasRecord && row.isOld === undefined && theirs !== undefined;
   const isSynced = row.mine === undefined ? isUnknown : ids.includes(row.mine);
   const isKeptRule = isSynced && state.keptIgnores.has(row.abs);
-  const isMode = ids.some((id) => contentOf(id) === contentOf(theirs));
+  // Where a pull failed, a mode may also be changed here, but not on a file it brought new content for.
+  const isMode =
+    ids.some((id) => contentOf(id) === contentOf(theirs)) &&
+    (!isPartial || contentOf(theirs) !== contentOf(row.base));
   if (isPull && ids.length > 0 && (isMode || isKeptRule)) {
     return entry(theirs ?? ABSENT, ids[0]);
   }
@@ -129,6 +139,8 @@ export type After = {
   synced?: SyncedState;
   /** Record only this folder, and keep the rest of the record as it is. */
   only?: SyncedRoot;
+  /** Whether the pull failed in that folder, so that it may not have applied every file. */
+  isPartial?: boolean;
 };
 
 /** Whether nothing, or a link, is where the folder should be. */
@@ -169,14 +181,17 @@ function oldEntries(
  *
  * @param map - Parsed `path-map.json`, for the shared names native Windows copies.
  */
-export function recordSynced(map: PathMap | null, { ts, synced, only }: After = {}): void {
+export function recordSynced(
+  map: PathMap | null,
+  { ts, synced, only, isPartial = false }: After = {},
+): void {
   try {
     const isPull = ts !== undefined || only !== undefined;
     const state = isPull && synced !== undefined ? synced : readSynced(repoHome());
     if (state.firstCommit === '') return;
     const [away, folders] = [true, false].map((is) =>
-      recordedRoots(map).filter(
-        ({ root }) => isAway(root) === is && (only === undefined || only.repo === root.repo),
+      (only === undefined ? recordedRoots(map) : [{ root: only }]).filter(
+        ({ root }) => isAway(root) === is,
       ),
     );
     const plans = folders.map(({ root }) => planFiles(root, state));
@@ -198,10 +213,10 @@ export function recordSynced(map: PathMap | null, { ts, synced, only }: After = 
       folders.forEach((folder, i) => removeGone(folder, rows[i], isGone, ts, state));
       rows = rowsOf();
     }
-    const after = { sent: synced?.sent ?? new Set<string>(), isPull };
+    const after = { sent: synced?.sent ?? new Set<string>(), isPull, isPartial };
     // Without a map the project folders are unknown, and their entries would be lost.
-    const isPartial = only !== undefined || !existsSync(join(state.repo, 'path-map.json'));
-    const files = oldEntries(state, away, isPartial ? folders : undefined);
+    const isSome = only !== undefined || !existsSync(join(state.repo, 'path-map.json'));
+    const files = oldEntries(state, away, isSome ? folders : undefined);
     folders.forEach(({ root }, i) => {
       const hasRecord = state.record?.[folderKey(root)] !== undefined;
       files[folderKey(root)] = { size: 0, mtime: 0, hash: ABSENT };
@@ -217,5 +232,23 @@ export function recordSynced(map: PathMap | null, { ts, synced, only }: After = 
     warn(
       `could not update the record of synced files (${escapeUnsafe(errorText(err))}), so the next push may name or keep more files than it needs to`,
     );
+  }
+}
+
+/**
+ * Run the pull step that fills one folder, and record right away what it applied, also when it fails
+ * halfway. Otherwise the next push would take an applied file for one changed here.
+ *
+ * @param root - The folder `apply` copies into.
+ * @param synced - The state the pull works with.
+ * @param apply - The step. What it throws goes on to the caller.
+ */
+export function recordApplied(root: SyncedRoot, synced: SyncedState, apply: () => void): void {
+  let isPartial = true;
+  try {
+    apply();
+    isPartial = false;
+  } finally {
+    recordSynced(null, { synced, only: root, isPartial });
   }
 }

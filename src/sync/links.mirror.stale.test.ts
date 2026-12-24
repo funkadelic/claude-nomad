@@ -152,6 +152,16 @@ describe('a pull on native Windows', () => {
     await record();
   });
 
+  it('records the shared names right away, as a later step may fail', async () => {
+    w.upstream({ 'shared/CLAUDE.md': '2\n', 'shared/commands/a.md': '2\n' });
+    await pull();
+    w.upstream({ 'shared/CLAUDE.md': '3\n', 'shared/commands/a.md': '3\n' });
+    w.rebase();
+    expect((await push()).replaced).toEqual([]);
+    expect(readFileSync(inRepo('CLAUDE.md'), 'utf8')).toBe('3\n');
+    expect(readFileSync(inRepo('commands/a.md'), 'utf8')).toBe('3\n');
+  });
+
   it.each([false, true])(
     'keeps what an old .gitignore hides, and says so (dry run %s)',
     async (dry) => {
