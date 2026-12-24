@@ -99,6 +99,12 @@ const LINKS = [
 ];
 
 describe.skipIf(isWin)('CLAUDE.md is a link to its own synced copy', () => {
+  it('push stops for a lost copy whose name the link spells in another case', async () => {
+    symlinkSync(join(dirname(own), 'claude.md'), mine);
+    rmSync(own);
+    await expect(push()).rejects.toThrow(`${PATH} is missing from the sync repo`);
+  });
+
   it.each(LINKS)('$kind: push leaves the edit and the link in place', async ({ link }) => {
     link();
     const target = readlinkSync(mine);
@@ -343,4 +349,14 @@ it('push clears what a killed push left, also when it copies nothing', async () 
   expect(existsSync(stray)).toBe(true);
   await push();
   expect(inFolder()).toEqual(['CLAUDE.md']);
+});
+
+it('push does not clear a leftover through a link that leads out of the sync repo', async () => {
+  const outside = join(tmp, 'outside');
+  applyFiles(outside, { 'CLAUDE.md.nomad-tmp': 'not ours\n' });
+  symlinkSync(outside, join(w.repo, 'shared', 'extras', 'q'), 'junction');
+  const map = { projects: { q: { 'test-host': w.proj } }, extras: { q: ['CLAUDE.md'] } };
+  writeFileSync(join(w.repo, 'path-map.json'), JSON.stringify(map));
+  await push();
+  expect(readdirSync(outside)).toEqual(['CLAUDE.md.nomad-tmp']);
 });

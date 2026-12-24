@@ -8,6 +8,7 @@ import { lexists } from '../../core/fs-presence.ts';
 import { gitProbe } from '../../core/git-probe.ts';
 import { renameAtomicRetry } from '../../core/utils.fs.ts';
 import { die } from '../../core/utils.ts';
+import { looseKey } from '../remap.head.ts';
 import { TMP_SUFFIX } from '../remap.mirror.ts';
 import { quoteForWindows } from '../resume.ts';
 import { escapeUnsafe } from '../settings-classify.ts';
@@ -60,14 +61,18 @@ function isSameOnDisk(path: string, own: string): boolean {
   }
 }
 
-/** Whether `path` is `own`, or a link that leads to it over any number of links. `own` may be missing. */
-export function leadsTo(path: string, own: string): boolean {
+/**
+ * Whether `path` is `own`, or a link that leads to it over any number of links. `own` may be missing.
+ *
+ * @param keyOf - What to compare of each path. While `own` exists it must be the path itself.
+ */
+export function leadsTo(path: string, own: string, keyOf = (p: string): string => p): boolean {
   if (isSameOnDisk(path, own)) return true;
-  const target = placeOf(own);
+  const target = keyOf(placeOf(own));
   let here: string | undefined = path;
   for (let i = 0; here !== undefined && i < MAX_LINKS; i++) {
     here = placeOf(here);
-    if (here === target) return true;
+    if (keyOf(here) === target) return true;
     here = nextOf(here);
   }
   return false;
@@ -107,7 +112,8 @@ export const strayRootCopies = (map: PathMap): string[] =>
 export function assertNotLost(local: string, repoPath: string): void {
   const repo = repoHome();
   const own = join(repo, repoPath);
-  if (lexists(own) || !leadsTo(local, own)) return;
+  // A link can spell the name in another case, which the disk cannot tell once the file is gone.
+  if (lexists(own) || !leadsTo(local, own, looseKey)) return;
   // Without an answer there is no commit yet, or git is broken and stops the push later.
   if (!gitProbe(['ls-tree', '--name-only', 'HEAD', '--', repoPath], repo)) return;
   const git = `git -C ${quoteForWindows(repo.replaceAll(sep, '/'))}`;

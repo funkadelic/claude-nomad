@@ -259,7 +259,8 @@ export function copyExtras(src: string, dst: string): void {
  * pull. If `dst` already exists and its bytes differ from `src`, the local file
  * is kept (the host's edit wins on conflict, symmetric with the `.planning`
  * `copyExtrasOverlaySkipDiverged` guard) and nothing is overwritten; otherwise
- * `src` is copied over `dst` (a fresh file, or an identical one). An unreadable
+ * `src` is copied over `dst` (a fresh file, or an identical one), unless both are
+ * one file. An unreadable
  * or type-changed `dst` is treated as diverged so a local file is never
  * clobbered. Content comparison only, never mtime.
  *

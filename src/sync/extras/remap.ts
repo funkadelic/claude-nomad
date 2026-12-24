@@ -22,6 +22,7 @@ import { propagatePlanningDeletes } from './planning-deletes.ts';
 import { assertNotLost, leadsTo, replaceWhole, strayRootCopies } from './root-file.ts';
 import { backupExtrasWrite, backupRepoWrite } from '../../core/utils.fs.ts';
 import { warn } from '../../core/utils.ts';
+import { obstruction } from '../remap.selective.ts';
 import { escapeUnsafe } from '../settings-classify.ts';
 import { isLiveLink, keepUpstream, pushFiles, unsentRemovals } from '../synced-apply.ts';
 import { blobsEver } from '../synced-history.ts';
@@ -134,8 +135,10 @@ export function remapExtrasPush(
   }
   if (!dryRun) {
     mkdirSync(repoExtras, { recursive: true });
-    for (const path of strayRootCopies(v.map)) {
-      rmSync(join(repo, path), { recursive: true, force: true });
+    for (const path of strayRootCopies(v.map).map((p) => join(repo, p))) {
+      // Not through a link in a folder above it, which can lead out of the sync repo.
+      const isReached = [undefined, path].includes(obstruction(repo, path));
+      if (isReached) rmSync(path, { recursive: true, force: true });
     }
   }
 
