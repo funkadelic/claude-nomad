@@ -144,15 +144,18 @@ condition = "AND"
 # as its secret, so each turn yields one false positive. The match-target regex
 # requires the whole `oauth-<date>","<flag>-<date>"` pair, with lowercase
 # dash-separated words for the flag, so a real token after `oauth-...` still
-# fires. The redact re-scan stages the same repo-relative paths, so this block
-# covers it too.
+# fires. It is anchored, so a private key with the list inside it fires too. The
+# redact re-scan stages the same repo-relative paths, so this block covers it too.
+# It covers every synced project file and skill, not only `*.jsonl`: tool results,
+# notes and `.planning/` can quote a transcript, and a flag that is redacted in
+# one file is then looked for in all the others.
 [[allowlists]]
-description = "claude-nomad: oauth beta-flag list (oauth-<date>, <flag>-<date>) in synced session transcripts"
+description = "claude-nomad: oauth beta-flag list (oauth-<date>, <flag>-<date>) in synced project files and skills"
 regexTarget = "match"
 regexes = [
-    '''oauth-\d{4}-\d{2}-\d{2}","[a-z]+(?:-[a-z0-9]+)*-\d{4}-\d{2}-\d{2}"''',
+    '''^oauth-\d{4}-\d{2}-\d{2}","[a-z]+(?:-[a-z0-9]+)*-\d{4}-\d{2}-\d{2}"$''',
 ]
 paths = [
-    '''^shared/projects/[^/]+/.*\.jsonl$''',
+    '''^shared/(?:projects|extras|skills)/[^/]+/.*$''',
 ]
 condition = "AND"

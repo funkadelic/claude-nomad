@@ -138,9 +138,38 @@ describe.skipIf(!hasGitleaks)(
       expect(scanStagedTree(scanRoot)?.length).toBe(1);
     });
 
-    it('still fires on the beta-flag list outside a synced transcript', () => {
-      write('shared/skills/demo/notes.md', betasLine(flag));
-      expect(scanStagedTree(scanRoot)?.length).toBe(1);
+    /** The rule and line of each finding in `rel`, which both scans must agree on. */
+    function found(rel: string, body: string): string[] | undefined {
+      write(rel, body);
+      const [tree, single] = [
+        scanStagedTree(scanRoot),
+        scanFile(join(scanRoot, rel), { stagedRel: rel }),
+      ].map((all) => all?.map((f) => `${f.RuleID}:${f.StartLine}`));
+      expect(single).toEqual(tree);
+      return tree;
+    }
+
+    it.each([
+      'shared/projects/testproj/s/tool-results/o.txt',
+      'shared/projects/testproj/memory/n.md',
+      'shared/extras/testproj/.planning/n.md',
+      'shared/skills/demo/notes.md',
+    ])('suppresses only the beta-flag list in %s', (rel) => {
+      expect(found(rel, betasLine(flag) + JSON.stringify(betasLine(flag)))).toEqual([]);
+      expect(found(rel, betasLine(flag) + betasLine(realToken))).toEqual(['generic-api-key:2']);
+    });
+
+    it.each([transcript, 'shared/projects/testproj/s/tool-results/o.txt'])(
+      'still fires on a private key around the beta-flag list in %s',
+      (rel) => {
+        const marker = (word: string): string => ['-----', word, ' PRIVATE KEY-----\n'].join('');
+        const body = marker('BEGIN') + betasLine(flag) + marker('END');
+        expect(found(rel, body)).toEqual(['private-key:1']);
+      },
+    );
+
+    it('still fires on the beta-flag list outside a project or skill', () => {
+      expect(found('shared/commands/demo.md', betasLine(flag))).toEqual(['generic-api-key:1']);
     });
 
     it.each(['-diff', 'binary'])('scans the text despite a global %s attribute', (attr) => {

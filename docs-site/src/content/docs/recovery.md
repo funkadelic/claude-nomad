@@ -328,11 +328,13 @@ gitleaks can mistake harmless tool output for a secret. Nomad ships a `.gitleaks
 the common cases, so they do not block your pushes. Real key formats such as `ghp_*`, `sk_live_*`,
 `xoxb-*` and `AKIA*` are still caught.
 
-Allowed in session transcripts, and in memory notes where noted:
+Allowed in session transcripts, and in other files where noted:
 
 - Sonar issue keys (`AY` and 17 to 22 more characters)
 - the GitHub token that nomad's own docs use as an example (also in memory notes)
-- Claude Code's list of beta flags (`oauth-<date>` and similar)
+- Claude Code's list of beta flags (`oauth-<date>` and similar; also in other session files such as
+  tool results, in memory notes and skills, and in a project's `.planning/`, `.claude/` and
+  `CLAUDE.md`)
 
 Allowed in session transcripts and skills, only with the text that normally surrounds them:
 
