@@ -22,24 +22,24 @@ import { a, canPush, nomad, origin, tmp, useTwoHosts } from '../test-support/two
 // Spawns real nomad, git and gitleaks: the word execFileSync keeps this file in the subprocess project.
 vi.setConfig({ testTimeout: 90_000, hookTimeout: 90_000 });
 
-const RULES = 'shared/rules';
-/** Files in the shared rules folder, which nomad itself does not copy into on macOS or Linux. */
-const mine = (files: Record<string, string | null>): void => applyFiles(join(a.repo, RULES), files);
+const DIR = 'hosts';
+/** Change files in a folder that no platform copies from this machine into the sync repo. */
+const mine = (files: Record<string, string | null>): void => applyFiles(join(a.repo, DIR), files);
 const stage = (files: Record<string, string>): void => {
   mine(files);
-  const names = Object.keys(files).map((name) => `${RULES}/${name}`);
+  const names = Object.keys(files).map((name) => `${DIR}/${name}`);
   g(['--literal-pathspecs', 'add', '--', ...names], a.repo);
 };
 /** Another machine pushes `name`. */
 const theirs = (name: string, text = 'theirs\n'): void =>
-  pushUpstreamChange(origin, tmp, `${RULES}/${name}`, text, 'theirs');
-const inIndex = (name: string): string => gitOut(['show', `:${RULES}/${name}`], a.repo);
+  pushUpstreamChange(origin, tmp, `${DIR}/${name}`, text, 'theirs');
+const inIndex = (name: string): string => gitOut(['show', `:${DIR}/${name}`], a.repo);
 
 const backups = (): string => join(a.home, '.cache', 'claude-nomad', 'backup');
 /** Saved staged versions as name and content, one line per copy. */
 const saved = (): string[] =>
   (existsSync(backups()) ? readdirSync(backups()).sort() : [])
-    .map((ts) => join(backups(), ts, 'repo-staged', RULES))
+    .map((ts) => join(backups(), ts, 'repo-staged', DIR))
     .filter((dir) => existsSync(dir))
     .flatMap((dir) =>
       readdirSync(dir)
@@ -58,70 +58,70 @@ describe.skipIf(!canPush)('a staged version that is not on disk', () => {
   useTwoHosts();
 
   beforeEach(() => {
-    for (const name of ['a.md', 'c.md']) theirs(name, 'old\n');
+    for (const name of ['a.json', 'c.json']) theirs(name, 'old\n');
     g(['pull', '-q', '--rebase'], a.repo);
   });
 
   it.each([['pull'], ['pull', '--dry-run'], ['push'], ['push', '--dry-run'], ['sync']])(
     'is saved and named once when git sets it aside (%s %s)',
     (...args) => {
-      theirs('new.md');
-      stage({ 'a.md': 'v1\n' });
-      mine({ 'a.md': 'v2\n' });
+      theirs('new.json');
+      stage({ 'a.json': 'v1\n' });
+      mine({ 'a.json': 'v2\n' });
       const said = nomad(a, args.filter(Boolean));
-      expect(saved()).toEqual(['a.md: v1']);
+      expect(saved()).toEqual(['a.json: v1']);
       expect(times(said)).toBe(1);
-      expect(said).toContain(`${DROPPED} 1 file: ${RULES}/a.md`);
+      expect(said).toContain(`${DROPPED} 1 file: ${DIR}/a.json`);
       expect(said).toContain('repo-staged');
-      expect(readFileSync(join(a.repo, RULES, 'a.md'), 'utf8')).toBe('v2\n');
+      expect(readFileSync(join(a.repo, DIR, 'a.json'), 'utf8')).toBe('v2\n');
     },
   );
 
   it('stays staged without a word when there is nothing to fetch, until a push', () => {
-    stage({ 'a.md': 'v1\n' });
-    mine({ 'a.md': 'v2\n' });
+    stage({ 'a.json': 'v1\n' });
+    mine({ 'a.json': 'v2\n' });
     for (const args of [['pull'], ['pull', '--dry-run'], ['push', '--dry-run']]) {
       expect(nomad(a, args)).not.toContain('staged for');
-      expect(inIndex('a.md')).toBe('v1');
+      expect(inIndex('a.json')).toBe('v1');
     }
     expect(saved()).toEqual([]);
     expect(times(nomad(a, ['sync']))).toBe(1);
-    expect(saved()).toEqual(['a.md: v1']);
+    expect(saved()).toEqual(['a.json: v1']);
     expect(times(nomad(a, ['push']))).toBe(0);
   });
 
   it('is not one that is also on disk or in the last commit, or a staged deletion', () => {
-    stage({ 'a.md': 'same\n', 'new.md': 'same\n' });
-    g(['rm', '-q', '--cached', `${RULES}/c.md`], a.repo);
+    stage({ 'a.json': 'same\n', 'new.json': 'same\n' });
+    g(['rm', '-q', '--cached', `${DIR}/c.json`], a.repo);
     for (const args of [['pull'], ['push']]) expect(nomad(a, args)).not.toContain('staged for');
-    expect(readFileSync(join(a.repo, RULES, 'c.md'), 'utf8')).toBe('old\n');
-    mine({ 'a.md': 'not staged\n' });
+    expect(readFileSync(join(a.repo, DIR, 'c.json'), 'utf8')).toBe('old\n');
+    mine({ 'a.json': 'not staged\n' });
     expect(nomad(a, ['push'])).not.toContain('staged for');
     expect(saved()).toEqual([]);
   });
 
   it('is saved when the file is gone from disk, also under an odd name', () => {
-    stage({ 'a.md': 'v1\n', 'new.md': 'v1\n', 'ü [b] c.md': 'v1\n' });
-    mine({ 'a.md': null, 'new.md': null, 'ü [b] c.md': null });
+    stage({ 'a.json': 'v1\n', 'new.json': 'v1\n', 'ü [b] c.json': 'v1\n' });
+    mine({ 'a.json': null, 'new.json': null, 'ü [b] c.json': null });
     expect(nomad(a, ['push'])).toContain(`${DROPPED} 3 files`);
-    expect(saved()).toEqual(['a.md: v1', 'new.md: v1', 'ü [b] c.md: v1']);
+    expect(saved()).toEqual(['a.json: v1', 'new.json: v1', 'ü [b] c.json: v1']);
   });
 
   it.skipIf(process.platform === 'win32')('is saved as a link and as a program', () => {
     const out = join(tmp, 'out');
     mkdirSync(out);
-    symlinkSync(out, join(a.repo, RULES, 'link'));
-    mine({ run: 'v1\n' });
-    chmodSync(join(a.repo, RULES, 'run'), 0o755);
-    g(['add', RULES], a.repo);
-    mine({ link: null, run: null });
+    symlinkSync(out, join(a.repo, DIR, 'link.json'));
+    mine({ 'run.json': 'v1\n' });
+    chmodSync(join(a.repo, DIR, 'run.json'), 0o755);
+    g(['add', DIR], a.repo);
+    mine({ 'link.json': null, 'run.json': null });
     nomad(a, ['push']);
-    expect(saved()).toEqual([`link: -> ${out}`, 'run: v1']);
+    expect(saved()).toEqual([`link.json: -> ${out}`, 'run.json: v1']);
     expect(readdirSync(out)).toEqual([]);
     const [ts] = readdirSync(backups()).filter((dir) =>
       existsSync(join(backups(), dir, 'repo-staged')),
     );
-    expect(statSync(join(backups(), ts, 'repo-staged', RULES, 'run')).mode & 0o100).toBe(0o100);
+    expect(statSync(join(backups(), ts, 'repo-staged', DIR, 'run.json')).mode & 0o100).toBe(0o100);
   });
 
   it('is not what nomad staged for a push that was refused', () => {
@@ -130,15 +130,15 @@ describe.skipIf(!canPush)('a staged version that is not on disk', () => {
     mkdirSync(join(hook, '..'), { recursive: true });
     writeFileSync(hook, '#!/bin/sh\nexit 1\n');
     chmodSync(hook, 0o755);
-    mine({ 'a.md': 'v1\n', 'new.md': 'v1\n' });
+    mine({ 'a.json': 'v1\n', 'new.json': 'v1\n' });
     nomad(a, ['push'], 1);
-    expect(inIndex('a.md')).toBe('v1');
-    mine({ 'a.md': 'v2\n', 'new.md': 'v2\n' });
+    expect(inIndex('a.json')).toBe('v1');
+    mine({ 'a.json': 'v2\n', 'new.json': 'v2\n' });
     expect(nomad(a, ['push'], 1)).not.toContain('staged for');
     // Nor what git staged when a pull put a new file back.
-    theirs('b.md');
+    theirs('b.json');
     nomad(a, ['pull']);
-    mine({ 'new.md': 'v3\n' });
+    mine({ 'new.json': 'v3\n' });
     rmSync(hook);
     expect(nomad(a, ['push'])).not.toContain('staged for');
     expect(saved()).toEqual([]);
@@ -153,44 +153,44 @@ describe.skipIf(!canPush)('a staged version that is not on disk', () => {
   });
 
   it('stops a push before it is lost when it cannot be saved', () => {
-    stage({ 'a.md': 'v1\n' });
-    mine({ 'a.md': 'v2\n' });
+    stage({ 'a.json': 'v1\n' });
+    mine({ 'a.json': 'v2\n' });
     rmSync(backups(), { recursive: true, force: true });
     applyFiles(join(backups(), '..'), { backup: 'not a folder\n' });
     expect(nomad(a, ['push'], 1)).toContain('could not save a copy');
-    expect(inIndex('a.md')).toBe('v1');
+    expect(inIndex('a.json')).toBe('v1');
   });
 
   it('is kept by git and not named when a push stops before it stages', () => {
-    stage({ 'a.md': 'v1\n' });
-    mine({ 'a.md': 'v2\n' });
+    stage({ 'a.json': 'v1\n' });
+    mine({ 'a.json': 'v2\n' });
     applyFiles(a.repo, { 'not-allowed.txt': 'x\n' });
     expect(nomad(a, ['push'], 1)).not.toContain('staged for');
-    expect(inIndex('a.md')).toBe('v1');
+    expect(inIndex('a.json')).toBe('v1');
     expect(saved()).toEqual([]);
   });
 
   it('is saved when a forced pull clears a conflict with nothing in progress', () => {
-    theirs('c.md');
-    mine({ 'c.md': 'mine\n' });
+    theirs('c.json');
+    mine({ 'c.json': 'mine\n' });
     // Git exits 0 although it could not put the change back.
     g(['pull', '-q', '--rebase', '--autostash'], a.repo);
-    expect(gitOut(['status', '--porcelain'], a.repo)).toContain(`UU ${RULES}/c.md`);
-    stage({ 'a.md': 'v1\n' });
-    mine({ 'a.md': 'v2\n' });
+    expect(gitOut(['status', '--porcelain'], a.repo)).toContain(`UU ${DIR}/c.json`);
+    stage({ 'a.json': 'v1\n' });
+    mine({ 'a.json': 'v2\n' });
     const said = nomad(a, ['pull', '--force-remote'], 4);
-    expect(said).toContain(`${DROPPED} 1 file: ${RULES}/a.md`);
-    expect(saved()).toEqual(['a.md: v1']);
-    expect(readFileSync(join(a.repo, RULES, 'a.md'), 'utf8')).toBe('v2\n');
+    expect(said).toContain(`${DROPPED} 1 file: ${DIR}/a.json`);
+    expect(saved()).toEqual(['a.json: v1']);
+    expect(readFileSync(join(a.repo, DIR, 'a.json'), 'utf8')).toBe('v2\n');
   });
 
   it('is saved when the pull stops at a conflict', () => {
-    mine({ 'c.md': 'mine\n' });
-    g(['commit', '-q', '-m', 'mine', '--', `${RULES}/c.md`], a.repo);
-    theirs('c.md');
-    stage({ 'a.md': 'v1\n' });
-    mine({ 'a.md': 'v2\n' });
+    mine({ 'c.json': 'mine\n' });
+    g(['commit', '-q', '-m', 'mine', '--', `${DIR}/c.json`], a.repo);
+    theirs('c.json');
+    stage({ 'a.json': 'v1\n' });
+    mine({ 'a.json': 'v2\n' });
     expect(nomad(a, ['pull'], 1)).toContain(`may still have what was staged for 1 file`);
-    expect(saved()).toEqual(['a.md: v1']);
+    expect(saved()).toEqual(['a.json: v1']);
   });
 });
