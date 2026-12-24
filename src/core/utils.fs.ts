@@ -8,6 +8,7 @@ import {
   openSync,
   renameSync,
   rmdirSync,
+  rmSync,
   statSync,
   symlinkSync,
   writeFileSync,
@@ -17,7 +18,7 @@ import { basename, dirname, join, relative, sep } from 'node:path';
 import { backupBase, claudeHome } from './config.ts';
 import { errorText } from './error-text.ts';
 import { escapeUnsafe } from './escape-unsafe.ts';
-import { lexists } from './fs-presence.ts';
+import { classifyPresence, lexists } from './fs-presence.ts';
 import { encodePath } from './utils.json.ts';
 import { die, log, NomadFatal } from './utils.ts';
 
@@ -251,15 +252,24 @@ export function ensureClaudeHome(dryRun: boolean): void {
 
 /**
  * Create a symlink at `linkPath` pointing to `target`, idempotently. No-op if
- * a symlink already exists at `linkPath`; dies if a non-symlink exists there
- * (caller should pre-scan and back up first; see `applySharedLinks`).
+ * a symlink already exists at `linkPath`, unless its target is gone: then it is
+ * replaced. Dies if a non-symlink exists there (caller should pre-scan and back up first; see
+ * `applySharedLinks`), or if it cannot tell where the link leads, as in a loop.
  */
 export function ensureSymlink(linkPath: string, target: string): void {
-  if (existsSync(linkPath)) {
+  const state = classifyPresence(linkPath);
+  if (state === 'unknown') {
+    die(
+      `cannot tell what ${escapeUnsafe(linkPath)} is or where it leads. If it is a broken link, remove it. If not, check the permissions of the folders it leads through. Then try again.`,
+    );
+  }
+  if (state === 'resolves') {
     if (lstatSync(linkPath).isSymbolicLink()) return;
     die(`${linkPath} exists and is not a symlink. Move it aside first.`);
   }
   mkdirSync(dirname(linkPath), { recursive: true });
+  // Only a link to nowhere can still be here, such as one from a machine with other paths.
+  rmSync(linkPath, { force: true });
   symlinkSync(target, linkPath);
   log(`linked ${linkPath} -> ${target}`);
 }

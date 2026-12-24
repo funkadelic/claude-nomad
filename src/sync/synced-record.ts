@@ -36,17 +36,20 @@ type Recorded = {
 /** Every synced folder of this machine. */
 export function recordedRoots(map: PathMap | null): Recorded[] {
   const extras = loadValidatedExtras({});
-  const targets = extras === null ? [] : [...eachExtrasTarget(extras, { unmapped: 0, skipped: 0 })];
+  const targets =
+    extras === null
+      ? []
+      : [...eachExtrasTarget(extras, { unmapped: 0, skipped: 0 })]
+          .filter((t) => t.dirname === '.claude')
+          .map((t) => ({ ...t, root: claudeExtraRoot(t.logical, t.localRoot, extras.map) }));
   const names =
     process.platform === 'win32' && map !== null ? allSharedLinks(map, { quiet: true }) : [];
   return [
     { root: skillsRoot(), backup: backupBeforeWrite },
-    ...targets
-      .filter((t) => t.dirname === '.claude')
-      .map(({ logical, localRoot }) => ({
-        root: claudeExtraRoot(logical, localRoot),
-        backup: (path: string, ts: string) => backupExtrasWrite(path, ts, localRoot),
-      })),
+    ...targets.map(({ root, localRoot }) => ({
+      root,
+      backup: (path: string, ts: string) => backupExtrasWrite(path, ts, localRoot),
+    })),
     ...names.map((name) => ({ root: sharedNameRoot(name) })),
   ];
 }
@@ -180,10 +183,10 @@ export function recordSynced(map: PathMap | null, { ts, synced, only }: After = 
     const rowsOf = (): SyncedRow[][] => folders.map(({ root }) => planFiles(root, state).rows);
     let rows = plans.map((plan) => plan.rows);
     if (ts !== undefined) {
-      // A project over the home folder also covers `~/.claude/skills`, and may still have the file.
+      // Two projects can cover one folder, and the other may still have the file.
       const held = new Set(
         rows
-          .flat()
+          .flatMap((own, i) => own.filter((r) => !folders[i].root.isOwned(r.rel)))
           .filter((r) => r.theirs !== undefined)
           .map((r) => r.abs),
       );

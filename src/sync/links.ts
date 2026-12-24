@@ -3,6 +3,7 @@ import { join } from 'node:path';
 
 import {
   allSharedLinks,
+  backupBase,
   claudeHome,
   repoHome,
   HOST,
@@ -23,13 +24,19 @@ import {
 import { preRebaseSettingsMerge } from './settings-upstream.ts';
 import {
   backfillWrittenEntryIds,
+  isObject,
   readWrittenEntryIds,
   readWrittenHookIds,
   readWrittenSettingsKeys,
   recordWrittenSettingsKeys,
 } from './settings-written.ts';
 import { applySharedLinksWin32 } from './links.win32.ts';
+import { listFiles } from './remap.size.ts';
+import { isSameContent } from './synced-clean.ts';
+import { fileCount, nameList } from './synced-report.ts';
 import { keepsOwnFiles } from './starter-content.ts';
+import { errorText } from '../core/error-text.ts';
+import { escapeUnsafe } from '../core/escape-unsafe.ts';
 import { die, fail, log, warn } from '../core/utils.ts';
 import { backupBeforeWrite, ensureSymlink, writeJsonAtomic } from '../core/utils.fs.ts';
 import { deepMerge, readJson } from '../core/utils.json.ts';
@@ -102,6 +109,20 @@ function isAlreadySymlink(linkPath: string): boolean {
   return existsSync(linkPath) && lstatSync(linkPath).isSymbolicLink();
 }
 
+/** Files at `local` that `shared` lacks or has with other content. */
+function ownFiles(local: string, shared: string): string[] {
+  const synced = new Set(listFiles(shared));
+  return listFiles(local)
+    .filter((rel) => !synced.has(rel) || !isSameContent(join(local, rel), join(shared, rel)))
+    .map((rel) => join(local, rel));
+}
+
+/** Say which of the user's files a link to the shared version took the place of. */
+const movedMessage = (linkPath: string, own: string[], backup: string): string =>
+  `${escapeUnsafe(linkPath)} is shared now, so a link to the synced version replaced it. ` +
+  `${fileCount(own.length)} that the synced version lacks or has differently: ${nameList(own)}. ` +
+  `Copies are in ${escapeUnsafe(backup)}. To share one, copy it back, then run \`nomad push\``;
+
 /**
  * First pass of `applySharedLinks`: for each link name, if a non-symlink
  * occupies the link path and the repo has a counterpart, either preview the
@@ -125,8 +146,10 @@ function runAutoMovePasses(
       emitAutoMove(onPreview, linkPath, ts, name);
       continue;
     }
+    const own = ownFiles(linkPath, target);
     backupBeforeWrite(linkPath, ts);
     rmSync(linkPath, { recursive: true, force: true });
+    if (own.length > 0) warn(movedMessage(linkPath, own, join(backupBase(), ts, name)));
   }
 }
 
@@ -235,6 +258,20 @@ function readExistingSettings(settingsPath: string): {
   }
 }
 
+/** Read one of the sync repo's settings files, with a clear message when it is damaged. */
+function readSource(path: string): Record<string, unknown> {
+  let why = 'it must hold settings in braces, like {"model": "opus"}';
+  try {
+    const parsed = readJson<unknown>(path);
+    if (isObject(parsed)) return parsed;
+  } catch (err) {
+    why = errorText(err);
+  }
+  return die(
+    `could not read ${escapeUnsafe(path)}: ${escapeUnsafe(why)}. Repair that file, then run \`nomad pull\` again.`,
+  );
+}
+
 /**
  * Report drift between the live `existing` settings and the freshly `merged`
  * result: a promotable ahead-drift key, or a live-only hook entry under a
@@ -333,9 +370,9 @@ export function regenerateSettings(
     die("repo not initialized; run 'nomad init' to scaffold");
   }
 
-  const base = readJson<Record<string, unknown>>(basePath);
+  const base = readSource(basePath);
   const hasOverrides = existsSync(hostPath);
-  const overrides = hasOverrides ? readJson<Record<string, unknown>>(hostPath) : {};
+  const overrides = hasOverrides ? readSource(hostPath) : {};
   const merged = deepMerge(base, overrides);
 
   const settingsPath = join(claude, 'settings.json');

@@ -15,6 +15,7 @@ import {
   reconcileSharedLinksBeforePull,
 } from './win32.ts';
 import { rebaseHolding } from '../held-files.ts';
+import { isSystemError } from '../push/copy-step.ts';
 import { pullWithCollisionRunbook } from './collision.ts';
 import { buildWetPullSections } from './wet-sections.ts';
 import { renderTree, type DoctorSection } from '../../render/output-tree.ts';
@@ -27,6 +28,8 @@ import {
 } from './wedge.ts';
 import { recoverForceRemote } from './recovery.ts';
 import { recoverUnmergedIndex } from './recovery.unmerged.ts';
+import { errorText } from '../../core/error-text.ts';
+import { escapeUnsafe } from '../../core/escape-unsafe.ts';
 import { EXIT } from '../../core/exit-codes.ts';
 import { die, fail, gitCaptureRaw, log, NomadFatal } from '../../core/utils.ts';
 import { discardEmptyBackupDir, ensureClaudeHome, freshBackupTs } from '../../core/utils.fs.ts';
@@ -205,9 +208,9 @@ export type PullCoreResult =
  * `nomad sync`) that holds the lock across both the pull and push halves.
  * It also never catches a fatal error internally; any thrown fault propagates
  * to the caller, whose `try`/`finally` is responsible for releasing the lock.
- * The one failure it re-words rather than merely forwards is a win32 collision
- * between a copy the pre-pull mirror made and a file the incoming update adds;
- * see `pullWithCollisionRunbook`.
+ * It re-words two kinds of failure rather than merely forward them: a win32 collision
+ * between a copy the pre-pull mirror made and a file the incoming update adds (see
+ * `pullWithCollisionRunbook`), and a system error such as `EACCES` (see `isSystemError`).
  *
  * WET output is built (not rendered) as a doctor-style grouped tree
  * (`buildWetPullSections`): `Settings` / `Sessions` / `Extras` / `Pull summary`
@@ -270,6 +273,11 @@ export function runPullCore(
   const ts = freshBackupTs(backup);
   try {
     return runPullWithBackupTs(ts, opts);
+  } catch (err) {
+    if (!isSystemError(err)) throw err;
+    return die(
+      `could not finish the pull: ${escapeUnsafe(errorText(err))}. Fix the cause, such as the permissions of that file or folder, then run \`nomad pull\` again.`,
+    );
   } finally {
     // In a `finally` because the throwing pull is the case that actually
     // strands one: the dir is created before the first destructive step, so a

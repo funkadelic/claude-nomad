@@ -1,7 +1,8 @@
 import { lstatSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { warn } from '../core/utils.ts';
+import { gitCaptureRaw, warn } from '../core/utils.ts';
+import { orStop, type SyncedState } from './synced-state.ts';
 
 /** Opening of the placeholder `nomad init` writes to `shared/CLAUDE.md`. */
 const STARTER_CLAUDE_MD = /^<!-- claude-nomad shared CLAUDE\.md;[^>\n]*-->\s*$/;
@@ -35,6 +36,18 @@ export function isStarterContent(path: string): boolean {
   } catch {
     return false;
   }
+}
+
+/** Whether upstream has nothing in `shared/<name>`, or only what `nomad init` put there. */
+export function isStarterUpstream(name: string, state: SyncedState): boolean {
+  const path = `shared/${name}`;
+  return [...state.theirs].every(([file, id]) => {
+    if (file !== path && !file.startsWith(`${path}/`)) return true;
+    if (file !== path && file !== `${path}/.gitkeep`) return false;
+    const show = ['cat-file', 'blob', id.split(' ')[1]];
+    const text = orStop(state.repo, () => gitCaptureRaw(show, state.repo));
+    return file === path ? STARTER_CLAUDE_MD.test(text) : text === '';
+  });
 }
 
 /** Whether a real file or directory, not a symlink, is at `path`; `false` when unreadable. */

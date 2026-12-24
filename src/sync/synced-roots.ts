@@ -21,6 +21,11 @@ export type SyncedRoot = {
   repo: string;
   /** Whether a relative path never syncs. */
   isExcluded: (rel: string) => boolean;
+  /**
+   * Whether nomad also syncs a relative path by itself, as in a project that is the home folder.
+   * A pull leaves it alone, and push makes the copy here follow nomad's own (`updateHomeCopies`).
+   */
+  isOwned: (rel: string) => boolean;
   /** Folder in it with one skill per subfolder: `''` when that is the synced folder itself. */
   skills?: '' | 'skills';
 };
@@ -41,8 +46,14 @@ export function syncedRoot(
     const names = rel.split(sep);
     return isRootDenied(names[0]) || names.some((name) => isDeniedName(deny, name));
   };
-  return { local, repo, isExcluded };
+  return { local, repo, isExcluded, isOwned: () => false };
 }
+
+/** `root` as a pull sees it, without what nomad also syncs by itself. */
+export const pullRoot = (root: SyncedRoot): SyncedRoot => ({
+  ...root,
+  isExcluded: (rel) => root.isOwned(rel) || root.isExcluded(rel),
+});
 
 /** Whether the local side is a real folder: not missing, not a link, not a file. */
 export const hasRealFolder = (root: SyncedRoot): boolean =>

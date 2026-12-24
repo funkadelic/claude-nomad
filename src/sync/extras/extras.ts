@@ -1,7 +1,13 @@
 import { existsSync, statSync } from 'node:fs';
 import { join, sep } from 'node:path';
 
-import { backupBase, deniedSegmentFor, isClaudeExtraName, repoHome } from '../../core/config.ts';
+import {
+  backupBase,
+  deniedSegmentFor,
+  isClaudeExtraName,
+  repoHome,
+  type PathMap,
+} from '../../core/config.ts';
 import { listDivergingModified } from './diff.ts';
 import {
   claudeExtraRoot,
@@ -13,6 +19,7 @@ import {
 import { warn } from '../../core/utils.ts';
 import { escapeUnsafe } from '../settings-classify.ts';
 import { previewPrivate } from '../synced-private.ts';
+import { pullRoot } from '../synced-roots.ts';
 import { readForPull, type SyncedState } from '../synced-state.ts';
 import { encodePath } from '../../core/utils.json.ts';
 
@@ -39,10 +46,12 @@ function pullOverwritten(logical: string, dirname: string, modified: string[]): 
 }
 
 /** Files of a `.claude` folder the pull leaves alone although the sync repo has another version. */
-const keptHere = (t: ExtrasTarget, synced: SyncedState): ReadonlySet<string> =>
-  isClaudeExtraName(t.dirname)
-    ? previewPrivate(claudeExtraRoot(t.logical, t.localRoot), synced).files
-    : new Set();
+function keptHere(t: ExtrasTarget, map: PathMap, synced: SyncedState): (file: string) => boolean {
+  if (!isClaudeExtraName(t.dirname)) return () => false;
+  const root = claudeExtraRoot(t.logical, t.localRoot, map);
+  const { files } = previewPrivate(pullRoot(root), synced);
+  return (file) => root.isOwned(file) || files.has(file);
+}
 
 /**
  * Both-sides-modified files the pull overwrites or keeps; none when the comparison
@@ -151,9 +160,9 @@ export function divergenceCheckExtras(
     // Repo-only (A) files are added by the pull and local-only (D) files survive
     // regardless, so neither is a conflict; counting them would over-state the
     // keep-local reassurance (the honest-count goal).
-    const kept = keptHere({ logical, localRoot, dirname }, synced);
+    const isKept = keptHere({ logical, localRoot, dirname }, v.map, synced);
     const modified = divergingFor(local, repoEntry, logical, dirname, dryRun).filter(
-      (file) => !kept.has(file),
+      (file) => !isKept(file),
     );
     if (modified.length === 0) continue;
     if (isClaudeExtraName(dirname)) total.replaced += modified.length;

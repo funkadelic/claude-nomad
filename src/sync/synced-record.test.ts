@@ -438,8 +438,9 @@ describe('a record that is not about these files', () => {
     await send();
     expect(w.inOrigin('shared/extras/h/.claude')).toEqual({ 'skills/x/a.md': 'a' });
     w.upstream({ 'shared/extras/h/.claude/skills/x/a.md': 'theirs\n' });
-    expect((await send()).left).toBe(1);
+    expect((await send()).left).toBe(0);
     expect(w.inOrigin(SKILLS)).toEqual({ 'x/a.md': 'a' });
+    expect(w.inOrigin('shared/extras/h/.claude')).toEqual({ 'skills/x/a.md': 'theirs' });
   });
 
   it('never follows a key out of the synced folders, and skips entries of the wrong type', async () => {
@@ -620,13 +621,25 @@ describe('what a pull removes', () => {
     expect(readdirSync(join(skills(), 'x')).sort()).toEqual(['S.md', 'ref']);
   });
 
-  it('keeps a file that a project over the home folder still has in the sync repo', async () => {
+  it('removes a deleted skill that the copy of a project over the home folder still has', async () => {
     const map = { projects: { h: { 'test-host': w.home } }, extras: { h: ['.claude'] } };
     w.upstream({ 'path-map.json': JSON.stringify(map) });
     await send();
     await deletedThere(`${SKILLS}/x`);
     await record('pull');
-    expect(readdirSync(skills())).toEqual(['x', 'y']);
+    expect(readdirSync(skills())).toEqual(['y']);
+    expect(readFileSync(backup('skills/x/S.md'), 'utf8')).toBe('s\n');
+  });
+
+  it('keeps a file that another project over the same folder still has in the sync repo', async () => {
+    const here = { 'test-host': w.proj };
+    const map = { projects: { p: here, q: here }, extras: { p: ['.claude'], q: ['.claude'] } };
+    w.upstream({ 'path-map.json': JSON.stringify(map) });
+    await send();
+    const before = readdirSync(claude());
+    await deletedThere(CLAUDE);
+    await record('pull');
+    expect(readdirSync(claude())).toEqual(before);
   });
 
   describe('with files a .gitignore keeps private', () => {

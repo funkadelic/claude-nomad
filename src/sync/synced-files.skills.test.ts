@@ -22,6 +22,7 @@ const syncedRootOf = (repo: string, local: string): SyncedRoot => ({
   repo,
   local,
   isExcluded: () => false,
+  isOwned: () => false,
 });
 
 beforeEach(setUpSynced);

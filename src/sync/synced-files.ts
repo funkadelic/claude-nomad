@@ -222,6 +222,33 @@ const isEmptied = (
   linked.size === 0 &&
   rows.every((r) => r.ids.length === 0 || r.verdict === 'hold' || isIgnored(r));
 
+/** Whether another machine's file is in the way of a new one. */
+function blockedBy(
+  root: SyncedRoot,
+  state: SyncedState,
+  inGit: string[],
+): (r: SyncedRow) => boolean {
+  const upstreamDirs = new Set(inGit.flatMap(parentsOf));
+  return (r) =>
+    upstreamDirs.has(r.rel) ||
+    parentsOf(r.rel).some((dir) => state.theirs.has(repoPathOf(root, dir)));
+}
+
+/**
+ * Of the names nomad also syncs by itself, send only what is new or was changed only here, such as
+ * `settings.json`. `updateHomeCopies` then makes the rest follow `shared/<name>`.
+ */
+function holdOwned(
+  root: SyncedRoot,
+  rows: SyncedRow[],
+  isBlocked: (r: SyncedRow) => boolean,
+): void {
+  for (const r of rows) {
+    if (!root.isOwned(r.rel) || r.verdict === 'same') continue;
+    if (r.verdict !== 'copy' || isBlocked(r)) r.verdict = 'hold';
+  }
+}
+
 /** Most times a folder is planned again. Two are enough in all known cases. */
 const MAX_ROUNDS = 5;
 
@@ -265,30 +292,34 @@ function planOnce(
       .map((r) => r.rel),
   );
   for (const r of rows) if (isWithin(r.rel, linked)) r.verdict = 'hold';
+  const isBlocked = blockedBy(root, state, inGit);
+  holdOwned(root, rows, isBlocked);
   const unchecked = holdIgnored(root, state, rows);
 
   const asked = rules ?? rulesWith(rows, 'copy', 'delete');
   const { dropped, hidden } = findIgnored(root, state, rows, asked);
   const isIgnored = (r: SyncedRow): boolean => dropped.has(r) || hidden.has(r);
-  // Git will not commit these, so they must not push another machine's file out of their way.
-  const upstreamDirs = new Set(inGit.flatMap(parentsOf));
-  const isBlocked = (r: SyncedRow): boolean =>
-    upstreamDirs.has(r.rel) ||
-    parentsOf(r.rel).some((dir) => state.theirs.has(repoPathOf(root, dir)));
+  // Git will not commit hidden files, so they must not push another machine's file out of their way.
   // Files that using a skill makes are not worth a word.
   const [blocked, notSent] = [true, false].map((is) =>
     [...hidden.keys()].filter((r) => isSent(r) && !isCache(r.rel) && isBlocked(r) === is),
   );
   for (const r of rows) if (isIgnored(r) && isBlocked(r)) r.verdict = 'leave';
   const isEmpty = isEmptied(root, state, rows, isIgnored, linked);
-  const gone = rows.filter((r) => isEmpty && r.ids.length === 0 && r.theirs !== undefined);
+  const gone = rows.filter(
+    (r) => isEmpty && r.ids.length === 0 && r.theirs !== undefined && !root.isOwned(r.rel),
+  );
   // Those the user deleted from the sync repo folder as well should go.
   for (const r of gone) r.verdict = lexists(join(state.repo, r.repoPath)) ? 'keep' : 'delete';
   const kept = gone.filter((r) => r.verdict === 'keep');
   const counted = isEmpty
     ? []
     : rows.filter((r) => r.verdict !== 'hold' && !(isPull ? dropped.has(r) : isIgnored(r)));
-  const notes = decideSkills(root, state, counted);
+  const notes = decideSkills(
+    root,
+    state,
+    counted.filter((r) => !root.isOwned(r.rel)),
+  );
   const keptRules = keepTheirRules(rows, new Set(hidden.values()));
 
   const pick = (...verdicts: Verdict[]): string[] =>

@@ -92,6 +92,19 @@ More detail:
 :::note[Which `.claude/`?]
 The `.claude` extra is a project's **own** `<repo>/.claude/` directory, next to your code. It is not
 the global `~/.claude/` in your home folder, which nomad already syncs.
+
+If one of your projects is the home folder itself, its `.claude` **is** `~/.claude/`. A pull then
+leaves `skills/`, `settings.json` and every shared name the sync repo has, such as `commands/`, to
+nomad's normal sync, and the extra covers the rest of the folder. If `~/.claude` is a link, a pull
+leaves the extra out.
+
+Push keeps a second copy of those files in `shared/extras/<logical>/.claude/`, because older versions
+of nomad still read it. The copy follows `shared/`, deletions included. It keeps a file that was
+changed on a machine where the same project is an ordinary folder. `settings.json` is not in
+`shared/`, so its copy follows the first machine that sent it, and other machines do not replace it.
+
+Update nomad on every machine, and pull on each of them before and after you run `nomad adopt`. An
+older version can bring back files you deleted, remove files you added or undo an edit.
 :::
 
 :::caution[Only sync what your project's git ignores]
