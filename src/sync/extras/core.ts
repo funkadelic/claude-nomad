@@ -32,6 +32,7 @@ import {
   type KeptPaths,
 } from './collision.ts';
 import { assertSafeLocalRoot, assertSafeLogical } from './guards.ts';
+import { leadsTo, replaceWhole } from './root-file.ts';
 import { lexists } from '../../core/fs-presence.ts';
 import { log } from '../../core/utils.ts';
 import { readPathMap } from '../../core/utils.json.ts';
@@ -258,7 +259,8 @@ export function copyExtras(src: string, dst: string): void {
  * pull. If `dst` already exists and its bytes differ from `src`, the local file
  * is kept (the host's edit wins on conflict, symmetric with the `.planning`
  * `copyExtrasOverlaySkipDiverged` guard) and nothing is overwritten; otherwise
- * `src` is copied over `dst` (a fresh file, or an identical one). An unreadable
+ * `src` is copied over `dst` (a fresh file, or an identical one), unless both are
+ * one file. An unreadable
  * or type-changed `dst` is treated as diverged so a local file is never
  * clobbered. Content comparison only, never mtime.
  *
@@ -266,6 +268,8 @@ export function copyExtras(src: string, dst: string): void {
  * @param dst - Destination file; kept as-is when it exists and diverges.
  */
 export function copyExtrasFileSkipDiverged(src: string, dst: string): void {
+  // One file, as in a project folder that is a link to its synced folder.
+  if (leadsTo(src, dst)) return;
   if (existsSync(dst)) {
     let dstBuf: Buffer;
     try {
@@ -279,7 +283,7 @@ export function copyExtrasFileSkipDiverged(src: string, dst: string): void {
     // allowed to surface rather than be masked as a spurious keep-local.
     if (!readFileSync(src).equals(dstBuf)) return; // diverged; keep local
   }
-  copyExtras(src, dst);
+  replaceWhole(dst, (tmp) => copyExtras(src, tmp));
 }
 
 /**

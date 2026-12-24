@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, mkdirSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, rmSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 
 import { repoHome } from '../../core/config.ts';
@@ -19,8 +19,10 @@ import {
 } from './core.ts';
 import { listDivergingModified } from './diff.ts';
 import { propagatePlanningDeletes } from './planning-deletes.ts';
+import { assertNotLost, leadsTo, replaceWhole, strayRootCopies } from './root-file.ts';
 import { backupExtrasWrite, backupRepoWrite } from '../../core/utils.fs.ts';
 import { warn } from '../../core/utils.ts';
+import { obstruction } from '../remap.selective.ts';
 import { escapeUnsafe } from '../settings-classify.ts';
 import { isLiveLink, keepUpstream, pushFiles, unsentRemovals } from '../synced-apply.ts';
 import { blobsEver } from '../synced-history.ts';
@@ -109,7 +111,8 @@ function pushClaude(root: SyncedRoot, synced: SyncedState, ts: string, dryRun: b
  *   allow-list gate (`enforceAllowList`) remains the security boundary.
  * - `.claude`: `pushFiles` sends what changed or was deleted here and keeps what another
  *   machine synced. Never-sync names are left out and removed from the repo folder.
- * - Root files (`CLAUDE.md`): `copyExtrasFiltered` replaces the repo copy.
+ * - Root files (`CLAUDE.md`): replaced in the repo, unless the file is a link to its own copy
+ *   there. Stops when that copy is lost (`assertNotLost`).
  *
  * @param ts - backup timestamp namespace.
  * @param opts.dryRun - when `true`, collect `wouldPush` without mutating.
@@ -126,7 +129,18 @@ export function remapExtrasPush(
   const repo = repoHome();
   const repoExtras = join(repo, 'shared', 'extras');
   const synced = opts.synced ?? readSynced(repo);
-  if (!dryRun) mkdirSync(repoExtras, { recursive: true });
+  for (const { logical, localRoot, dirname } of eachExtrasTarget(v, { unmapped: 0, skipped: 0 })) {
+    if (dirname === '.claude' || dirname === '.planning') continue;
+    assertNotLost(join(localRoot, dirname), `shared/extras/${logical}/${dirname}`);
+  }
+  if (!dryRun) {
+    mkdirSync(repoExtras, { recursive: true });
+    for (const path of strayRootCopies(v.map).map((p) => join(repo, p))) {
+      // Not through a link in a folder above it, which can lead out of the sync repo.
+      const isReached = [undefined, path].includes(obstruction(repo, path));
+      if (isReached) rmSync(path, { recursive: true, force: true });
+    }
+  }
 
   const { unmapped, skipped, done, would } = runExtrasOp(
     v,
@@ -140,10 +154,13 @@ export function remapExtrasPush(
         return pushClaude(claudeExtraRoot(logical, localRoot, v.map), synced, ts, dryRun);
       }
       if (!existsSync(src)) return false;
-      if (dryRun) return true;
+      const isPlanning = dirname === '.planning';
+      // An edit to the synced copy itself is already there.
+      if (dryRun || (!isPlanning && leadsTo(src, dst))) return true;
       backupRepoWrite(dst, ts, repo);
-      if (dirname === '.planning') copyExtrasOverlayFiltered(src, dst, extrasDenySet(dirname));
-      else copyExtrasFiltered(src, dst, extrasDenySet(dirname), extrasRootExcluder(dirname));
+      const deny = extrasDenySet(dirname);
+      if (isPlanning) copyExtrasOverlayFiltered(src, dst, deny);
+      else replaceWhole(dst, (tmp) => copyExtrasFiltered(src, tmp, deny));
       return true;
     },
   );

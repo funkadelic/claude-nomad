@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -122,6 +122,34 @@ describe.skipIf(!hasGitleaks)('cmdPush end-to-end (real git + real gitleaks)', (
     const verify = join(tmp, 'verify');
     g(['clone', '-q', origin, verify], tmp);
     expect(existsSync(join(verify, 'shared', 'projects', 'testproj', `${sid}.jsonl`))).toBe(false);
+  });
+
+  it('stops before it sends the deletion of a synced CLAUDE.md that the project links to', async () => {
+    const { local, origin, projectRoot } = buildPushRepo(tmp);
+    process.env.HOME = tmp;
+    process.env.NOMAD_REPO = local;
+    const folder = join(local, 'shared', 'extras', 'testproj');
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, 'CLAUDE.md'), 'synced\n');
+    const map = {
+      projects: { testproj: { 'test-host': projectRoot } },
+      extras: { testproj: ['CLAUDE.md'] },
+    };
+    writeFileSync(join(local, 'path-map.json'), JSON.stringify(map));
+    g(['add', '.'], local);
+    g(['commit', '-q', '-m', 'extras'], local);
+    g(['push', '-q'], local);
+    rmSync(projectRoot, { recursive: true });
+    symlinkSync(folder, projectRoot, 'junction');
+    rmSync(join(folder, 'CLAUDE.md'));
+    const before = gitOut(['rev-parse', 'main'], origin);
+
+    const { cmdPush } = await import('./push.ts');
+    await cmdPush();
+
+    expect(process.exitCode).toBe(1);
+    expect(gitOut(['rev-parse', 'main'], origin)).toBe(before);
+    expect(gitOut(['rev-parse', 'HEAD'], local)).toBe(before);
   });
 
   it('pushes past a secret in a gsd file, which stays out of the commit', async () => {
