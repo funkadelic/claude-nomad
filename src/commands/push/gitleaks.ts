@@ -17,12 +17,14 @@
  * this scan (defense-in-depth mid-flow).
  */
 
-import { repoHome } from '../../core/config.ts';
+import { type PathMap, repoHome } from '../../core/config.ts';
 import { escapeUnsafe } from '../../core/escape-unsafe.ts';
 import { EXIT } from '../../core/exit-codes.ts';
 import { gitleaksInstallHint } from './checks.ts';
 import { type Finding, scanStagedTree } from './gitleaks.scan.ts';
 import { NomadFatal } from '../../core/utils.ts';
+import { tolerantMap } from './gitlink-lines.ts';
+import { fileToEdit } from './source-file.ts';
 
 // Re-export the staged-scan primitives (moved to commands/push/gitleaks.scan.ts to
 // keep both this module and commands/doctor/checks/shared.ts under the 200-line
@@ -41,19 +43,10 @@ export { type Finding, scanStagedTree };
 export const SESSION_PATH = /^shared\/projects\/[^/]+\/([^/]+)\.jsonl$/;
 
 /**
- * Extracts the session id from a subagent TRANSCRIPT path of the form
- * `shared/projects/<logical>/<id>/.../<file>.jsonl`. The nested entry MUST end
- * in `.jsonl` to distinguish a genuine subagent transcript from non-transcript
- * paths under the same directory (e.g. `memory/notes.md`, `README`).
- * Requiring `.jsonl` prevents "memory" from being captured as a session id when
- * the path is `shared/projects/<logical>/memory/notes.md`.
- *
- * Exported: `sessionIdFromFinding` in `commands/push/recovery/seams.ts` also
- * depends on the `.jsonl` anchor here (it previously carried a divergent,
- * unanchored copy that mis-captured `"memory"` as a session id). Do not drop
- * the `.jsonl` requirement in a future edit; both consumers rely on it.
+ * Captures the session id in the path of a file below a session's folder, such as a subagent
+ * transcript or a tool output. `memory/` is no session but sits next to them.
  */
-export const SUBAGENT_SESSION_PATH = /^shared\/projects\/[^/]+\/([^/]+)\/.*\.jsonl$/;
+export const SESSION_FILE_PATH = /^shared\/projects\/[^/]+\/(?!memory\/)([\w-]+)\/.+$/;
 
 /**
  * Legacy fallback FATAL emitted when no finding's File matches the session
@@ -158,49 +151,52 @@ export function formatOtherFinding(f: Finding): string {
   return `  ${escapeUnsafe(f.File)}${loc}  ${f.RuleID}`;
 }
 
+/** The files outside a session that the push menu can redact. */
+const REDACTABLE_PATH = /^shared\/(?:extras\/|skills\/[^/]+\/|projects\/[^/]+\/memory\/)/;
+
 /**
- * Build the per-finding hint line for an `Also found:` entry. When the
- * File path matches the subagent bucket pattern
- * `shared/projects/<logical>/<id>/...`, the session id is recovered and a
- * `nomad drop-session`/`nomad redact` hint names it explicitly. A project file
- * is copied in again by every push, so its hint points at the project. For any
- * other path, a manual-review fallback line is returned instead. Pure.
+ * Build the hint for an `Also found:` entry. It names the file to edit: this
+ * machine's own copy when push copies the file again, else the one in the sync
+ * repo. A file below a session's folder also gets the commands for that session.
  *
  * @param f The other-bucket finding.
- * @returns A hint line ready for inclusion in the FATAL message.
+ * @param map Parsed `path-map.json`.
+ * @returns The hint, ready for inclusion in the FATAL message.
  */
 // Exported only for direct unit tests (dynamic import in commands/push/gitleaks.test.ts).
 // fallow-ignore-next-line unused-export
-export function otherFindingHint(f: Finding): string {
-  const m = SUBAGENT_SESSION_PATH.exec(f.File);
-  if (m !== null) {
-    const sid = m[1];
-    // Defensive: regex guarantees group 1 when m !== null; unreachable at runtime.
-    /* c8 ignore next */
-    if (sid === undefined) return '  Review with: git diff --cached, then unstage manually.';
-    const shown = escapeUnsafe(sid);
-    return `  Recover with: nomad drop-session ${shown}  (or: nomad redact ${shown})`;
+export function otherFindingHint(f: Finding, map: PathMap = tolerantMap(repoHome())): string {
+  const { path, isLocal } = fileToEdit(f, map);
+  const shown = escapeUnsafe(path);
+  const sid = SESSION_FILE_PATH.exec(f.File)?.[1];
+  if (sid !== undefined) {
+    return (
+      `  Recover with: nomad drop-session ${sid}  (or: nomad redact ${sid})\n` +
+      `  Or remove the secret from ${shown} yourself.`
+    );
   }
-  if (f.File.startsWith('shared/extras/')) {
-    return '  Run nomad push in a terminal: it offers Redact, or names the file to edit.';
-  }
-  return '  Review with: git diff --cached, then unstage manually.';
+  const menu =
+    isLocal && REDACTABLE_PATH.test(f.File)
+      ? ' Or run nomad push in a terminal, which can redact it for you.'
+      : '';
+  return `  Remove the secret from ${shown} yourself.${menu}`;
 }
 
 /**
  * Render the `other`-bucket body rows: one `formatOtherFinding` locator line
- * plus its `otherFindingHint` recovery line per finding. Shared by both
+ * plus its `otherFindingHint` recovery text per finding. Shared by both
  * branches of `buildSessionAwareFatal` (under an `Also found:` header when
  * sessions are also present, or as the primary finding list when they are
- * not). Pure.
+ * not). Reads `path-map.json` to name the files to edit.
  *
  * @param other - Non-session findings.
- * @returns The rendered row lines (two per finding).
+ * @returns The rendered rows (two per finding).
  */
 function renderOtherFindings(other: Finding[]): string[] {
   const lines: string[] = [];
+  const map = tolerantMap(repoHome());
   for (const f of other) {
-    lines.push(formatOtherFinding(f), otherFindingHint(f));
+    lines.push(formatOtherFinding(f), otherFindingHint(f, map));
   }
   return lines;
 }
@@ -224,7 +220,7 @@ function renderOtherFindings(other: Finding[]): string[] {
  * reaches `bySession`): a `gitleaks detected secrets in N location(s):`
  * header followed by the same per-finding locator + recovery-hint lines, so
  * the subagent `nomad drop-session`/`nomad redact` hints are surfaced rather
- * than discarded behind the legacy fallback. Pure.
+ * than discarded behind the legacy fallback.
  *
  * @param bySession - Map of session id to per-RuleID counts (from `partitionFindings`).
  * @param other - Non-session findings for the `Also found:` block.

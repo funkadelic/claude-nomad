@@ -69,7 +69,7 @@ describe('sessionIdFromFinding', () => {
     // ANY file under a session's subtree, not just .jsonl transcripts, since
     // applyRedact already redacts tool-results/*.txt and other non-jsonl
     // subtree files. A prior fix that reused the .jsonl-anchored
-    // SUBAGENT_SESSION_PATH here broke this case.
+    // SESSION_FILE_PATH here broke this case.
     const finding = makeFinding({ File: 'shared/projects/foo/abc123/tool-results/x.txt' });
     expect(sessionIdFromFinding(finding)).toBe('abc123');
   });

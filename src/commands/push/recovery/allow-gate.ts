@@ -99,9 +99,13 @@ export function applyDeferredAllows(
       warn(
         `not allowing ${name} yet: you did not allow every secret on that line, and the entry would cover them all. The next scan asks about what is left`,
       );
-    } else if (changed === null || changed.has(peers[0].File)) {
+    } else if (changed === null) {
       warn(
-        `not allowing ${name} yet: the file ${changed === null ? 'may have' : 'has'} changed since nomad scanned it. The next scan asks about what is left`,
+        `not allowing ${name} yet: git could not check whether the file changed since nomad scanned it. The next scan asks about it again`,
+      );
+    } else if (changed.has(peers[0].File)) {
+      warn(
+        `not allowing ${name} yet: the file has changed since nomad scanned it. The next scan asks about what is left`,
       );
     } else {
       cleared.push(...peers);

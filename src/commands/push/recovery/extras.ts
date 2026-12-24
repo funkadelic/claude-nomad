@@ -4,49 +4,19 @@
  */
 
 import { realpathSync, statSync } from 'node:fs';
-import { join, relative, sep } from 'node:path';
+import { join, relative } from 'node:path';
 
 import { backupBase, type PathMap } from '../../../core/config.ts';
-import { assertSafeLogical } from '../../../core/config.sharedDirs.guard.ts';
 import { escapeUnsafe } from '../../../core/escape-unsafe.ts';
 import { backupExtrasWrite } from '../../../core/utils.fs.ts';
 import { log } from '../../../core/utils.ts';
-import { eachExtrasTarget } from '../../../sync/extras/core.ts';
-import { assertSafeLocalRoot } from '../../../sync/extras/guards.ts';
 import type { Finding, ScanFn } from '../gitleaks.scan.ts';
 import { scanFile } from '../gitleaks.scan.ts';
+import { type ExtraFile, extraFileOf } from '../source-file.ts';
 import { redactBoth, writeBlocker } from './redact-file.ts';
-
-/** A project file and the project folder it is in. */
-type ExtraFile = { local: string; localRoot: string };
 
 /** Whether a finding is in a project file. */
 export const isExtraFindingPath = (f: Finding): boolean => f.File.startsWith('shared/extras/');
-
-/**
- * The project file a finding's file was copied from, which may not exist.
- *
- * @returns `null` when this machine does not sync it.
- * @throws {NomadFatal} When `path-map.json` has an unsafe name or path for the project.
- */
-export function extraFileOf(f: Finding, map: PathMap): ExtraFile | null {
-  const targets = eachExtrasTarget(
-    { map, extrasMap: map.extras ?? {} },
-    { unmapped: 0, skipped: 0 },
-  );
-  for (const { logical, localRoot, dirname: name } of targets) {
-    const prefix = `shared/extras/${logical}/`;
-    const rel = f.File.slice(prefix.length);
-    if (!f.File.startsWith(prefix) || rel.split('/')[0] !== name) continue;
-    assertSafeLogical(logical);
-    assertSafeLocalRoot(localRoot, logical);
-    const local = join(localRoot, rel);
-    // Differs when `rel` has `..` in it, or a backslash where that separates folders.
-    if (relative(localRoot, local).split(sep).join('/') !== rel) continue;
-    return { local, localRoot };
-  }
-  return null;
-}
 
 /** Why the project file is not one Redact may change, or `null` when it is. */
 function placeBlocker({ local, localRoot }: ExtraFile): string | null {

@@ -398,7 +398,7 @@ describe('Redact for files outside a session', () => {
   });
 
   it('does not follow a finding path or a project path out of its folder', async () => {
-    const { extraFileOf } = await import('./extras.ts');
+    const { extraFileOf } = await import('../source-file.ts');
     const at = (file: string): Finding => scanText(SECRET, file)[0];
     expect(extraFileOf(at('shared/extras/p/.planning/../../x'), map)).toBeNull();
     expect(extraFileOf(at('shared/extras/p/src/x'), map)).toBeNull();
@@ -476,11 +476,34 @@ describe('Redact for files outside a session', () => {
     },
   );
 
-  it('does not say it for a file with one secret, next to another file', async () => {
-    putBoth('.planning/n.md', SECRET);
-    putBoth('CLAUDE.md', SECRET);
-    for (const question of await recover(['r', 'r'])) expect(question).not.toContain('note:');
-  });
+  it.each([...files, 'session'])(
+    'says that Redact replaces older secrets too when a %s has one new one',
+    async (kind) => {
+      const [local] = putKind(kind, `moved SECRET-old\nnew ${SECRET}\n`);
+      const { resolveLeakFindings } = await import('./recovery.ts');
+      // The push scan covers only changed lines, so it reports only the new one.
+      const { findings, ...rest } = scanVerdict();
+      const asked: string[] = [];
+      await resolveLeakFindings({ ...rest, findings: findings.slice(1) }, 'ts-1', map, {
+        isTTYCheck: () => true,
+        makePrompt: () => (text) => {
+          asked.push(text);
+          return Promise.resolve('r');
+        },
+        printLegend: () => undefined,
+        nowMs: () => Date.now() + 3_600_000,
+        scan: scanLikeRepo,
+        scanVerdict,
+      });
+      const place = kind === 'session' ? 'session' : 'file';
+      expect(asked).toEqual([
+        expect.stringContaining(
+          `note:  Redact replaces every secret in this ${place}, also older ones this push does not ask about`,
+        ),
+      ]);
+      expect(readFileSync(local, 'utf8')).not.toContain('SECRET-old');
+    },
+  );
 
   it.each(files)('asks once more about an encoded secret left in a %s, then ends', async (kind) => {
     const [, staged] = putKind(kind, `ok ${SECRET}\n${encoded('SECRET-two')}\n`);

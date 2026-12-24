@@ -131,13 +131,14 @@ async function askAction(
 }
 
 /** What to say about Redact before the user chooses: why it is missing, or what else it replaces. */
-function redactNote(group: Finding[], findings: Finding[], blocker: string | null): string | null {
+function redactNote(group: Finding[], findings: Finding[], blocker: string | null): string {
   if (blocker !== null) return `Redact is not offered: ${blocker}`;
   const placeOf = (f: Finding): string => sessionIdFromFinding(f) ?? f.File;
   const isAlone = findings.every((f) => group.includes(f) || placeOf(f) !== placeOf(group[0]));
-  if (isAlone) return null;
   const place = sessionIdFromFinding(group[0]) === null ? 'file' : 'session';
-  return `Redact replaces every secret in this ${place}, also ones you allow`;
+  // The push scans only changed lines, but Redact scans whole files, so it can find more.
+  const others = isAlone ? 'also older ones this push does not ask about' : 'also ones you allow';
+  return `Redact replaces every secret in this ${place}, ${others}`;
 }
 
 /**

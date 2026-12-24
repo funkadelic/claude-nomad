@@ -77,14 +77,18 @@ that were already pushed; nomad warns you if the session was.
 Good to know:
 
 - Redact refuses a session that changed in the last 5 minutes, because Claude Code may still be
-  writing to it. Wait, or use `nomad drop-session`.
+  writing to it, and exits with an error. Wait, or use `nomad drop-session`.
 - If nomad cannot pinpoint the secret inside the text gitleaks flagged, it replaces all of that
   text. That can break the line's JSON. The backup has the original.
 - A secret of several lines, such as a private key, leaves empty lines behind. The lines after it
   keep their numbers, so your allow entries for them still work.
-- If the flagged text is not in the file as reported, nothing is changed and you see
-  `no redaction applied`. Check the file by hand. Push still blocks a real leak.
-- If any file in the session cannot be scanned, nothing is changed and redact exits with an error.
+- Afterwards nomad scans each file it redacted again. If a secret is still there, for example because
+  it is encoded, redact exits with an error and lists the file, line and rule. Remove those yourself.
+  It also exits with an error if that second scan fails.
+- With `--rule`, only secrets of that rule count. Others stay in the file, and push still stops on
+  them.
+- If any file in the session cannot be scanned at first, nothing is changed and redact exits with an
+  error.
 - Values you allowed in `.gitleaksignore` are left alone. To redact one, delete its lines there
   and run redact again.
 
@@ -107,9 +111,11 @@ Session <sid-aaaa>:
 After recovery, re-run nomad push.
 ```
 
-For a finding outside a session's main transcript, the report names the file and what to do about
-it. Files behind a Git filter (Git LFS, git-crypt) are scanned as they are on disk, so a file the
-repo stores encrypted can be flagged too.
+For a finding outside a session's main transcript, the report names the file to edit. For a memory
+note, a skill, a project file, a tool result or a subagent transcript that is the file on this
+machine, because push copies it to the sync repo again. The same goes for shared files such as
+`CLAUDE.md` on native Windows. Files behind a Git filter (Git LFS, git-crypt) are scanned as they
+are on disk, so a file the repo stores encrypted can be flagged too.
 
 What to do:
 
@@ -161,7 +167,7 @@ What the choices do:
   redacted, not replaced.
   It works for sessions, memory notes, skills and a project's extras (`.planning/`, `.claude/` or
   `CLAUDE.md`). It replaces every secret gitleaks finds in the file or session, also ones you were
-  not asked about or that you allow in the same round. The menu says so when there is more than one.
+  not asked about or that you allow in the same round. The menu says so before you choose.
   For a file, nomad then says how many secrets it replaced and where the original is. If it cannot
   remove one, such as an encoded secret, it says so and the push stays blocked. It refuses a session
   that changed in the last 5 minutes or that cannot be scanned; choose Drop or Skip.

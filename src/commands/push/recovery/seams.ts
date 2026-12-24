@@ -9,7 +9,7 @@
  */
 
 import type { Finding } from '../gitleaks.scan.ts';
-import { SESSION_PATH } from '../gitleaks.ts';
+import { SESSION_FILE_PATH, SESSION_PATH } from '../gitleaks.ts';
 import { isMemoryFindingPath } from './memory.ts';
 
 /** Action a user can assign to one finding in the recovery menu. */
@@ -34,22 +34,6 @@ export function findingKey(f: Finding): string {
 const VALID_SID = /^[A-Za-z0-9_-]+$/;
 
 /**
- * Matches ANY file nested under a session directory,
- * `shared/projects/<logical>/<sid>/<...anything>`, regardless of extension.
- * Deliberately broader than `SUBAGENT_SESSION_PATH` in `commands/push/gitleaks.ts`
- * (which requires a `.jsonl` suffix for its FATAL-hint-text purpose): the
- * redaction path this function drives (`applyRedact` in
- * `commands/push/recovery/redact.ts`) already redacts every file in a
- * session's subtree, not just `.jsonl` transcripts (subagents, `.meta.json`,
- * `tool-results/*.txt`), so session-id resolution must match that scope. This
- * pattern alone would also capture `"memory"` as a false session id for any
- * finding under a project-level `memory/` directory; the `isMemoryFindingPath`
- * pre-check below excludes that whole subtree (flat or nested) explicitly
- * instead.
- */
-const SUBTREE_PATH = /^shared\/projects\/[^/]+\/([^/]+)\/.+$/;
-
-/**
  * Extract the session id from a finding's File path. Any finding under a
  * project-level `memory/` directory is excluded FIRST via `isMemoryFindingPath`
  * (imported from `commands/push/recovery/memory.ts`, the single source of truth
@@ -58,7 +42,7 @@ const SUBTREE_PATH = /^shared\/projects\/[^/]+\/([^/]+)\/.+$/;
  * nested `memory/<subdir>/<file>.md`. Otherwise handles both the flat
  * `shared/projects/<logical>/<sid>.jsonl` form (`SESSION_PATH`) and any
  * deeper file under a session directory,
- * `shared/projects/<logical>/<sid>/...` (`SUBTREE_PATH`). The extracted id is
+ * `shared/projects/<logical>/<sid>/...` (`SESSION_FILE_PATH`). The extracted id is
  * validated against `/^[A-Za-z0-9_-]+$/` before being returned;
  * path-traversal segments (e.g. `..`) are rejected and cause a null return.
  *
@@ -72,7 +56,7 @@ export function sessionIdFromFinding(f: Finding): string | null {
   // Try the flat `<sid>.jsonl` form first, then any nested subtree file. Both
   // patterns capture the session id at group 1; a matched capture group is
   // always a string, so no nullish guard on `m[1]` is needed.
-  const m = SESSION_PATH.exec(f.File) ?? SUBTREE_PATH.exec(f.File);
+  const m = SESSION_PATH.exec(f.File) ?? SESSION_FILE_PATH.exec(f.File);
   if (m === null) return null;
   const sid = m[1];
   return VALID_SID.test(sid) ? sid : null;

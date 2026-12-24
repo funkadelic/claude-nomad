@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 
+import { repoHome } from '../../core/config.ts';
 import { EXIT } from '../../core/exit-codes.ts';
 
 import type * as cpModule from 'node:child_process';
@@ -127,7 +128,7 @@ describe('runGitleaksScan (mocked child_process)', () => {
     });
     const { runGitleaksScan } = await import('./gitleaks.ts');
     expect(() => runGitleaksScan()).toThrow(/gitleaks detected secrets/);
-    expect(() => runGitleaksScan()).toThrow(/git diff --cached/);
+    expect(() => runGitleaksScan()).toThrow(/Remove the secret from /);
     // A confirmed non-empty finding carries EXIT.LEAK_BLOCKED, not the default.
     const { NomadFatal } = await import('../../core/utils.ts');
     try {
@@ -654,7 +655,8 @@ describe('buildSessionAwareFatal (pure)', () => {
     ]);
     const msg = buildSessionAwareFatal(bySession, other);
     expect(msg).toContain(String.raw`Session a\u000aFAKE:`);
-    expect(msg).toContain(String.raw`nomad redact b\u000aFAKE)`);
+    expect(msg).toContain(String.raw`b\u000aFAKE`);
+    expect(msg).not.toContain('nomad redact');
     expect(msg).not.toContain('\nFAKE');
   });
 
@@ -747,7 +749,9 @@ describe('buildSessionAwareFatal (pure)', () => {
     expect(msg).toContain('Also found:');
     expect(msg).toContain('shared/CLAUDE.md:3');
     expect(msg).toContain('generic-api-key');
-    expect(msg).toContain('Review with: git diff --cached, then unstage manually.');
+    expect(msg).toContain(
+      `Remove the secret from ${join(repoHome(), 'shared/CLAUDE.md')} yourself.`,
+    );
   });
 
   it('formats an `Also found:` row with the File:StartLine locator for a positive line', async () => {
@@ -817,10 +821,9 @@ describe('buildSessionAwareFatal (pure)', () => {
     expect(hint).toContain('nomad redact agent-id-42');
   });
 
-  it('otherFindingHint: non-matching path returns manual-review fallback', async () => {
+  it('otherFindingHint: non-matching path names the file in the sync repo', async () => {
     // A path that does not match shared/projects/<logical>/<id>/... (e.g., a
-    // top-level CLAUDE.md or a settings file) cannot yield a session id. The
-    // fallback manual-review line must be returned instead.
+    // top-level CLAUDE.md or a settings file) cannot yield a session id.
     const { otherFindingHint } = (await import('./gitleaks.ts')) as PushGitleaksModule;
     const hint = otherFindingHint({
       RuleID: 'generic-api-key',
@@ -831,25 +834,9 @@ describe('buildSessionAwareFatal (pure)', () => {
       Match: 'REDACTED',
       Fingerprint: 'fp',
     });
-    expect(hint).toContain('git diff --cached');
-    expect(hint).toContain('unstage manually');
+    expect(hint).toContain('Remove the secret from ');
     expect(hint).not.toContain('nomad drop-session');
     expect(hint).not.toContain('nomad redact');
-  });
-
-  it('otherFindingHint: a project file is not to be unstaged, as the next push copies it again', async () => {
-    const { otherFindingHint } = await import('./gitleaks.ts');
-    const hint = otherFindingHint({
-      RuleID: 'generic-api-key',
-      File: 'shared/extras/p/.planning/n.md',
-      StartLine: 1,
-      StartColumn: 1,
-      EndColumn: 10,
-      Match: 'REDACTED',
-      Fingerprint: 'fp',
-    });
-    expect(hint).toContain('offers Redact, or names the file to edit');
-    expect(hint).not.toContain('unstage');
   });
 
   it('buildSessionAwareFatal: subagent other-finding surfaces recovered-id hint in Also found block', async () => {
@@ -887,9 +874,9 @@ describe('buildSessionAwareFatal (pure)', () => {
     expect(msg).not.toContain('unstage manually');
   });
 
-  it('buildSessionAwareFatal: non-matching other-finding keeps manual-review fallback', async () => {
+  it('buildSessionAwareFatal: non-matching other-finding names the file to edit', async () => {
     // A finding on a path that is NOT under shared/projects/<logical>/<id>/
-    // (e.g., a shared CLAUDE.md) must still emit the manual-review fallback,
+    // (e.g., a shared CLAUDE.md) must still say what to edit,
     // since no session id can be recovered from the path.
     const { partitionFindings, buildSessionAwareFatal } =
       (await import('./gitleaks.ts')) as PushGitleaksModule;
@@ -917,8 +904,7 @@ describe('buildSessionAwareFatal (pure)', () => {
     const msg = buildSessionAwareFatal(bySession, other);
     expect(msg).toContain('Also found:');
     expect(msg).toContain('shared/CLAUDE.md:5');
-    expect(msg).toContain('git diff --cached');
-    expect(msg).toContain('unstage manually');
+    expect(msg).toContain('Remove the secret from ');
   });
 
   it('non-session-only findings render the location list, not the legacy fallback', async () => {
@@ -943,7 +929,7 @@ describe('buildSessionAwareFatal (pure)', () => {
     const msg = buildSessionAwareFatal(bySession, other);
     expect(msg).toContain('gitleaks detected secrets in 1 location(s):');
     expect(msg).toContain('shared/CLAUDE.md:1');
-    expect(msg).toContain('git diff --cached');
+    expect(msg).toContain('Remove the secret from ');
     expect(msg).toContain('After recovery, re-run nomad push.');
     expect(msg).not.toBe(
       'gitleaks detected secrets; review staged changes with git diff --cached and unstage offending files before retry',
@@ -987,44 +973,35 @@ describe('buildSessionAwareFatal (pure)', () => {
     );
   });
 
-  it('otherFindingHint: memory/*.md path returns manual-review hint, NOT drop-session memory', async () => {
-    // Defect #3: SUBAGENT_SESSION_PATH previously matched memory/notes.md and
-    // captured "memory" as the session id, emitting a useless `drop-session memory`
-    // hint. The fixed regex only emits a drop-session hint for genuine .jsonl
-    // transcripts nested under a session directory.
+  it('otherFindingHint: memory/*.md path gets no hint for a session called memory', async () => {
     const { otherFindingHint } = (await import('./gitleaks.ts')) as PushGitleaksModule;
     const hint = otherFindingHint({
       RuleID: 'generic-api-key',
-      File: 'shared/projects/my-proj/memory/notes.md',
+      File: 'shared/projects/my-proj/memory/deep/notes.jsonl',
       StartLine: 5,
       StartColumn: 1,
       EndColumn: 10,
       Match: 'REDACTED',
       Fingerprint: 'fp',
     });
-    expect(hint).toContain('git diff --cached');
-    expect(hint).toContain('unstage manually');
+    expect(hint).toContain('Remove the secret from ');
     expect(hint).not.toContain('drop-session memory');
     expect(hint).not.toContain('redact memory');
     expect(hint).not.toContain('nomad drop-session');
   });
 
-  it('otherFindingHint: non-.jsonl file under a session dir gets manual-review hint', async () => {
-    // A non-transcript file under a session dir (e.g. some-other.txt) must not
-    // yield a drop-session hint because redact/drop operate on transcripts only.
+  it('otherFindingHint: a tool output gets the commands for its session', async () => {
     const { otherFindingHint } = (await import('./gitleaks.ts')) as PushGitleaksModule;
     const hint = otherFindingHint({
       RuleID: 'generic-api-key',
-      File: 'shared/projects/my-proj/abc123/some-other.txt',
+      File: 'shared/projects/my-proj/abc123/tool-results/o.txt',
       StartLine: 1,
       StartColumn: 1,
       EndColumn: 10,
       Match: 'REDACTED',
       Fingerprint: 'fp',
     });
-    expect(hint).toContain('git diff --cached');
-    expect(hint).toContain('unstage manually');
-    expect(hint).not.toContain('nomad drop-session');
+    expect(hint).toContain('nomad drop-session abc123  (or: nomad redact abc123)');
   });
 
   it('dedupeFindings: empty-Fingerprint findings dedup by File:RuleID:StartLine:StartColumn', async () => {
@@ -1220,12 +1197,12 @@ describe('buildSessionAwareFatal (pure)', () => {
   });
 });
 
-// Security-routing: SESSION_PATH and SUBAGENT_SESSION_PATH regex anchor/character-class pins.
+// Security-routing: SESSION_PATH and SESSION_FILE_PATH regex anchor/character-class pins.
 // These tests ensure that mutated character classes or missing anchors cannot change the
 // session-path classification that routes findings to drop-session vs the other/allowlist bucket.
 // Each test calls vi.resetModules() before import so that Stryker's per-mutant instrumented
 // module is loaded fresh rather than served from the cached module registry.
-describe('SESSION_PATH and SUBAGENT_SESSION_PATH regex hardening (security routing)', () => {
+describe('SESSION_PATH and SESSION_FILE_PATH regex hardening (security routing)', () => {
   beforeEach(() => {
     vi.resetModules();
   });
@@ -1274,8 +1251,8 @@ describe('SESSION_PATH and SUBAGENT_SESSION_PATH regex hardening (security routi
     expect(other).toHaveLength(1);
   });
 
-  it('SUBAGENT_SESSION_PATH: path with non-POSIX prefix does NOT yield a session drop-session hint', async () => {
-    // Kills the "remove ^ anchor" mutation on SUBAGENT_SESSION_PATH (L49):
+  it('SESSION_FILE_PATH: path with non-POSIX prefix does NOT yield a session drop-session hint', async () => {
+    // Kills the "remove ^ anchor" mutation on SESSION_FILE_PATH:
     // without ^, a path like "evil/shared/projects/x/sid/sub.jsonl" would
     // be classified as a subagent path and emit a drop-session hint.
     const { otherFindingHint } = (await import('./gitleaks.ts')) as PushGitleaksModule;
@@ -1289,30 +1266,13 @@ describe('SESSION_PATH and SUBAGENT_SESSION_PATH regex hardening (security routi
       Fingerprint: 'fp',
     });
     // Must NOT extract session id and suggest drop-session; must be manual-review fallback.
-    expect(hint).toContain('git diff --cached');
+    expect(hint).toContain('Remove the secret from ');
     expect(hint).not.toContain('nomad drop-session');
     expect(hint).not.toContain('nomad redact');
   });
 
-  it('SUBAGENT_SESSION_PATH: path without .jsonl suffix does NOT yield a drop-session hint', async () => {
-    // Kills the "remove $ anchor" mutation on SUBAGENT_SESSION_PATH (L49):
-    // without $, a path like "shared/projects/x/sid/a.jsonl.bak" might match.
-    const { otherFindingHint } = (await import('./gitleaks.ts')) as PushGitleaksModule;
-    const hint = otherFindingHint({
-      RuleID: 'github-pat',
-      File: 'shared/projects/my-proj/abc123/subagents/agent.jsonl.bak',
-      StartLine: 1,
-      StartColumn: 1,
-      EndColumn: 10,
-      Match: 'REDACTED',
-      Fingerprint: 'fp',
-    });
-    expect(hint).toContain('git diff --cached');
-    expect(hint).not.toContain('nomad drop-session');
-  });
-
-  it('SUBAGENT_SESSION_PATH: path with empty logical segment does NOT match', async () => {
-    // Kills the "[^/]" (not "+") mutation on the logical segment in SUBAGENT_SESSION_PATH (L49):
+  it('SESSION_FILE_PATH: path with empty logical segment does NOT match', async () => {
+    // Kills the "[^/]" (not "+") mutation on the logical segment in SESSION_FILE_PATH:
     // without "+", a path like "shared/projects//sid/sub.jsonl" (empty logical) would match.
     const { otherFindingHint } = (await import('./gitleaks.ts')) as PushGitleaksModule;
     const hint = otherFindingHint({
@@ -1325,12 +1285,12 @@ describe('SESSION_PATH and SUBAGENT_SESSION_PATH regex hardening (security routi
       Fingerprint: 'fp',
     });
     // Empty logical segment -- should not match the subagent pattern.
-    expect(hint).toContain('git diff --cached');
+    expect(hint).toContain('Remove the secret from ');
     expect(hint).not.toContain('nomad drop-session');
   });
 
-  it('SUBAGENT_SESSION_PATH: path with slash in logical segment does NOT match', async () => {
-    // Kills the "[/]+" mutation for the logical segment in SUBAGENT_SESSION_PATH (L49):
+  it('SESSION_FILE_PATH: path with slash in logical segment does NOT match', async () => {
+    // Kills the "[/]+" mutation for the logical segment in SESSION_FILE_PATH:
     // with "[/]+" in place of "[^/]+", only paths with slashes in the logical
     // segment would match, letting real subagent paths escape without a hint.
     const { otherFindingHint } = (await import('./gitleaks.ts')) as PushGitleaksModule;
@@ -1348,8 +1308,8 @@ describe('SESSION_PATH and SUBAGENT_SESSION_PATH regex hardening (security routi
     expect(realHint).toContain('nomad drop-session abc123');
   });
 
-  it('SUBAGENT_SESSION_PATH: path with empty session-id segment does NOT match', async () => {
-    // Kills the "[^/]" (not "+") mutation on the session-id segment in SUBAGENT_SESSION_PATH (L49):
+  it('SESSION_FILE_PATH: path with empty session-id segment does NOT match', async () => {
+    // Kills the "[^/]" (not "+") mutation on the session-id segment in SESSION_FILE_PATH:
     // without "+", a 1-char session id like "shared/projects/x/a/sub.jsonl" would match
     // but so would an empty session id "shared/projects/x//sub.jsonl".
     const { otherFindingHint } = (await import('./gitleaks.ts')) as PushGitleaksModule;
@@ -1363,14 +1323,11 @@ describe('SESSION_PATH and SUBAGENT_SESSION_PATH regex hardening (security routi
       Fingerprint: 'fp',
     });
     // Empty session-id segment -- must not match the subagent pattern.
-    expect(hint).toContain('git diff --cached');
+    expect(hint).toContain('Remove the secret from ');
     expect(hint).not.toContain('nomad drop-session');
   });
 
-  it('SUBAGENT_SESSION_PATH: deeply-nested path still matches (.*\\.jsonl$ required)', async () => {
-    // Kills the ".\\.jsonl$" (only 1 char before .jsonl) mutation on SUBAGENT_SESSION_PATH (L49):
-    // with only one character required before ".jsonl", a path like
-    // "shared/projects/x/sid/sub/nested/agent.jsonl" would NOT match.
+  it('SESSION_FILE_PATH: deeply-nested path still matches', async () => {
     const { otherFindingHint } = (await import('./gitleaks.ts')) as PushGitleaksModule;
     // A genuine deeply-nested subagent transcript path.
     const hint = otherFindingHint({
@@ -1385,19 +1342,6 @@ describe('SESSION_PATH and SUBAGENT_SESSION_PATH regex hardening (security routi
     // Must match and yield a drop-session hint for "abc123".
     expect(hint).toContain('nomad drop-session abc123');
     expect(hint).toContain('nomad redact abc123');
-  });
-
-  it('exported SUBAGENT_SESSION_PATH matches a nested .jsonl subagent path but not a memory/*.md path', async () => {
-    // Direct assertion on the exported constant itself (promoted from
-    // module-private to `export const` so commands/push/recovery/seams.ts can
-    // reuse it instead of a divergent inline regex). Covers both the intended
-    // match (nested subagent transcript) and the fix's whole point (a
-    // memory/*.md path must NOT match, since it is not anchored to .jsonl).
-    const { SUBAGENT_SESSION_PATH } = (await import('./gitleaks.ts')) as PushGitleaksModule & {
-      SUBAGENT_SESSION_PATH: RegExp;
-    };
-    expect(SUBAGENT_SESSION_PATH.test('shared/projects/foo/abc123/subagents/x.jsonl')).toBe(true);
-    expect(SUBAGENT_SESSION_PATH.test('shared/projects/foo/memory/notes.md')).toBe(false);
   });
 });
 
