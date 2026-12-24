@@ -313,7 +313,8 @@ a recovery hint (non-TTY/CI). These non-interactive recovery paths are available
 - `nomad allow <fingerprint>...`: after a push that stopped, record specific findings in
   `.gitleaksignore`. Then push again.
 
-An allow entry covers only the text that was scanned. If the line changes, nomad asks again.
+An allow entry covers only the text that was scanned. If the line changes, nomad asks again. Older
+versions still go by the line number alone, so update nomad on every machine.
 
 All allow paths always re-scan after writing the allowlist; a surviving finding still aborts the
 push. See [Recovery flows](https://funkadelic.github.io/claude-nomad/recovery/) for the full

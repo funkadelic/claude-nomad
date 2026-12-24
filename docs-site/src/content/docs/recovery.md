@@ -168,8 +168,9 @@ What the choices do:
   If you edit the file while the menu is open, your new version is not sent. Nomad says so; run
   `nomad push` again before the next pull or sync, which can replace it.
 - **Allow** adds the finding to `.gitleaksignore`. Use it for false positives only. It covers only
-  the text that nomad scanned, on that line. If anything on the line changes, for example because a
-  real token replaces an example, or if the line moves and is scanned again, nomad asks again.
+  the text that nomad scanned, on the lines it was found on. If those lines change to something you
+  have not allowed, for example because a real token replaces an example, nomad asks again. It also
+  asks again if the lines move and are scanned again.
 - **Drop session** takes this machine's changes to the session out of this push. If the session was
   synced before, the synced copy stays as it was. Your local file stays too, so the next push finds
   the secret again, unless you redact or delete it, or a pull replaces the file first. Drop does not
