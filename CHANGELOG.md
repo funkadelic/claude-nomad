@@ -6,7 +6,7 @@
 
 This release fixes more cases where `nomad push` could delete or overwrite synced files. Run `nomad update` on every machine, because an older version can still cause them.
 
-* If a pull fails halfway, the next `nomad push` no longer sends old files over another machine's newer ones, and no longer deletes files the pull didn't finish copying. 0.70.4 fixed only some of these cases.
+* If a pull fails halfway, the next `nomad push` keeps another machine's files safe in more cases than 0.70.4 did. It can still send old or cut-off files, or delete files, mainly when the pull was killed or was the first one on that machine. If a pull doesn't finish, run `nomad pull` again before you push.
 * If you change files by hand in the sync repo, `nomad push` saves copies before it undoes the changes. It names the files you haven't committed and says where the copies are. This covers skills, a project's `.claude` and, on native Windows, shared folders. To send such changes, run `nomad sync`, which pulls first.
 * If a project's `CLAUDE.md` is a link to its own copy in the sync repo, `nomad push` no longer deletes that copy. If an older version already deleted it, push stops and shows you how to get it back.
 * A push or pull that is interrupted no longer leaves a project's `CLAUDE.md` missing or half written.
