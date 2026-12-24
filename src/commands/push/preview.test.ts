@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import {
   chmodSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -10,7 +11,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -748,6 +749,29 @@ describe('previewPushLeaks: extras staging', () => {
     // REPO_HOME/shared must remain absent.
     expect(existsSync(join(env.repoUnderHome, 'shared'))).toBe(false);
   });
+
+  it.skipIf(process.platform === 'win32')(
+    'scans the sync repo copy that a project CLAUDE.md links to',
+    async () => {
+      const proj = join(env.testHome, 'proj');
+      const own = join(env.repoUnderHome, 'shared', 'extras', 'p', 'CLAUDE.md');
+      mkdirSync(proj, { recursive: true });
+      mkdirSync(dirname(own), { recursive: true });
+      writeFileSync(own, 'mine\n');
+      symlinkSync(own, join(proj, 'CLAUDE.md'));
+      let isLink = true;
+      vi.doMock('./gitleaks.ts', async (importOriginal) => ({
+        ...(await importOriginal<typeof scanModule>()),
+        scanStagedTree: (dir: string) => {
+          isLink = lstatSync(join(dir, 'shared', 'extras', 'p', 'CLAUDE.md')).isSymbolicLink();
+          return [];
+        },
+      }));
+      const { previewPushLeaks } = await import('./preview.ts');
+      previewPushLeaks({ projects: { p: { 'test-host': proj } }, extras: { p: ['CLAUDE.md'] } });
+      expect(isLink).toBe(false);
+    },
+  );
 
   it('stages `.claude` without its never-sync files', async () => {
     const proj = join(env.testHome, 'proj');

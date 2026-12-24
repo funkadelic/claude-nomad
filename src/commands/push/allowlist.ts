@@ -10,6 +10,7 @@ import {
 import { assertSafeLogical, isValidSharedDir } from '../../core/config.sharedDirs.guard.ts';
 import { escapeUnsafe } from '../../core/escape-unsafe.ts';
 import { fail, NomadFatal } from '../../core/utils.ts';
+import { strayRootCopies } from '../../sync/extras/root-file.ts';
 import { strayCopyPaths } from '../../sync/remap.mirror.ts';
 
 /** Empty-dir placeholders `nomad init` writes outside the allow-listed paths. */
@@ -182,12 +183,14 @@ export function buildAllowList(map: PathMap): string[] {
  * newer deny rule or a dropped `path-map.json` entry cannot wedge every push.
  * Logs every violation, then throws `NomadFatal` so the caller releases the push lock.
  *
- * @param dryRun - Skip the temp folders of a stopped push, which a real push has removed by now.
+ * @param dryRun - Skip the temp copies of a stopped push, which a real push has removed by now.
  */
 export function enforceAllowList(statusPorcelain: string, map: PathMap, dryRun = false): void {
   const allowed = buildAllowList(map);
   const deleted = deletedPathsZ(statusPorcelain);
-  const strays = dryRun ? strayCopyPaths(map).map((name) => `shared/projects/${name}`) : [];
+  const strays = dryRun
+    ? [...strayCopyPaths(map).map((name) => `shared/projects/${name}`), ...strayRootCopies(map)]
+    : [];
   const isStray = (p: string): boolean => strays.some((s) => p === s || p.startsWith(`${s}/`));
   const neverSyncHits: string[] = [];
   const violations: string[] = [];

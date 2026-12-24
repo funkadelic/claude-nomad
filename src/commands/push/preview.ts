@@ -35,6 +35,7 @@ import {
 import { assertSafeLogical } from '../../core/config.sharedDirs.guard.ts';
 import { claudeExtraRoot } from '../../sync/extras/core.ts';
 import { copyExtras } from '../../sync/extras/extras.ts';
+import { leadsTo } from '../../sync/extras/root-file.ts';
 import { sharedNameRoot } from '../../sync/links.mirror.ts';
 import { wouldHold } from '../held-files.ts';
 import { stageHomeCopies } from './home-copy.ts';
@@ -171,6 +172,9 @@ function stageShared(tmpRoot: string, map: PathMap, synced: SyncedState): number
     .reduce((staged, root) => staged + stageFiles(root, synced, tmpRoot), 0);
 }
 
+/** What push sends for `src`: a link to its own synced copy sends that copy, not the link. */
+const sentFrom = (src: string, own: string): string => (leadsTo(src, own) ? own : src);
+
 /**
  * Stage whitelisted extras for HOST into
  * `<tmpRoot>/shared/extras/<logical>/<dirname>/`. Mirrors the skip semantics of
@@ -206,7 +210,7 @@ function stageExtras(tmpRoot: string, map: PathMap, synced: SyncedState): number
         continue;
       }
       const dst = join(tmpRoot, 'shared', 'extras', logical, name);
-      copyExtras(src, dst);
+      copyExtras(sentFrom(src, join(repoHome(), 'shared', 'extras', logical, name)), dst);
       staged++;
     }
   }
