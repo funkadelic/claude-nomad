@@ -42,11 +42,11 @@ export function isStarterContent(path: string): boolean {
 export function isStarterUpstream(name: string, state: SyncedState): boolean {
   const path = `shared/${name}`;
   return [...state.theirs].every(([file, id]) => {
-    if (file === path) {
-      const show = ['cat-file', 'blob', id.split(' ')[1]];
-      return STARTER_CLAUDE_MD.test(orStop(state.repo, () => gitCaptureRaw(show, state.repo)));
-    }
-    return !file.startsWith(`${path}/`) || file === `${path}/.gitkeep`;
+    if (file !== path && !file.startsWith(`${path}/`)) return true;
+    if (file !== path && file !== `${path}/.gitkeep`) return false;
+    const show = ['cat-file', 'blob', id.split(' ')[1]];
+    const text = orStop(state.repo, () => gitCaptureRaw(show, state.repo));
+    return file === path ? STARTER_CLAUDE_MD.test(text) : text === '';
   });
 }
 

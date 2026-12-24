@@ -208,9 +208,9 @@ export type PullCoreResult =
  * `nomad sync`) that holds the lock across both the pull and push halves.
  * It also never catches a fatal error internally; any thrown fault propagates
  * to the caller, whose `try`/`finally` is responsible for releasing the lock.
- * The one failure it re-words rather than merely forwards is a win32 collision
- * between a copy the pre-pull mirror made and a file the incoming update adds;
- * see `pullWithCollisionRunbook`.
+ * It re-words two kinds of failure rather than merely forward them: a win32 collision
+ * between a copy the pre-pull mirror made and a file the incoming update adds (see
+ * `pullWithCollisionRunbook`), and a system error such as `EACCES` (see `isSystemError`).
  *
  * WET output is built (not rendered) as a doctor-style grouped tree
  * (`buildWetPullSections`): `Settings` / `Sessions` / `Extras` / `Pull summary`

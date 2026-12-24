@@ -334,6 +334,14 @@ describe('ensureSymlink', () => {
     expect(readlinkSync(linkPath)).toBe(target);
   });
 
+  it.skipIf(process.platform === 'win32')('keeps a link that leads in a circle', async () => {
+    const { ensureSymlink } = await import('./utils.fs.ts');
+    const linkPath = join(testDir, 'link');
+    symlinkSync(linkPath, linkPath);
+    expect(() => ensureSymlink(linkPath, testDir)).toThrow(/cannot tell what .* is/);
+    expect(readlinkSync(linkPath)).toBe(linkPath);
+  });
+
   it('creates the symlink when linkPath does not exist yet', async () => {
     // Happy path: linkPath absent -> symlinkSync called -> link exists pointing
     // at target. Kills the L84 BooleanLiteral mutation (existsSync forced true

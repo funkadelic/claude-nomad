@@ -113,11 +113,15 @@ afterEach(() => {
   tearDownSynced();
 });
 
-describe('a pull when a project is the home folder', () => {
-  // Only the platform value is faked, so where links need rights only the copies are tested.
-  const platforms =
-    realPlatform === 'win32' ? ['win32' as const] : ['linux' as const, 'win32' as const];
+// Only the platform value is faked, so where links need rights only the copies are tested.
+const platforms =
+  realPlatform === 'win32' ? ['win32' as const] : ['linux' as const, 'win32' as const];
 
+/** What a push puts into the copy of shared folders: only native Windows has them as folders. */
+const sharedCopy = (platform: string): Record<string, string> =>
+  platform === 'win32' ? { 'commands/c.md': 'shared', 'tool/t.md': 'shared' } : {};
+
+describe('a pull when a project is the home folder', () => {
   it.each(platforms)('keeps what nomad put into ~/.claude by itself, on %s', async (platform) => {
     stubPlatform(platform);
     await push();
@@ -234,7 +238,8 @@ describe('a push when a project is the home folder', () => {
     },
   );
 
-  it('makes the copy follow what is sent, also when files are deleted', async () => {
+  it.each(platforms)('makes the copy follow what is sent and deleted, on %s', async (platform) => {
+    stubPlatform(platform);
     await push();
     mine({
       'agents/x.md': null,
@@ -246,6 +251,7 @@ describe('a push when a project is the home folder', () => {
     });
     await push();
     expect(copyInOrigin()).toEqual({
+      ...sharedCopy(platform),
       'agents/y.md': '1',
       'skills/new/SKILL.md': '1',
       'skills/one/SKILL.md': '2',
@@ -262,46 +268,58 @@ describe('a push when a project is the home folder', () => {
     expect(copyInOrigin()['skills/two/SKILL.md']).toBe('2');
   });
 
-  it('leaves what another machine changed or has in the way, without a word', async () => {
-    await push();
-    w.upstream(
-      under(COPY, {
-        'skills/one/SKILL.md': 'other\n',
-        'skills/two': null,
-        'commands/own.md': '1\n',
-        'tool/t.md': 'other\n',
-      }),
-    );
-    w.upstream(under(COPY, { 'skills/two': 'a file\n' }));
-    mine({
-      'skills/one/SKILL.md': '2\n',
-      'skills/two/SKILL.md': '2\n',
-      'tool/t.md': '2\n',
-      commands: 'a file\n',
-    });
-    expect(await staged()).toEqual(['shared/skills/one/SKILL.md', 'shared/skills/two/SKILL.md']);
-    const { replaced, left, kept, unsent } = await push();
-    expect([replaced, left, kept, unsent]).toEqual([[], 0, 0, []]);
-    expect(copyInOrigin()).toEqual({
-      'agents/x.md': '1',
-      'commands/c.md': 'shared',
-      'commands/own.md': '1',
-      'skills/one/SKILL.md': 'other',
-      'skills/two': 'a file',
-      'tool/t.md': 'other',
-    });
-    expect(w.inOrigin('shared/skills')).toEqual({ 'one/SKILL.md': '2', 'two/SKILL.md': '2' });
-  });
+  it.each(platforms)(
+    'leaves what another machine changed or has in the way, without a word, on %s',
+    async (platform) => {
+      stubPlatform(platform);
+      await push();
+      w.upstream(
+        under(COPY, {
+          'skills/one/SKILL.md': 'other\n',
+          'skills/two': null,
+          'commands/own.md': '1\n',
+          'tool/t.md': 'other\n',
+        }),
+      );
+      w.upstream(under(COPY, { 'skills/two': 'a file\n' }));
+      mine({
+        'skills/one/SKILL.md': '2\n',
+        'skills/two/SKILL.md': '2\n',
+        'tool/t.md': '2\n',
+        commands: 'a file\n',
+      });
+      expect(await staged()).toEqual(['shared/skills/one/SKILL.md', 'shared/skills/two/SKILL.md']);
+      const { replaced, left, kept, unsent } = await push();
+      expect([replaced, left, kept, unsent]).toEqual([[], 0, 0, []]);
+      expect(copyInOrigin()).toEqual({
+        'agents/x.md': '1',
+        'commands/c.md': 'shared',
+        'commands/own.md': '1',
+        'skills/one/SKILL.md': 'other',
+        'skills/two': 'a file',
+        'tool/t.md': 'other',
+      });
+      expect(w.inOrigin('shared/skills')).toEqual({ 'one/SKILL.md': '2', 'two/SKILL.md': '2' });
+    },
+  );
 
-  it('keeps the copy when all files are gone here and its folder in the sync repo is deleted', async () => {
-    await push();
-    rmSync(claude(), { recursive: true });
-    mkdirSync(claude());
-    rmSync(join(w.repo, COPY), { recursive: true });
-    const { emptied } = await push();
-    expect(emptied).toEqual([]);
-    expect(Object.keys(copyInOrigin())).toEqual(['skills/one/SKILL.md', 'skills/two/SKILL.md']);
-  });
+  it.each(platforms)(
+    'keeps the copy when all files are gone here and in its folder, on %s',
+    async (platform) => {
+      stubPlatform(platform);
+      await push();
+      rmSync(claude(), { recursive: true });
+      mkdirSync(claude());
+      rmSync(join(w.repo, COPY), { recursive: true });
+      const { emptied } = await push();
+      expect(emptied).toEqual([]);
+      expect(copyInOrigin()).toEqual({
+        ...sharedCopy(platform),
+        'skills/one/SKILL.md': '1',
+        'skills/two/SKILL.md': '1',
+      });
+    },
+  );
 
   it('counts only its own files when all of them are gone here', async () => {
     await push();
@@ -311,34 +329,39 @@ describe('a push when a project is the home folder', () => {
     expect(emptied).toEqual([{ local: claude(), repo: COPY, count: 1 }]);
   });
 
-  it('makes the copy follow what another machine changed only in shared', async () => {
-    await push();
-    w.upstream(
-      under(COPY, { 'tool/t.md': 'shared\n', 'tool/old.md': 'old\n', 'tool/b.md': 'b\n' }),
-    );
-    w.upstream({ 'shared/tool/old.md': 'old\n' });
-    w.upstream({
-      'shared/skills/one/SKILL.md': '2\n',
-      'shared/skills/two/SKILL.md': null,
-      'shared/tool/old.md': null,
-      'shared/tool/t.md': '2\n',
-      'shared/tool/deep/new.md': 'new\n',
-      'shared/tool/plans/p.md': 'never synced in a .claude\n',
-    });
-    const ts = `push-${runs}`;
-    await push();
-    expect(copyInOrigin()).toEqual({
-      'agents/x.md': '1',
-      'skills/one/SKILL.md': '2',
-      // Never in shared/tool: from a machine where the project is an ordinary folder.
-      'tool/b.md': 'b',
-      'tool/deep/new.md': 'new',
-      'tool/t.md': '2',
-    });
-    const saved = join(w.home, '.cache/claude-nomad/backup', ts, 'repo', COPY);
-    expect(readFileSync(join(saved, 'tool/t.md'), 'utf8')).toBe('shared\n');
-    expect(readFileSync(join(saved, 'tool/old.md'), 'utf8')).toBe('old\n');
-  });
+  it.each(platforms)(
+    'makes the copy follow what changed only in shared, on %s',
+    async (platform) => {
+      stubPlatform(platform);
+      await push();
+      w.upstream(
+        under(COPY, { 'tool/t.md': 'shared\n', 'tool/old.md': 'old\n', 'tool/b.md': 'b\n' }),
+      );
+      w.upstream({ 'shared/tool/old.md': 'old\n' });
+      w.upstream({
+        'shared/skills/one/SKILL.md': '2\n',
+        'shared/skills/two/SKILL.md': null,
+        'shared/tool/old.md': null,
+        'shared/tool/t.md': '2\n',
+        'shared/tool/deep/new.md': 'new\n',
+        'shared/tool/plans/p.md': 'never synced in a .claude\n',
+      });
+      const ts = `push-${runs}`;
+      await push();
+      expect(copyInOrigin()).toEqual({
+        ...sharedCopy(platform),
+        'agents/x.md': '1',
+        'skills/one/SKILL.md': '2',
+        // Never in shared/tool: from a machine where the project is an ordinary folder.
+        'tool/b.md': 'b',
+        'tool/deep/new.md': 'new',
+        'tool/t.md': '2',
+      });
+      const saved = join(w.home, '.cache/claude-nomad/backup', ts, 'repo', COPY);
+      expect(readFileSync(join(saved, 'tool/t.md'), 'utf8')).toBe('shared\n');
+      expect(readFileSync(join(saved, 'tool/old.md'), 'utf8')).toBe('old\n');
+    },
+  );
 
   it('makes a copy of what is only in shared, saving what it replaces', async () => {
     w.upstream(under(COPY, { 'tool/t.md': 'shared\n' }));
@@ -411,7 +434,7 @@ describe('a push when a project is the home folder', () => {
       }
     });
 
-    it.each<Files>([{ '.gitkeep': '' }, { 'other.md': '1\n' }])(
+    it.each<Files>([{ '.gitkeep': '' }, { '.gitkeep': 'a note\n' }, { 'other.md': '1\n' }])(
       'keeps them when others share %j there and this machine never adopted',
       async (theirs) => {
         w.upstream(under('shared/rules', theirs));
@@ -588,6 +611,26 @@ it.each([
     replaced: ['a.md'],
   });
 });
+
+it.skipIf(realPlatform === 'win32')(
+  'knows such files when the project path spells the home folder differently',
+  async () => {
+    const link = join(tmp, 'home-link');
+    symlinkSync(w.home, link);
+    mapTo(link);
+    mine({ 'rules/a.md': '1\n' });
+    await push();
+    w.upstream({ 'shared/rules/a.md': '2\n', [`${COPY}/rules/a.md`]: '2\n' });
+    w.rebase();
+    const { planFiles } = await import('./synced-files.ts');
+    const { sharedNameRoot } = await import('./links.mirror.ts');
+    const synced = (await import('./synced-state.ts')).readSynced(w.repo);
+    expect(planFiles(sharedNameRoot('rules'), synced)).toMatchObject({
+      left: ['a.md'],
+      replaced: [],
+    });
+  },
+);
 
 describe('which folder is ~/.claude', () => {
   /** Whether `skills` in the `.claude` of a project at `root` is left to nomad's own sync. */
