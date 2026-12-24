@@ -4,20 +4,31 @@ import { BaseSequencer, type TestSpecification } from 'vitest/node';
 
 /** Estimated minutes per file on the Windows CI runners; only the slow ones. */
 export const MINUTES: Record<string, number> = {
-  'src/sync/remap.theirs.test.ts': 5.6,
-  'src/integration/push-keeps-other-files.test.ts': 4.9,
-  'src/sync/synced-record.test.ts': 4,
-  'src/integration/push-before-pull.test.ts': 3.8,
-  'src/integration/push-keeps-other-files.skills.test.ts': 3.6,
-  'src/sync/synced-files.test.ts': 3.5,
-  'src/sync/synced-files.skills.test.ts': 2.8,
-  'src/sync/synced-private.test.ts': 2,
-  'src/sync/links.mirror.stale.test.ts': 1.3,
-  'src/integration/flows.test.ts': 1.1,
-  'src/commands/pull/pull.test.ts': 1,
+  'src/integration/push-before-pull.test.ts': 8.5,
+  'src/integration/push-keeps-other-files.test.ts': 8,
+  'src/integration/push-keeps-other-files.skills.test.ts': 7.5,
+  'src/integration/push-redact-stops.test.ts': 6.9,
+  'src/sync/remap.theirs.test.ts': 6.3,
+  'src/integration/push-allow-entries.test.ts': 5.8,
+  'src/sync/synced-record.test.ts': 4.6,
+  'src/sync/synced-files.skills.test.ts': 4.1,
+  'src/sync/home-claude.test.ts': 3.7,
+  'src/integration/push-keeps-lost-files.test.ts': 3.5,
+  'src/integration/keeps-staged-versions.test.ts': 3.4,
+  'src/sync/synced-files.test.ts': 3.2,
+  'src/commands/pull/recovery.edits.test.ts': 2.8,
+  'src/sync/synced-private.test.ts': 2.5,
+  'src/integration/push-drop-session.test.ts': 1.7,
+  'src/sync/links.mirror.stale.test.ts': 1.5,
+  'src/integration/first-push.test.ts': 1.3,
+  'src/integration/home-claude.test.ts': 1.3,
+  'src/commands/held-files.test.ts': 1.2,
+  'src/commands/pull/pull.test.ts': 1.1,
+  'src/commands/save-replaced.test.ts': 1,
+  'src/integration/flows.test.ts': 1,
 };
 /** Average of all other files. */
-const OTHER = 0.046;
+const OTHER = 0.072;
 
 /**
  * Split `paths` into `count` shards: longest file first, each onto the shard with
