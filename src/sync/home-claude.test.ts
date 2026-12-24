@@ -222,6 +222,24 @@ describe('a pull when a project is the home folder', () => {
 });
 
 describe('a push when a project is the home folder', () => {
+  it.skipIf(realPlatform === 'win32').each([
+    ['only of another folder', false],
+    ['not of ~/.claude, which it leaves a link', true],
+  ])('says that a pull makes a real folder, %s', async (_name, isHome) => {
+    if (!isHome) mapTo(w.proj);
+    await push();
+    w.upstream(under(COPY, { 'agents/x.md': '1\n' }));
+    w.rebase();
+    const link = join(isHome ? w.home : w.proj, '.claude');
+    rmSync(link, { recursive: true, force: true });
+    symlinkSync(join(w.repo, COPY), link);
+    log.length = 0;
+    await push(true);
+    const text = log.join('\n');
+    expect(text).toContain(`${link} is a link to the sync repo's own copy`);
+    expect(text.includes('turns it into a real folder')).toBe(!isHome);
+  });
+
   it.each(['removed', 'emptied'])(
     'keeps both copies of the skills once they are %s here',
     async (how) => {

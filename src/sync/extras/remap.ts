@@ -72,8 +72,10 @@ function pushClaude(root: SyncedRoot, synced: SyncedState, ts: string, dryRun: b
     return true;
   }
   if (isLiveLink(root, synced)) {
+    // A pull leaves `~/.claude` itself a link; see `isLinkedHome`.
+    const next = root.isOwned('skills') ? '' : '. `nomad pull` turns it into a real folder';
     warn(
-      `${escapeUnsafe(root.local)} is a link to the sync repo's own copy, so push ${dryRun ? 'would send' : 'sends'} what changed there as it is, without comparing it with other machines. \`nomad pull\` turns it into a real folder`,
+      `${escapeUnsafe(root.local)} is a link to the sync repo's own copy, so push ${dryRun ? 'would send' : 'sends'} what changed there as it is, without comparing it with other machines${next}`,
     );
   } else if (lstatSync(root.local, { throwIfNoEntry: false }) !== undefined) {
     warn(
