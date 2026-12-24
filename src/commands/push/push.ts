@@ -23,6 +23,7 @@ import { assertTracked, readSynced } from '../../sync/synced-state.ts';
 import { dropHiddenCopies, dropUnmappedCopies } from '../../sync/synced-clean.ts';
 import { recordSynced } from '../../sync/synced-record.ts';
 import { assertNotWedged, probeGitleaks, rebaseBeforePush } from './checks.ts';
+import { savingStaged } from '../save-replaced.ts';
 import { remapPush } from '../../sync/remap.ts';
 import { shQuotePrintable } from '../../sync/resume.ts';
 import { withSpinner } from '../../render/spinner.ts';
@@ -286,6 +287,23 @@ export async function runPushCore(
     isPulledFirst?: boolean;
   } = {},
 ): Promise<PushCoreResult> {
+  const staged = { report: (): void => undefined };
+  try {
+    return await pushSteps(opts, staged);
+  } finally {
+    staged.report();
+  }
+}
+
+/**
+ * The push itself. Split out so that {@link runPushCore} can name dropped staged versions at the end.
+ *
+ * @param staged - Gets the `report` to run at the end, see `savingStaged`.
+ */
+async function pushSteps(
+  opts: NonNullable<Parameters<typeof runPushCore>[0]>,
+  staged: { report: () => void },
+): Promise<PushCoreResult> {
   const dryRun = opts.dryRun === true;
   const redactAll = opts.redactAll === true;
   const allowAll = opts.allowAll === true;
@@ -341,6 +359,8 @@ export async function runPushCore(
     rebaseHolding(repo, left, () => rebaseBeforePush(repo, dryRun, ts)),
   );
   dropUnmappedCopies(repo, left, ts);
+  // Before the copies below, so that only what the user staged can differ from the file on disk.
+  staged.report = savingStaged(repo, ts, dryRun);
   // What the other machines have, and what was last in sync here. After the rebase, so it is
   // current, and before any copy, so a git failure stops the push with nothing written.
   assertTracked(repo, true);

@@ -9,6 +9,7 @@ import {
   restoreWin32LocalCopy,
 } from './adopt.recover.ts';
 import { refuseDeniedEntries, refuseSymlinkedShared } from './adopt.scan.ts';
+import { notingStaged } from './save-staged.ts';
 import {
   backupBase,
   claudeHome,
@@ -379,7 +380,8 @@ function performAdoptMove(
   // mutation because both guards below have to run it on their own failure
   // path, so the repo half of the move is never left on disk and untracked.
   const rel = join('shared', name);
-  const stage = (): void => gitOrFatal(['add', '--', rel], `git add shared/${name}`, repo);
+  const stage = (): void =>
+    notingStaged(repo, () => gitOrFatal(['add', '--', rel], `git add shared/${name}`, repo));
 
   // Copy fully into shared/ BEFORE removing the source so a
   // mid-move crash cannot lose user content

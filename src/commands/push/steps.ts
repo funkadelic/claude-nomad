@@ -17,6 +17,7 @@ import { collectGlobalConfigChanges } from './global-config.ts';
 import { scanPushVerdict } from './leak-verdict.ts';
 import { previewPushLeaks, type PreviewOpts } from './preview.ts';
 import { readPushStatus, stageAll } from '../held-files.ts';
+import { notingStaged } from '../save-staged.ts';
 import { headResolves } from './first-push.ts';
 import { assertStagedUnderCap } from './size-gate.ts';
 import type { Rewrites } from '../../sync/remap.base.ts';
@@ -60,7 +61,8 @@ function unstageGsdDropped(repo: string, opts: { report?: boolean } = {}): boole
     const unstage = headResolves(repo)
       ? ['restore', '--staged', '--', ...toDrop]
       : ['rm', '--cached', '-q', '-f', '--', ...toDrop];
-    gitOrFatal(unstage, `git ${unstage.slice(0, 2).join(' ')}`, repo);
+    const what = `git ${unstage.slice(0, 2).join(' ')}`;
+    notingStaged(repo, () => gitOrFatal(unstage, what, repo));
   }
   return staged.length === toDrop.length;
 }
@@ -166,7 +168,8 @@ export async function commitAndPush(
   }
   // After recovery too: Redact can copy session files back into the index.
   assertStagedUnderCap(repo);
-  gitOrFatal(['commit', '-m', `chore: sync from ${HOST}`], 'git commit', repo);
+  const commit = ['commit', '-m', `chore: sync from ${HOST}`];
+  notingStaged(repo, () => gitOrFatal(commit, 'git commit', repo));
   withSpinner('Pushing', () => gitOrFatal(['push'], 'git push', repo));
   // Persist the manifest only after the push succeeds so a failed or aborted
   // push never marks unscanned files as scanned. The push has already landed

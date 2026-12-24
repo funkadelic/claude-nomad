@@ -43,9 +43,15 @@ export function commitsOf(repo: string, ref: string): string[] {
     : die(`git cannot find the commit that ${escapeUnsafe(gitPath(repo, ref))} names`);
 }
 
+/** Lets git on native Windows read and write paths over 260 characters. */
+export const LONG_PATHS = ['-c', 'core.longpaths=true'];
+
 /** NUL-separated output of git, one character per byte, so that no two names read the same. */
 export const listBytes = (repo: string, args: string[], env?: NodeJS.ProcessEnv): string[] =>
-  gitCaptureBuffer(args, repo, env).toString('latin1').split('\0').filter(Boolean);
+  gitCaptureBuffer([...LONG_PATHS, ...args], repo, env)
+    .toString('latin1')
+    .split('\0')
+    .filter(Boolean);
 
 /** The bytes of a name from {@link listBytes}. */
 export const bytes = (name: string): Buffer => Buffer.from(name, 'latin1');

@@ -1401,7 +1401,7 @@ describe('handleWedge unmerged-index dispatch', () => {
     }));
     const { cmdPull } = await import('./pull.ts');
     cmdPull({ forceRemote: true });
-    expect(recoverUnmergedIndexSpy).toHaveBeenCalledWith(repoUnderHome);
+    expect(recoverUnmergedIndexSpy).toHaveBeenCalledWith(repoUnderHome, expect.any(String));
     expect(recoverForceRemoteSpy).not.toHaveBeenCalled();
   });
 

@@ -91,7 +91,8 @@ function capturePrePostHeads(
  *   only branch that returns `true`. Without `--force-remote`, dies with an
  *   actionable message.
  * - `'unmerged-index'`: under `--force-remote`, delegates to
- *   `recoverUnmergedIndex` (reset --mixed HEAD + autostash surface only;
+ *   `recoverUnmergedIndex` (saves staged versions that are not on disk, then
+ *   reset --mixed HEAD + autostash surface only;
  *   deliberately not recoverForceRemote, which is scoped to rebase/merge
  *   wedges) and returns `false`, because that recovery preserves the working
  *   tree, so no shared-config discard is warranted. That call repairs the
@@ -125,7 +126,7 @@ function handleWedge(repo: string, forceRemote: boolean, ts: string): boolean {
   }
   if (wedge === 'unmerged-index') {
     if (forceRemote) {
-      recoverUnmergedIndex(repo);
+      recoverUnmergedIndex(repo, ts);
       return false;
     }
     return die(unmergedIndexRunbookText('nomad pull'), { code: EXIT.CONFLICT });

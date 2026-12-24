@@ -31,6 +31,7 @@ import {
 import { escapeUnsafe } from '../sync/settings-classify.ts';
 import { nameList } from '../sync/synced-report.ts';
 import { classifyWedge } from './pull/wedge.ts';
+import { notingStaged } from './save-staged.ts';
 
 /** Run a git command that stages files, with `input` on its stdin. */
 type RunGit = (args: string[], input?: string) => void;
@@ -233,6 +234,11 @@ export function stageAll(
   run: RunGit = (args, input) => gitOrFatal(args, 'git add', repo, input),
   env?: Env,
 ): void {
+  notingStaged(repo, () => addAll(repo, run, env), env);
+}
+
+/** The `git add` of {@link stageAll}. */
+function addAll(repo: string, run: RunGit, env: Env): void {
   // Most repos have no list, and then need no extra status.
   const isEmpty = orStop(repo, () => readList(repo, env)).length === 0;
   const { paths, entries } = isEmpty ? { paths: [], entries: [] } : readPushStatus(repo, env);

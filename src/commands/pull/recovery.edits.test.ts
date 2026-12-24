@@ -20,6 +20,7 @@ import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } fr
 
 import { g, gitInit, gitOut, makeCommit } from '../../test-support/git.ts';
 import { applyFiles, makeSyncedWorld, type SyncedWorld } from '../../test-support/synced.ts';
+import { stageAll } from '../held-files.ts';
 import { recoverForceRemote } from './recovery.ts';
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
@@ -425,6 +426,39 @@ describe('uncommitted changes when a forced pull recovers the sync repo', () => 
       expect(saved()).toEqual([inDir({ a: 'v4\n' }), inDir({ a: 'v2\n' })]);
     });
 
+    it('save and name what git set aside when it can only move that to the stash', () => {
+      stage({ a: 'v1\n', new: 'before\n' }, { a: 'v2\n' });
+      getStuck();
+      mine({ new: 'in the way\n' });
+      recoverForceRemote('rebase', w.repo, TS);
+      expect(gitOut(['stash', 'list'], w.repo)).toContain('autostash');
+      expect(saved(BEFORE)).toEqual([expect.objectContaining(inDir({ a: 'v1\n' }))]);
+      expect(said()).toContain(join(backups(), TS, BEFORE));
+      expect(said()).toContain(`${DIR}/a`);
+      mine({ new: null });
+      g(['stash', 'pop', '-q', 'stash@{0}'], w.repo);
+      expect(gitOut(['show', `:${DIR}/a`], w.repo)).toBe('old');
+    });
+
+    it('save it also when a refused push staged the same content before', () => {
+      mine({ a: 'v1\n' });
+      stageAll(w.repo);
+      g(['reset', '-q'], w.repo);
+      mine({ a: 'old\n', c: lines({ 1: 'mine' }), merged: lines({ 9: 'mine' }) });
+      getStuck();
+      stage({ a: 'v1\n' }, { a: 'v2\n' });
+      recoverForceRemote('rebase', w.repo, TS);
+      expect(saved(NOW)).toEqual([inDir({ a: 'v1\n' })]);
+    });
+
+    it('save it with core.ignoreStat set', () => {
+      getStuck();
+      stage({ a: 'v1\n' }, { a: 'v2\n' });
+      g(['config', 'core.ignoreStat', 'true'], w.repo);
+      recoverForceRemote('rebase', w.repo, TS);
+      expect(saved(NOW)).toEqual([inDir({ a: 'v1\n' })]);
+    });
+
     it('save it when a merge was stuck and the file is gone from disk', () => {
       getStuck(['pull', '-q', '--no-rebase']);
       stage({ a: 'v1\n' }, { a: null });
@@ -536,7 +570,7 @@ describe('uncommitted changes when a forced pull recovers the sync repo', () => 
       expect(gitOut(['show', `:${DIR}/a`], w.repo)).toBe('v1');
       expect(said()).toContain(`may still have what was staged for 1 file: ${DIR}/a`);
       expect(said()).toContain(join(backups(), TS, NOW));
-      expect(said()).not.toContain('After the pull');
+      expect(said()).not.toContain('When this command is done');
       // What the docs say to do.
       g(['add', `${DIR}/a`], w.repo);
       recoverForceRemote('merge', w.repo, TS);
