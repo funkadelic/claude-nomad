@@ -199,35 +199,26 @@ export function isValidFingerprint(fingerprint: string): boolean {
   );
 }
 
-/**
- * Return true when `line` (already trimmed) is already present among `lines`.
- * Extracted to keep `appendGitleaksIgnore` under the cognitive-complexity gate.
- *
- * @param line Sanitized fingerprint without the trailing newline.
- * @param lines Existing lines from the ignore file.
- * @returns True when the line is already present.
- */
-function isAlreadyPresent(line: string, lines: string[]): boolean {
-  return lines.includes(line);
-}
+/** Start of the comment line that ties an entry to the text that was allowed. */
+export const ALLOW_COMMENT = '# nomad-allow ';
+
+/** The comment line for `entry`. gitleaks and older nomads skip it. */
+export const allowComment = (hash: string, entry: string): string =>
+  `${ALLOW_COMMENT}${hash} ${entry}`;
+
+/** The parts of a finding that an allow entry is made from. */
+export type Allowed = { Fingerprint: string; TextHash?: string };
 
 /**
- * Append one sanitized fingerprint line to `REPO_HOME/.gitleaksignore`,
- * idempotently. Reads existing lines first and skips the write when the
- * sanitized fingerprint is already present, ensuring no duplicate lines are
- * ever written. When the file does not exist it is created with exactly one
- * line and no leading blank. Empty or whitespace-only fingerprints are silently
- * skipped (never written). When the existing file does not end in a newline a
- * separating newline is written first, so a trailing-newline-less file cannot
- * fuse two fingerprints onto one line. The fingerprint is passed through
- * `formatFingerprint` to strip embedded newlines before any comparison or write.
+ * Append an entry for each allowed finding to `.gitleaksignore`, below its {@link allowComment}
+ * line. Lines that are already there are not added again, and nothing else in the file changes. A
+ * finding with an empty fingerprint is skipped. An entry without a text hash counts only for text
+ * that is already in the sync repo.
  *
- * @param fingerprint Raw fingerprint from `Finding.Fingerprint`.
+ * @param allowed Findings to allow.
  * @param repo Repo root resolved once by the calling command.
  */
-export function appendGitleaksIgnore(fingerprint: string, repo: string): void {
-  const sanitized = fingerprint.replace(/[\r\n]/g, '').trim();
-  if (sanitized.length === 0) return;
+export function appendGitleaksIgnore(allowed: readonly Allowed[], repo: string): void {
   const ignPath = join(repo, '.gitleaksignore');
   // Read atomically: attempt the read and treat any failure (missing file) as
   // empty, rather than an existsSync check-then-read that races on the file.
@@ -239,9 +230,16 @@ export function appendGitleaksIgnore(fingerprint: string, repo: string): void {
   }
   // A hand-edited or Windows-written file leaves a trailing \r on every line,
   // which would never match the sanitized fingerprint and re-append it each call.
-  const existing = raw.split(/\r?\n/).filter((l) => l.length > 0);
-  if (isAlreadyPresent(sanitized, existing)) return;
-  const needsLeadingNewline = raw.length > 0 && !raw.endsWith('\n');
-  const prefix = needsLeadingNewline ? '\n' : '';
-  appendFileSync(ignPath, prefix + formatFingerprint(sanitized), 'utf8');
+  const existing = new Set(raw.split(/\r?\n/));
+  const missing = new Set<string>();
+  for (const { Fingerprint, TextHash } of allowed) {
+    const entry = formatFingerprint(Fingerprint).trim();
+    if (entry === '') continue;
+    const comment = TextHash === undefined ? [] : [allowComment(TextHash, entry)];
+    for (const line of [...comment, entry]) if (!existing.has(line)) missing.add(line);
+  }
+  if (missing.size === 0) return;
+  // Without this a file that lacks a final newline would fuse two entries onto one line.
+  const prefix = raw.length > 0 && !raw.endsWith('\n') ? '\n' : '';
+  appendFileSync(ignPath, prefix + [...missing].map(formatFingerprint).join(''), 'utf8');
 }

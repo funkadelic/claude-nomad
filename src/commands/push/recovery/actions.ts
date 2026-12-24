@@ -53,9 +53,7 @@ export { findingKey, parseAction };
  * @param repo Repo root resolved once by the calling command.
  */
 export function allowAllFindings(findings: Finding[], repo: string): void {
-  for (const f of findings) {
-    appendGitleaksIgnore(f.Fingerprint, repo);
-  }
+  appendGitleaksIgnore(findings, repo);
 }
 
 /**
@@ -74,14 +72,9 @@ export function allowAllFindings(findings: Finding[], repo: string): void {
  * @returns Number of findings matched (0 when no findings matched).
  */
 export function allowFindingsByRule(findings: Finding[], ruleId: string, repo: string): number {
-  let count = 0;
-  for (const f of findings) {
-    if (f.RuleID === ruleId) {
-      appendGitleaksIgnore(f.Fingerprint, repo);
-      count++;
-    }
-  }
-  return count;
+  const matched = findings.filter((f) => f.RuleID === ruleId);
+  appendGitleaksIgnore(matched, repo);
+  return matched.length;
 }
 
 /**

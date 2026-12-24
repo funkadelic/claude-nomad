@@ -9,7 +9,7 @@ import {
   writeSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 
@@ -164,14 +164,11 @@ describe('scanFile (mocked child_process)', () => {
     expect(gitleaksArgs).toContain('protect');
     expect(gitleaksArgs).toContain('--staged');
     expect(gitleaksArgs).not.toContain('--redact');
-    // No stagedRel: not a push-layout file, so the sync repo's ignore file does not apply.
-    expect(gitleaksArgs.some((a) => a.startsWith('--gitleaks-ignore-path'))).toBe(false);
   });
 
   it('stages at the caller-supplied stagedRel instead of deriving one', async () => {
     const staged = join('shared', 'projects', 'myproj', 's.jsonl');
     let stagedExists = false;
-    let gitleaksArgs: readonly string[] = [];
     vi.doMock('node:child_process', async (importOriginal) => {
       const actual = await importOriginal<typeof cpModule>();
       return {
@@ -180,19 +177,13 @@ describe('scanFile (mocked child_process)', () => {
           if (bin === 'git' && (args ?? []).includes('add')) {
             stagedExists = existsSync(join(opts!.cwd!, staged));
           }
-          if (bin === 'gitleaks') gitleaksArgs = args ?? [];
           return Buffer.from('');
         }),
       };
     });
-    // Relative, so the ignore path must be resolved before gitleaks runs inside the scratch repo.
-    process.env.NOMAD_REPO = 'rel-repo';
     const { scanFile } = await import('./gitleaks.scan.ts');
     expect(scanFile(target, { stagedRel: staged })).toEqual([]);
     expect(stagedExists).toBe(true);
-    expect(gitleaksArgs).toContain(
-      `--gitleaks-ignore-path=${resolve('rel-repo', '.gitleaksignore')}`,
-    );
   });
 
   it('passes --redact when asked', async () => {
@@ -212,24 +203,34 @@ describe('scanFile (mocked child_process)', () => {
     expect(gitleaksArgs).toContain('--redact');
   });
 
-  it('reads the ignore file from the repoDir option', async () => {
-    let gitleaksArgs: readonly string[] = [];
+  it('gives gitleaks an empty folder, where no ignore file applies, and runs it in the repo', async () => {
+    let seen: { cwd: string; files: string[][]; gitDir?: string } | undefined;
     vi.doMock('node:child_process', async (importOriginal) => {
       const actual = await importOriginal<typeof cpModule>();
       return {
         ...actual,
-        execFileSync: vi.fn((bin: string, args?: readonly string[]) => {
-          if (bin === 'gitleaks') gitleaksArgs = args ?? [];
-          return Buffer.from('');
-        }),
+        execFileSync: vi.fn(
+          (bin: string, args: string[], opts: { cwd: string; env: NodeJS.ProcessEnv }) => {
+            if (bin === 'gitleaks') {
+              const folder = (flag: string): string =>
+                String(args.find((a) => a.startsWith(flag))).slice(flag.length);
+              seen = {
+                cwd: opts.cwd,
+                files: ['--source=', '--gitleaks-ignore-path='].map((f) => readdirSync(folder(f))),
+                gitDir: opts.env.GIT_DIR,
+              };
+            }
+            return Buffer.from('');
+          },
+        ),
       };
     });
     const { scanFile } = await import('./gitleaks.scan.ts');
     const stagedRel = join('shared', 'projects', 'myproj', 's.jsonl');
-    expect(scanFile(target, { stagedRel, repoDir: 'other-repo' })).toEqual([]);
-    expect(gitleaksArgs).toContain(
-      `--gitleaks-ignore-path=${resolve('other-repo', '.gitleaksignore')}`,
-    );
+    expect(scanFile(target, { stagedRel })).toEqual([]);
+    expect(seen?.files).toEqual([[], []]);
+    expect(seen?.cwd).toMatch(/repo$/);
+    expect(seen?.gitDir).toMatch(/repo[\\/]\.git$/);
   });
 
   it('returns null without running anything when stagedRel escapes the scratch repo', async () => {
@@ -308,7 +309,7 @@ describe('scanFile (mocked child_process)', () => {
     expect(calls.map((c) => c.bin)).toEqual(['git', 'git', 'git', 'gitleaks']);
     for (const { bin, opts } of calls) {
       const gitVars = Object.keys(opts.env ?? {}).filter((k) => k.toUpperCase().startsWith('GIT_'));
-      // gitleaks gets only the color override; nothing inherited survives.
+      // gitleaks gets only the color override and the scratch repo; nothing inherited survives.
       const allowed =
         bin === 'gitleaks'
           ? [
@@ -317,6 +318,7 @@ describe('scanFile (mocked child_process)', () => {
               'GIT_CONFIG_COUNT',
               'GIT_CONFIG_KEY_0',
               'GIT_CONFIG_VALUE_0',
+              'GIT_DIR',
             ]
           : [];
       expect(gitVars).toEqual(allowed);

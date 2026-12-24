@@ -107,7 +107,7 @@ describe('appendGitleaksIgnore', () => {
     const ignPath = join(env.repoHome, '.gitleaksignore');
     expect(existsSync(ignPath)).toBe(false);
 
-    append('a:b:1', env.repoHome);
+    append([{ Fingerprint: 'a:b:1' }], env.repoHome);
 
     const content = readFileSync(ignPath, 'utf8');
     expect(content).toBe('a:b:1\n');
@@ -115,8 +115,8 @@ describe('appendGitleaksIgnore', () => {
 
   it('is idempotent: calling twice yields exactly one matching line', async () => {
     const { appendGitleaksIgnore: append } = await import('./core.ts');
-    append('a:b:1', env.repoHome);
-    append('a:b:1', env.repoHome);
+    append([{ Fingerprint: 'a:b:1' }], env.repoHome);
+    append([{ Fingerprint: 'a:b:1' }], env.repoHome);
 
     const content = readFileSync(join(env.repoHome, '.gitleaksignore'), 'utf8');
     const lines = content.split('\n').filter((l) => l.length > 0);
@@ -125,8 +125,8 @@ describe('appendGitleaksIgnore', () => {
 
   it('appending a distinct fingerprint after an existing one preserves both with no duplicates', async () => {
     const { appendGitleaksIgnore: append } = await import('./core.ts');
-    append('a:b:1', env.repoHome);
-    append('c:d:2', env.repoHome);
+    append([{ Fingerprint: 'a:b:1' }], env.repoHome);
+    append([{ Fingerprint: 'c:d:2' }], env.repoHome);
 
     const content = readFileSync(join(env.repoHome, '.gitleaksignore'), 'utf8');
     const lines = content.split('\n').filter((l) => l.length > 0);
@@ -141,14 +141,14 @@ describe('appendGitleaksIgnore', () => {
     writeFileSync(ignPath, 'a:b:1\n', 'utf8');
     const before = readFileSync(ignPath, 'utf8');
 
-    append('a:b:1', env.repoHome);
+    append([{ Fingerprint: 'a:b:1' }], env.repoHome);
 
     expect(readFileSync(ignPath, 'utf8')).toBe(before);
   });
 
   it('never writes a blank line for an empty fingerprint', async () => {
     const { appendGitleaksIgnore: append } = await import('./core.ts');
-    append('', env.repoHome);
+    append([{ Fingerprint: '' }], env.repoHome);
     const ignPath = join(env.repoHome, '.gitleaksignore');
     expect(existsSync(ignPath)).toBe(false);
   });
@@ -160,7 +160,7 @@ describe('appendGitleaksIgnore', () => {
     // fingerprints onto one line (which would de-activate both ignore entries).
     writeFileSync(ignPath, 'a:b:1', 'utf8');
 
-    append('c:d:2', env.repoHome);
+    append([{ Fingerprint: 'c:d:2' }], env.repoHome);
 
     const content = readFileSync(ignPath, 'utf8');
     const lines = content.split('\n').filter((l) => l.length > 0);
@@ -173,11 +173,55 @@ describe('appendGitleaksIgnore', () => {
     const ignPath = join(env.repoHome, '.gitleaksignore');
     writeFileSync(ignPath, 'a:b:1\r\nc:d:2\r\n', 'utf8');
 
-    append('a:b:1', env.repoHome);
-    append('a:b:1', env.repoHome);
+    append([{ Fingerprint: 'a:b:1' }], env.repoHome);
+    append([{ Fingerprint: 'a:b:1' }], env.repoHome);
 
     expect(readFileSync(ignPath, 'utf8')).toBe('a:b:1\r\nc:d:2\r\n');
   });
+});
+
+describe('appendGitleaksIgnore with a text hash', () => {
+  let env: Env;
+
+  beforeEach(() => {
+    env = makeEnv();
+  });
+
+  afterEach(() => teardownEnv(env));
+
+  it.each([
+    [
+      'writes the comment above a new entry',
+      '# mine\r\n\r\nc:d:2',
+      '\n# nomad-allow h a:b:1\na:b:1\n',
+    ],
+    ['adds only the comment to an entry that is there', 'a:b:1\r\n', '# nomad-allow h a:b:1\n'],
+    ['adds nothing twice', '# nomad-allow h a:b:1\na:b:1\n', ''],
+  ])('%s', async (_name, before, added) => {
+    const { appendGitleaksIgnore: append } = await import('./core.ts');
+    const ignPath = join(env.repoHome, '.gitleaksignore');
+    writeFileSync(ignPath, before);
+    append([{ Fingerprint: 'a:b:1', TextHash: 'h' }], env.repoHome);
+    append([{ Fingerprint: 'a:b:1', TextHash: 'h' }], env.repoHome);
+    expect(readFileSync(ignPath, 'utf8')).toBe(before + added);
+  });
+});
+
+it('writes many entries at once, each line once', async () => {
+  const env = makeEnv();
+  try {
+    const { appendGitleaksIgnore: append } = await import('./core.ts');
+    const found = (Fingerprint: string, TextHash?: string) => ({ Fingerprint, TextHash });
+    append(
+      [found('a:b:1', 'h'), found('a:b:1', 'i'), found(''), found('a:b:1', 'h')],
+      env.repoHome,
+    );
+    append([found('c:d:2')], env.repoHome);
+    const text = readFileSync(join(env.repoHome, '.gitleaksignore'), 'utf8');
+    expect(text).toBe('# nomad-allow h a:b:1\na:b:1\n# nomad-allow i a:b:1\nc:d:2\n');
+  } finally {
+    teardownEnv(env);
+  }
 });
 
 describe('applyRedactions: a match of several lines', () => {

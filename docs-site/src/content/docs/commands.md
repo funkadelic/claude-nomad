@@ -151,7 +151,7 @@ repo, scan them for secrets, commit and push.
 | `--dry-run` | Run the checks and the secret scan on a temporary copy. Updates the sync repo first. Commits and pushes nothing and writes nothing to `~/.claude/`, apart from what that update changes in [linked shared folders](#private-files-in-shared-folders). Exits 5 if it finds a leak or the scan gives no readable report, and 1 if the scan cannot run or GitHub says the repo is not private. |
 | `--full-scan` | Scan every session again, not only the changed ones. Use it after a gitleaks upgrade or config change, after a push that stopped partway, or when in doubt. Works with all other flags. |
 | `--redact-all` | Redact every finding without asking, after a backup, then scan again. Stops if a finding is left. |
-| `--allow <rule>` | Allow every finding of one gitleaks rule by adding it to `.gitleaksignore`, then scan again. Stops if a finding is left. |
+| `--allow <rule>` | Allow every finding of one gitleaks rule by adding it to `.gitleaksignore`, then scan again. Covers only the text found now. Stops if a finding is left. |
 | `--allow-all` | The same, for every current finding. |
 
 `--redact-all`, `--allow` and `--allow-all` need no terminal. Use only one of them at a time, and
@@ -508,8 +508,16 @@ writing to it. Safe to run again. See [Recovery flows](/claude-nomad/recovery/#n
 `nomad allow <fingerprint>...`
 
 Add findings you know are false positives to `.gitleaksignore`, so the next push does not ask about
-them. A fingerprint is the `file:rule:line` text from a `nomad push` report or
-`nomad doctor --check-shared`.
+them. A fingerprint is `file:rule:line`, with the file, line and rule from a `nomad push` report.
+
+Run it after a push that stopped on the finding. It allows the text which that push scanned, so if
+you change the line first, the next push asks again. A dry run after that push does not count.
+Nomad shows what it allowed: the rule, the file and line, and a shortened value.
+
+If the last push did not find it, for example after only a dry run, nomad adds the entry with a
+warning. Such an entry counts only for a line that is already in the sync repo and has not changed.
+If the scan cannot run, nomad says why and adds nothing. See
+[What an allow entry looks like](/claude-nomad/recovery/#what-an-allow-entry-looks-like).
 
 Fingerprints that are already there are skipped. One invalid fingerprint (empty, with a line break,
 or over 512 characters) stops the whole command with exit code 2. To allow and push in one step, use

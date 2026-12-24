@@ -64,7 +64,7 @@ It depends on what it found:
 - **A real secret in a session you want to keep:** revoke it at its provider. Then run
   `nomad redact <session-id>`, or choose `Redact` in the menu, and push again.
 - **A false positive:** `nomad push --allow <rule>` or `nomad allow <fingerprint>` records it in
-  `.gitleaksignore`.
+  `.gitleaksignore`. If the text on that line changes later, nomad asks again.
 - **A session you do not need to sync:** `nomad drop-session <id>` takes it out of this push and
   keeps your local file. The next push picks it up again unless you redact or delete it.
 

@@ -92,13 +92,21 @@ function filteredPaths(repoDir: string): string[] {
   return [...paths];
 }
 
+/** Files whose working-tree content is not what is staged, comparing after the clean filter. */
+function editedPaths(repoDir: string): Set<string> {
+  const args = ['diff', '--no-renames', '--no-ext-diff', '--name-only', '-z'];
+  const opts = { ...repoExecOpts(repoDir), maxBuffer: 64 * 1024 * 1024 };
+  return new Set(splitNul(execFileSync('git', args, opts) as Buffer).map((p) => p.toString()));
+}
+
 /**
  * Dedupe key: gitleaks fingerprints carry no column, so two secrets on one line
- * share one; an empty fingerprint falls back to file, rule and line.
+ * share one; an empty fingerprint falls back to file, rule and line. The text hash keeps both
+ * findings when a filter changed the line, as an Allow has to cover each.
  */
 const findingKey = (f: Finding): string => {
   const fp = f.Fingerprint === '' ? `${f.File}:${f.RuleID}:${f.StartLine}` : f.Fingerprint;
-  return `${fp}:${f.StartColumn}:${f.EndColumn}`;
+  return `${fp}:${f.StartColumn}:${f.EndColumn}:${f.TextHash}`;
 };
 
 /**
@@ -107,13 +115,15 @@ const findingKey = (f: Finding): string => {
  * merge the results into `staged`, dropping only findings the staged scan
  * already reported at the same position. All re-scans share one scan timeout.
  * Returns `null` when the listing or any per-file scan fails or the time runs
- * out, so the push gate fails closed.
+ * out, so the push gate fails closed. With `isLastPush` a file edited since the last push is left
+ * out, as that push did not scan its present content.
  */
 export function withFilteredFindings(
   repoDir: string,
   staged: Finding[],
   scan: ScanFn,
   forwardStreams: boolean,
+  isLastPush = false,
 ): Finding[] | null {
   const abort = (why: string): null => {
     if (forwardStreams) process.stderr.write(`scan aborted: ${why}\n`);
@@ -122,6 +132,10 @@ export function withFilteredFindings(
   let paths: string[];
   try {
     paths = filteredPaths(repoDir);
+    if (isLastPush && paths.length > 0) {
+      const edited = editedPaths(repoDir);
+      paths = paths.filter((path) => !edited.has(path));
+    }
   } catch (err) {
     return abort(String((err as Error).message).split('\n')[0]);
   }

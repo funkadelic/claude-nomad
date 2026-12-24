@@ -431,7 +431,10 @@ describe('appendGitleaksIgnore (fs-mocked)', () => {
       return { ...actual, appendFileSync: appendSpy };
     });
     const { appendGitleaksIgnore } = await import('./core.ts');
-    appendGitleaksIgnore('shared/projects/foo/bar.jsonl:github-pat:10', testHome);
+    appendGitleaksIgnore(
+      [{ Fingerprint: 'shared/projects/foo/bar.jsonl:github-pat:10' }],
+      testHome,
+    );
     expect(appendSpy).toHaveBeenCalledOnce();
     const [path, content] = appendSpy.mock.calls[0] as [string, string];
     expect(path).toBe(join(testHome, '.gitleaksignore'));
@@ -445,7 +448,7 @@ describe('appendGitleaksIgnore (fs-mocked)', () => {
       return { ...actual, appendFileSync: appendSpy };
     });
     const { appendGitleaksIgnore } = await import('./core.ts');
-    appendGitleaksIgnore('file:rule\n:42', testHome);
+    appendGitleaksIgnore([{ Fingerprint: 'file:rule\n:42' }], testHome);
     const [, content] = appendSpy.mock.calls[0] as [string, string];
     expect(content).toBe('file:rule:42\n');
   });

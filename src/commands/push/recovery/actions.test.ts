@@ -23,9 +23,11 @@ function makeFinding(
     File: string;
     StartLine: number;
     Fingerprint: string;
+    TextHash: string;
   }> = {},
 ): Finding {
   return {
+    TextHash: overrides.TextHash,
     RuleID: overrides.RuleID ?? 'github-pat',
     File: overrides.File ?? 'shared/projects/my-proj/abc123.jsonl',
     StartLine: overrides.StartLine ?? 1,
@@ -505,11 +507,12 @@ describe('allowAllFindings - calls appendGitleaksIgnore for each finding', () =>
     });
 
     const { allowAllFindings } = await import('./actions.ts');
-    const findings = [makeFinding({ Fingerprint: 'fp-a' }), makeFinding({ Fingerprint: 'fp-b' })];
+    const findings = [
+      makeFinding({ Fingerprint: 'fp-a', TextHash: 'h1' }),
+      makeFinding({ Fingerprint: 'fp-b' }),
+    ];
     allowAllFindings(findings, '/repo');
-    expect(appendMock).toHaveBeenCalledTimes(2);
-    expect(appendMock).toHaveBeenCalledWith('fp-a', '/repo');
-    expect(appendMock).toHaveBeenCalledWith('fp-b', '/repo');
+    expect(appendMock).toHaveBeenCalledExactlyOnceWith(findings, '/repo');
   });
 });
 
@@ -1038,7 +1041,10 @@ describe('dispatchActions - memory finding dispatch', () => {
       repo: '/repo',
     });
 
-    expect(appendMock).toHaveBeenCalledWith('fp-mem', '/repo');
+    expect(appendMock).toHaveBeenCalledWith(
+      [expect.objectContaining({ Fingerprint: 'fp-mem' })],
+      '/repo',
+    );
   });
 
   it('a bare memory/ prefix with no filename logs a manual-scrub hint and does not redact', async () => {
@@ -1292,7 +1298,10 @@ describe('dispatchActions - skill finding dispatch', () => {
       repo: '/repo',
     });
 
-    expect(appendMock).toHaveBeenCalledWith('fp-skill', '/repo');
+    expect(appendMock).toHaveBeenCalledWith(
+      [expect.objectContaining({ Fingerprint: 'fp-skill' })],
+      '/repo',
+    );
   });
 
   it('a bare shared/skills/<name> path (no trailing file) is a genuine no-op via dispatchNonSession', async () => {

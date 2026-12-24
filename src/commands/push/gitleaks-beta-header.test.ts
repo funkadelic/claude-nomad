@@ -20,6 +20,7 @@ import { fileURLToPath } from 'node:url';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
+import { appendGitleaksIgnore } from '../redact/core.ts';
 import { scanFile, scanStagedTree } from './gitleaks.scan.ts';
 
 /**
@@ -322,17 +323,20 @@ describe.skipIf(!hasGitleaks)(
       expect(scanFile(join(scanRoot, stagedRel), { stagedRel })).toEqual([]);
     });
 
-    it('skips a finding the push scan fingerprint already allows', () => {
+    it('skips a finding that an Allow covers, in the repo it is given', () => {
       const local = join(testHome, '.claude', 'projects', '-enc', 's.jsonl');
       mkdirSync(dirname(local), { recursive: true });
       const body = `a ${patFor(6)}\nb ${patFor(7)}\n`;
       writeFileSync(local, body);
       const stagedRel = join('shared', 'projects', 'myproj', 's.jsonl');
-      // Allow line 1 with the fingerprint the push gate reports for the same file.
+      // Allow line 1 as the push gate does for the same file.
       write(stagedRel, body);
       const pushed = scanStagedTree(scanRoot)?.find((f) => f.StartLine === 1);
-      writeFileSync(join(repoUnderHome, '.gitleaksignore'), `${pushed?.Fingerprint}\n`);
-      expect(scanFile(local, { stagedRel })?.map((f) => f.Secret)).toEqual([patFor(7)]);
+      appendGitleaksIgnore(pushed === undefined ? [] : [pushed], repoUnderHome);
+      const secretsIn = (repoDir?: string): unknown[] | undefined =>
+        scanFile(local, { stagedRel, repoDir })?.map((f) => f.Secret);
+      expect(secretsIn()).toEqual([patFor(7)]);
+      expect(secretsIn(scanRoot)).toEqual([patFor(6), patFor(7)]);
     });
 
     it('fails closed when git stages nothing for the file', () => {

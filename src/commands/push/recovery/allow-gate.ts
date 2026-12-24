@@ -2,9 +2,8 @@
  * Gate for the Allow action's `.gitleaksignore` write.
  *
  * A gitleaks fingerprint is `file:rule:line` with no column, so every finding
- * matching one rule on one line shares it. Writing that fingerprint suppresses
- * all of them, including a DIFFERENT secret the user triaged separately, and
- * whatever is on that line later.
+ * matching one rule on one line shares it. An entry covers all of them while the
+ * line stays the same, including a DIFFERENT secret the user triaged separately.
  *
  * So the entry is written only when every finding sharing the fingerprint was
  * allowed, and the staged file is still what the push scanned. Otherwise the
@@ -90,6 +89,7 @@ export function applyDeferredAllows(
   const isAllowed = (f: Finding): boolean => state.actions.get(findingKey(f)) === 'allow';
   if (!findings.some(isAllowed)) return;
   const changed = changedFiles();
+  const cleared: Finding[] = [];
   for (const [fingerprint, peers] of byFingerprint(findings)) {
     // Drop leaves the session out of the push, so an entry would be for nothing.
     const sid = sessionIdFromFinding(peers[0]);
@@ -104,7 +104,8 @@ export function applyDeferredAllows(
         `not allowing ${name} yet: the file ${changed === null ? 'may have' : 'has'} changed since nomad scanned it. The next scan asks about what is left`,
       );
     } else {
-      appendGitleaksIgnore(fingerprint, repo);
+      cleared.push(...peers);
     }
   }
+  appendGitleaksIgnore(cleared, repo);
 }

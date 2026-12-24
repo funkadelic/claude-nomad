@@ -286,6 +286,27 @@ describe('withFilteredFindings and scanStagedTree clean-filter re-scan', () => {
       expect(found?.[0].Match).not.toContain(pat);
     });
 
+    it('scans what the last push staged again, without files that were edited since', () => {
+      git('init', '-q');
+      git('config', 'filter.hide.clean', 'sed s/ghp_/GHX_/');
+      write('.gitattributes', '*.txt filter=hide\n');
+      for (const name of ['a.txt', 'b.txt', 'c.md', 'd.md']) write(name, `t ${patFor(7)}\n`);
+      const places = (found: Finding[] | null): string[] | undefined =>
+        found?.map((f) => `${f.File}:${f.StartLine}`).sort();
+      expect(places(scanStagedTree(scanRoot))).toEqual(['a.txt:1', 'b.txt:1', 'c.md:1', 'd.md:1']);
+      for (const name of ['b.txt', 'd.md']) write(name, `\nt ${patFor(8)}\n`);
+      const again = scanStagedTree(scanRoot, false, true);
+      expect(places(again)).toEqual(['a.txt:1', 'c.md:1', 'd.md:1']);
+      // The edits are not staged.
+      expect(places(scanStagedTree(scanRoot, false, true))).toEqual(places(again));
+      expect(places(scanStagedTree(scanRoot))).toEqual(['a.txt:1', 'b.txt:2', 'c.md:1', 'd.md:2']);
+    });
+
+    it('scans again what the last push staged when no file has a filter', () => {
+      write('plain.txt', `token = ${patFor(2)}\n`);
+      expect(scanStagedTree(scanRoot)).toEqual(scanStagedTree(scanRoot, false, true));
+    });
+
     it('is unchanged for a repo with no filter attributes', () => {
       write('plain.txt', `token = ${patFor(2)}\n`);
       const found = scanStagedTree(scanRoot);
