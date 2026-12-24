@@ -155,6 +155,21 @@ describe('a pull when a project is the home folder', () => {
     expect(isThere(claude('skills/new/SKILL.md'))).toBe(true);
   });
 
+  it.skipIf(realPlatform === 'win32')('names your versions of files a link replaces', async () => {
+    w.upstream({ 'shared/tool/same.md': '1\n' });
+    mine({ 'tool/t.md': 'mine\n', 'tool/new.md': 'new\n', 'tool/same.md': '1\n' });
+    const files = [claude('tool/new.md'), claude('tool/t.md')].join(', ');
+    const saved = join(w.home, '.cache/claude-nomad/backup', `pull-${runs}`, 'tool');
+    const text = await pull();
+    expect(text).toContain(`${claude('tool')} is shared now`);
+    expect(text).toContain(`2 files that the synced version lacks or has differently: ${files}. `);
+    expect(text).toContain(`Copies are in ${saved}. `);
+    expect(readFileSync(join(saved, 't.md'), 'utf8')).toBe('mine\n');
+    rmSync(claude('tool'));
+    mine({ 'tool/same.md': '1\n' });
+    expect(await pull()).not.toContain('is shared now');
+  });
+
   it('keeps the shared names when an older version deletes them from the copy', async () => {
     await pull();
     await push();

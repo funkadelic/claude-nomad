@@ -3,6 +3,7 @@ import { join } from 'node:path';
 
 import {
   allSharedLinks,
+  backupBase,
   claudeHome,
   repoHome,
   HOST,
@@ -30,6 +31,9 @@ import {
   recordWrittenSettingsKeys,
 } from './settings-written.ts';
 import { applySharedLinksWin32 } from './links.win32.ts';
+import { listFiles } from './remap.size.ts';
+import { isSameContent } from './synced-clean.ts';
+import { fileCount, nameList } from './synced-report.ts';
 import { keepsOwnFiles } from './starter-content.ts';
 import { errorText } from '../core/error-text.ts';
 import { escapeUnsafe } from '../core/escape-unsafe.ts';
@@ -105,6 +109,20 @@ function isAlreadySymlink(linkPath: string): boolean {
   return existsSync(linkPath) && lstatSync(linkPath).isSymbolicLink();
 }
 
+/** Files at `local` that `shared` lacks or has with other content. */
+function ownFiles(local: string, shared: string): string[] {
+  const synced = new Set(listFiles(shared));
+  return listFiles(local)
+    .filter((rel) => !synced.has(rel) || !isSameContent(join(local, rel), join(shared, rel)))
+    .map((rel) => join(local, rel));
+}
+
+/** Say which of the user's files a link to the shared version took the place of. */
+const movedMessage = (linkPath: string, own: string[], backup: string): string =>
+  `${escapeUnsafe(linkPath)} is shared now, so a link to the synced version replaced it. ` +
+  `${fileCount(own.length)} that the synced version lacks or has differently: ${nameList(own)}. ` +
+  `Copies are in ${escapeUnsafe(backup)}. To share one, copy it back, then run \`nomad push\``;
+
 /**
  * First pass of `applySharedLinks`: for each link name, if a non-symlink
  * occupies the link path and the repo has a counterpart, either preview the
@@ -128,8 +146,10 @@ function runAutoMovePasses(
       emitAutoMove(onPreview, linkPath, ts, name);
       continue;
     }
+    const own = ownFiles(linkPath, target);
     backupBeforeWrite(linkPath, ts);
     rmSync(linkPath, { recursive: true, force: true });
+    if (own.length > 0) warn(movedMessage(linkPath, own, join(backupBase(), ts, name)));
   }
 }
 
