@@ -23,8 +23,25 @@ import { recordKey, upstreamFiles, type SyncedRoot } from '../../sync/synced-roo
 import { orStop, type SyncedState } from '../../sync/synced-state.ts';
 import { readPushStatus } from '../held-files.ts';
 
+/**
+ * What the copies are compared with. `pending` has, by repo path, the files a dry run staged
+ * elsewhere, and is empty in a real push.
+ */
+type View = {
+  state: SyncedState;
+  held: ReadonlySet<string>;
+  pending: ReadonlyMap<string, string>;
+};
+
+/** The pending files of `folder`, as paths below it that start with `/`. */
+const pendingIn = ({ pending }: View, folder: string): string[] =>
+  [...pending.keys()]
+    .filter((path) => path === folder || path.startsWith(`${folder}/`))
+    .map((path) => path.slice(folder.length));
+
 /** What this push commits under `folder`, as paths below it that start with `/`. */
-function committed(repo: string, folder: string, held: ReadonlySet<string>): string[] {
+function committed(view: View, folder: string): string[] {
+  const { repo } = view.state;
   const list = ['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', folder];
   const out = orStop(repo, () => gitCaptureRaw(['--literal-pathspecs', ...list], repo));
   // Git still lists the old files of a folder that is a link now, and the link may lead anywhere.
@@ -32,44 +49,48 @@ function committed(repo: string, folder: string, held: ReadonlySet<string>): str
     lexists(join(repo, path)) && obstruction(join(repo, 'shared'), join(repo, path)) === undefined;
   return out
     .split('\0')
-    .filter((path) => path !== '' && isThere(path) && !held.has(path))
-    .map((path) => path.slice(folder.length));
+    .filter((path) => path !== '' && isThere(path) && !view.held.has(path))
+    .map((path) => path.slice(folder.length))
+    .concat(pendingIn(view, folder));
 }
 
+/** What brings the copy of one name up to date, as paths below it that start with `/`. */
+type Changes = { remove: string[]; copy: string[]; replaced: string[] };
+
 /**
- * Bring the copy of one name in `root` to what `shared/<name>` has now. A file whose content
- * `shared/<name>` never had stays: a machine where the project is an ordinary folder changed it.
+ * Compare the copy of one name in `root` with what `shared/<name>` has now. An upstream file whose
+ * content `shared/<name>` never had stays: a machine where the project is an ordinary folder
+ * changed it. `undefined` when there is no copy to update.
  */
-function followOne(
-  root: SyncedRoot,
-  name: string,
-  state: SyncedState,
-  held: Set<string>,
-  ts: string,
-): void {
+function changesOf(root: SyncedRoot, name: string, view: View): Changes | undefined {
+  const { state } = view;
   const { repo } = state;
   const [from, to] = [`shared/${name}`, `${root.repo}/${name}`];
   const [source, target] = [join(repo, from), join(repo, to)];
+  const fileAt = (path: string): string => view.pending.get(path) ?? join(repo, path);
   // Nobody shared this name yet, so the copy may have the only version of the user's own files.
   const isUnused = isStarterUpstream(name, state);
-  if (isUnused && (!lexists(source) || isStarterContent(source))) return;
+  const isStarter = !lexists(source) || isStarterContent(source);
+  if (isUnused && isStarter && pendingIn(view, from).length === 0) return undefined;
   const st = lstatSync(target, { throwIfNoEntry: false });
   // Shared folders are links on macOS and Linux, so there the copy can be one, or is not made here.
-  if (st?.isSymbolicLink()) return;
-  if (st === undefined && name !== 'skills' && process.platform !== 'win32') return;
+  if (st?.isSymbolicLink()) return undefined;
+  const isMissing = st === undefined && pendingIn(view, to).length === 0;
+  if (isMissing && name !== 'skills' && process.platform !== 'win32') return undefined;
   // Skills that nomad does not sync by itself are only in the copy.
   const isOther = (rest: string): boolean =>
     root.isExcluded(`${name}${rest}`.replaceAll('/', sep)) ||
     (name === 'skills' && isRootSkillExcluded(rest.slice(1).split('/')[0]));
-  const here = new Set(committed(repo, from, held).filter((rest) => !isOther(rest)));
+  const here = new Set(committed(view, from).filter((rest) => !isOther(rest)));
   const copied = new Set(
     listFiles(target)
       .map((rel) => (rel === '' ? '' : `/${rel.split(sep).join('/')}`))
+      .concat(pendingIn(view, to))
       .filter((rest) => !isOther(rest)),
   );
   const extra = [...copied].filter((rest) => !here.has(rest));
   const changed = [...here].filter(
-    (rest) => !copied.has(rest) || !isSameContent(join(repo, from + rest), join(repo, to + rest)),
+    (rest) => !copied.has(rest) || !isSameContent(fileAt(from + rest), fileAt(to + rest)),
   );
   const known = [...extra, ...changed].filter((rest) => state.theirs.has(to + rest));
   const paths = known.map((rest) => from + rest);
@@ -89,18 +110,46 @@ function followOne(
         !(isUnused && wasHere(rest)),
     ),
   );
-  const old = extra.filter((rest) => !foreign.has(rest));
-  const next = changed.filter((rest) => !foreign.has(rest));
-  for (const rest of [...old, ...next.filter((r) => copied.has(r))])
-    backUp(join(repo, to + rest), ts, repo);
-  for (const rest of old) rmSync(join(repo, to + rest));
+  const remove = extra.filter((rest) => !foreign.has(rest));
+  const staying = [...copied].filter((rest) => !remove.includes(rest));
+  const isInTheWay = (path: string, rest: string): boolean =>
+    path.startsWith(`${rest}/`) || rest.startsWith(`${path}/`);
+  const copy = changed.filter(
+    (rest) => !foreign.has(rest) && !staying.some((path) => isInTheWay(path, rest)),
+  );
+  return {
+    remove,
+    copy,
+    replaced: copy.filter((rest) => copied.has(rest)),
+  };
+}
+
+/** Bring the copy of one name in `root` to what `shared/<name>` has now. */
+function followOne(root: SyncedRoot, name: string, view: View, ts: string): void {
+  const { repo } = view.state;
+  const [source, target] = [join(repo, `shared/${name}`), join(repo, `${root.repo}/${name}`)];
+  const changes = changesOf(root, name, view);
+  if (changes === undefined) return;
+  for (const rest of [...changes.remove, ...changes.replaced]) backUp(target + rest, ts, repo);
+  for (const rest of changes.remove) rmSync(target + rest);
   if (lstatSync(target, { throwIfNoEntry: false })?.isDirectory()) pruneEmptyDirs(target);
-  for (const rest of next) {
-    const dst = join(repo, to + rest);
-    if (obstruction(join(repo, root.repo), dst) === undefined) {
-      copyEntry(join(repo, from + rest), join(repo, root.repo), dst);
-    }
+  for (const rest of changes.copy) {
+    copyEntry(source + rest, join(repo, root.repo), target + rest);
   }
+}
+
+/** The copies to update: each project whose `.claude` is `~/.claude`, with every shared name. */
+function homeCopies(map: PathMap | null, state: SyncedState): { root: SyncedRoot; name: string }[] {
+  const extras = map === null ? null : loadValidatedExtras({});
+  if (extras === null) return [];
+  const names = ['skills', ...allSharedLinks(extras.map, { quiet: true })];
+  const roots = [...eachExtrasTarget(extras, { unmapped: 0, skipped: 0 })]
+    .filter((t) => t.dirname === '.claude')
+    .map((t) => claudeExtraRoot(t.logical, t.localRoot, extras.map))
+    .filter((root) => root.isOwned('skills'));
+  // Stops at a link in place of a folder above the copy.
+  for (const root of roots) upstreamFiles(root, state);
+  return roots.flatMap((root) => names.map((name) => ({ root, name })));
 }
 
 /**
@@ -111,18 +160,34 @@ function followOne(
  * @param ts - Backup timestamp; a file is saved under it before it is replaced or removed.
  */
 export function updateHomeCopies(map: PathMap | null, state: SyncedState, ts: string): void {
-  const extras = map === null ? null : loadValidatedExtras({});
-  if (extras === null) return;
-  const roots = [...eachExtrasTarget(extras, { unmapped: 0, skipped: 0 })]
-    .filter((t) => t.dirname === '.claude')
-    .map((t) => claudeExtraRoot(t.logical, t.localRoot, extras.map))
-    .filter((root) => root.isOwned('skills'));
-  if (roots.length === 0) return;
-  const held = new Set(readPushStatus(state.repo).paths);
-  const names = ['skills', ...allSharedLinks(extras.map, { quiet: true })];
-  for (const root of roots) {
-    // Stops at a link in place of a folder above the copy.
-    upstreamFiles(root, state);
-    for (const name of names) followOne(root, name, state, held, ts);
+  const copies = homeCopies(map, state);
+  if (copies.length === 0) return;
+  const view = { state, held: new Set(readPushStatus(state.repo).paths), pending: new Map() };
+  for (const { root, name } of copies) followOne(root, name, view, ts);
+}
+
+/**
+ * For a dry run: do in the throwaway tree `tmpRoot` what `updateHomeCopies` would do in the sync
+ * repo. Call it once `tmpRoot` has every other file push would send. Returns how many it added.
+ */
+export function stageHomeCopies(map: PathMap, state: SyncedState, tmpRoot: string): number {
+  const copies = homeCopies(map, state);
+  if (copies.length === 0) return 0;
+  const pending = new Map(
+    listFiles(tmpRoot).map((rel) => [rel.split(sep).join('/'), join(tmpRoot, rel)]),
+  );
+  const view = { state, held: new Set(readPushStatus(state.repo).paths), pending };
+  let staged = 0;
+  for (const { root, name } of copies) {
+    const { remove, copy } = changesOf(root, name, view) ?? { remove: [], copy: [] };
+    const target = `${root.repo}/${name}`;
+    for (const rest of remove) rmSync(join(tmpRoot, target + rest), { force: true });
+    for (const rest of copy) {
+      const path = `shared/${name}${rest}`;
+      const src = pending.get(path) ?? join(state.repo, path);
+      copyEntry(src, join(tmpRoot, root.repo), join(tmpRoot, target + rest));
+    }
+    staged += copy.length;
   }
+  return staged;
 }

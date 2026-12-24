@@ -19,16 +19,25 @@
  */
 
 import { randomBytes } from 'node:crypto';
-import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, sep } from 'node:path';
 
 import { dim, infoGlyph } from '../../render/color.ts';
-import { claudeHome, repoHome, HOST, SUPPORTED_EXTRAS, type PathMap } from '../../core/config.ts';
+import {
+  allSharedLinks,
+  claudeHome,
+  repoHome,
+  HOST,
+  SUPPORTED_EXTRAS,
+  type PathMap,
+} from '../../core/config.ts';
 import { assertSafeLogical } from '../../core/config.sharedDirs.guard.ts';
 import { claudeExtraRoot } from '../../sync/extras/core.ts';
 import { copyExtras } from '../../sync/extras/extras.ts';
+import { sharedNameRoot } from '../../sync/links.mirror.ts';
 import { wouldHold } from '../held-files.ts';
+import { stageHomeCopies } from './home-copy.ts';
 import { type ManifestDiff } from './manifest.ts';
 import { copyDirJsonlOnly } from '../../sync/remap.ts';
 import { hasAnyFile, listFiles } from '../../sync/remap.size.ts';
@@ -152,6 +161,16 @@ function stageSessions(
 const stageChanged = (root: SyncedRoot, synced: SyncedState, tmpRoot: string): number =>
   hasRealFolder(root) ? stageFiles(root, synced, tmpRoot) : 0;
 
+/** Stage what native Windows would send from its copies of the shared files and folders. */
+function stageShared(tmpRoot: string, map: PathMap, synced: SyncedState): number {
+  if (process.platform !== 'win32') return 0;
+  return allSharedLinks(map, { quiet: true })
+    .filter((name) => existsSync(join(synced.repo, 'shared', name)))
+    .map(sharedNameRoot)
+    .filter((root) => lstatSync(root.local, { throwIfNoEntry: false })?.isSymbolicLink() === false)
+    .reduce((staged, root) => staged + stageFiles(root, synced, tmpRoot), 0);
+}
+
 /**
  * Stage whitelisted extras for HOST into
  * `<tmpRoot>/shared/extras/<logical>/<dirname>/`. Mirrors the skip semantics of
@@ -195,7 +214,7 @@ function stageExtras(tmpRoot: string, map: PathMap, synced: SyncedState): number
 }
 
 /**
- * Create the cache dir and stage sessions, extras and skills into `tmpRoot`,
+ * Create the cache dir and stage sessions, extras, skills and shared files into `tmpRoot`,
  * copying the repo `.gitleaksignore` alongside when anything was staged.
  *
  * @returns Total number of entries staged.
@@ -206,27 +225,29 @@ function stageAll(tmpRoot: string, map: PathMap, opts: Partial<PreviewOpts>): nu
   const staged =
     stageSessions(tmpRoot, map, opts) +
     stageExtras(tmpRoot, map, synced) +
-    stageChanged(skillsRoot(), synced, tmpRoot);
+    stageChanged(skillsRoot(), synced, tmpRoot) +
+    stageShared(tmpRoot, map, synced);
   // Push leaves held files out, so they are not scanned either.
   const files = listFiles(tmpRoot).map((rel) => rel.split(sep).join('/'));
   const held = wouldHold(repoHome(), files);
   for (const path of held) rmSync(join(tmpRoot, path));
-  if (held.length > 0 && held.length === files.length) return 0;
+  const isAllHeld = held.length > 0 && held.length === files.length;
+  const total = (isAllHeld ? 0 : staged) + stageHomeCopies(map, synced, tmpRoot);
   const ignoreFile = join(repoHome(), '.gitleaksignore');
-  if (staged > 0 && existsSync(ignoreFile)) {
+  if (total > 0 && existsSync(ignoreFile)) {
     copyFileSync(ignoreFile, join(tmpRoot, '.gitleaksignore'));
   }
-  return staged;
+  return total;
 }
 
 /**
  * Run a read-only gitleaks leak preview of what `nomad push` would stage for
  * this host: mapped session transcripts
  * (`shared/projects/<logical>/*.jsonl`), opted-in extras
- * (`shared/extras/<logical>/<dirname>`), and non-gsd user skills
- * (`shared/skills/<name>/...`).
+ * (`shared/extras/<logical>/<dirname>`), non-gsd user skills
+ * (`shared/skills/<name>/...`), and on native Windows the shared files and folders.
  *
- * Skills and `.claude` files are staged from the same plan the real push carries
+ * Skills, `.claude` files and shared files are staged from the same plan the real push carries
  * out, so the scan covers the files that push would send and no others.
  * The preview stages into the throwaway tree only; `REPO_HOME/shared/skills` is
  * never written.

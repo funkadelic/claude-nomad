@@ -288,7 +288,14 @@ describe('a push when a project is the home folder', () => {
         'tool/t.md': '2\n',
         commands: 'a file\n',
       });
-      expect(await staged()).toEqual(['shared/skills/one/SKILL.md', 'shared/skills/two/SKILL.md']);
+      const isWindows = platform === 'win32';
+      expect(await staged()).toEqual([
+        // Windows made this copy with the first push, and sends its own shared files.
+        ...(isWindows ? ['shared/commands'] : [`${COPY}/commands/c.md`]),
+        'shared/skills/one/SKILL.md',
+        'shared/skills/two/SKILL.md',
+        ...(isWindows ? ['shared/tool/t.md'] : []),
+      ]);
       const { replaced, left, kept, unsent } = await push();
       expect([replaced, left, kept, unsent]).toEqual([[], 0, 0, []]);
       expect(copyInOrigin()).toEqual({
@@ -562,6 +569,49 @@ describe('a push when a project is the home folder', () => {
     updateHomeCopies(null, readSynced(w.repo), 'ts');
     expect(copyInOrigin()).toEqual({});
   });
+
+  it('scans in a dry run what push would then commit, on native Windows', async () => {
+    stubPlatform('win32');
+    w.upstream({ 'shared/CLAUDE.md': '1\n', 'shared/rules/r.md': '1\n' });
+    await pull();
+    await push();
+    w.upstream({
+      ...under(COPY, { 'tool/t.md': '2\n', 'skills/one/SKILL.md': '2\n' }),
+      'shared/tool/t.md': '2\n',
+      'shared/skills/one/SKILL.md': '2\n',
+      'shared/skills/new/SKILL.md': '1\n',
+    });
+    mine({
+      'CLAUDE.md': '2\n',
+      'commands/c.md': null,
+      'rules/r.md': null,
+      'skills/one/SKILL.md': '3\n',
+      'tool/t.md': '3\n',
+      'tool/new.md': '1\n',
+    });
+    const files = await staged();
+    expect(gitOut(['status', '--porcelain'], w.repo)).toBe('');
+    const before = gitOut(['rev-parse', 'HEAD'], w.repo);
+    (await import('./links.mirror.ts')).syncSharedLinksPush(map, `shared-${runs}`);
+    await push();
+    const args = ['diff', '--name-only', '--no-renames', '--diff-filter=AM', before, 'HEAD'];
+    expect(files).toEqual(gitOut(args, w.repo).split('\n').sort());
+    expect(files).toContain('shared/tool/t.md');
+    expect(files).toContain(`${COPY}/tool/t.md`);
+    expect(files).toContain(`${COPY}/skills/new/SKILL.md`);
+  });
+
+  it.skipIf(realPlatform === 'win32')(
+    'does not scan files of a shared folder that push leaves out',
+    async () => {
+      await push();
+      mine({ 'commands/own.md': '1\n' });
+      expect(await staged()).toEqual([`${COPY}/commands/c.md`]);
+      await push();
+      const inCopy = Object.keys(copyInOrigin()).filter((path) => path.startsWith('commands/'));
+      expect(inCopy).toEqual(['commands/c.md']);
+    },
+  );
 
   it('sends nothing private in a skill', async () => {
     mine({ 'skills/one/.gitignore': 'private.md\n', 'skills/one/private.md': 'p\n' });
