@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { EXIT } from '../core/exit-codes.ts';
 import { encodePath } from '../core/utils.json.ts';
-import { gitOut, pushUpstreamChange } from '../test-support/git.ts';
+import { g, gitOut, pushUpstreamChange } from '../test-support/git.ts';
 import {
   b,
   canPush,
@@ -83,6 +83,60 @@ describe.skipIf(!canPush)('a push that stops after Redact', () => {
     expect(inOriginNow()).toContain('"from":"other"');
     const output = gitOut(['show', 'main:shared/projects/p/s1/tool-results/o.txt'], origin);
     expect(output).toBe('[REDACTED:github-pat]');
+  });
+
+  describe.each(['git refuses it', 'a secret is left'])('when %s', (reason) => {
+    const OUTPUT = 'shared/projects/p/s1/tool-results/o.txt';
+    const RULE = 'shared/rules/r.md';
+
+    /** Write a file in b's sync repo, and stage it if `isStaged`. */
+    function inRepo(path: string, text: string, isStaged = false): void {
+      mkdirSync(dirname(join(b.repo, path)), { recursive: true });
+      writeFileSync(join(b.repo, path), text);
+      if (isStaged) g(['add', '--', path], b.repo);
+    }
+
+    /** Give b a secret to redact, next to an older copy of a session. */
+    function prepare(): void {
+      shareSession();
+      continueElsewhere();
+      put('s1/tool-results/o.txt', reason === 'git refuses it' ? token : `${token}\n${encoded}`);
+    }
+    /** Push with Redact, which stops with nomad's files staged. */
+    function pushAndStop(): void {
+      if (reason !== 'git refuses it') {
+        nomad(b, ['push', '--redact-all'], EXIT.LEAK_BLOCKED);
+        return;
+      }
+      const allow = refusePushes();
+      nomad(b, ['push', '--redact-all'], EXIT.GENERIC_FAILURE);
+      allow();
+    }
+    /** Pull a new commit, which makes git drop what is only staged. */
+    function pullNews(): string {
+      pushUpstreamChange(origin, tmp, 'shared/rules/news.md', 'news\n', 'news');
+      return nomad(b, ['pull']);
+    }
+
+    it('nomad does not take its own staged files for those of the user', () => {
+      prepare();
+      pushAndStop();
+      inRepo(OUTPUT, 'other\n');
+      expect(pullNews()).not.toContain('staged for');
+      put('s1/tool-results/o.txt', 'clean\n');
+      expect(nomad(b, ['push'])).not.toContain('staged for');
+    });
+
+    it.each(['before', 'after'])('nomad saves and names what the user staged %s it', (when) => {
+      prepare();
+      if (when === 'before') inRepo(RULE, 'mine\n', true);
+      pushAndStop();
+      if (when === 'after') inRepo(RULE, 'mine\n', true);
+      inRepo(RULE, 'on disk\n');
+      const said = pullNews();
+      expect(said).toContain(`staged for 1 file: ${RULE}.`);
+      expect(said).not.toContain(OUTPUT);
+    });
   });
 
   it.each([true, false])(

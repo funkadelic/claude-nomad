@@ -17,14 +17,14 @@ import { collectGlobalConfigChanges } from './global-config.ts';
 import { scanPushVerdict } from './leak-verdict.ts';
 import { previewPushLeaks, type PreviewOpts } from './preview.ts';
 import { readPushStatus, stageAll } from '../held-files.ts';
-import { notingStaged } from '../save-staged.ts';
+import { attempt, notingStaged } from '../save-staged.ts';
 import { headResolves } from './first-push.ts';
 import { assertStagedUnderCap } from './size-gate.ts';
 import type { Rewrites } from '../../sync/remap.base.ts';
 import { shQuotePrintable } from '../../sync/resume.ts';
 import { escapeUnsafe } from '../../sync/settings-classify.ts';
 import { withSpinner } from '../../render/spinner.ts';
-import { fail, gitOrFatal, log, warn } from '../../core/utils.ts';
+import { fail, gitCaptureRaw, gitOrFatal, log, NomadFatal, warn } from '../../core/utils.ts';
 
 /**
  * Say which deleted gsd files a push leaves in the repo, and how to remove them
@@ -68,6 +68,22 @@ function unstageGsdDropped(repo: string, opts: { report?: boolean } = {}): boole
 }
 
 /**
+ * Go back to the commit `before`, and keep the files of the later ones staged.
+ *
+ * @param refusal - Why the push failed, which the user must see also when this fails.
+ */
+function takeBackCommit(repo: string, before: string, refusal: unknown): void {
+  try {
+    gitOrFatal(['reset', '-q', '--soft', before], 'git reset', repo);
+  } catch (err) {
+    throw new NomadFatal(
+      `${errorText(refusal)}. nomad could not take back its commit either: ${errorText(err)}. ` +
+        'Before you push again, run `nomad pull`, wait 5 minutes, then run `nomad push --redact-all`',
+    );
+  }
+}
+
+/**
  * Commit what is staged and push it.
  *
  * @param isRedacted - Whether Redact changed session files. The commit can then have another machine's
@@ -75,17 +91,21 @@ function unstageGsdDropped(repo: string, opts: { report?: boolean } = {}): boole
  *   refuses the push, the commit is taken back and its files stay staged.
  */
 function commitAndSend(repo: string, isRedacted: boolean): void {
-  const commit = ['commit', '-m', `chore: sync from ${HOST}`];
-  notingStaged(repo, () => gitOrFatal(commit, 'git commit', repo));
-  try {
-    withSpinner('Pushing', () => gitOrFatal(['push'], 'git push', repo));
-  } catch (err) {
-    // The first commit has nothing before it, and no other machine's files either.
-    if (isRedacted && headResolves(repo, 'HEAD~1')) {
-      gitOrFatal(['reset', '-q', '--soft', 'HEAD~1'], 'git reset', repo);
+  // Not HEAD~1 later: a hook can add a commit. The first commit has nothing before it, and no other
+  // machine's files either.
+  const before = isRedacted
+    ? attempt(() => gitCaptureRaw(['rev-parse', '--verify', '-q', 'HEAD'], repo).trim())
+    : undefined;
+  // One step, so that after the reset the list says again who staged each file.
+  notingStaged(repo, () => {
+    gitOrFatal(['commit', '-m', `chore: sync from ${HOST}`], 'git commit', repo);
+    try {
+      withSpinner('Pushing', () => gitOrFatal(['push'], 'git push', repo));
+    } catch (err) {
+      if (before !== undefined) takeBackCommit(repo, before, err);
+      throw err;
     }
-    throw err;
-  }
+  });
 }
 
 /** Remove the manifest after a push that could not be recorded, and say what that means. */

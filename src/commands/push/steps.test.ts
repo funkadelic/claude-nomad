@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
@@ -253,21 +254,51 @@ describe('commitAndPush render flag', () => {
       expect(await pushAfterRedact(stop)).toMatchObject({ message: 'stopped' });
     });
 
-    it.each([true, false])(
-      'takes back the commit when git refuses the push, unless it is the first (has one before: %s)',
-      async (resolves) => {
-        vi.doMock('./first-push.ts', async (importOriginal) => {
-          const actual = await importOriginal<typeof firstPushModule>();
-          return { ...actual, headResolves: vi.fn(() => resolves) };
+    describe('when git refuses the push', () => {
+      const git = (...args: string[]): string =>
+        execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], {
+          cwd: env.repoUnderHome,
+          encoding: 'utf8',
+        }).trim();
+      const commit = (message: string): string => {
+        git('commit', '-q', '--allow-empty', '-m', message);
+        return git('rev-parse', 'HEAD');
+      };
+      /** Push in a real repo. A hook adds a commit to nomad's; the push fails, and `reset` as told. */
+      const refuse = (reset: () => void = () => undefined): Promise<unknown> => {
+        const gitOrFatalSpy = vi.fn((args: string[]) => {
+          if (args[0] === 'commit') ['nomad', 'hook'].forEach(commit);
+          if (args[0] === 'push') throw new Error('git push failed');
+          if (args[0] !== 'reset') return;
+          reset();
+          git(...args);
         });
-        refusePush.mockClear();
-        const err = await pushAfterRedact(() => CLEAN_VERDICT, { gitOrFatalSpy: refusePush });
-        vi.doUnmock('./first-push.ts');
-        expect(err).toMatchObject({ message: 'stopped' });
-        const resets = refusePush.mock.calls.filter(([args]) => args[0] === 'reset');
-        expect(resets).toHaveLength(resolves ? 1 : 0);
-      },
-    );
+        return pushAfterRedact(() => CLEAN_VERDICT, { gitOrFatalSpy });
+      };
+
+      beforeEach(() => {
+        git('init', '-q');
+      });
+
+      it('goes back to the commit before its own, also when a hook added one', async () => {
+        const before = commit('before');
+        expect(await refuse()).toMatchObject({ message: 'git push failed' });
+        expect(git('rev-parse', 'HEAD')).toBe(before);
+      });
+
+      it('keeps a first commit', async () => {
+        expect(await refuse()).toMatchObject({ message: 'git push failed' });
+        expect(git('log', '--format=%s')).toBe('hook\nnomad');
+      });
+
+      it('still says that the push failed when it cannot go back', async () => {
+        commit('before');
+        const err = await refuse(() => {
+          throw new Error('git reset failed');
+        });
+        expect((err as Error).message).toMatch(/^git push failed.*git reset failed.*nomad pull/s);
+      });
+    });
 
     it('goes into the new manifest when the push went out', async () => {
       const recordRedacted = vi.fn();
