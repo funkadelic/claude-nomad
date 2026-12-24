@@ -14,8 +14,11 @@ import { bytes, commitsOf, gitPath, listBytes, LONG_PATHS, textOf } from './repo
 /** Backup folders for versions staged now, and for those git set aside before the pull. */
 export const STAGED_FOLDERS = ['repo-staged', 'repo-staged-before-pull'] as const;
 
-/** The files saved in one folder, and what the index had for each, see {@link entriesOf}. */
-export type SavedFiles = { copies: string; paths: string[]; entries: string[] };
+/**
+ * The files saved in one folder, and what the index had for each, see {@link entriesOf}. `aside` is
+ * the commit they are from, if not from the index of now.
+ */
+export type SavedFiles = { copies: string; paths: string[]; entries: string[]; aside?: string };
 
 /** The name in an entry of {@link entriesOf}. */
 const nameOf = (entry: string): string => entry.slice(entry.indexOf('\t') + 1);
@@ -45,6 +48,11 @@ function ownEntries(repo: string): Set<string> {
   } catch {
     return new Set();
   }
+}
+
+/** Forget what nomad staged, so that all of it is saved as if the user had staged it. */
+export function forgetStaged(repo: string): void {
+  rmSync(listPath(repo), { recursive: true, force: true });
 }
 
 /** The result of `step`, `undefined` if it fails. */
@@ -81,8 +89,18 @@ export function notingStaged(repo: string, step: () => void, env?: NodeJS.Proces
   }
 }
 
-/** Those of the `saved` files that still have that version staged. None if git cannot say. */
-export function stillStaged(repo: string, { paths, entries }: SavedFiles): Set<string> {
+/** Whether git still has what it set aside as commit `id`, in its note or in the stash. */
+const isKept = (repo: string, id: string): boolean =>
+  attempt(() =>
+    [
+      ...commitsOf(repo, 'MERGE_AUTOSTASH'),
+      ...listBytes(repo, ['stash', 'list', '-z', '--format=%H']),
+    ].includes(id),
+  ) === true;
+
+/** Those of the saved files whose version git still has staged or set aside. None if it cannot say. */
+export function stillStaged(repo: string, { paths, entries, aside }: SavedFiles): Set<string> {
+  if (aside !== undefined && isKept(repo, aside)) return new Set(paths);
   const index = attempt(() => listBytes(repo, ['ls-files', '--stage', '-z'])) ?? [];
   const now = new Set(index.map((line) => line.replace(/ 0\t/, '\t')));
   return new Set(paths.filter((_, i) => now.has(entries[i])));
@@ -132,8 +150,8 @@ function saveEntries(repo: string, copies: string, trees: string[], found: strin
 }
 
 /**
- * Save the staged versions. In a stuck repo, also those in the changes that git set aside before it
- * stopped, and those that nomad staged, as the user can have staged the same content since.
+ * Save the staged versions, and those in the changes that git set aside before it stopped. In a stuck
+ * repo, also those that nomad staged, as the user can have staged the same content since.
  *
  * @param root - Backup folder of this run. It has none of {@link STAGED_FOLDERS} yet.
  * @param trees - Commits and trees with versions that need no copy.
@@ -150,15 +168,13 @@ export function saveStaged(
   const own = isStuck ? new Set<string>() : ownEntries(repo);
   const staged = entriesOf(repo, ['--cached']).filter((entry) => !own.has(entry));
   const saved = saveEntries(repo, now, trees, staged);
-  // An old note of something else, which an ordinary pull moves to the stash.
-  if (!isStuck) return saved;
+  // Without a stuck repo, this can be an old note. A pull with new commits applies and deletes it, and
+  // one without moves it to the stash.
   const notes = ['rebase-merge/autostash', 'rebase-apply/autostash', 'MERGE_AUTOSTASH'];
   const [aside] = notes.flatMap((note) => commitsOf(repo, note));
   if (aside === undefined) return saved;
   // The second parent of what git set aside is a commit of the index, the first the commit before.
   const known = [...trees, aside, `${aside}^1`];
-  return [
-    ...saved,
-    ...saveEntries(repo, before, known, entriesOf(repo, [`${aside}^1`, `${aside}^2`])),
-  ];
+  const old = saveEntries(repo, before, known, entriesOf(repo, [`${aside}^1`, `${aside}^2`]));
+  return [...saved, ...old.map((files) => ({ ...files, aside }))];
 }

@@ -57,7 +57,10 @@ counts the rest. It leaves such a skill alone if you changed or added a file in 
 
 If you ran `git add` in the sync repo and then changed or deleted the file, Git has a second, staged
 version of it. Git drops that version when the pull brings new commits, also with `--dry-run`. Pull
-first saves it to `~/.cache/claude-nomad/backup/<timestamp>/repo-staged/`, and names the file.
+first saves it to `~/.cache/claude-nomad/backup/<timestamp>/repo-staged/`, and names the file. The
+exception is a version that a refused push had staged before and that you staged again: an ordinary
+pull takes it for nomad's own and does not save it. Recovery of a stuck sync repo with
+`--force-remote` does save it.
 
 If a pull stops early, files you had deleted before it can come back. Delete them again after a pull
 that finished.

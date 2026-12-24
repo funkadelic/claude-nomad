@@ -138,7 +138,8 @@ stops before that step.
 Git can also hold a second version of a file, the staged one. You get one when you run `git add` on a
 file and then change or delete it, or change a file that Git merged by itself. That version is saved
 and named too, in `repo-staged/` next to `repo/`. One that was staged before the pull that got stuck
-is in `repo-staged-before-pull/`.
+is in `repo-staged-before-pull/`. An ordinary pull or push also saves staged versions, except one that
+a refused push had staged before and that you staged again.
 
 Git can refuse to abort a merge when a staged version differs from the file on disk. The output then
 has `not uptodate` and the name of the file, and nothing is lost. To keep only the version on disk,

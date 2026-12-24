@@ -184,6 +184,22 @@ describe.skipIf(!canPush)('a staged version that is not on disk', () => {
     expect(readFileSync(join(a.repo, DIR, 'a.json'), 'utf8')).toBe('v2\n');
   });
 
+  it.each(['pull', 'push'])('is saved when a %s applies an old note of git', (command) => {
+    stage({ 'a.json': 'v1\n' });
+    mine({ 'a.json': 'v2\n' });
+    g(['update-ref', 'MERGE_AUTOSTASH', gitOut(['stash', 'create'], a.repo)], a.repo);
+    g(['checkout', '-q', '-f', 'HEAD', '--', `${DIR}/a.json`], a.repo);
+    theirs('new.json');
+    const said = nomad(a, [command]);
+    const before = readdirSync(backups()).map((ts) =>
+      join(backups(), ts, 'repo-staged-before-pull', DIR, 'a.json'),
+    );
+    // Git either puts the change back or keeps it in the stash, depending on its version.
+    const isKept = gitOut(['stash', 'list'], a.repo) !== '';
+    expect(before.filter((path) => existsSync(path))).toHaveLength(isKept ? 0 : 1);
+    expect(times(said)).toBe(isKept ? 0 : 1);
+  });
+
   it('is saved when the pull stops at a conflict', () => {
     mine({ 'c.json': 'mine\n' });
     g(['commit', '-q', '-m', 'mine', '--', `${DIR}/c.json`], a.repo);

@@ -16,6 +16,7 @@ import { g, gitInit, gitOut, makeCommit } from '../test-support/git.ts';
 import { applyFiles } from '../test-support/synced.ts';
 import { stageAll } from './held-files.ts';
 import { repoExecOpts, stageForScan } from './push/gitleaks.stage.ts';
+import { recoverUnmergedIndex } from './pull/recovery.unmerged.ts';
 import { savingReplaced, savingStaged } from './save-replaced.ts';
 import { notingStaged } from './save-staged.ts';
 
@@ -54,6 +55,7 @@ describe('staged versions that are not on disk', () => {
     vi.stubEnv('GIT_CONFIG_GLOBAL', '/dev/null');
     vi.stubEnv('GIT_CONFIG_SYSTEM', '/dev/null');
     warned = vi.spyOn(console, 'error').mockReturnValue(undefined);
+    vi.spyOn(console, 'log').mockReturnValue(undefined);
   });
 
   afterEach(() => {
@@ -145,15 +147,59 @@ describe('staged versions that are not on disk', () => {
     expect(saved()).toEqual(['a']);
   });
 
-  it('are not looked for in an old note of what git set aside', () => {
+  describe('in an old note of what git set aside', () => {
+    const NOTE = 'MERGE_AUTOSTASH';
+    let id: string;
+    const inNote = (): string[] => {
+      const dir = join(backups(), TS, 'repo-staged-before-pull');
+      return existsSync(dir) ? readdirSync(dir) : [];
+    };
+
+    beforeEach(() => {
+      makeCommit(repo, 'a', 'old\n', 'init');
+      stage({ a: 'v1\n' });
+      mine({ a: 'v2\n' });
+      id = gitOut(['stash', 'create'], repo);
+      // First, as a reset moves the note to the stash.
+      g(['reset', '-q', '--hard'], repo);
+      g(['update-ref', NOTE, id], repo);
+    });
+
+    it('are saved and named when git applies the note and deletes it', () => {
+      savingReplaced(repo, TS, ['HEAD'], () => {
+        g(['stash', 'apply', '-q', id], repo);
+        g(['update-ref', '-d', NOTE], repo);
+      });
+      expect(inNote()).toEqual(['a']);
+      expect(said()).toContain('git dropped what was staged for 1 file: a.');
+    });
+
+    it.each(['leaves the note', 'moves it to the stash'])('are not named when git %s', (what) => {
+      savingReplaced(repo, TS, ['HEAD'], () => {
+        if (what === 'leaves the note') return;
+        g(['stash', 'store', '-m', 'autostash', id], repo);
+        g(['update-ref', '-d', NOTE], repo);
+      });
+      expect(existsSync(join(backups(), TS))).toBe(false);
+      expect(said()).toBe('');
+    });
+  });
+
+  it('are saved by the recovery of an index with conflicts, also what nomad staged before', () => {
     makeCommit(repo, 'a', 'old\n', 'init');
+    makeCommit(repo, 'c', 'old\n', 'init');
+    mine({ a: 'v1\n' });
+    push();
+    g(['reset', '-q', '--hard'], repo);
+    mine({ c: 'mine\n' });
+    g(['stash', 'push', '-q'], repo);
+    makeCommit(repo, 'c', 'theirs\n', 'theirs');
+    expect(() => g(['stash', 'pop'], repo)).toThrow();
     stage({ a: 'v1\n' });
     mine({ a: 'v2\n' });
-    g(['update-ref', 'MERGE_AUTOSTASH', gitOut(['stash', 'create'], repo)], repo);
-    g(['reset', '-q', '--hard'], repo);
-    savingReplaced(repo, TS, ['HEAD'], () => undefined);
-    expect(existsSync(join(backups(), TS))).toBe(false);
-    expect(said()).toBe('');
+    expect(() => recoverUnmergedIndex(repo, TS)).toThrow(/unresolved conflict content/);
+    expect(saved()).toEqual(['a']);
+    expect(said()).toContain('git dropped what was staged for 1 file: a.');
   });
 
   it('stop a push that cannot save them, which says that they are still staged', () => {
