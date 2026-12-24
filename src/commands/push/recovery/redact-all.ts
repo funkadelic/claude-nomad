@@ -132,7 +132,7 @@ export function redactAllFindings(
   for (const f of findings) {
     const dedupeKey = redactAllDedupeKey(f);
     if (tried.has(dedupeKey)) continue;
-    // Also when it fails: a session nomad has just written to looks active to a second try.
+    // Mark it even if the try fails: nomad has just written to the session, so it would look active.
     tried.add(dedupeKey);
     redactAllOne(f, ts, map, nowMs, scan, rewrites);
   }

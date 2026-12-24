@@ -112,7 +112,8 @@ export function mergeIntervals(intervals: MatchInterval[]): MatchInterval[] {
 
 /**
  * Apply all findings for one file in memory. Collects every occurrence of each
- * finding's `Match` value via `indexOf`, merges overlapping and adjacent spans
+ * finding's `Match` value (for a possible Git commit hash, of the secret alone)
+ * via `indexOf`, merges overlapping and adjacent spans
  * into non-overlapping intervals, then replaces each interval right-to-left so
  * earlier offsets remain valid. Findings with an empty `Match` are silently
  * skipped. Returns `content` unchanged when there are no findings or no

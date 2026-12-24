@@ -61,7 +61,8 @@ function linesWith(text: string, form: string): Set<number> {
 }
 
 /**
- * Find the values of `targets` in a text, apart from what nomad put in place of a secret.
+ * Find the values of `targets` in a text, apart from what nomad put in place of a secret. Possible
+ * Git commit hashes are not looked for.
  *
  * @param text Redacted text.
  * @param targets The findings that were to go.
@@ -108,7 +109,7 @@ export function copiesLeft(
 
 /**
  * Look for what was redacted in every file of a session: with a new scan of each redacted file, and
- * by its value in all of them.
+ * by its value in all of them, except possible Git commit hashes.
  *
  * @param mainPath Absolute path to the main transcript.
  * @param subtreeFiles The session's other files.
