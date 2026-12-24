@@ -1,6 +1,6 @@
 /**
- * Keeps the push manifest true to what was last in sync here: for each session file its content in
- * the sync repo (`blob`), and how the file looked on this machine.
+ * Keeps the push manifest true to what was last in sync here: for each session file the version last
+ * in sync (`blob`, missing if unknown), and how the file looked on this machine.
  */
 
 import { existsSync, lstatSync, readlinkSync, statSync } from 'node:fs';
