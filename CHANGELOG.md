@@ -2,6 +2,16 @@
 
 ## [0.70.4](https://github.com/funkadelic/claude-nomad/compare/v0.70.3...v0.70.4) (2026-12-24)
 
+### What's new
+
+This release fixes cases where `nomad push` could delete your files or send a secret you didn't mean to share. Run `nomad update` on every machine, because an older version can still cause some of them.
+
+* If a pull stops partway, or a synced folder on this machine is emptied, the next `nomad push` keeps your synced files. Before, it deleted them everywhere.
+* If your home folder is mapped as a project and syncs its `.claude`, nomad no longer syncs your skills, settings and shared folders twice, which could delete them on every machine.
+* Redact now works for secrets in a project's synced `.planning`, `.claude` and `CLAUDE.md` files. It replaces every secret in the file, after a backup. If nomad can't change a file, it tells you which one to edit yourself. `nomad push --redact-all` changes these files too, where it used to stop without changing anything.
+* Redact now tells you when a secret is still there, such as an encoded one. Before, it could report success and the secret was pushed.
+* Allow covers only the text you allowed. If a different secret lands on that line later, nomad asks again. Entries you already have keep working while their line stays the same.
+
 
 ### Fixed
 
