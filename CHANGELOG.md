@@ -2,6 +2,18 @@
 
 ## [0.70.5](https://github.com/funkadelic/claude-nomad/compare/v0.70.4...v0.70.5) (2026-12-24)
 
+### What's new
+
+This release fixes more cases where `nomad push` could delete or overwrite synced files. Run `nomad update` on every machine, because an older version can still cause them.
+
+* If a pull fails halfway, the next `nomad push` no longer sends old files over another machine's newer ones, and no longer deletes files the pull didn't finish copying. 0.70.4 fixed only some of these cases.
+* If you change files by hand in the sync repo, `nomad push` saves copies before it undoes the changes. It names the files you haven't committed and says where the copies are. This covers skills, a project's `.claude` and, on native Windows, shared folders. To send such changes, run `nomad sync`, which pulls first.
+* If a project's `CLAUDE.md` is a link to its own copy in the sync repo, `nomad push` no longer deletes that copy. If an older version already deleted it, push stops and shows you how to get it back.
+* A push or pull that is interrupted no longer leaves a project's `CLAUDE.md` missing or half written.
+* If a push stops and you then run `nomad pull` or `nomad sync`, the next `nomad push` now names the sessions and memory notes where your version replaces another machine's. Before, it didn't tell you. If your last push stopped and you have pulled since, the first push after this update can still miss it once.
+* If you ran `git add` in the sync repo and then changed the file, `nomad pull`, `nomad push` and `nomad sync` save the staged version and name the file before Git drops it. The docs describe one exception, after a push that was refused.
+* `nomad redact` exits with an error if the secret is still in the session, and lists the file and line. Before, it could report success. After Redact in the push menu or `nomad push --redact-all`, push also looks for copies, stops once and names them. The next push sends any that are still there.
+* When push stops on a secret in a file it copies from your machine, it names that file, so you know which one to clean.
 
 ### Fixed
 
