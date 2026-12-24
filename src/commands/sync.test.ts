@@ -822,7 +822,11 @@ describe('cmdSync: dry-run composition', () => {
     const { cmdSync } = await import('./sync.ts');
     await cmdSync({ dryRun: true });
     expect(runPullCoreSpy).toHaveBeenCalledWith({ dryRun: true });
-    expect(runPushCoreSpy).toHaveBeenCalledWith({ dryRun: true, privacyChecked: true });
+    expect(runPushCoreSpy).toHaveBeenCalledWith({
+      dryRun: true,
+      privacyChecked: true,
+      isPulledFirst: true,
+    });
     expect(order).toEqual(['pull', 'push']);
     expect(out(env)).toContain('computed against pre-pull state');
     expect(process.exitCode).not.toBe(1);

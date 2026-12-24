@@ -4,6 +4,7 @@ import {
   existsSync,
   lstatSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   symlinkSync,
@@ -241,6 +242,39 @@ describe('a shared name with no real copy on this machine', () => {
     await push();
     expect(readFileSync(inRepo('rules/mine.md'), 'utf8')).toBe('mine\n');
   });
+});
+
+it('push saves and names what was changed by hand in the synced copy', async () => {
+  await record();
+  applyFiles(w.repo, { 'shared/commands/draft.md': 'draft\n', 'shared/CLAUDE.md': 'draft\n' });
+  await push();
+  expect(gitOut(['status', '--porcelain'], w.repo)).toBe('');
+  expect(out.join('\n')).toContain('never sent: shared/CLAUDE.md. ');
+  expect(out.join('\n')).toContain('never sent: shared/commands/draft.md. ');
+  const backups = join(w.home, '.cache', 'claude-nomad', 'backup');
+  const copies = readdirSync(backups).map((ts) => join(backups, ts, 'repo', 'shared'));
+  for (const file of ['commands/draft.md', 'CLAUDE.md']) {
+    expect(copies.map((dir) => readFileSync(join(dir, file), 'utf8'))).toEqual(['draft\n']);
+  }
+});
+
+it.each([
+  ['drops the placeholder nomad init made without a word', '', false],
+  ['saves text of the user below that placeholder', '# mine\n', true],
+])('push %s', async (_n, text, isSaved) => {
+  const init = '<!-- claude-nomad shared CLAUDE.md; edit me -->\n';
+  applyFiles(w.repo, { 'shared/CLAUDE.md': init + text, 'shared/commands/.gitkeep': '' });
+  for (const dry of [true, false]) {
+    out.length = 0;
+    await push(dry);
+    expect(out.join('\n').includes('never sent: shared/CLAUDE.md. ')).toBe(isSaved);
+    expect(out.join('\n')).not.toContain('.gitkeep');
+  }
+  const backups = join(w.home, '.cache', 'claude-nomad', 'backup');
+  expect(existsSync(backups)).toBe(isSaved);
+  expect(readFileSync(inRepo('CLAUDE.md'), 'utf8')).toBe(
+    readFileSync(join(claude(), 'CLAUDE.md'), 'utf8'),
+  );
 });
 
 describe('the pre-pull mirror', () => {

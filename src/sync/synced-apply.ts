@@ -2,6 +2,7 @@
 
 import {
   copyFileSync,
+  existsSync,
   lstatSync,
   mkdirSync,
   readlinkSync,
@@ -10,15 +11,17 @@ import {
   symlinkSync,
   utimesSync,
 } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 
-import { backupBase } from '../core/config.ts';
-import { backupRepoWrite } from '../core/utils.fs.ts';
-import { gitOrFatal, log } from '../core/utils.ts';
+import { backupBase, MAX_SESSION_FILE_BYTES } from '../core/config.ts';
+import { backupRepoWrite, backUp } from '../core/utils.fs.ts';
+import { gitOrFatal, gitStatusPorcelainZ, log } from '../core/utils.ts';
 import { pruneEmptyDirs } from './remap.mirror.ts';
 import { obstruction } from './remap.selective.ts';
 import { listFiles } from './remap.size.ts';
 import { escapeUnsafe } from './settings-classify.ts';
+import { isStarterContent } from './starter-content.ts';
+import type { SyncedRow } from './synced-decide.ts';
 import { planFiles } from './synced-files.ts';
 import {
   hasRealFolder,
@@ -29,9 +32,9 @@ import {
   upstreamFiles,
   type SyncedRoot,
 } from './synced-roots.ts';
-import { fileCount } from './synced-report.ts';
+import { fileCount, nameList } from './synced-report.ts';
 import { planKept } from './synced-private.ts';
-import { BATCH, idsOnDisk, type SyncedState } from './synced-state.ts';
+import { BATCH, idsOnDisk, orStop, type Candidate, type SyncedState } from './synced-state.ts';
 
 /** Copy one file or link to `dst` under `base`, replacing whatever is in the way. */
 export function copyEntry(src: string, base: string, dst: string): void {
@@ -45,6 +48,28 @@ export function copyEntry(src: string, base: string, dst: string): void {
   utimesSync(dst, now, now);
 }
 
+/** Stands for the id of a file that is too large to read, and equals none. */
+const TOO_LARGE = 'too large';
+
+const sizeOf = (path: string): number => lstatSync(path, { throwIfNoEntry: false })?.size ?? 0;
+
+/**
+ * `idsOnDisk` for files in the sync repo. A file over the limit for a push cannot be a synced one, so
+ * it is read only when `local`, the file on this machine, has the same size.
+ */
+function repoIds(state: SyncedState, files: (Candidate & { local?: string })[]): string[][] {
+  const large = files.map(({ abs, local }) => {
+    const size = sizeOf(abs);
+    return size > MAX_SESSION_FILE_BYTES && (local === undefined || sizeOf(local) !== size);
+  });
+  const read = idsOnDisk(
+    state,
+    files.filter((_, i) => !large[i]),
+    true,
+  ).values();
+  return large.map((isLarge) => (isLarge ? [TOO_LARGE] : read.next().value!));
+}
+
 /** Of `rels`, the upstream files whose copy in the sync repo is missing or differs. */
 function changedInRepo(root: SyncedRoot, state: SyncedState, rels: string[]): string[] {
   const target = join(state.repo, root.repo);
@@ -55,7 +80,7 @@ function changedInRepo(root: SyncedRoot, state: SyncedState, rels: string[]): st
       const repoPath = repoPathOf(root, rel);
       return { rel, abs: join(target, rel), repoPath, wanted: [state.theirs.get(repoPath)] };
     });
-  const ids = idsOnDisk(state, files);
+  const ids = repoIds(state, files);
   const intact = files.filter((f, i) => ids[i].includes(f.wanted[0]!)).map((f) => f.rel);
   const isIntact = new Set(intact);
   return rels.filter((rel) => !isIntact.has(rel));
@@ -64,6 +89,66 @@ function changedInRepo(root: SyncedRoot, state: SyncedState, rels: string[]): st
 /** Files in the repo folder that the upstream commit does not have. */
 const leftoversOf = (root: SyncedRoot, state: SyncedState): string[] =>
   listFiles(join(state.repo, root.repo)).filter((rel) => !state.theirs.has(repoPathOf(root, rel)));
+
+/** Tells where a push saved files of the sync repo. Empty for a dry run, which saves none. */
+const copiesIn = (ts: string, dryRun: boolean): string =>
+  dryRun ? '' : `. Copies are in ${escapeUnsafe(join(backupBase(), ts, 'repo'))}`;
+
+/** Whether a file is the `CLAUDE.md` that `nomad init` made. Only a small file can be. */
+const isStarter = (path: string): boolean => sizeOf(path) < 1024 && isStarterContent(path);
+
+/**
+ * Save and name the files in the repo folder whose content neither this machine nor the upstream
+ * commit has, as the push is about to undo them. The message covers both causes: an edit by hand
+ * looks the same as an older version nomad copied there. A file git ignores is only saved, as nomad
+ * puts those there itself.
+ *
+ * @param linked - Paths that local links lead to, and that are left alone.
+ */
+function saveUnsent(
+  root: SyncedRoot,
+  state: SyncedState,
+  rows: SyncedRow[],
+  linked: ReadonlySet<string>,
+  ts: string,
+  dryRun: boolean,
+): void {
+  const target = join(state.repo, root.repo);
+  const here = new Map(rows.map((r) => [r.rel, r]));
+  const files = listFiles(target)
+    .filter((rel) => basename(rel) !== '.gitkeep' && !isWithin(rel, linked))
+    .map((rel) => {
+      const repoPath = repoPathOf(root, rel);
+      const wanted = [state.theirs.get(repoPath), ...(here.get(rel)?.ids ?? [])];
+      return { abs: join(target, rel), repoPath, wanted, local: here.get(rel)?.abs };
+    });
+  const ids = repoIds(state, files);
+  // Something that is neither a file nor a link has no id, and nothing to save.
+  const unsent = files.filter(
+    ({ abs, wanted }, i) =>
+      ids[i].length > 0 && !ids[i].some((id) => wanted.includes(id)) && !isStarter(abs),
+  );
+  if (unsent.length === 0) return;
+  if (!dryRun) for (const { abs } of unsent) backUp(abs, ts, state.repo);
+  // Without its own .git, git would answer for a repo further up.
+  if (!existsSync(join(state.repo, '.git'))) return;
+  const status = orStop(state.repo, () =>
+    gitStatusPorcelainZ(state.repo, { untrackedAll: true, noRenames: true }),
+  );
+  // Git gives a clone inside the folder as one entry, with a slash at the end.
+  const names = status
+    .split('\0')
+    .map((record) => record.slice(3))
+    .filter((path) =>
+      unsent.some(
+        (f) => f.repoPath === path || (path.endsWith('/') && f.repoPath.startsWith(path)),
+      ),
+    );
+  if (names.length === 0) return;
+  log(
+    `${dryRun ? 'would clear' : 'cleared'} file versions from the sync repo that were never sent: ${nameList(names)}. An earlier run of nomad left them there, or someone edited the sync repo by hand${copiesIn(ts, dryRun)}. ${escapeUnsafe(root.local)} stays as it is. To send a change, make it there`,
+  );
+}
 
 /**
  * Remove what a stopped push left in the repo folder, and put back the files that stay.
@@ -118,9 +203,11 @@ function countLeft(root: SyncedRoot, state: SyncedState, left: string[]): number
  * left behind are removed first. When a skills or `.claude` folder has nothing left here, its files
  * stay in the sync repo and are counted in `state.emptied`.
  *
- * @param dryRun - When `true`, only count what would be replaced or left, writing nothing.
+ * @param ts - Backup timestamp; unsent changes in the repo folder are saved under it first.
+ * @param dryRun - When `true`, only say what would be undone and count what would be replaced or
+ *   left, writing nothing.
  */
-export function pushFiles(root: SyncedRoot, state: SyncedState, dryRun = false): void {
+export function pushFiles(root: SyncedRoot, state: SyncedState, ts: string, dryRun = false): void {
   const plan = planFiles(root, state);
   for (const what of ['replaced', 'unchecked', 'spared', 'unsent', 'hidden'] as const) {
     state[what].push(...plan[what].map((rel) => repoPathOf(root, rel)));
@@ -135,6 +222,7 @@ export function pushFiles(root: SyncedRoot, state: SyncedState, dryRun = false):
   state.kept += plan.kept.length;
   if (plan.emptied > 0)
     state.emptied.push({ local: root.local, repo: root.repo, count: plan.emptied });
+  if (!state.isPulledFirst) saveUnsent(root, state, plan.rows, plan.linked, ts, dryRun);
   if (dryRun) return;
   const target = join(state.repo, root.repo);
   const changes = new Set([...plan.copy, ...plan.remove]);
@@ -193,9 +281,8 @@ export function keepUpstream(
     resetFolder(root, state, staying);
     pruneRepoFolder(root, state);
   }
-  const saved = dryRun ? '' : `. Copies are in ${escapeUnsafe(join(backupBase(), ts, 'repo'))}`;
   log(
-    `${dryRun ? 'would undo' : 'undid'} changes to ${fileCount(count)} in ${escapeUnsafe(root.repo)} of the sync repo that were never sent and are not on this machine${saved}`,
+    `${dryRun ? 'would undo' : 'undid'} changes to ${fileCount(count)} in ${escapeUnsafe(root.repo)} of the sync repo that were never sent and are not on this machine${copiesIn(ts, dryRun)}`,
   );
 }
 

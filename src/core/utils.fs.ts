@@ -6,6 +6,7 @@ import {
   lstatSync,
   mkdirSync,
   openSync,
+  readlinkSync,
   renameSync,
   rmdirSync,
   rmSync,
@@ -317,6 +318,7 @@ function backupUnder(
       recursive: true,
       force: false,
       preserveTimestamps: true,
+      verbatimSymlinks: true,
       filter: (src) => dirname(src) !== absPath || !skipRoot(basename(src)),
     });
   } catch (err) {
@@ -355,6 +357,16 @@ export function backupBeforeWrite(absPath: string, ts: string, hint?: string): b
  */
 export function backupRepoWrite(absPath: string, ts: string, repoHome: string): void {
   backupUnder(absPath, repoHome, join(backupBase(), ts, 'repo'));
+}
+
+/** Back up one entry of the sync repo. A link is saved as a link: copying one whose target is gone fails. */
+export function backUp(path: string, ts: string, repo: string): void {
+  if (!lstatSync(path).isSymbolicLink()) return backupRepoWrite(path, ts, repo);
+  const dst = join(backupBase(), ts, 'repo', relative(repo, path));
+  // The native Windows mirror may have saved the whole folder earlier in this pull.
+  if (lstatSync(dst, { throwIfNoEntry: false }) !== undefined) return;
+  mkdirSync(dirname(dst), { recursive: true });
+  symlinkSync(readlinkSync(path), dst);
 }
 
 /**

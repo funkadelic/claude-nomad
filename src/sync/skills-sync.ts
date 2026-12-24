@@ -241,6 +241,6 @@ export function syncSkillsPush(
 ): void {
   const root = skillsRoot();
   const synced = opts.synced ?? readSynced(repoHome());
-  if (hasRealFolder(root)) pushFiles(root, synced, opts.dryRun);
+  if (hasRealFolder(root)) pushFiles(root, synced, ts, opts.dryRun);
   else keepUpstream(root, synced, ts, opts.dryRun);
 }

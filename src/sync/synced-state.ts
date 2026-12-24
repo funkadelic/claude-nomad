@@ -60,12 +60,14 @@ export type SyncedState = {
   keptIgnores: Map<string, number>;
   /** Local folders whose private files a pull could not tell, so it left all that may be. */
   unsure: Set<string>;
+  /** Whether this previews a sync, whose pull takes over unsent changes, so that its push sends them. */
+  isPulledFirst?: boolean;
   /** Whether a pull could not read the sync repo; everything above is then empty. */
   isFailed: boolean;
 };
 
 /** A file to identify, with the ids the caller would compare it with. */
-type Candidate = { abs: string; repoPath: string; wanted: readonly (string | undefined)[] };
+export type Candidate = { abs: string; repoPath: string; wanted: readonly (string | undefined)[] };
 
 /** Read from git, stopping the command on failure: "git failed" must not read as "git has nothing". */
 export function orStop<T>(repo: string, read: () => T): T {
@@ -295,8 +297,10 @@ function linkText(abs: string): string {
 /**
  * Git ids of files on disk: none when a path holds no file or link, two when git would also store
  * the file with LF line endings. Links are read as text, never followed.
+ *
+ * @param isOneEnough - Leave out the second when the first is wanted, which saves asking git.
  */
-export function idsOnDisk(state: SyncedState, files: Candidate[]): string[][] {
+export function idsOnDisk(state: SyncedState, files: Candidate[], isOneEnough = false): string[][] {
   const withLf = new Map<string, string>();
   const ids = files.map(({ abs, repoPath, wanted }) => {
     const st = lstatSync(abs, { throwIfNoEntry: false });
@@ -308,7 +312,8 @@ export function idsOnDisk(state: SyncedState, files: Candidate[]): string[][] {
     const lf = Buffer.from(bytes.toString('latin1').replaceAll('\r\n', '\n'), 'latin1');
     const lfId = gitId(state, mode, lf);
     // Only ask git about a file where the answer changes the outcome; most machines have none.
-    if (lfId !== id && wanted.includes(lfId)) withLf.set(repoPath, lfId);
+    const isDone = isOneEnough && wanted.includes(id);
+    if (lfId !== id && !isDone && wanted.includes(lfId)) withLf.set(repoPath, lfId);
     return [id];
   });
   const converted = convertedPaths(state, [...withLf.keys()]);

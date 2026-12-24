@@ -7,21 +7,19 @@ import {
   closeSync,
   existsSync,
   lstatSync,
-  mkdirSync,
   openSync,
   readdirSync,
   readlinkSync,
   readSync,
   rmSync,
   statSync,
-  symlinkSync,
 } from 'node:fs';
-import { dirname, join, relative, sep } from 'node:path';
+import { join, sep } from 'node:path';
 
 import { backupBase } from '../core/config.ts';
 import { errorText } from '../core/error-text.ts';
 import { classifyPresence } from '../core/fs-presence.ts';
-import { backupRepoWrite } from '../core/utils.fs.ts';
+import { backUp } from '../core/utils.fs.ts';
 import { readPathMap } from '../core/utils.json.ts';
 import { die, gitCaptureRaw, log, NomadFatal } from '../core/utils.ts';
 import { looseKey } from './remap.head.ts';
@@ -89,16 +87,6 @@ function localFolders(repo: string): (folder: string) => string {
     const spelled = [...(loose.get(looseKey(folder)) ?? [])];
     return exact.get(folder) ?? (spelled.length === 1 ? spelled[0] : '');
   };
-}
-
-/** Back up a copy. A link is saved as a link: copying one whose target is gone fails. */
-export function backUp(path: string, ts: string, repo: string): void {
-  if (!lstatSync(path).isSymbolicLink()) return backupRepoWrite(path, ts, repo);
-  const dst = join(backupBase(), ts, 'repo', relative(repo, path));
-  // The native Windows mirror may have saved the whole folder earlier in this pull.
-  if (lstatSync(dst, { throwIfNoEntry: false }) !== undefined) return;
-  mkdirSync(dirname(dst), { recursive: true });
-  symlinkSync(readlinkSync(path), dst);
 }
 
 /** Whether `local` leads to `copy` itself: through a link, a mount or another spelling. */

@@ -264,10 +264,19 @@ A machine with an older nomad replaces these folders in the sync repo with its o
 push, so upgrade all of your machines.
 
 Edit these files in their own folders, not in the sync repo. The next push undoes a commit you made
-there by hand and have not sent. If `~/.claude/skills`, a project's `.claude` or, on native Windows,
-a shared name is missing or is a link on this machine, push sends nothing from it and undoes unsent
-changes to its copy in the sync repo. It says how many and where it saved them. A link to that copy
-itself is left alone.
+there by hand and have not sent. It also undoes changes there that you did not commit. Push first
+saves the files whose content is not on this machine or in the last synced version, and says where
+the copies are. It names only files that are not committed and that Git does not ignore, and saves
+the others without a word. After a push that stopped on a secret, such a copy can hold that secret;
+`nomad clean --backups` deletes copies older than 14 days, and `--keep 0` all of them.
+
+`nomad sync` pulls first, so it copies such changes to this machine and then sends them. The
+exception is a file in a shared folder on native Windows: if you have it here, the pull puts your
+version back in the sync repo, after saving a copy.
+
+If `~/.claude/skills`, a project's `.claude` or, on native Windows, a shared name is missing or is a
+link on this machine, push sends nothing from it and undoes unsent changes to its copy in the sync
+repo. It says how many and where it saved them. A link to that copy itself is left alone.
 
 On native Windows, a shared folder that the sync repo does not have yet stays on this machine until
 you run `nomad adopt <name>`. If `shared/<name>` is a broken link or cannot be read, push skips that

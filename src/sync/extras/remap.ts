@@ -68,7 +68,7 @@ function runExtrasOp(
 function pushClaude(root: SyncedRoot, synced: SyncedState, ts: string, dryRun: boolean): boolean {
   if (hasRealFolder(root)) {
     if (!dryRun) backupRepoWrite(join(synced.repo, root.repo), ts, synced.repo);
-    pushFiles(root, synced, dryRun);
+    pushFiles(root, synced, ts, dryRun);
     return true;
   }
   if (isLiveLink(root, synced)) {
