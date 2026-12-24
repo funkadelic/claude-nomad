@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -223,7 +223,7 @@ describe('redactAllFindings - memory-aware batch redaction', () => {
     );
   });
 
-  it('does not mark a memory file redacted when applyMemoryRedact fails (scan returns null), retrying the next finding', async () => {
+  it('tries a memory file only once, also when its scan fails', async () => {
     const { memoryPath, map } = makeMixedRedactAllFixture(testHome);
     vi.doMock('../../../core/utils.fs.ts', async (importOriginal) => {
       const actual = await importOriginal<typeof utilsFsModule>();
@@ -238,10 +238,30 @@ describe('redactAllFindings - memory-aware batch redaction', () => {
 
     redactAllFindings([f1, f2], 'ts-x', map, () => Date.now(), scanSpy);
 
-    // applyMemoryRedact returned false both times (scan null), so the memory
-    // file was never marked redacted and the second finding retried.
-    expect(scanSpy).toHaveBeenCalledTimes(2);
+    expect(scanSpy).toHaveBeenCalledOnce();
     expect(readFileSync(memoryPath, 'utf8')).toBe(original);
+  });
+
+  it('tries a session only once when a secret in it cannot be replaced', async () => {
+    const { transcriptPath, map } = makeMixedRedactAllFixture(testHome);
+    // Old enough to redact, until nomad itself writes to it.
+    utimesSync(transcriptPath, new Date(0), new Date(0));
+    const said: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((...args) => void said.push(args.join(' ')));
+    const { redactAllFindings } = await import('./redact-all.ts');
+    const found = ['real-secret-value', 'decoded-secret-value'].map((Match): Finding => ({
+      ...makeFinding({ File: transcriptPath }),
+      Match,
+    }));
+    const f = makeFinding({ File: 'shared/projects/myproject/sid123.jsonl' });
+
+    redactAllFindings([f, { ...f, StartLine: 2 }], 'ts-x', map, Date.now, (path) =>
+      path === transcriptPath ? found : [],
+    );
+
+    expect(readFileSync(transcriptPath, 'utf8')).toContain('[REDACTED:github-pat]');
+    expect(said.filter((line) => line.includes('could not remove every secret'))).toHaveLength(1);
+    expect(said.join('\n')).not.toContain('looks active');
   });
 });
 // ---------------------------------------------------------------------------
@@ -418,7 +438,7 @@ describe('redactAllFindings - skill-aware batch redaction', () => {
     ).toThrow(NomadFatal);
   });
 
-  it('does not mark a skill file redacted when applySkillRedact fails (scan returns null), retrying the next finding', async () => {
+  it('tries a skill file only once, also when its scan fails', async () => {
     const { skillPath, map } = makeSkillRedactAllFixture(testHome);
     vi.doMock('../../../core/utils.fs.ts', async (importOriginal) => {
       const actual = await importOriginal<typeof utilsFsModule>();
@@ -433,9 +453,7 @@ describe('redactAllFindings - skill-aware batch redaction', () => {
 
     redactAllFindings([f1, f2], 'ts-x', map, () => Date.now(), scanSpy);
 
-    // applySkillRedact returned false both times (scan null), so the skill
-    // file was never marked redacted and the second finding retried.
-    expect(scanSpy).toHaveBeenCalledTimes(2);
+    expect(scanSpy).toHaveBeenCalledOnce();
     expect(readFileSync(skillPath, 'utf8')).toBe(original);
   });
 

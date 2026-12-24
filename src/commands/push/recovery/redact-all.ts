@@ -62,7 +62,6 @@ function redactAllPreflightOne(f: Finding, map: PathMap, nowMs: () => number): s
  * @param nowMs Injectable clock.
  * @param scan Injectable scan function.
  * @param rewrites Collects the local session files that were rewritten.
- * @returns True when the redaction was applied.
  */
 function redactAllOne(
   f: Finding,
@@ -71,18 +70,18 @@ function redactAllOne(
   nowMs: () => number,
   scan: ScanFn,
   rewrites?: Rewrites,
-): boolean {
-  if (sessionIdFromFinding(f) !== null) return applyRedact(f, ts, map, nowMs, scan, rewrites);
-  if (memoryFileFromFinding(f) !== null) return applyMemoryRedact(f, ts, map, scan);
-  if (skillFileFromFinding(f) !== null) return applySkillRedact(f, ts, scan);
-  return applyExtraRedact(f, ts, map, scan);
+): void {
+  if (sessionIdFromFinding(f) !== null) applyRedact(f, ts, map, nowMs, scan, rewrites);
+  else if (memoryFileFromFinding(f) !== null) applyMemoryRedact(f, ts, map, scan);
+  else if (skillFileFromFinding(f) !== null) applySkillRedact(f, ts, scan);
+  else applyExtraRedact(f, ts, map, scan);
 }
 
 /**
  * Batch-redact all findings non-interactively (the `--redact-all` path).
  * Does not require a TTY. Sessions, project-level `memory/*.md` files,
  * `shared/skills/**` files and project files are each de-duplicated: the first
- * finding per session or file triggers the rewrite.
+ * finding per session or file triggers the rewrite, and there is no second try.
  *
  * All-or-nothing: a no-mutation preflight (`preflightRedactable`,
  * `preflightMemoryRedactable` for a memory finding, `preflightSkillRedactable`
@@ -129,10 +128,12 @@ export function redactAllFindings(
     );
   }
 
-  const redacted = new Set<string>();
+  const tried = new Set<string>();
   for (const f of findings) {
     const dedupeKey = redactAllDedupeKey(f);
-    if (redacted.has(dedupeKey)) continue;
-    if (redactAllOne(f, ts, map, nowMs, scan, rewrites)) redacted.add(dedupeKey);
+    if (tried.has(dedupeKey)) continue;
+    // Also when it fails: a session nomad has just written to looks active to a second try.
+    tried.add(dedupeKey);
+    redactAllOne(f, ts, map, nowMs, scan, rewrites);
   }
 }

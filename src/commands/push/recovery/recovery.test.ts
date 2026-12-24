@@ -2210,7 +2210,7 @@ describe('redactAllFindings - batch redaction branches', () => {
     expect(written).toContain('[REDACTED:test-rule]');
   });
 
-  it('does not mark a session redacted when applyRedact fails (scan returns null)', async () => {
+  it('tries a session only once, also when its scan fails', async () => {
     const { transcriptPath, farFuture, map } = makeApplyRedactFixture(testHome);
     vi.doMock('../../../core/utils.fs.ts', async (importOriginal) => {
       const actual = await importOriginal<typeof utilsFsModule>();
@@ -2218,15 +2218,13 @@ describe('redactAllFindings - batch redaction branches', () => {
     });
     const { redactAllFindings } = await import('./redact-all.ts');
     const original = readFileSync(transcriptPath, 'utf8');
-    // scan returns null on every call: applyRedact returns false each time, so
-    // the session is never added to redactedSids and the second call retries.
     const scanSpy = vi.fn().mockReturnValue(null);
     const f1 = makeFinding({ File: 'shared/projects/myproject/sid123.jsonl', StartLine: 1 });
     const f2 = makeFinding({ File: 'shared/projects/myproject/sid123.jsonl', StartLine: 2 });
 
     redactAllFindings([f1, f2], 'ts-x', map, () => farFuture, scanSpy);
 
-    expect(scanSpy).toHaveBeenCalledTimes(2);
+    expect(scanSpy).toHaveBeenCalledOnce();
     expect(readFileSync(transcriptPath, 'utf8')).toBe(original);
   });
 });
