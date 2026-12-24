@@ -889,6 +889,12 @@ describe('session files another machine changed', () => {
       expect(inRepo('n/a.md')).toBe('[REDACTED:x] theirs [REDACTED:x]');
     });
 
+    it.runIf(process.platform !== 'win32')('knows a link to nothing in the sync repo', () => {
+      symlinkSync('nowhere', join(repo, 'dangling'));
+      expect(blobInRepo(repo, 'dangling')).toMatch(/^[0-9a-f]{40}$/);
+      expect(blobInRepo(repo, 'missing')).toBeUndefined();
+    });
+
     it('notes nothing about a synced copy whose local file Redact left as it was', () => {
       const rewrites: Rewrites = new Map();
       noteStaged(rewrites, join(local, 'n/a.md'), { from: 'a', to: 'b' });

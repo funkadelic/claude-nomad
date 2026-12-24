@@ -23,9 +23,12 @@ describe('copiesIn', () => {
     expect(linesOf('x [REDACTED:generic-api-key] y', found)).toEqual([]);
   });
 
-  it.each(['', 'short12'])('does not search for %j, which can be ordinary text', (value) => {
-    expect(linesOf(`${value} ${value}`, target(value))).toEqual([]);
-  });
+  it.each(['', 'short12', 'a"b\\c"d', 'a\\"b\\"cd'])(
+    'does not search for %j, which can be ordinary text',
+    (value) => {
+      expect(linesOf(`${value} ${value}`, target(value))).toEqual([]);
+    },
+  );
 
   it.each([
     ['in JSON, reported plain', 'a\\"b-VALUE', 'a"b-VALUE'],
@@ -43,6 +46,11 @@ describe('listPlaces', () => {
 
   it('names every place up to the limit', () => {
     expect(listPlaces('f', places(10)).split('\n')).toHaveLength(10);
+  });
+
+  it('escapes the rule, whose name can come from another machine', () => {
+    const found = { ...target('x'), RuleID: 'a\nFAKE' };
+    expect(listPlaces('f', [found])).toBe(String.raw`  f  line 9 [a\u000aFAKE]`);
   });
 
   it('counts the places beyond it', () => {

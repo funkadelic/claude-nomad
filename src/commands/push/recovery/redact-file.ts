@@ -189,12 +189,14 @@ export function redactLocalFile(
  * @param target - The file.
  * @param outcome - What `redactLocalFile` returned.
  * @param saved - Folder with the original (default: this run's backup folder).
+ * @param toEdit - The file to edit when a secret is left (default: the target).
  * @returns Whether every secret that was to go is gone.
  */
 function reportRedact(
   { path, stagedRel, label, ts }: RedactTarget,
   { state, count, isChanged, error }: RedactOutcome,
   saved = join(backupBase(), ts),
+  toEdit = path,
 ): boolean {
   const name = escapeUnsafe(label);
   const where = escapeUnsafe(path);
@@ -206,7 +208,7 @@ function reportRedact(
     log(`nothing to redact in ${name}; choose Skip.`);
   } else if (state === 'left') {
     log(
-      `could not remove every secret from ${name}. ${changed}Edit ${where} yourself${thenPush(stagedRel)}.`,
+      `could not remove every secret from ${name}. ${changed}Edit ${escapeUnsafe(toEdit)} yourself${thenPush(stagedRel)}.`,
     );
   } else if (error === undefined) {
     log(`re-scan of ${name} failed; choose Skip.`);
@@ -255,8 +257,10 @@ export function redactBoth(
     backup: () => backupRepoWrite(staged, ts, repo),
     copy: false,
   });
-  const isSentDone = reportRedact(theirs, sent, join(backupBase(), ts, 'repo'));
   const own = redactLocalFile(target, scan, { backup, copy: false });
+  // Push copies this machine's file again, so where that has the secret too, it is the one to edit.
+  const toEdit = own.state === 'left' ? path : staged;
+  const isSentDone = reportRedact(theirs, sent, join(backupBase(), ts, 'repo'), toEdit);
   // A local file that is clean already needs no word.
   const isOwnDone = own.state === 'clean' || reportRedact(target, own, saved);
   if (!isSame()) {

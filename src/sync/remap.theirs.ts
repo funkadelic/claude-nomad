@@ -3,19 +3,11 @@
  * changed in the sync repo since this machine last had them.
  */
 
-import {
-  cpSync,
-  existsSync,
-  lstatSync,
-  mkdirSync,
-  mkdtempSync,
-  readlinkSync,
-  rmSync,
-  statSync,
-} from 'node:fs';
+import { cpSync, lstatSync, mkdirSync, mkdtempSync, readlinkSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve, sep } from 'node:path';
 
+import { lexists } from '../core/fs-presence.ts';
 import { gitCaptureRaw } from '../core/utils.ts';
 import { hashFile, knownFiles, type Manifest } from './manifest.ts';
 import { isGrownEntry } from './remap.grown.ts';
@@ -150,7 +142,7 @@ export function blobsHere(repo: string, paths: string[]): Map<string, string> {
 /** Git blob of the sync repo's file at a repo path, or `undefined` when there is none. */
 export function blobInRepo(repo: string, path: string): string | undefined {
   const file = join(repo, path);
-  return existsSync(file) ? blobsHere(repo, [file]).get(file) : undefined;
+  return lexists(file) ? blobsHere(repo, [file]).get(file) : undefined;
 }
 
 /**

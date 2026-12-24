@@ -77,7 +77,10 @@ export function fileToEdit(
   map: PathMap,
 ): { path: string; isLocal: boolean } {
   const source = sourceOf(f, map);
-  return source !== undefined && classifyPresence(source) !== 'absent'
+  // A file that cannot be opened is still the one push copies; a link to nothing has no secret.
+  const isThere =
+    source !== undefined && !['absent', 'dangling'].includes(classifyPresence(source));
+  return isThere
     ? { path: source, isLocal: true }
     : { path: join(repoHome(), f.File), isLocal: false };
 }

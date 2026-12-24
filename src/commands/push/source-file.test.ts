@@ -174,6 +174,17 @@ describe('the file a stopped push names', () => {
     expect(text).not.toContain('in a terminal');
   });
 
+  it.skipIf(process.platform === 'win32')(
+    'is the one in the sync repo when the local file is a link to nothing',
+    async () => {
+      const file = 'shared/skills/k/SKILL.md';
+      const local = locals()[file];
+      mkdirSync(dirname(local), { recursive: true });
+      symlinkSync(join(root, 'nowhere'), local);
+      expect(await said(file)).toContain(`Remove the secret from ${join(repo, file)} yourself`);
+    },
+  );
+
   it('is the one in the sync repo when path-map.json cannot be read', async () => {
     writeFileSync(join(repo, 'path-map.json'), '{');
     put(locals()['shared/projects/p/memory/n.md']);

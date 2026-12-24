@@ -278,4 +278,9 @@ describe('nomad redact checks the files again', () => {
       expect(existsSync(join(root, '.cache', 'claude-nomad', 'backup'))).toBe(false);
     },
   );
+
+  it('has nothing to say about a transcript that is gone', async () => {
+    const { linkBlocker } = await import('./redact.ts');
+    expect(linkBlocker(join(root, 'gone.jsonl'))).toBeNull();
+  });
 });

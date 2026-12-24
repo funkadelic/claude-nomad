@@ -28,12 +28,15 @@ export function listPlaces(path: string, findings: readonly RedactFinding[]): st
   const name = escapeUnsafe(path);
   const rows = findings
     .slice(0, MAX_LISTED)
-    .map((f) => `  ${name}  line ${f.StartLine} [${f.RuleID}]`);
+    .map((f) => `  ${name}  line ${f.StartLine} [${escapeUnsafe(f.RuleID)}]`);
   const more = findings.length - rows.length;
   return [...rows, ...(more > 0 ? [`  ${name}  and ${more} more`] : [])].join('\n');
 }
 
-/** A value as it can stand in a file: as reported, and with one level of JSON escapes more or less. */
+/**
+ * A value as it can stand in a file: as reported, and with one level of JSON escapes more or less.
+ * None when it is too short, not counting escapes.
+ */
 function formsOf(value: string): Set<string> {
   const forms = new Set([value, JSON.stringify(value).slice(1, -1)]);
   try {
@@ -41,7 +44,7 @@ function formsOf(value: string): Set<string> {
   } catch {
     // Not a value with JSON escapes.
   }
-  return new Set([...forms].filter((form) => form.length >= MIN_LENGTH));
+  return [...forms].some((form) => form.length < MIN_LENGTH) ? new Set() : forms;
 }
 
 /** The numbers of the lines on which `form` starts, each once. */
@@ -76,16 +79,15 @@ export function copiesIn(text: string, targets: readonly RedactFinding[]): Redac
 /**
  * {@link copiesIn} for a file, without the lines where an allow entry covers the same rule.
  *
- * @param path The redacted file.
+ * @param bytes The content of the redacted file.
  * @param stagedRel Repo path push stages it at.
  * @param targets The findings that were to go.
  */
 export function copiesLeft(
-  path: string,
+  bytes: Buffer,
   stagedRel: string,
   targets: readonly RedactFinding[],
 ): RedactFinding[] {
-  const bytes = readFileSync(path);
   const file = stagedRel.replaceAll('\\', '/');
   const found = copiesIn(bytes.toString(), targets).map((f): Finding => ({
     ...f,
@@ -131,7 +133,10 @@ export function recheckSession(
       if (found === null) throw new Error('scan failed');
       const isNew = (copy: RedactFinding): boolean =>
         !found.some((f) => f.StartLine === copy.StartLine && secretOf(f) === secretOf(copy));
-      const findings = [...found, ...copiesLeft(path, stagedRel, targets).filter(isNew)];
+      const findings = [
+        ...found,
+        ...copiesLeft(readFileSync(path), stagedRel, targets).filter(isNew),
+      ];
       if (findings.length > 0) left.push({ path, findings });
     } catch {
       unchecked.push(path);

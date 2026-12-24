@@ -123,20 +123,23 @@ function forgetManifest(err: unknown): void {
   );
 }
 
+/** The non-interactive resolution modes of a push. */
+type Resolution = { redactAll: boolean; allowAll: boolean; allowRule: string | undefined };
+
 /**
- * What `commitAndPush` does. `rewrites` collects what Redact changed, and is empty again once the push
+ * What `commitAndPush` does. `recovery.rewrites` collects what Redact changed, and is empty again once the push
  * went out.
  */
 async function sendStaged(
   st: PushState,
   ts: string,
   map: PathMap,
-  resolution: { redactAll: boolean; allowAll: boolean; allowRule: string | undefined },
+  recovery: Resolution & { rewrites: Rewrites },
   repo: string,
   newManifest: Manifest,
   render: boolean,
-  rewrites: Rewrites,
 ): Promise<{ outcome: 'pushed' | 'nothing'; sections: DoctorSection[] }> {
+  const { rewrites } = recovery;
   stageAll(repo);
   // gsd reinstalls these per host, so they must never enter the shared commit.
   // If the gsd payload was the only staged change, the index is now empty and a
@@ -163,7 +166,7 @@ async function sendStaged(
     // Unconditional regardless of `render`: the interactive recovery menu /
     // recovery body needs the tree already visible before it prints.
     renderPushTree(st, verdict);
-    verdict = await resolveLeakFindings(verdict, ts, map, { ...resolution, rewrites });
+    verdict = await resolveLeakFindings(verdict, ts, map, recovery);
     // Backstop: every recovery path is expected to throw on an unresolved
     // leak, but the value being guarded here is the entire reason the push
     // pipeline exists, so it is re-asserted at the one place that matters,
@@ -243,14 +246,14 @@ export async function commitAndPush(
   st: PushState,
   ts: string,
   map: PathMap,
-  resolution: { redactAll: boolean; allowAll: boolean; allowRule: string | undefined },
+  resolution: Resolution,
   repo: string,
   newManifest: Manifest,
   render: boolean,
 ): Promise<{ outcome: 'pushed' | 'nothing'; sections: DoctorSection[] }> {
   const rewrites: Rewrites = new Map();
   try {
-    return await sendStaged(st, ts, map, resolution, repo, newManifest, render, rewrites);
+    return await sendStaged(st, ts, map, { ...resolution, rewrites }, repo, newManifest, render);
   } finally {
     // The push stopped, and the next one must not take an old copy without its secret for a change.
     if (rewrites.size > 0) st.remap.recordRedacted?.(rewrites, ts);

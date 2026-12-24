@@ -138,7 +138,7 @@ function redactNote(group: Finding[], findings: Finding[], blocker: string | nul
   const place = sessionIdFromFinding(group[0]) === null ? 'file' : 'session';
   // The push scans only changed lines, but Redact scans whole files, so it can find more.
   const others = isAlone ? 'also older ones this push does not ask about' : 'also ones you allow';
-  return `Redact replaces every secret in this ${place}, ${others}`;
+  return `Redact replaces every secret gitleaks finds in this ${place}, ${others}`;
 }
 
 /**

@@ -39,7 +39,7 @@ export function resolveLiveTranscript(id: string): string | null {
 
 /** Why a transcript is not redacted: a backup of a link has only the link. `null` when it can be. */
 export function linkBlocker(path: string): string | null {
-  return lstatSync(path).isSymbolicLink()
+  return lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()
     ? `${path} is a link. Replace it with the file it points to first`
     : null;
 }

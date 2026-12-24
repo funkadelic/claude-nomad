@@ -466,7 +466,7 @@ describe('Redact for files outside a session', () => {
       const asked = await recover(['a', 'r']);
       expect(asked).toHaveLength(2);
       const place = kind === 'session' ? 'session' : 'file';
-      const note = `note:  Redact replaces every secret in this ${place}, also ones you allow`;
+      const note = `note:  Redact replaces every secret gitleaks finds in this ${place}, also ones you allow`;
       for (const question of asked) expect(question).toContain(note);
       const token = '[REDACTED:fake-rule]';
       expect(readFileSync(local, 'utf8')).toBe(`ok ${token}\nreal ${token} ${token}\n`);
@@ -500,7 +500,7 @@ describe('Redact for files outside a session', () => {
       const place = kind === 'session' ? 'session' : 'file';
       expect(asked).toEqual([
         expect.stringContaining(
-          `note:  Redact replaces every secret in this ${place}, also older ones this push does not ask about`,
+          `note:  Redact replaces every secret gitleaks finds in this ${place}, also older ones this push does not ask about`,
         ),
       ]);
       expect(readFileSync(local, 'utf8')).not.toContain('SECRET-old');
@@ -626,6 +626,52 @@ describe('Redact for files outside a session', () => {
       expect((err as Error).message).toMatch(/^leak\n\n.*nomad could not check the files/);
     });
 
+    it('looks at what git stores, also when the file on disk is encoded in another way', async () => {
+      put(join(repo, '.git/info/attributes'), '*.u16 text working-tree-encoding=UTF-16LE\n');
+      putKind('skill', `key=${SECRET}\n`);
+      const other = put(join(repo, 'shared/a.u16'), Buffer.from(`\nwas ${SECRET}\n`, 'utf16le'));
+      await expect(redactAndPush(true)).rejects.toThrow(`${other}  line 2 [fake-rule]`);
+    });
+
+    it.runIf(isPosix)('looks at a file whose name git reads back as two lines', async () => {
+      putKind('skill', `key=${SECRET}\n`);
+      put(join(repo, 'shared/a\nb.md'), `was ${SECRET}\n`);
+      await expect(redactAndPush(true)).rejects.toThrow(
+        String.raw`a\u000ab.md  line 1 [fake-rule]`,
+      );
+    });
+
+    it('stops when git cannot read a staged file', async () => {
+      putKind('skill', `key=${SECRET}\n`);
+      git('add', '-A');
+      const blob = execFileSync('git', ['rev-parse', ':path-map.json'], { cwd: repo }).toString();
+      const { assertNoCopies } = await import('./copies-left.ts');
+      rmSync(join(repo, '.git/objects', blob.slice(0, 2)), { recursive: true });
+      const check = (): void => assertNoCopies(repo, map, scanText(SECRET, 'x'));
+      expect(check).toThrow('nomad could not check the files');
+    });
+
+    it('names the one in the sync repo when this machine has a folder in its place', async () => {
+      putKind('skill', `key=${SECRET}\n`);
+      const [local, staged] = putBoth('.planning/n.md', '', `was ${SECRET}\n`);
+      rmSync(local);
+      mkdirSync(local);
+      await expect(redactAndPush(true)).rejects.toThrow(`${staged}  line 1 [fake-rule]`);
+    });
+
+    it.each([
+      ['the file of this machine, with its own line', `a\nb\nwas ${SECRET}\n`, 3],
+      ['the one in the sync repo when only that has it', 'mine\n', 1],
+    ])('for two copies that differ, names %s', async (_name, mine, line) => {
+      putKind('skill', `key=${SECRET}\n`);
+      const [local, staged] = putBoth('.planning/n.md', mine, `was ${SECRET}\n`);
+      const stopped = await redactAndPush(true).catch((err: unknown) => err);
+      const { message } = stopped as Error;
+      const [named, other] = line === 3 ? [local, staged] : [staged, local];
+      expect(message).toContain(`${named}  line ${line} [fake-rule]`);
+      expect(message).not.toContain(other);
+    });
+
     it('passes on that a scan failed', async () => {
       const { notingScan } = await import('./copies-left.ts');
       expect(notingScan(() => null, new Map())('x')).toBeNull();
@@ -637,6 +683,29 @@ describe('Redact for files outside a session', () => {
       expect(check).toThrow('nomad could not check the files');
     });
   });
+
+  it.each(['session', 'project file', 'skill'])(
+    'tells the user to edit their own %s when an encoded secret is left in both copies',
+    async (kind) => {
+      const [local, staged] = putKind(kind, `mine ${encoded('SECRET-two')}\n`);
+      writeFileSync(staged, `theirs ${encoded('SECRET-two')}\n`);
+      await recover(['r', 's']).catch(() => undefined);
+      const said = printed.join('\n');
+      expect(said).toContain(`Edit ${local} yourself`);
+      expect(said).not.toContain(`Edit ${staged}`);
+      expect(said).not.toContain(`, ${staged}`);
+    },
+  );
+
+  it.each(['session', 'skill'])(
+    'names the copy in the sync repo when only that %s has an encoded secret left',
+    async (kind) => {
+      const [, staged] = putKind(kind, `mine ${SECRET}\n`);
+      writeFileSync(staged, `theirs ${encoded('SECRET-two')}\n`);
+      await recover(['r', 's']).catch(() => undefined);
+      expect(printed.join('\n')).toContain(`Edit ${staged} yourself`);
+    },
+  );
 
   it('redacts both copies of a session, and notes the change to the staged one if git can tell', async () => {
     const { applyRedact } = await import('./redact.ts');

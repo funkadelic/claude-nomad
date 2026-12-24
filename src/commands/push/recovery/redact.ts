@@ -319,10 +319,11 @@ export function applyRedact(
             isAnyLeft(path, join(stagedDir, relative(dir, path)), findings, scan),
           )
           .map(({ path }) => path);
-      const left = [
-        ...leftIn(localDir, result.unlocated),
-        ...leftIn(stagedProjectDir, staged.unlocated),
-      ];
+      const own = leftIn(localDir, result.unlocated);
+      // Push copies this machine's file again, so where that has the secret too, it is the one to edit.
+      const isOnlyStaged = (path: string): boolean =>
+        !own.includes(join(localDir, relative(stagedProjectDir, path)));
+      const left = [...own, ...leftIn(stagedProjectDir, staged.unlocated).filter(isOnlyStaged)];
       return { ...result, left, failed: staged.isDone ? [] : [stagedProjectDir] };
     },
     redacted,
