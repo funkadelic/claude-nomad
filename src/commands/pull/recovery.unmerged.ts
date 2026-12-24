@@ -4,7 +4,6 @@ import { backupBase } from '../../core/config.ts';
 import { freshBackupTs } from '../../core/utils.fs.ts';
 import { die, gitOrFatal, log } from '../../core/utils.ts';
 import { savingReplaced } from '../save-replaced.ts';
-import { forgetStaged } from '../save-staged.ts';
 import { gitCapture, parseDirtyPaths } from './recovery.git.ts';
 
 /**
@@ -57,10 +56,12 @@ export function recoverUnmergedIndex(repo: string, ts = freshBackupTs(backupBase
     gitCapture(['diff', '--diff-filter=U', '--name-only', '-z'], repo).split('\0').filter(Boolean),
   );
   // Step 2: clear the stuck index (--mixed preserves working-tree content).
-  // The user can have staged the same content as an earlier push. An extra copy does no harm.
-  forgetStaged(repo);
-  savingReplaced(repo, ts, [], () =>
-    gitOrFatal(['reset', '--mixed', 'HEAD'], 'git reset --mixed HEAD', repo),
+  savingReplaced(
+    repo,
+    ts,
+    [],
+    () => gitOrFatal(['reset', '--mixed', 'HEAD'], 'git reset --mixed HEAD', repo),
+    'unmerged',
   );
   // Porcelain, NOT `git diff --name-only`: a conflicted path that HEAD does not
   // contain (modify/delete, where the delete side won) becomes UNTRACKED after

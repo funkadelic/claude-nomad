@@ -23,10 +23,12 @@ import { fileCount, nameList } from '../sync/synced-report.ts';
 import { detectWedge, unmergedIndexPresent } from './pull/wedge.ts';
 import { bytes, commitsOf, listBytes, textOf } from './repo-names.ts';
 import {
+  attempt,
   notingStaged,
   saveStaged,
   STAGED_FOLDERS,
   stillStaged,
+  type Recovery,
   type SavedFiles,
 } from './save-staged.ts';
 
@@ -147,16 +149,18 @@ type Saved = {
 /**
  * Save what git would replace. Any failure stops the command before git replaces something.
  *
- * @param withEdits - Also save uncommitted changes to files in git, for a stuck repo.
+ * @param recovery - What the command recovers from. For a stuck repo, this also saves uncommitted
+ *   changes to files in git.
  * @param stopped - What a failure to save means.
  */
 export function saveFirst(
   repo: string,
   ts: string,
   refs: string[],
-  withEdits: boolean,
+  recovery?: Recovery,
   stopped = 'nomad stopped before that, so git changed none of them',
 ): Saved {
+  const withEdits = recovery === 'stuck';
   // A backup never overwrites an earlier one, so a later version gets a folder of its own.
   const isUsed = ['repo', ...STAGED_FOLDERS].some((name) =>
     existsSync(join(backupBase(), ts, name)),
@@ -168,7 +172,7 @@ export function saveFirst(
     const trees = knownTrees(repo);
     const edits = withEdits ? editsIn(repo, trees) : [];
     for (const path of [...own, ...edits]) backUp(join(repo, path), stamp, repo);
-    const staged = saveStaged(repo, root, trees, withEdits);
+    const staged = saveStaged(repo, root, trees, recovery);
     return { root, copies: join(root, 'repo'), own, edits, staged, withEdits };
   } catch (err) {
     // Of a failed command, only the last line says why.
@@ -215,7 +219,7 @@ function drop(copy: string): false {
  * @param ts - Backup timestamp of this run.
  * @param refs - Commits whose files git may write, first the one whose own commits a rebase applies
  *   again. One that does not exist is left out.
- * @param withEdits - See {@link saveFirst}. For a command that throws those changes away.
+ * @param recovery - See {@link saveFirst}.
  * @throws {NomadFatal} When a copy cannot be saved. `step` has not run then.
  */
 export function savingReplaced(
@@ -223,10 +227,10 @@ export function savingReplaced(
   ts: string,
   refs: string[],
   step: () => void,
-  withEdits = false,
+  recovery?: Recovery,
 ): void {
   if (!existsSync(join(repo, '.git'))) return step();
-  const saved = saveFirst(repo, ts, refs, withEdits);
+  const saved = saveFirst(repo, ts, refs, recovery);
   let isDone = false;
   try {
     notingStaged(repo, step);
@@ -247,7 +251,7 @@ export function savingReplaced(
 export function savingStaged(repo: string, ts: string, dryRun: boolean): () => void {
   if (dryRun || !existsSync(join(repo, '.git'))) return () => undefined;
   const stopped = 'nomad sent nothing, and git still has the staged versions';
-  const saved = saveFirst(repo, ts, [], false, stopped);
+  const saved = saveFirst(repo, ts, [], undefined, stopped);
   return () => report(repo, saved, true);
 }
 
@@ -270,7 +274,8 @@ function report(repo: string, saved: Saved, isDone: boolean): void {
       return isGone || drop(copy);
     });
     if (gone.length < paths.length) {
-      pruneEmptyDirs(copies);
+      // A folder that stays does no harm.
+      attempt(() => pruneEmptyDirs(copies));
       discardEmptyBackupDir(root);
     }
     return gone;

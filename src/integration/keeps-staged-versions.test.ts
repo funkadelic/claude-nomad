@@ -152,6 +152,18 @@ describe.skipIf(!canPush)('a staged version that is not on disk', () => {
     expect(nomad(a, ['push'])).not.toContain('staged for');
   });
 
+  it('is saved also when an earlier push sent the same content', () => {
+    mine({ 'a.json': 'v1\n' });
+    nomad(a, ['push']);
+    // By hand, so that nomad does not look at the index in between.
+    mine({ 'a.json': 'other\n' });
+    g(['commit', '-q', '-a', '-m', 'other'], a.repo);
+    stage({ 'a.json': 'v1\n' });
+    mine({ 'a.json': 'v2\n' });
+    expect(nomad(a, ['push'])).toContain(`${DROPPED} 1 file: ${DIR}/a.json`);
+    expect(saved()).toEqual(['a.json: v1']);
+  });
+
   it('stops a push before it is lost when it cannot be saved', () => {
     stage({ 'a.json': 'v1\n' });
     mine({ 'a.json': 'v2\n' });

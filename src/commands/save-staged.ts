@@ -1,7 +1,8 @@
 /**
  * Saves the staged versions of files in the sync repo that git would drop: a file can have one
- * version staged and another, or none, on disk. What nomad or its git commands staged is not saved,
- * as it was on disk. A list in the repo's git folder remembers those versions.
+ * version staged and another, or none, on disk. What nomad or its git commands staged was on disk, so
+ * only `nomad pull --force-remote` saves it, in a stuck repo. A list in the repo's git folder
+ * remembers those versions.
  */
 
 import { lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -53,13 +54,8 @@ function ownEntries(repo: string): Set<string> {
   }
 }
 
-/** Forget what nomad staged, so that all of it is saved as if the user had staged it. */
-export function forgetStaged(repo: string): void {
-  rmSync(listPath(repo), { recursive: true, force: true });
-}
-
 /** The result of `step`, `undefined` if it fails. */
-function attempt<T>(step: () => T): T | undefined {
+export function attempt<T>(step: () => T): T | undefined {
   try {
     return step();
   } catch {
@@ -68,7 +64,13 @@ function attempt<T>(step: () => T): T | undefined {
 }
 
 /**
- * Run a step that stages files, and remember what it staged as not the user's. What is no longer
+ * What `nomad pull --force-remote` recovers from: a rebase or merge in progress, or only a list of
+ * unmerged files.
+ */
+export type Recovery = 'stuck' | 'unmerged';
+
+/**
+ * Run a step that stages or commits files, and remember what it staged as not the user's. What is no longer
  * staged is forgotten. A failure to do so does not stop anything: a later run then saves a copy that
  * nobody needs.
  *
@@ -146,22 +148,22 @@ function saveEntries(repo: string, copies: string, trees: string[], found: strin
 }
 
 /**
- * Save the staged versions, and those in the changes that git set aside before it stopped. In a stuck
- * repo, also those that nomad staged, as the user can have staged the same content since.
+ * Save the staged versions, and those in the changes that git set aside before it stopped. In a
+ * recovery, also those that nomad staged, as the user can have staged the same content since.
  *
  * @param root - Backup folder of this run. It has none of {@link STAGED_FOLDERS} yet.
  * @param trees - Commits and trees with versions that need no copy.
- * @param isStuck - Whether this is part of the recovery from a stuck rebase or merge.
  * @throws When git cannot list or write one.
  */
 export function saveStaged(
   repo: string,
   root: string,
   trees: string[],
-  isStuck: boolean,
+  recovery?: Recovery,
 ): SavedFiles[] {
+  const isStuck = recovery === 'stuck';
   const [now, before] = STAGED_FOLDERS.map((name) => join(root, name));
-  const own = isStuck ? new Set<string>() : ownEntries(repo);
+  const own = recovery === undefined ? ownEntries(repo) : new Set<string>();
   const staged = entriesOf(repo, ['--cached']).filter((entry) => !own.has(entry));
   const saved = saveEntries(repo, now, trees, staged);
   // Without a stuck repo, this can be an old note. A pull with new commits applies and deletes it, and

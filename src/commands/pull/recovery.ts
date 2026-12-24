@@ -155,7 +155,7 @@ export function recoverForceRemote(
     ts,
     ['HEAD', ...before],
     () => gitOrFatal([mode, '--abort'], `git ${mode} --abort`, repo),
-    true,
+    'stuck',
   );
   log(
     `aborted the unfinished ${mode}. If a later step stops, the next \`nomad pull\` starts over as an ordinary pull`,
@@ -200,7 +200,7 @@ export function recoverForceRemote(
   const { synced } = classifyTouched(allTouched);
 
   if (synced.length > 0) {
-    const { copies, own, edits } = saveFirst(repo, ts, ['origin/main'], true);
+    const { copies, own, edits } = saveFirst(repo, ts, ['origin/main'], 'stuck');
     const saved = [...own, ...edits];
     die(
       "force-remote refused: the sync repo's synced config differs from origin/main.\n" +
@@ -240,7 +240,7 @@ export function recoverForceRemote(
     ts,
     ['origin/main'],
     () => gitOrFatal(['reset', '--hard', 'origin/main'], 'reset to origin/main', repo),
-    true,
+    'stuck',
   );
 
   // Log a summary for the user.

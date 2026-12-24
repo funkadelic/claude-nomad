@@ -218,6 +218,28 @@ describe('staged versions that are not on disk', () => {
     expect(said()).toContain('git dropped what was staged for 1 file: a.');
   });
 
+  it('leave the list of what nomad staged when the recovery cannot save them', () => {
+    makeCommit(repo, 'a', 'old\n', 'init');
+    mine({ a: 'v1\n' });
+    push();
+    const list = join(repo, '.git', 'info', 'nomad-staged');
+    const before = readFileSync(list, 'utf8');
+    expect(before).toContain('\ta');
+    mine({ a: 'v2\n' });
+    applyFiles(backups(), { [TS]: 'not a folder\n' });
+    expect(() => recoverUnmergedIndex(repo, TS)).toThrow(/could not save a copy/);
+    expect(readFileSync(list, 'utf8')).toBe(before);
+  });
+
+  it('do not stop a command whose backup folder is gone at the end', () => {
+    makeCommit(repo, 'a', 'old\n', 'init');
+    stage({ a: 'v1\n' });
+    mine({ a: 'v2\n' });
+    const report = savingStaged(repo, TS, false);
+    rmSync(backups(), { recursive: true });
+    expect(report).not.toThrow();
+  });
+
   it('stop a push that cannot save them, which says that they are still staged', () => {
     makeCommit(repo, 'a', 'old\n', 'init');
     stage({ a: 'v1\n' });

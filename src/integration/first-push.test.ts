@@ -217,5 +217,19 @@ describe.skipIf(!hasBin('git', '--version') || !hasBin('gitleaks', 'version'))(
       expect(gitOut(['rev-list', '--count', 'main'], origin).trim()).toBe('1');
       expect(gitOut(['log', '-p', 'main'], origin)).not.toContain(token);
     });
+
+    it('a rerun of a first push that failed after committing does not name staged versions', () => {
+      const { a } = initHostA();
+      const hook = join(a.repo, '.git', 'hooks', 'pre-push');
+      mkdirSync(join(a.repo, '.git', 'hooks'), { recursive: true });
+      writeFileSync(hook, '#!/bin/sh\nexit 1\n');
+      chmodSync(hook, 0o755);
+      expect(runNomad(a, ['push']).status).not.toBe(0);
+      rmSync(hook);
+      writeFileSync(join(a.repo, 'shared', 'CLAUDE.md'), 'edited\n');
+      const rerun = runNomad(a, ['push']);
+      expect(rerun.status, rerun.stderr).toBe(0);
+      expect(rerun.stderr).not.toContain('staged for');
+    });
   },
 );

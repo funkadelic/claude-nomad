@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { shQuotePrintable } from '../../sync/resume.ts';
 import { remoteIsEmpty } from '../../sync/synced-state.ts';
 import { NomadFatal } from '../../core/utils.ts';
+import { notingStaged } from '../save-staged.ts';
 import { assertFirstPushPrivate } from './privacy-gate.ts';
 
 /**
@@ -68,7 +69,8 @@ export function prepareFirstPush(repo: string, dryRun: boolean): boolean {
   if (!headResolves(repo) || isOwnFirstCommit(repo)) {
     const target = firstPushBranch(repo, branch);
     assertFirstPushPrivate(repo, dryRun, { branch: target, remote: 'origin' });
-    if (!dryRun) startUnborn(repo, target);
+    // Without its commit, all that is in the index counts as staged, and nomad staged it.
+    if (!dryRun) notingStaged(repo, () => startUnborn(repo, target));
     return true;
   }
   const q = `git -C ${shQuotePrintable(repo)}`;
