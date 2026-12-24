@@ -20,7 +20,8 @@ import { backupBeforeWrite, backupRepoWrite } from '../../../core/utils.fs.ts';
 import { log, warn } from '../../../core/utils.ts';
 import { obstruction } from '../../../sync/remap.selective.ts';
 import { escapeUnsafe } from '../../../sync/settings-classify.ts';
-import { applyRedactions, isEachLocated } from '../../redact/core.ts';
+import { applyRedactions, isEachLocated, type RedactFinding } from '../../redact/core.ts';
+import { findLeft, secretOf } from '../../redact/subtree.ts';
 import { isSystemError } from '../copy-step.ts';
 import type { Finding, ScanFn } from '../gitleaks.scan.ts';
 import { withRedactProgress } from './progress.ts';
@@ -96,10 +97,6 @@ export function writeBlocker(path: string, stagedRel: string): string | null {
 const changedMeanwhile = (): Error =>
   Object.assign(new Error('it changed while nomad was redacting it'), { code: 'EBUSY' });
 
-/** The secret of a finding, or all of the matched text when the report has no secret. */
-const secretOf = ({ Secret = '', Match }: Pick<Finding, 'Secret' | 'Match'>): string =>
-  Secret === '' ? Match : Secret;
-
 /**
  * Whether a scan of a rewritten file still finds one of the secrets that were to go, or fails.
  *
@@ -111,12 +108,10 @@ const secretOf = ({ Secret = '', Match }: Pick<Finding, 'Secret' | 'Match'>): st
 export function isAnyLeft(
   path: string,
   stagedRel: string,
-  targets: readonly Pick<Finding, 'Secret' | 'Match'>[],
+  targets: readonly RedactFinding[],
   scan: ScanFn,
 ): boolean {
-  const gone = new Set(targets.map(secretOf));
-  const found = scan(path, { stagedRel });
-  return found === null || found.some((f) => gone.has(secretOf(f)));
+  return findLeft(path, stagedRel, targets, scan)?.length !== 0;
 }
 
 /**

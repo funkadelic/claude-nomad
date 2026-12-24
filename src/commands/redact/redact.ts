@@ -1,15 +1,25 @@
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 import { backupBase, claudeHome, HOST, repoHome, type PathMap } from '../../core/config.ts';
-import { applySubtreeRedactions, isSubtreeActive, listSubtreeFiles } from './subtree.ts';
+import { isEachLocated } from './core.ts';
+import {
+  applySubtreeRedactions,
+  type DirtyFile,
+  isSubtreeActive,
+  listSubtreeFiles,
+  recheckFiles,
+} from './subtree.ts';
 import { warnIfSessionPushed } from '../pushed-history.ts';
+import { isSystemError } from '../push/copy-step.ts';
 import { type ScanFn, scanFile } from '../push/gitleaks.scan.ts';
 import { assertSafeLogical } from '../../core/config.sharedDirs.guard.ts';
+import { errorText } from '../../core/error-text.ts';
+import { escapeUnsafe } from '../../core/escape-unsafe.ts';
 import { EXIT } from '../../core/exit-codes.ts';
 import { freshBackupTs } from '../../core/utils.fs.ts';
 import { encodePath, readJson } from '../../core/utils.json.ts';
-import { die, fail, log, NomadFatal } from '../../core/utils.ts';
+import { die, fail, log, NomadFatal, warn } from '../../core/utils.ts';
 import { acquireLock, releaseLock } from '../../core/utils.lockfile.ts';
 
 /**
@@ -101,12 +111,81 @@ function resolveRedactFindings(
   return source.filter((f) => rule === undefined || f.RuleID === rule);
 }
 
+/** One line for each finding: its file, line and rule, never the secret. */
+const listFindings = (files: readonly DirtyFile[]): string =>
+  files
+    .flatMap((e) =>
+      e.findings.map((f) => `  ${escapeUnsafe(e.path)}  line ${f.StartLine} [${f.RuleID}]`),
+    )
+    .join('\n');
+
+/** What a dry run would do, and the files where a secret is not in the text as reported. */
+function reportDryRun(id: string, total: number, dirty: readonly DirtyFile[]): void {
+  log(`dry-run: would redact ${total} finding(s) in session ${id}\n${listFindings(dirty)}`);
+  const unsure = dirty.filter((e) => !isEachLocated(readFileSync(e.path, 'utf8'), e.findings));
+  if (unsure.length === 0) return;
+  const names = unsure.map((e) => escapeUnsafe(e.path)).join(', ');
+  warn(`nomad may not be able to remove every secret from ${names}. One can be encoded there`);
+}
+
+/**
+ * Say what a redaction came to, from a new scan of each file. Fails when a secret is still there or
+ * a file could not be scanned.
+ */
+function reportResult(
+  id: string,
+  total: number,
+  { left, unchecked }: ReturnType<typeof recheckFiles>,
+  saved: string,
+): void {
+  if (left.length === 0 && unchecked.length === 0) {
+    log(`redacted ${total} finding(s) in session ${id}; the originals are in ${saved}`);
+    return;
+  }
+  process.exitCode = EXIT.GENERIC_FAILURE;
+  if (left.length > 0) {
+    const count = left.reduce((n, e) => n + e.findings.length, 0);
+    fail(
+      `could not remove every secret from session ${id}. ${count} of ${Math.max(total, count)} finding(s) are still there:\n` +
+        `${listFindings(left)}\n` +
+        `  Remove them from the file yourself, for example when a secret is encoded. The originals are in ${saved}`,
+    );
+  }
+  if (unchecked.length > 0) {
+    fail(
+      `could not scan ${unchecked.map(escapeUnsafe).join(', ')} again after redacting, so a secret may still be there. ` +
+        `Run nomad redact ${id} again. The originals are in ${saved}`,
+    );
+  }
+}
+
+/**
+ * Report an expected failure and set the exit code; anything else is thrown again.
+ *
+ * @param saved The backup folder, once files can have been changed.
+ */
+function reportError(id: string, err: unknown, saved: string | undefined): void {
+  process.exitCode = EXIT.GENERIC_FAILURE;
+  if (err instanceof NomadFatal) {
+    fail(err.message);
+    return;
+  }
+  /* c8 ignore next */
+  if (!isSystemError(err)) throw err;
+  const originals =
+    saved === undefined ? '' : `. Files that were already changed have their originals in ${saved}`;
+  fail(
+    `could not redact session ${id}, so it can still hold a secret: ${escapeUnsafe(errorText(err))}${originals}`,
+  );
+}
+
 /**
  * Non-interactive redaction of a session transcript. Rewrites the main
  * `<id>.jsonl` and every file under `<id>/` (subagents/, tool-results/, etc.)
  * after backing each up. Refuses live sessions (mtime guard evaluated across
  * the whole subtree). Subtree files are always scanned; `opts.findings` drives
- * only the main file (push-time recovery path).
+ * only the main file (push-time recovery path). Exits with an error unless a
+ * new scan shows that every secret that was to go is gone.
  *
  * @param opts Session id, optional rule filter, optional dry-run, optional pre-supplied findings.
  * @param nowMs Injectable clock (default: `Date.now`).
@@ -132,6 +211,7 @@ export function cmdRedact(
 
   const handle = acquireLock('redact');
   if (handle === null) process.exit(EXIT.SUCCESS);
+  let saved: string | undefined;
   try {
     const live = resolveLiveSession(id);
     if (live === null || !existsSync(live.path)) {
@@ -140,6 +220,7 @@ export function cmdRedact(
       return;
     }
     const localPath = live.path;
+    const ruleClause = rule === undefined ? '' : ` for rule ${rule}`;
     const stagedDir = join('shared', 'projects', live.logical);
 
     // Live-session guard: evaluate across the whole subtree (main + all files under <id>/).
@@ -153,6 +234,7 @@ export function cmdRedact(
           `  Or drop from the staged tree: nomad drop-session ${id}\n` +
           '  Or skip this finding during nomad push.',
       );
+      process.exitCode = EXIT.GENERIC_FAILURE;
       return;
     }
 
@@ -165,6 +247,7 @@ export function cmdRedact(
     }
 
     const ts = freshBackupTs(backup);
+    saved = escapeUnsafe(join(backup, ts));
     const {
       total: totalCount,
       dirty,
@@ -180,23 +263,21 @@ export function cmdRedact(
 
     if (failed.length > 0) {
       fail(
-        `gitleaks scan failed for ${failed.length} file(s) in session ${id}; nothing was rewritten`,
+        `gitleaks scan failed for ${failed.length} file(s) in session ${id}; nothing was rewritten:\n` +
+          failed.map((path) => `  ${escapeUnsafe(path)}`).join('\n'),
       );
       process.exitCode = EXIT.GENERIC_FAILURE;
       return;
     }
 
+    if (rule !== undefined) log(`only rule ${rule}; secrets of other rules are not touched`);
     if (totalCount === 0) {
-      const ruleClause = rule === undefined ? '' : ` for rule ${rule}`;
       log(`no findings${ruleClause} in session ${id}`);
       return;
     }
 
     if (dryRun) {
-      const lines = dirty
-        .flatMap((e) => e.findings.map((f) => `  ${e.path}  line ${f.StartLine} [${f.RuleID}]`))
-        .join('\n');
-      log(`dry-run: would redact ${totalCount} finding(s) in session ${id}\n${lines}`);
+      reportDryRun(id, totalCount, dirty);
       return;
     }
 
@@ -206,17 +287,12 @@ export function cmdRedact(
       return;
     }
 
-    log(`redacted ${totalCount} finding(s) in ${localPath} (backup: ${ts})`);
+    reportResult(id, totalCount, recheckFiles(localPath, dirty, { scan, stagedDir }), saved);
     // Redacting the local copy does not rewrite commits already on the remote;
     // warn when this session was published by an earlier push.
     warnIfSessionPushed(id, repo);
   } catch (err) {
-    /* c8 ignore next 3 */
-    if (!(err instanceof NomadFatal)) {
-      throw err;
-    }
-    fail(err.message);
-    process.exitCode = 1;
+    reportError(id, err, dryRun ? undefined : saved);
   } finally {
     releaseLock(handle);
   }

@@ -192,6 +192,54 @@ function scanSubtreeFiles(
   return failed;
 }
 
+/** The secret of a finding, or all of the matched text when the report has no secret. */
+export const secretOf = ({
+  Secret = '',
+  Match,
+}: Pick<RedactFinding, 'Secret' | 'Match'>): string => (Secret === '' ? Match : Secret);
+
+/**
+ * Scan a rewritten file for the secrets that were to go.
+ *
+ * @param path The rewritten file.
+ * @param stagedRel Repo path push stages it at.
+ * @param targets The findings that were to go.
+ * @param scan Scan function that reports real values.
+ * @returns The findings that are still there, or `null` when the scan failed.
+ */
+export function findLeft(
+  path: string,
+  stagedRel: string | undefined,
+  targets: readonly RedactFinding[],
+  scan: ScanFn,
+): RedactFinding[] | null {
+  const gone = new Set(targets.map(secretOf));
+  return scan(path, { stagedRel })?.filter((f) => gone.has(secretOf(f))) ?? null;
+}
+
+/**
+ * Scan each redacted file of a session again.
+ *
+ * @param mainPath Absolute path to the main transcript.
+ * @param dirty The files that were redacted, with what was to go.
+ * @param opts Scan seam and staged dir, as for `applySubtreeRedactions`.
+ * @returns `left`: the files that still hold a secret. `unchecked`: those whose scan failed.
+ */
+export function recheckFiles(
+  mainPath: string,
+  dirty: readonly DirtyFile[],
+  { scan, stagedDir }: Pick<SubtreeRedactOptions, 'scan' | 'stagedDir'>,
+): { left: DirtyFile[]; unchecked: string[] } {
+  const left: DirtyFile[] = [];
+  const unchecked: string[] = [];
+  for (const { path, findings: targets } of dirty) {
+    const findings = findLeft(path, subtreeStagedRel(mainPath, path, stagedDir), targets, scan);
+    if (findings === null) unchecked.push(path);
+    else if (findings.length > 0) left.push({ path, findings });
+  }
+  return { left, unchecked };
+}
+
 /** Replace all of an open file's content. */
 export function overwrite(fd: number, text: string): void {
   const bytes = Buffer.from(text);
