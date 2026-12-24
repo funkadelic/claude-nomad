@@ -135,11 +135,12 @@ again. Before the abort and before the reset, it saves the files with uncommitte
 first ten, if there are more) and the folder that has your version. If a copy cannot be saved, it
 stops before that step.
 
-Git can also hold a second version of a file, the staged one. You get one when you run `git add` on a
-file and then change or delete it, or change a file that Git merged by itself. That version is saved
-and named too, in `repo-staged/` next to `repo/`. One that was staged before the pull that got stuck
-is in `repo-staged-before-pull/`. An ordinary pull or push also saves staged versions, except one that
-a refused push had staged before and that you staged again.
+Git can also hold a second version of a file, the staged one. You get one when you run `git add` on
+a file and then change or delete it, or change a file that Git merged by itself. If that version
+also differs from your last commit, it is saved and named too, in `repo-staged/` next to `repo/`.
+One that was staged before the pull that got stuck is in `repo-staged-before-pull/`. An ordinary
+pull or push also saves such versions, except one that a refused push had staged before and that you
+staged again.
 
 Git can refuse to abort a merge when a staged version differs from the file on disk. The output then
 has `not uptodate` and the name of the file, and nothing is lost. To keep only the version on disk,
@@ -211,8 +212,8 @@ $ git stash list   # look for a line containing "autostash"
 
 **Automatic recovery (recommended):** `nomad pull --force-remote`. It clears the unmerged state with
 `git reset --mixed HEAD`, which keeps your files, tells you about a leftover autostash, and pulls
-again. The reset drops staged versions. Nomad first saves those that differ from the file on disk to
-`~/.cache/claude-nomad/backup/<ts>/repo-staged/`, and names them.
+again. The reset drops staged versions. Nomad first saves those that differ from the file on disk
+and from your last commit to `~/.cache/claude-nomad/backup/<ts>/repo-staged/`, and names them.
 
 If a file from the conflict still differs from your last commit, it stops before pulling, so
 conflict markers do not reach `~/.claude/`. Clean up the files it names (remove `<<<<<<<`, `=======`
@@ -224,6 +225,7 @@ and `>>>>>>>`), commit them or check them out, then run `nomad pull`.
 $ cd ~/claude-nomad
 # This keeps the files on disk, but drops staged versions. To keep one that differs from the file
 # on disk, first run: git show :<file> > <copy outside the repo>
+# That does not work for the unmerged files themselves, which have no single staged version.
 $ git reset --mixed HEAD    # clear the stuck index
 
 # Review working-tree files for leftover conflict markers (<<<<<<<, =======, >>>>>>>):
