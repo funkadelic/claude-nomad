@@ -20,6 +20,7 @@ import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } fr
 
 import { g, gitInit, gitOut, makeCommit } from '../../test-support/git.ts';
 import { applyFiles, makeSyncedWorld, type SyncedWorld } from '../../test-support/synced.ts';
+import { stageAll } from '../held-files.ts';
 import { recoverForceRemote } from './recovery.ts';
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
@@ -423,6 +424,25 @@ describe('uncommitted changes when a forced pull recovers the sync repo', () => 
       expect(saved(BEFORE)).toEqual([inDir({ a: 'v1\n' })]);
       expect(saved(NOW)).toEqual([inDir({ a: 'v3\n' })]);
       expect(saved()).toEqual([inDir({ a: 'v4\n' }), inDir({ a: 'v2\n' })]);
+    });
+
+    it('save it also when a refused push staged the same content before', () => {
+      mine({ a: 'v1\n' });
+      stageAll(w.repo);
+      g(['reset', '-q'], w.repo);
+      mine({ a: 'old\n', c: lines({ 1: 'mine' }), merged: lines({ 9: 'mine' }) });
+      getStuck();
+      stage({ a: 'v1\n' }, { a: 'v2\n' });
+      recoverForceRemote('rebase', w.repo, TS);
+      expect(saved(NOW)).toEqual([inDir({ a: 'v1\n' })]);
+    });
+
+    it('save it with core.ignoreStat set', () => {
+      getStuck();
+      stage({ a: 'v1\n' }, { a: 'v2\n' });
+      g(['config', 'core.ignoreStat', 'true'], w.repo);
+      recoverForceRemote('rebase', w.repo, TS);
+      expect(saved(NOW)).toEqual([inDir({ a: 'v1\n' })]);
     });
 
     it('save it when a merge was stuck and the file is gone from disk', () => {

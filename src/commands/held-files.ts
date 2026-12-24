@@ -234,9 +234,7 @@ export function stageAll(
   run: RunGit = (args, input) => gitOrFatal(args, 'git add', repo, input),
   env?: Env,
 ): void {
-  // With an environment of its own, it can be another index.
-  if (env !== undefined) return addAll(repo, run, env);
-  notingStaged(repo, () => addAll(repo, run, env), true);
+  notingStaged(repo, () => addAll(repo, run, env), env);
 }
 
 /** The `git add` of {@link stageAll}. */

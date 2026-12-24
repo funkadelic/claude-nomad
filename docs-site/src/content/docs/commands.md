@@ -281,7 +281,9 @@ version back in the sync repo, after saving a copy.
 
 If you ran `git add` in the sync repo and then changed or deleted the file, Git also has the older,
 staged version. Push never sends that one. It saves it to
-`~/.cache/claude-nomad/backup/<timestamp>/repo-staged/` before Git drops it, and names the file.
+`~/.cache/claude-nomad/backup/<timestamp>/repo-staged/` before Git drops it, and names the file. If a
+push that was refused had staged the same content before, a later ordinary pull or push takes that
+version for nomad's own and does not save it.
 
 If `~/.claude/skills`, a project's `.claude` or, on native Windows, a shared name is missing or is a
 link on this machine, push sends nothing from it and undoes unsent changes to its copy in the sync

@@ -147,9 +147,16 @@ type Saved = {
 /**
  * Save what git would replace. Any failure stops the command before git replaces something.
  *
- * @param withEdits - Also save uncommitted changes to files in git.
+ * @param withEdits - Also save uncommitted changes to files in git, for a stuck repo.
+ * @param stopped - What a failure to save means.
  */
-export function saveFirst(repo: string, ts: string, refs: string[], withEdits: boolean): Saved {
+export function saveFirst(
+  repo: string,
+  ts: string,
+  refs: string[],
+  withEdits: boolean,
+  stopped = 'nomad stopped before that, so git changed none of them',
+): Saved {
   // A backup never overwrites an earlier one, so a later version gets a folder of its own.
   const isUsed = ['repo', ...STAGED_FOLDERS].some((name) =>
     existsSync(join(backupBase(), ts, name)),
@@ -161,13 +168,13 @@ export function saveFirst(repo: string, ts: string, refs: string[], withEdits: b
     const trees = knownTrees(repo);
     const edits = withEdits ? editsIn(repo, trees) : [];
     for (const path of [...own, ...edits]) backUp(join(repo, path), stamp, repo);
-    const staged = saveStaged(repo, root, trees);
+    const staged = saveStaged(repo, root, trees, withEdits);
     return { root, copies: join(root, 'repo'), own, edits, staged, withEdits };
   } catch (err) {
     // Of a failed command, only the last line says why.
     const why = errorText(err).trim().replace(/^.*\n/s, '');
     return die(
-      `could not save a copy of the files that git may replace (${escapeUnsafe(why)}). nomad stopped before that, so git changed none of them. ` +
+      `could not save a copy of the files that git may replace (${escapeUnsafe(why)}). ${stopped}. ` +
         `Check that git works in ${escapeUnsafe(repo)}, that nomad can read the files there, that their names are valid UTF-8, and that it can write to ${escapeUnsafe(backupBase())}. Then try again.` +
         (withEdits
           ? ' If that does not help, recover by hand (see FAQ: "Every pull fails with unmerged files").'
@@ -239,7 +246,8 @@ export function savingReplaced(
  */
 export function savingStaged(repo: string, ts: string, dryRun: boolean): () => void {
   if (dryRun || !existsSync(join(repo, '.git'))) return () => undefined;
-  const saved = saveFirst(repo, ts, [], false);
+  const stopped = 'nomad sent nothing, and git still has the staged versions';
+  const saved = saveFirst(repo, ts, [], false, stopped);
   return () => report(repo, saved, true);
 }
 
@@ -278,7 +286,7 @@ function report(repo: string, saved: Saved, isDone: boolean): void {
     const place = escapeUnsafe(copies);
     warn(
       isDone
-        ? `git dropped what was staged for ${which}. That was not the version on disk. The staged version is in ${place}. ${PUT_BACK}`
+        ? `git dropped what was staged for ${which}. That was not the version on disk. It was staged with \`git add\` or by an earlier run of nomad. The staged version is in ${place}. ${PUT_BACK}`
         : `git stopped before it finished, and may still have what was staged for ${which}. That is not the version on disk. nomad saved a copy of the staged version in ${place}`,
     );
   }

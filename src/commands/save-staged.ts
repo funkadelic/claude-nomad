@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, sep } from 'node:path';
 
 import { gitCaptureRaw } from '../core/utils.ts';
-import { bytes, commitsOf, gitPath, listBytes, textOf } from './repo-names.ts';
+import { bytes, commitsOf, gitPath, listBytes, LONG_PATHS, textOf } from './repo-names.ts';
 
 /** Backup folders for versions staged now, and for those git set aside before the pull. */
 export const STAGED_FOLDERS = ['repo-staged', 'repo-staged-before-pull'] as const;
@@ -24,9 +24,9 @@ const nameOf = (entry: string): string => entry.slice(entry.indexOf('\t') + 1);
  * What a `git diff` of `args` finds added, changed or of another type, as `<mode> <id>\t<name>`. A
  * conflict or a deletion has no staged version.
  */
-function entriesOf(repo: string, args: string[]): string[] {
+function entriesOf(repo: string, args: string[], env?: NodeJS.ProcessEnv): string[] {
   const flags = ['--raw', '-z', '--no-abbrev', '--no-renames', '--ignore-submodules=all'];
-  const out = listBytes(repo, ['diff', ...flags, '--diff-filter=AMT', ...args, '--']);
+  const out = listBytes(repo, ['diff', ...flags, '--diff-filter=AMT', ...args, '--'], env);
   // Two fields per file: `:<old mode> <mode> <old id> <id> <letter>` and the name.
   return out.flatMap((field, i) => {
     if (i % 2 === 1) return [];
@@ -57,26 +57,26 @@ function attempt<T>(step: () => T): T | undefined {
 }
 
 /**
- * Run a step that stages files, and remember what it staged as not the user's. A failure to do so
- * does not stop anything: a later run then saves a copy that nobody needs.
+ * Run a step that stages files, and remember what it staged as not the user's. What is no longer
+ * staged is forgotten. A failure to do so does not stop anything: a later run then saves a copy that
+ * nobody needs.
  *
- * @param isFull - Whether the step stages everything, so that older versions can be forgotten.
+ * @param env - Environment of the step, so that this looks at the same index.
  */
-export function notingStaged(repo: string, step: () => void, isFull = false): void {
-  const before = attempt(() => new Set(entriesOf(repo, ['--cached'])));
+export function notingStaged(repo: string, step: () => void, env?: NodeJS.ProcessEnv): void {
+  const before = attempt(() => new Set(entriesOf(repo, ['--cached'], env)));
   try {
     step();
   } finally {
     attempt(() => {
       if (before === undefined) return;
-      const now = entriesOf(repo, ['--cached']);
+      const now = entriesOf(repo, ['--cached'], env);
       const old = ownEntries(repo);
-      const kept = isFull ? now.filter((entry) => old.has(entry)) : [...old];
-      const own = new Set([...kept, ...now.filter((entry) => !before.has(entry))]);
-      if (own.size === old.size && [...own].every((entry) => old.has(entry))) return;
+      const own = now.filter((entry) => old.has(entry) || !before.has(entry));
+      if (own.length === old.size && own.every((entry) => old.has(entry))) return;
       const path = listPath(repo);
       mkdirSync(dirname(path), { recursive: true });
-      writeFileSync(path, bytes([...own].join('\0')));
+      writeFileSync(path, bytes(own.join('\0')));
     });
   }
 }
@@ -105,10 +105,12 @@ function saveEntries(repo: string, copies: string, trees: string[], found: strin
   if (found.length === 0) return [];
   const tmp = mkdtempSync(join(tmpdir(), 'nomad-index-'));
   try {
-    // In a new index, git knows no times or marks of the files on disk, so it compares the content.
+    // In a new index, git knows no times of the files on disk, so it compares the content. With
+    // core.ignoreStat it would instead mark each file as unchanged.
     const env = { ...process.env, GIT_INDEX_FILE: join(tmp, 'index') };
     const lines = bytes(found.map((entry) => `${entry}\0`).join(''));
-    gitCaptureRaw(['update-index', '-z', '--index-info'], repo, env, lines);
+    const fill = ['-c', 'core.ignoreStat=false', 'update-index', '-z', '--index-info'];
+    gitCaptureRaw(fill, repo, env, lines);
     const needed = stagedOnly(repo, trees, env);
     const entries = found.filter((entry) => needed.has(nameOf(entry)));
     if (entries.length === 0) return [];
@@ -119,7 +121,8 @@ function saveEntries(repo: string, copies: string, trees: string[], found: strin
     mkdirSync(copies, { mode: 0o700 });
     const prefix = `${copies.split(sep).join('/')}/`;
     const names = paths.map((path) => `${path}\0`).join('');
-    gitCaptureRaw(['checkout-index', '-z', '--stdin', `--prefix=${prefix}`], repo, env, names);
+    const write = [...LONG_PATHS, 'checkout-index', '-z', '--stdin', `--prefix=${prefix}`];
+    gitCaptureRaw(write, repo, env, names);
     // Older versions of git exit 0 when they could not write a file.
     for (const path of paths) lstatSync(join(copies, path));
     return [{ copies, paths, entries }];
@@ -129,21 +132,33 @@ function saveEntries(repo: string, copies: string, trees: string[], found: strin
 }
 
 /**
- * Save the staged versions, and those in the changes that git set aside before it stopped.
+ * Save the staged versions. In a stuck repo, also those in the changes that git set aside before it
+ * stopped, and those that nomad staged, as the user can have staged the same content since.
  *
  * @param root - Backup folder of this run. It has none of {@link STAGED_FOLDERS} yet.
  * @param trees - Commits and trees with versions that need no copy.
+ * @param isStuck - Whether this is part of the recovery from a stuck rebase or merge.
  * @throws When git cannot list or write one.
  */
-export function saveStaged(repo: string, root: string, trees: string[]): SavedFiles[] {
+export function saveStaged(
+  repo: string,
+  root: string,
+  trees: string[],
+  isStuck: boolean,
+): SavedFiles[] {
   const [now, before] = STAGED_FOLDERS.map((name) => join(root, name));
-  const own = ownEntries(repo);
-  const find = (args: string[]): string[] => entriesOf(repo, args).filter((e) => !own.has(e));
+  const own = isStuck ? new Set<string>() : ownEntries(repo);
+  const staged = entriesOf(repo, ['--cached']).filter((entry) => !own.has(entry));
+  const saved = saveEntries(repo, now, trees, staged);
+  // An old note of something else, which an ordinary pull moves to the stash.
+  if (!isStuck) return saved;
   const notes = ['rebase-merge/autostash', 'rebase-apply/autostash', 'MERGE_AUTOSTASH'];
   const [aside] = notes.flatMap((note) => commitsOf(repo, note));
-  const saved = saveEntries(repo, now, trees, find(['--cached']));
   if (aside === undefined) return saved;
   // The second parent of what git set aside is a commit of the index, the first the commit before.
   const known = [...trees, aside, `${aside}^1`];
-  return [...saved, ...saveEntries(repo, before, known, find([`${aside}^1`, `${aside}^2`]))];
+  return [
+    ...saved,
+    ...saveEntries(repo, before, known, entriesOf(repo, [`${aside}^1`, `${aside}^2`])),
+  ];
 }

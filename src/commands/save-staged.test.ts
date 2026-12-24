@@ -15,6 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } fr
 import { g, gitInit, gitOut, makeCommit } from '../test-support/git.ts';
 import { applyFiles } from '../test-support/synced.ts';
 import { stageAll } from './held-files.ts';
+import { repoExecOpts, stageForScan } from './push/gitleaks.stage.ts';
 import { savingReplaced, savingStaged } from './save-replaced.ts';
 import { notingStaged } from './save-staged.ts';
 
@@ -108,6 +109,62 @@ describe('staged versions that are not on disk', () => {
     push();
     expect(saved()).toEqual(['b']);
     expect(readFileSync(join(copies(), 'b'), 'utf8')).toBe('mine\n');
+  });
+
+  it('are left out when the scan of a push staged a newer version', () => {
+    makeCommit(repo, 'a', 'old\n', 'init');
+    mine({ a: 'v1\n' });
+    stageAll(repo);
+    mine({ a: 'written meanwhile\n' });
+    stageForScan(repoExecOpts(repo));
+    mine({ a: 'v2\n' });
+    push();
+    expect(saved()).toEqual([]);
+    expect(said()).toBe('');
+  });
+
+  it('are saved again after the user unstaged what nomad staged', () => {
+    makeCommit(repo, 'a', 'old\n', 'init');
+    mine({ a: 'v1\n' });
+    push();
+    g(['reset', '-q'], repo);
+    // Any command that stages forgets it, here one with nothing to stage.
+    notingStaged(repo, () => undefined);
+    stage({ a: 'v1\n' });
+    mine({ a: 'v2\n' });
+    push();
+    expect(saved()).toEqual(['a']);
+  });
+
+  it('are saved when git is told to ignore changes on disk', () => {
+    makeCommit(repo, 'a', 'old\n', 'init');
+    stage({ a: 'v1\n' });
+    mine({ a: 'v2\n' });
+    g(['config', 'core.ignoreStat', 'true'], repo);
+    push();
+    expect(saved()).toEqual(['a']);
+  });
+
+  it('are not looked for in an old note of what git set aside', () => {
+    makeCommit(repo, 'a', 'old\n', 'init');
+    stage({ a: 'v1\n' });
+    mine({ a: 'v2\n' });
+    g(['update-ref', 'MERGE_AUTOSTASH', gitOut(['stash', 'create'], repo)], repo);
+    g(['reset', '-q', '--hard'], repo);
+    savingReplaced(repo, TS, ['HEAD'], () => undefined);
+    expect(existsSync(join(backups(), TS))).toBe(false);
+    expect(said()).toBe('');
+  });
+
+  it('stop a push that cannot save them, which says that they are still staged', () => {
+    makeCommit(repo, 'a', 'old\n', 'init');
+    stage({ a: 'v1\n' });
+    mine({ a: 'v2\n' });
+    applyFiles(backups(), { [TS]: 'not a folder\n' });
+    expect(() => savingStaged(repo, TS, false)).toThrow(
+      /nomad sent nothing, and git still has the staged versions\. Check/,
+    );
+    expect(gitOut(['show', ':a'], repo)).toBe('v1');
   });
 
   it('are not looked at in a conflict, which has none', () => {
