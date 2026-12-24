@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.70.4](https://github.com/funkadelic/claude-nomad/compare/v0.70.3...v0.70.4) (2026-12-24)
+
+
+### Fixed
+
+* **extras:** keep skills, settings and shared folders when a project is the home folder ([#833](https://github.com/funkadelic/claude-nomad/issues/833)) ([f76bf9e](https://github.com/funkadelic/claude-nomad/commit/f76bf9eebc3a688219bbd430b9a090c80919918f))
+* **push:** ask again when the text behind an allow entry changes ([#834](https://github.com/funkadelic/claude-nomad/issues/834)) ([de802c8](https://github.com/funkadelic/claude-nomad/commit/de802c8e45255a5ba0876aec7c75615f848b0c53))
+* **push:** keep synced files after a stopped pull or when their folder was emptied ([#830](https://github.com/funkadelic/claude-nomad/issues/830)) ([dfad71c](https://github.com/funkadelic/claude-nomad/commit/dfad71c06d87ee52c919a38df984bf0635b785f0))
+* **push:** redact secrets in synced project files ([#832](https://github.com/funkadelic/claude-nomad/issues/832)) ([ed9a41e](https://github.com/funkadelic/claude-nomad/commit/ed9a41e3b59107e32cea6e91656e3040e8f33b75))
+
 ## [0.70.3](https://github.com/funkadelic/claude-nomad/compare/v0.70.2...v0.70.3) (2026-12-23)
 
 ### What's new
