@@ -68,7 +68,7 @@ try {
   forceTestCrash();
 
   const cmd = process.argv[2];
-  printVersionLine(cmd);
+  printVersionLine(cmd, process.argv[3]);
   switch (cmd) {
     case '--version':
       // Early-arm placement so a broken --version invocation never falls

@@ -69,9 +69,13 @@ const VERSION_LINE_COMMANDS = new Set([
   'clean',
 ]);
 
-/** Print the nomad version to stderr before a command runs, so stdout stays unchanged. */
-export function printVersionLine(cmd: string | undefined): void {
-  if (cmd !== undefined && VERSION_LINE_COMMANDS.has(cmd)) {
+/**
+ * Print the nomad version to stderr before a command runs, so stdout stays unchanged.
+ * `doctor --resume-cmd` prints only the resume line, so unlike plain `doctor` it needs this too.
+ */
+export function printVersionLine(cmd = '', firstArg?: string): void {
+  const isResume = cmd === 'doctor' && firstArg === '--resume-cmd';
+  if (isResume || VERSION_LINE_COMMANDS.has(cmd)) {
     console.error(`claude-nomad v${pkg.version}`);
   }
 }
