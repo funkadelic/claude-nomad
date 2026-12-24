@@ -1,6 +1,6 @@
 /**
- * Keeps the push manifest true to what was last in sync here: for each session file its content in
- * the sync repo (`blob`), and how the file looked on this machine.
+ * Keeps the push manifest true to what was last in sync here: for each session file the version last
+ * in sync (`blob`, missing if unknown), and how the file looked on this machine.
  */
 
 import { existsSync, lstatSync, readlinkSync, statSync } from 'node:fs';
@@ -86,8 +86,11 @@ function copiedFiles(
     if (src === undefined || !existsSync(src) || !statSync(src).isFile()) continue;
     const look = looks.get(src);
     const isSynced = same.has(path) && statSync(join(repo, path)).size === look?.size;
-    const hash = known[src]?.blob === blob ? known[src].hash : '';
-    files[src] = { size: isSynced ? look.size : -1, mtime: look?.mtimeMs ?? 0, hash, blob };
+    const old = known[src];
+    // Where the sync repo still has an unsent copy from here, upstream's version never came here.
+    const base = same.has(path) ? blob : old?.blob;
+    const hash = old !== undefined && old.blob === base ? old.hash : '';
+    files[src] = { size: isSynced ? look.size : -1, mtime: look?.mtimeMs ?? 0, hash, blob: base };
   }
   return files;
 }
@@ -95,18 +98,19 @@ function copiedFiles(
 /**
  * Record what a pull brought here. A failure only warns, as the files are already in place.
  *
- * @param missing - Files an earlier push had sent that were missing before the pull. Deleting one
- *   again goes out.
+ * @param missing - Entries of files an earlier push had sent that were missing before the pull.
+ *   Deleting one again goes out.
  */
-export function recordPulled(repo: string, copy: PullCopy, missing: readonly string[] = []): void {
+export function recordPulled(repo: string, copy: PullCopy, missing: Manifest['files'] = {}): void {
   const { kept, isComplete } = copy;
   try {
     const old = readManifest(manifestPath());
     // Without a scanner version, the first push still scans everything.
     const next = old ?? buildManifest({}, '', '');
     const isCurrent = hasUpstream(repo);
-    const copied = isCurrent ? copiedFiles(repo, knownFiles(old), copy) : {};
-    const hadIt = new Set([...Object.keys(next.files), ...missing]);
+    const files = { ...next.files, ...missing };
+    const copied = isCurrent ? copiedFiles(repo, knownFiles({ ...next, files }), copy) : {};
+    const hadIt = new Set(Object.keys(files));
     // Without an entry the next push sends them.
     for (const src of kept) delete next.files[src];
     next.pulled = { ...next.pulled };

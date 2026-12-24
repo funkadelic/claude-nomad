@@ -205,7 +205,7 @@ export function remapPull(
   opts: {
     dryRun?: boolean;
     onPreview?: (e: RemapPullPreviewEvent) => void;
-    missing?: readonly string[];
+    missing?: Manifest['files'];
   } = {},
 ): { unmapped: number; pulled: string[]; wouldPull: string[]; grownKept: number } {
   const dryRun = opts.dryRun === true;
