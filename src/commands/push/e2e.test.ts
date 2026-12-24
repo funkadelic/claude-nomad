@@ -5,6 +5,7 @@ import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { encodePath } from '../../core/utils.json.ts';
 import {
   buildPushRepo,
   g,
@@ -122,6 +123,44 @@ describe.skipIf(!hasGitleaks)('cmdPush end-to-end (real git + real gitleaks)', (
     const verify = join(tmp, 'verify');
     g(['clone', '-q', origin, verify], tmp);
     expect(existsSync(join(verify, 'shared', 'projects', 'testproj', `${sid}.jsonl`))).toBe(false);
+  });
+
+  it('names a note it replaces after a push that found a secret and a pull', async () => {
+    const { local, origin, projectRoot } = buildPushRepo(tmp);
+    process.env.HOME = tmp;
+    process.env.NOMAD_REPO = local;
+    const path = 'shared/projects/testproj/memory/note.md';
+    const sessions = join(tmp, '.claude', 'projects', encodePath(projectRoot));
+    const note = join(sessions, 'memory', 'note.md');
+    mkdirSync(join(sessions, 'memory'), { recursive: true });
+    writeFileSync(note, 'old\n');
+    const { cmdPush } = await import('./push.ts');
+    const { cmdPull } = await import('../pull/pull.ts');
+    await cmdPush();
+    const other = join(tmp, 'other');
+    g(['clone', '-q', origin, other], tmp);
+    setTestIdentity(other);
+    writeFileSync(join(other, path), 'theirs\n');
+    g(['commit', '-q', '-a', '-m', 'theirs'], other);
+    g(['push', '-q', 'origin', 'main'], other);
+
+    writeFileSync(note, 'mine\n');
+    const fakePat = ['gh', 'p_', 'BCcU4rgWmX3aPlSt9bN6yKzD7vH2eF8oG1qZ'].join('');
+    const sid = plantLocalSession(tmp, projectRoot, `{"text":"token=${fakePat}"}\n`);
+    await cmdPush();
+    expect(process.exitCode).toBe(5);
+    process.exitCode = 0;
+    rmSync(join(sessions, `${sid}.jsonl`));
+    rmSync(join(local, 'shared', 'projects', 'testproj', `${sid}.jsonl`));
+    cmdPull();
+    vi.mocked(console.error).mockClear();
+    await cmdPush();
+
+    expect(process.exitCode).toBe(0);
+    const said = vi.mocked(console.error).mock.calls.flat().join('\n');
+    expect(said).toContain(`this machine's copy replaced 1 session file`);
+    expect(said).toContain(path);
+    expect(gitOut(['show', `main:${path}`], origin)).toBe('mine');
   });
 
   it('stops before it sends the deletion of a synced CLAUDE.md that the project links to', async () => {

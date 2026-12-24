@@ -23,7 +23,7 @@ afterEach(() => {
 
 const map: PathMap = { projects: {} };
 const forget = async (): Promise<string[]> =>
-  (await import('./forget-missing.ts')).forgetMissing(map);
+  Object.keys((await import('./forget-missing.ts')).forgetMissing(map));
 const entry = { size: 1, mtime: 1, hash: 'x' };
 /** Write a record that is not about the synced files. */
 const plant = async (name: 'manifestPath' | 'sharedBaselinePath', keys: string[]) => {

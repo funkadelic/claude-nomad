@@ -115,8 +115,7 @@ function isBase(t: Theirs, src: string, path: string): boolean {
   if (base?.blob !== undefined) return base.blob === t.sessions.get(path);
   // Written by an older nomad, which only recorded what this machine sent.
   const file = theirFile(t, path);
-  const st = lstatSync(file);
-  return st.isFile() && st.size === base?.size && hashFile(file) === base.hash;
+  return base !== undefined && lstatSync(file).isFile() && hashFile(file) === base.hash;
 }
 
 /** Git blobs of local files, by path: for a link, of the link that a copy of it makes. */

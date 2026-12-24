@@ -13,7 +13,7 @@ import {
 import { errorText } from '../core/error-text.ts';
 import { lexists } from '../core/fs-presence.ts';
 import { die } from '../core/utils.ts';
-import { readManifest, writeManifest } from './manifest.ts';
+import { readManifest, writeManifest, type Manifest } from './manifest.ts';
 import { isOneFile, looseKey } from './remap.head.ts';
 import { listFiles } from './remap.size.ts';
 import { escapeUnsafe } from './settings-classify.ts';
@@ -26,11 +26,11 @@ type Place = { abs: string; root: string; repoPath?: string };
  * Drop from the manifest at `path` the entries of files that are missing here, unless the sync repo
  * folder lacks them too: a pull brings none of those, and the entry says they are old. A file
  * below a linked folder counts as missing, as a pull can replace the link; a synced link itself does
- * not. Returns the dropped keys.
+ * not. Returns the dropped entries.
  */
-function dropMissing(path: string, placeOf: (key: string) => Place | undefined): string[] {
+function dropMissing(path: string, placeOf: (key: string) => Place | undefined): Manifest['files'] {
   const manifest = readManifest(path);
-  if (manifest === null) return [];
+  if (manifest === null) return {};
   const places = Object.keys(manifest.files).flatMap((key) => {
     const place = placeOf(key);
     return place === undefined ? [] : [{ key, ...place }];
@@ -59,7 +59,8 @@ function dropMissing(path: string, placeOf: (key: string) => Place | undefined):
     .filter(({ abs, root }) => !unread.has(root) && !isHere(abs))
     .filter(({ repoPath }) => repoPath === undefined || lexists(join(repoHome(), repoPath)))
     .map(({ key }) => key);
-  if (gone.length === 0) return [];
+  if (gone.length === 0) return {};
+  const dropped = Object.fromEntries(gone.map((key) => [key, manifest.files[key]]));
   for (const key of gone) delete manifest.files[key];
   try {
     writeManifest(path, manifest);
@@ -68,11 +69,11 @@ function dropMissing(path: string, placeOf: (key: string) => Place | undefined):
       `could not write ${escapeUnsafe(path)} (${escapeUnsafe(errorText(err))}). Check the free disk space and the permissions of that folder, then try again.`,
     );
   }
-  return gone;
+  return dropped;
 }
 
-/** Forget the sessions missing here. Returns their paths, for `remapPull`. */
-export function forgetMissingSessions(): string[] {
+/** Forget the sessions missing here. Returns their entries, for `remapPull`. */
+export function forgetMissingSessions(): Manifest['files'] {
   const projects = join(claudeHome(), 'projects');
   return dropMissing(manifestPath(), (abs) => ({
     abs,
@@ -86,7 +87,7 @@ export function forgetMissingSessions(): string[] {
  *
  * @returns What `forgetMissingSessions` returns.
  */
-export function forgetMissing(map: PathMap): string[] {
+export function forgetMissing(map: PathMap): Manifest['files'] {
   const roots = recordedRoots(map).map(({ root }) => root);
   dropMissing(syncedRecordPath(), (key) => {
     const [repoPath, abs = ''] = key.split('\0');

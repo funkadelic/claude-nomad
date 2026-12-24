@@ -25,6 +25,7 @@ import { loadSelectionForPush } from '../commands/push/selection.ts';
 import { HOST, manifestPath, MAX_SESSION_FILE_BYTES } from '../core/config.ts';
 import { encodePath } from '../core/utils.json.ts';
 import { g, gitInit, gitOut, makeBareOrigin } from '../test-support/git.ts';
+import { forgetMissingSessions } from './forget-missing.ts';
 import { knownFiles, readManifest, writeManifest, type Manifest } from './manifest.ts';
 import { noteRewrite, type Rewrites } from './remap.base.ts';
 import { remapPull, remapPush } from './remap.ts';
@@ -952,6 +953,89 @@ describe('session files another machine changed', () => {
     expect(push({ recovery: () => drop('s') }).replaced).toEqual([]);
     // A push that does send it says so.
     expect(push().replaced).toEqual(['s.jsonl']);
+  });
+
+  describe('a pull after a push that did not reach the remote', () => {
+    const FILES = ['memory/n.md', 's.jsonl', 's/subagents/x.jsonl', 's/tool-results/t.txt'];
+    const each = (body: string): Record<string, string> =>
+      Object.fromEntries(FILES.map((rel) => [rel, body]));
+    const OLD = '1\n2\n';
+    /** A push from here that stops before its commit, or whose commit the remote refuses. */
+    const stopped = (how: string): void => {
+      push({ recovery: () => undefined, isSent: false });
+      if (how !== 'refused') return;
+      g(['add', '-A'], repo);
+      g(['commit', '-q', '-m', 'not sent'], repo);
+    };
+    /** A pull as `nomad pull` does it: files missing here come back. */
+    const pullAll = (): string =>
+      listen(() => remapPull('20261222-000000', { missing: forgetMissingSessions() })).all;
+    const HOW = ['stopped', 'refused'];
+
+    it.each(HOW)('names what the next push replaces (%s)', (how) => {
+      sent(each(OLD));
+      there(each(`${OLD}b\n`));
+      for (const rel of FILES) here(rel, `${OLD}a\n`);
+      stopped(how);
+      pullAll();
+      pullAll();
+      const said = push();
+      expect(said.replaced).toEqual(FILES);
+      expect(said).toMatchObject({ kept: [], spared: [] });
+      const command = /show '?([^' ]+)'? >/.exec(said.all)![1];
+      expect(gitOut(['show', command], repo)).toBe(`${OLD}b`);
+      for (const rel of FILES) expect(inRepo(rel)).toBe(`${OLD}a\n`);
+    });
+
+    it.each(HOW)('also names a new file both have, and sessions that grew since (%s)', (how) => {
+      sent({ 's.jsonl': OLD });
+      there({ 's.jsonl': `${OLD}b\n`, 'n/new.md': 'theirs' });
+      here('s.jsonl', `${OLD}a\n`);
+      here('n/new.md', 'mine');
+      stopped(how);
+      here('s.jsonl', `${OLD}a\na\n`);
+      pullAll();
+      expect(push()).toMatchObject({ ...quiet, replaced: ['n/new.md', 's.jsonl'] });
+      expect(inRepo('s.jsonl')).toBe(`${OLD}a\na\n`);
+    });
+
+    it.each([
+      ['this nomad', false],
+      ['an older nomad', true],
+    ])('says nothing when only this machine changed them, with a record of %s', (_name, isOld) => {
+      sent(each(OLD));
+      if (isOld) makeOld();
+      for (const rel of FILES) here(rel, '1\na\n');
+      stopped('stopped');
+      pullAll();
+      expect(push()).toMatchObject({ ...quiet, pushed: ['p'] });
+      expect(inRepo('memory/n.md')).toBe('1\na\n');
+    });
+
+    it('an old copy left in the sync repo does not replace a newer note', () => {
+      sent({ 'n/a.md': 'old' });
+      there({ 'n/a.md': 'theirs' });
+      put(join(repo, P, 'n/a.md'), 'old');
+      pullAll();
+      expect(push()).toMatchObject({ ...quiet, kept: ['n/a.md'] });
+      expect(inRepo('n/a.md')).toBe('theirs');
+    });
+
+    it.each([
+      ['goes out when only this machine changed it', false],
+      ['stays when another machine changed it too', true],
+    ])('a file deleted here before and after it %s', (_name, isChanged) => {
+      sent({ 'n/a.md': 'old', 'stays.jsonl': '1\n' });
+      if (isChanged) there({ 'n/a.md': 'theirs' });
+      here('n/a.md', 'mine');
+      stopped('stopped');
+      gone('n/a.md');
+      pullAll();
+      expect(readFileSync(join(local, 'n/a.md'), 'utf8')).toBe('mine');
+      gone('n/a.md');
+      expect(push()).toMatchObject({ ...quiet, spared: isChanged ? ['n/a.md'] : [] });
+      expect(inRepo('n/a.md')).toBe(isChanged ? 'theirs' : undefined);
+    });
   });
 
   describe('a pull of a transcript another machine cut', () => {
