@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import type * as nodeFs from 'node:fs';
 import {
   chmodSync,
   existsSync,
@@ -171,6 +172,41 @@ describe('a pull on native Windows', () => {
       expect(existsSync(join(claude(), 'commands', '.gitignore'))).toBe(true);
       expect(readFileSync(join(claude(), 'commands', 'a.md'), 'utf8')).toBe(dry ? '1\n' : '2\n');
       expect([...synced.keptIgnores]).toEqual([[join(claude(), 'commands', '.gitignore'), 1]]);
+    },
+  );
+
+  it.each([false, true])(
+    'does not delete files it lost in a failed copy (record locked at first: %s)',
+    async (isLocked) => {
+      w.upstream({ 'shared/commands/a.md': '2\n' });
+      vi.resetModules();
+      vi.doMock('node:fs', async (importOriginal: <T>() => Promise<T>) => {
+        const actual = await importOriginal<typeof nodeFs>();
+        let locks = 0;
+        const cpSync: typeof actual.cpSync = (src, dst, opts) => {
+          if (dst !== join(claude(), 'commands')) return actual.cpSync(src, dst, opts);
+          for (const f of ['b.md', '.gitignore']) actual.rmSync(join(dst, f));
+          if (isLocked) locks = 1;
+          throw new Error('locked');
+        };
+        const renameSync: typeof actual.renameSync = (from, to) => {
+          if (String(to).includes('synced-files-') && locks-- > 0) throw new Error('record locked');
+          actual.renameSync(from, to);
+        };
+        return { ...actual, cpSync, renameSync };
+      });
+      try {
+        const synced = await pull();
+        (await import('./synced-record.ts')).recordSynced(MAP, { ts: 'pull', synced });
+      } finally {
+        vi.doUnmock('node:fs');
+        vi.resetModules();
+      }
+      expect(out.join('\n')).toContain('commands could not be updated (locked)');
+      expect(out.join('\n').includes('record locked')).toBe(isLocked);
+      await push();
+      // Nothing is deleted, and the private file the lost .gitignore hid is not sent.
+      expect(gitOut(['status', '--porcelain'], w.repo)).toBe('');
     },
   );
 

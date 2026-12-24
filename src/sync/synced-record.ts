@@ -139,8 +139,6 @@ export type After = {
   synced?: SyncedState;
   /** Record only this folder, and keep the rest of the record as it is. */
   only?: SyncedRoot;
-  /** Whether the pull failed in that folder, so that it may not have applied every file. */
-  isPartial?: boolean;
 };
 
 /** Whether nothing, or a link, is where the folder should be. */
@@ -181,10 +179,7 @@ function oldEntries(
  *
  * @param map - Parsed `path-map.json`, for the shared names native Windows copies.
  */
-export function recordSynced(
-  map: PathMap | null,
-  { ts, synced, only, isPartial = false }: After = {},
-): void {
+export function recordSynced(map: PathMap | null, { ts, synced, only }: After = {}): void {
   try {
     const isPull = ts !== undefined || only !== undefined;
     const state = isPull && synced !== undefined ? synced : readSynced(repoHome());
@@ -213,17 +208,18 @@ export function recordSynced(
       folders.forEach((folder, i) => removeGone(folder, rows[i], isGone, ts, state));
       rows = rowsOf();
     }
-    const after = { sent: synced?.sent ?? new Set<string>(), isPull, isPartial };
+    const after = { sent: synced?.sent ?? new Set<string>(), isPull };
     // Without a map the project folders are unknown, and their entries would be lost.
     const isSome = only !== undefined || !existsSync(join(state.repo, 'path-map.json'));
     const files = oldEntries(state, away, isSome ? folders : undefined);
     folders.forEach(({ root }, i) => {
       const hasRecord = state.record?.[folderKey(root)] !== undefined;
+      const isPartial = state.partial.has(folderKey(root));
       files[folderKey(root)] = { size: 0, mtime: 0, hash: ABSENT };
       // Push has named the files of an emptied folder. Forgotten, they stay without a word.
       if (!isPull && plans[i].emptied > 0) return;
       for (const row of rows[i]) {
-        const entry = entryOf(row, state, { ...after, hasRecord });
+        const entry = entryOf(row, state, { ...after, hasRecord, isPartial });
         if (entry !== undefined) files[recordKey(row)] = entry;
       }
     });
@@ -244,11 +240,12 @@ export function recordSynced(
  * @param apply - The step. What it throws goes on to the caller.
  */
 export function recordApplied(root: SyncedRoot, synced: SyncedState, apply: () => void): void {
-  let isPartial = true;
+  // Noted in the state, as on native Windows the pull goes on and records this folder again.
+  synced.partial.add(folderKey(root));
   try {
     apply();
-    isPartial = false;
+    synced.partial.delete(folderKey(root));
   } finally {
-    recordSynced(null, { synced, only: root, isPartial });
+    recordSynced(null, { synced, only: root });
   }
 }

@@ -60,6 +60,8 @@ export type SyncedState = {
   keptIgnores: Map<string, number>;
   /** Local folders whose private files a pull could not tell, so it left all that may be. */
   unsure: Set<string>;
+  /** `folderKey` of each folder a pull failed in, so that it may not have applied every file. */
+  partial: Set<string>;
   /** Whether this previews a sync, whose pull takes over unsent changes, so that its push sends them. */
   isPulledFirst?: boolean;
   /** Whether a pull could not read the sync repo; everything above is then empty. */
@@ -225,6 +227,7 @@ const emptyState = (repo: string): SyncedState => ({
   sent: new Set(),
   keptIgnores: new Map(),
   unsure: new Set(),
+  partial: new Set(),
   isFailed: false,
 });
 
