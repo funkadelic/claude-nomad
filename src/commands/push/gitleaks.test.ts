@@ -750,7 +750,7 @@ describe('buildSessionAwareFatal (pure)', () => {
     expect(msg).toContain('shared/CLAUDE.md:3');
     expect(msg).toContain('generic-api-key');
     expect(msg).toContain(
-      `Remove the secret from ${join(repoHome(), 'shared/CLAUDE.md')} yourself.`,
+      `Remove the secret from ${join(repoHome(), 'shared/CLAUDE.md')} yourself, then push again.`,
     );
   });
 
@@ -801,11 +801,11 @@ describe('buildSessionAwareFatal (pure)', () => {
     );
   });
 
-  it('otherFindingHint: subagent path recovers session id with drop-session/redact hint', async () => {
+  it('otherFindingHint: subagent path recovers session id with a drop-session hint', async () => {
     // A subagent transcript path `shared/projects/<logical>/<id>/...` does not
     // match SESSION_PATH (which requires a top-level `.jsonl` suffix) and lands
     // in the `other` bucket. otherFindingHint must recover the id from path
-    // segment 4 and surface a drop-session/redact hint naming it explicitly.
+    // segment 4 and name it. Redact is left out: there is no such transcript here.
     const { otherFindingHint } = (await import('./gitleaks.ts')) as PushGitleaksModule;
     const hint = otherFindingHint({
       RuleID: 'github-pat',
@@ -818,7 +818,7 @@ describe('buildSessionAwareFatal (pure)', () => {
     });
     expect(hint).toContain('agent-id-42');
     expect(hint).toContain('nomad drop-session agent-id-42');
-    expect(hint).toContain('nomad redact agent-id-42');
+    expect(hint).not.toContain('nomad redact');
   });
 
   it('otherFindingHint: non-matching path names the file in the sync repo', async () => {
@@ -842,7 +842,7 @@ describe('buildSessionAwareFatal (pure)', () => {
   it('buildSessionAwareFatal: subagent other-finding surfaces recovered-id hint in Also found block', async () => {
     // A finding whose File matches the subagent bucket
     // `shared/projects/<logical>/<id>/...` lands in `other` and must carry a
-    // drop-session/redact hint naming the recovered id, not just "unstage manually".
+    // drop-session hint naming the recovered id, not just "unstage manually".
     const { partitionFindings, buildSessionAwareFatal } =
       (await import('./gitleaks.ts')) as PushGitleaksModule;
     const findings: Finding[] = [
@@ -870,7 +870,7 @@ describe('buildSessionAwareFatal (pure)', () => {
     expect(msg).toContain('Also found:');
     expect(msg).toContain('shared/projects/proj-x/sid-A/subagents/agent.jsonl:8');
     expect(msg).toContain('nomad drop-session sid-A');
-    expect(msg).toContain('nomad redact sid-A');
+    expect(msg).not.toContain('nomad redact');
     expect(msg).not.toContain('unstage manually');
   });
 
@@ -936,10 +936,10 @@ describe('buildSessionAwareFatal (pure)', () => {
     );
   });
 
-  it('all-subagent findings surface the drop-session/redact hint under a location header', async () => {
+  it('all-subagent findings surface the drop-session hint under a location header', async () => {
     // The real-world regression: a leak only in a subagent transcript matches
     // the deeper subagent path, never reaches `bySession`, and must still get a
-    // named `nomad drop-session`/`nomad redact` recovery hint.
+    // named `nomad drop-session` recovery hint.
     const { partitionFindings, buildSessionAwareFatal } =
       (await import('./gitleaks.ts')) as PushGitleaksModule;
     const findings: Finding[] = [
@@ -959,7 +959,7 @@ describe('buildSessionAwareFatal (pure)', () => {
     expect(msg).toContain('gitleaks detected secrets in 1 location(s):');
     expect(msg).toContain('shared/projects/proj-x/sid-A/subagents/agent.jsonl:50');
     expect(msg).toContain('nomad drop-session sid-A');
-    expect(msg).toContain('nomad redact sid-A');
+    expect(msg).not.toContain('nomad redact');
   });
 
   it('buildSessionAwareFatal returns the legacy fallback only when both buckets are empty', async () => {
@@ -1001,7 +1001,7 @@ describe('buildSessionAwareFatal (pure)', () => {
       Match: 'REDACTED',
       Fingerprint: 'fp',
     });
-    expect(hint).toContain('nomad drop-session abc123  (or: nomad redact abc123)');
+    expect(hint).toContain('nomad drop-session abc123');
   });
 
   it('dedupeFindings: empty-Fingerprint findings dedup by File:RuleID:StartLine:StartColumn', async () => {
@@ -1341,7 +1341,7 @@ describe('SESSION_PATH and SESSION_FILE_PATH regex hardening (security routing)'
     });
     // Must match and yield a drop-session hint for "abc123".
     expect(hint).toContain('nomad drop-session abc123');
-    expect(hint).toContain('nomad redact abc123');
+    expect(hint).not.toContain('nomad redact');
   });
 });
 

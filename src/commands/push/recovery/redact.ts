@@ -21,7 +21,7 @@ import { assertSafeLogical } from '../../../core/config.sharedDirs.guard.ts';
 import { noteRewrite, type Rewrites } from '../../../sync/remap.base.ts';
 import { assertPlainProjectsRoot, obstruction } from '../../../sync/remap.selective.ts';
 import { applyRedactions, isEachLocated } from '../../redact/core.ts';
-import { resolveLiveTranscript } from '../../redact/redact.ts';
+import { linkBlocker, resolveLiveTranscript } from '../../redact/redact.ts';
 import {
   applySubtreeRedactions,
   type DirtyFile,
@@ -35,6 +35,7 @@ import { escapeUnsafe } from '../../../core/escape-unsafe.ts';
 import { encodePath } from '../../../core/utils.json.ts';
 import { log, warn } from '../../../core/utils.ts';
 import { isAnyLeft } from './redact-file.ts';
+import { thenPush } from '../source-file.ts';
 import { withRedactProgress } from './progress.ts';
 import { sessionIdFromFinding } from './seams.ts';
 
@@ -93,6 +94,8 @@ export function preflightRedactable(f: Finding, map: PathMap, nowMs: () => numbe
   if (sid === null) return 'a finding has no resolvable session id (not a session transcript)';
   const localPath = resolveLiveTranscript(sid);
   if (localPath === null) return `session ${sid}: local transcript not found`;
+  const blocker = linkBlocker(localPath);
+  if (blocker !== null) return `session ${sid}: ${blocker}`;
   const sessionDir = join(dirname(localPath), sid);
   const subtreeFiles = listSubtreeFiles(sessionDir);
   if (isSubtreeActive(localPath, subtreeFiles, nowMs())) {
@@ -237,6 +240,13 @@ export function applyRedact(
     );
   }
 
+  const blocker = linkBlocker(localPath);
+  if (blocker !== null) {
+    return refuse(
+      `did not redact session ${sid}: ${escapeUnsafe(blocker)}; choose Skip or Drop session.`,
+    );
+  }
+
   // Derive the session dir (lives alongside the main jsonl) and enumerate the
   // whole subtree so guard and redaction scopes match the push staging scope.
   const sessionDir = join(dirname(localPath), sid);
@@ -312,7 +322,7 @@ export function applyRedact(
   if (outcome.changed.length > 0) return false;
   if (outcome.left.length > 0) {
     return refuse(
-      `could not remove every secret from session ${sid}. Edit ${outcome.left.map(escapeUnsafe).join(', ')} yourself, or choose Drop session. ` +
+      `could not remove every secret from session ${sid}. Edit ${outcome.left.map(escapeUnsafe).join(', ')} yourself${thenPush(stagedDir)}, or choose Drop session. ` +
         `Files that were changed are saved in ${escapeUnsafe(join(backupBase(), ts))}`,
     );
   }

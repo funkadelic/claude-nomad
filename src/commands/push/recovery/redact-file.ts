@@ -24,6 +24,7 @@ import { applyRedactions, isEachLocated, type RedactFinding } from '../../redact
 import { findLeft, secretOf } from '../../redact/subtree.ts';
 import { isSystemError } from '../copy-step.ts';
 import type { Finding, ScanFn } from '../gitleaks.scan.ts';
+import { thenPush } from '../source-file.ts';
 import { withRedactProgress } from './progress.ts';
 
 /** One file to redact. */
@@ -191,7 +192,7 @@ export function redactLocalFile(
  * @returns Whether every secret that was to go is gone.
  */
 function reportRedact(
-  { path, label, ts }: RedactTarget,
+  { path, stagedRel, label, ts }: RedactTarget,
   { state, count, isChanged, error }: RedactOutcome,
   saved = join(backupBase(), ts),
 ): boolean {
@@ -204,7 +205,9 @@ function reportRedact(
   } else if (state === 'clean') {
     log(`nothing to redact in ${name}; choose Skip.`);
   } else if (state === 'left') {
-    log(`could not remove every secret from ${name}. ${changed}Edit ${where} yourself.`);
+    log(
+      `could not remove every secret from ${name}. ${changed}Edit ${where} yourself${thenPush(stagedRel)}.`,
+    );
   } else if (error === undefined) {
     log(`re-scan of ${name} failed; choose Skip.`);
   } else {

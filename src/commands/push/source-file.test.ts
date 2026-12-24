@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -93,8 +93,10 @@ describe('the file a stopped push names', () => {
   ])('is the local one for %s, which the menu can redact too', async (file) => {
     const local = put(locals()[file]);
     const text = await said(file);
-    expect(text).toContain(`Remove the secret from ${local} yourself.`);
-    expect(text).toContain('nomad push in a terminal, which can redact it');
+    const isProject = file.startsWith('shared/projects/');
+    const then = isProject ? 'then run nomad push --full-scan' : 'then push again';
+    expect(text).toContain(`Remove the secret from ${local} yourself, ${then}.`);
+    expect(text).toContain('nomad push in a terminal: the menu offers Redact');
     expect(text).not.toContain('git diff');
   });
 
@@ -102,22 +104,60 @@ describe('the file a stopped push names', () => {
     'is the local one for %s, next to the commands for the session',
     async (file) => {
       const local = put(locals()[file]);
+      put(join(root, '.claude/projects', encodePath(proj), 's1.jsonl'));
       const text = await said(file);
       expect(text).toContain('nomad drop-session s1  (or: nomad redact s1)');
-      expect(text).toContain(`Or remove the secret from ${local} yourself.`);
+      expect(text).toContain(
+        `Or remove the secret from ${local} yourself, then run nomad push --full-scan.`,
+      );
     },
   );
+
+  /** Put a tool output on this machine and return what a push says about it. */
+  function saidOfOutput(): Promise<string> {
+    const file = 'shared/projects/p/s1/tool-results/o.txt';
+    put(locals()[file]);
+    return said(file);
+  }
+
+  it('comes without nomad redact when the transcript is not on this machine', async () => {
+    const text = await saidOfOutput();
+    expect(text).toContain('nomad drop-session s1\n');
+    expect(text).not.toContain('nomad redact');
+  });
+
+  it.skipIf(process.platform === 'win32')(
+    'comes without nomad redact when the transcript is a link',
+    async () => {
+      const real = put(join(root, 'real.jsonl'));
+      const dir = join(root, '.claude/projects', encodePath(proj));
+      mkdirSync(dir, { recursive: true });
+      symlinkSync(real, join(dir, 's1.jsonl'));
+      expect(await saidOfOutput()).not.toContain('nomad redact');
+    },
+  );
+
+  it('is named without the menu once the user has answered it', async () => {
+    put(locals()['shared/skills/k/SKILL.md']);
+    const { buildSessionAwareFatal } = await import('./gitleaks.ts');
+    const other = [at('shared/skills/k/SKILL.md')];
+    const sessions = new Map([['s1', new Map([['r', 1]])]]);
+    for (const bySession of [new Map<string, Map<string, number>>(), sessions]) {
+      expect(buildSessionAwareFatal(bySession, other)).toContain('in a terminal');
+      expect(buildSessionAwareFatal(bySession, other, false)).not.toContain('in a terminal');
+    }
+  });
 
   it.each([
     ['linux', 'shared/rules/r.md', false],
     ['win32', 'shared/rules/r.md', true],
     ['win32', 'shared/mine/x.md', true],
-  ])('on %s for %s is the local one: %3$s', async (platform, file, isLocal) => {
+  ])('on %s for %s is the local one or not', async (platform, file, isLocal) => {
     const local = put(locals()[file]);
     vi.spyOn(process, 'platform', 'get').mockReturnValue(platform as NodeJS.Platform);
     const text = await said(file);
     expect(text).toContain(
-      `Remove the secret from ${isLocal ? local : join(repo, file)} yourself.`,
+      `Remove the secret from ${isLocal ? local : join(repo, file)} yourself, then push again.`,
     );
     expect(text).not.toContain('in a terminal');
   });
@@ -130,7 +170,7 @@ describe('the file a stopped push names', () => {
     'hosts/test-host.json',
   ])('is the one in the sync repo for %s when this machine has no copy', async (file) => {
     const text = await said(file);
-    expect(text).toContain(`Remove the secret from ${join(repo, file)} yourself.`);
+    expect(text).toContain(`Remove the secret from ${join(repo, file)} yourself, then `);
     expect(text).not.toContain('in a terminal');
   });
 
@@ -138,6 +178,8 @@ describe('the file a stopped push names', () => {
     writeFileSync(join(repo, 'path-map.json'), '{');
     put(locals()['shared/projects/p/memory/n.md']);
     const file = 'shared/projects/p/memory/n.md';
-    expect(await said(file)).toContain(`Remove the secret from ${join(repo, file)} yourself.`);
+    expect(await said(file)).toContain(
+      `Remove the secret from ${join(repo, file)} yourself, then `,
+    );
   });
 });

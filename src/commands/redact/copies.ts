@@ -1,0 +1,123 @@
+/**
+ * Finds copies of a redacted secret that gitleaks does not report, such as the value of an API key
+ * without the key name next to it.
+ */
+
+import { readFileSync } from 'node:fs';
+import { dirname, join, relative } from 'node:path';
+
+import { repoHome } from '../../core/config.ts';
+import { textsFrom, textsInGit, withoutAllowed } from '../push/allow-entries.ts';
+import type { Finding, ScanFn } from '../push/gitleaks.scan.ts';
+import type { RedactFinding } from './core.ts';
+import { type DirtyFile, findLeft, secretOf } from './subtree.ts';
+
+/** Shorter values also turn up as ordinary text. */
+const MIN_LENGTH = 8;
+
+/** A value as it can stand in a file: as reported, and with one level of JSON escapes more or less. */
+function formsOf(value: string): Set<string> {
+  const forms = new Set([value, JSON.stringify(value).slice(1, -1)]);
+  try {
+    forms.add(String(JSON.parse(`"${value}"`)));
+  } catch {
+    // Not a value with JSON escapes.
+  }
+  return new Set([...forms].filter((form) => form.length >= MIN_LENGTH));
+}
+
+/** The numbers of the lines on which `form` starts, each once. */
+function linesWith(text: string, form: string): Set<number> {
+  const lines = new Set<number>();
+  let line = 1;
+  let from = 0;
+  for (let at = text.indexOf(form); at !== -1; at = text.indexOf(form, at + 1)) {
+    line += text.slice(from, at).split('\n').length - 1;
+    from = at;
+    lines.add(line);
+  }
+  return lines;
+}
+
+/**
+ * Find the values of `targets` in a text, apart from what nomad put in place of a secret.
+ *
+ * @param text Redacted text.
+ * @param targets The findings that were to go.
+ * @returns One finding for each value and line.
+ */
+export function copiesIn(text: string, targets: readonly RedactFinding[]): RedactFinding[] {
+  const plain = text.replace(/\[REDACTED:[^\]\r\n]*\]/g, (token) => '\0'.repeat(token.length));
+  const byValue = new Map(targets.map((f) => [secretOf(f), f]));
+  return [...byValue].flatMap(([value, f]) => {
+    const lines = new Set([...formsOf(value)].flatMap((form) => [...linesWith(plain, form)]));
+    return [...lines].sort((a, b) => a - b).map((StartLine) => ({ ...f, StartLine }));
+  });
+}
+
+/**
+ * {@link copiesIn} for a file, without the lines where an allow entry covers the same rule.
+ *
+ * @param path The redacted file.
+ * @param stagedRel Repo path push stages it at.
+ * @param targets The findings that were to go.
+ */
+export function copiesLeft(
+  path: string,
+  stagedRel: string,
+  targets: readonly RedactFinding[],
+): RedactFinding[] {
+  const bytes = readFileSync(path);
+  const file = stagedRel.replaceAll('\\', '/');
+  const found = copiesIn(bytes.toString(), targets).map((f): Finding => ({
+    ...f,
+    File: file,
+    EndLine: f.StartLine,
+    StartColumn: 1,
+    EndColumn: 1,
+    Fingerprint: `${file}:${f.RuleID}:${f.StartLine}`,
+  }));
+  const repo = repoHome();
+  return withoutAllowed(
+    found,
+    repo,
+    textsFrom(() => bytes),
+    textsInGit(repo, 'HEAD'),
+  );
+}
+
+/**
+ * Look for what was redacted in every file of a session: with a new scan of each redacted file, and
+ * by its value in all of them.
+ *
+ * @param mainPath Absolute path to the main transcript.
+ * @param subtreeFiles The session's other files.
+ * @param dirty The files that were redacted, with what was to go.
+ * @param opts Scan seam and staged dir, as for `applySubtreeRedactions`.
+ * @returns `left`: the files that still hold a secret. `unchecked`: those that could not be checked.
+ */
+export function recheckSession(
+  mainPath: string,
+  subtreeFiles: readonly string[],
+  dirty: readonly DirtyFile[],
+  { scan, stagedDir }: { scan: ScanFn; stagedDir: string },
+): { left: DirtyFile[]; unchecked: string[] } {
+  const targets = dirty.flatMap((e) => e.findings);
+  const left: DirtyFile[] = [];
+  const unchecked: string[] = [];
+  for (const path of [mainPath, ...subtreeFiles]) {
+    const stagedRel = join(stagedDir, relative(dirname(mainPath), path));
+    const own = dirty.find((e) => e.path === path);
+    const found = own === undefined ? [] : findLeft(path, stagedRel, own.findings, scan);
+    try {
+      if (found === null) throw new Error('scan failed');
+      const isNew = (copy: RedactFinding): boolean =>
+        !found.some((f) => f.StartLine === copy.StartLine && secretOf(f) === secretOf(copy));
+      const findings = [...found, ...copiesLeft(path, stagedRel, targets).filter(isNew)];
+      if (findings.length > 0) left.push({ path, findings });
+    } catch {
+      unchecked.push(path);
+    }
+  }
+  return { left, unchecked };
+}

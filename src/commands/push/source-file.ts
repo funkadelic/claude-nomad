@@ -19,7 +19,7 @@ export type ExtraFile = { local: string; localRoot: string };
  * @returns `null` when this machine does not sync it.
  * @throws {NomadFatal} When `path-map.json` has an unsafe name or path for the project.
  */
-export function extraFileOf(f: Finding, map: PathMap): ExtraFile | null {
+export function extraFileOf(f: Pick<Finding, 'File'>, map: PathMap): ExtraFile | null {
   const targets = eachExtrasTarget(
     { map, extrasMap: map.extras ?? {} },
     { unmapped: 0, skipped: 0 },
@@ -38,8 +38,19 @@ export function extraFileOf(f: Finding, map: PathMap): ExtraFile | null {
   return null;
 }
 
+/**
+ * What to do after editing a file by hand. Push skips a session file or memory note that is back to
+ * what it last sent, and would keep the old copy in the sync repo; a full scan copies it.
+ *
+ * @param repoPath - The file's path in the sync repo.
+ */
+export const thenPush = (repoPath: string): string =>
+  /^shared[/\\]projects[/\\]/.test(repoPath)
+    ? ', then run nomad push --full-scan'
+    : ', then push again';
+
 /** Where push copies the finding's file from, or `undefined` when the sync repo has the only copy. */
-function sourceOf(f: Finding, map: PathMap): string | undefined {
+function sourceOf(f: Pick<Finding, 'File'>, map: PathMap): string | undefined {
   const [root, top, ...rest] = f.File.split('/');
   if (root !== 'shared') return undefined;
   if (top === 'extras') return extraFileOf(f, map)?.local;
@@ -61,7 +72,10 @@ function sourceOf(f: Finding, map: PathMap): string | undefined {
  * @param map - Parsed `path-map.json`.
  * @returns Its absolute path, and whether it is this machine's own copy, not the sync repo's.
  */
-export function fileToEdit(f: Finding, map: PathMap): { path: string; isLocal: boolean } {
+export function fileToEdit(
+  f: Pick<Finding, 'File'>,
+  map: PathMap,
+): { path: string; isLocal: boolean } {
   const source = sourceOf(f, map);
   return source !== undefined && classifyPresence(source) !== 'absent'
     ? { path: source, isLocal: true }

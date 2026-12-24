@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
   existsSync,
   mkdirSync,
@@ -5,6 +6,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -114,7 +116,7 @@ describe('nomad redact checks the files again', () => {
     put('', `${encoded('SECRET-one')}\n`);
     const said = await redact();
     expect(process.exitCode).toBe(EXIT.GENERIC_FAILURE);
-    expect(said).toContain('1 of 1 finding(s) are still there');
+    expect(said).toContain('1 left:');
     expect(said).not.toContain('redacted 1');
   });
 
@@ -124,7 +126,7 @@ describe('nomad redact checks the files again', () => {
     const tool = put('tool-results/o.txt', 'SECRET-four\n');
     const said = await redact();
     expect(process.exitCode).toBe(EXIT.GENERIC_FAILURE);
-    expect(said).toContain('2 of 4 finding(s) are still there');
+    expect(said).toContain('2 left:');
     expect(said).toContain(`${main}  line 2 [fake-rule]`);
     expect(said).toContain(`${agent}  line 3 [fake-rule]`);
     expect(said).not.toContain(`${tool}  line`);
@@ -152,6 +154,7 @@ describe('nomad redact checks the files again', () => {
     const said = await redact({}, secondScan(then));
     expect(process.exitCode).toBe(EXIT.GENERIC_FAILURE);
     expect(said).toContain(`could not scan ${main} again`);
+    expect(said).toContain('Wait 5 minutes, then run nomad redact s1 again');
     expect(said).not.toContain('redacted 1');
   });
 
@@ -182,7 +185,7 @@ describe('nomad redact checks the files again', () => {
     put('', `OTHER-one ${encoded('SECRET-one')}\n`);
     const said = await redact({ rule: 'fake-rule' });
     expect(process.exitCode).toBe(EXIT.GENERIC_FAILURE);
-    expect(said).toContain('1 of 1 finding(s) are still there');
+    expect(said).toContain('1 left:');
     expect(said).not.toContain('[other-rule]');
   });
 
@@ -209,4 +212,70 @@ describe('nomad redact checks the files again', () => {
     expect(said).toContain('ENOENT');
     expect(said).not.toContain('originals');
   });
+
+  /** `scan` that reports a value only next to its key, as the rule for API keys does. */
+  const keyed: ScanFn = (path) =>
+    scan(path)!.filter((f) =>
+      readFileSync(path, 'utf8').split('\n')[f.StartLine - 1].includes(`key=${f.Match}`),
+    );
+
+  it('fails for a copy that the scanner does not report, in any file of the session', async () => {
+    put('', 'key=SECRET-one\n\nwas SECRET-one, SECRET-one ok\n');
+    const tool = put('tool-results/o.txt', '\nagain SECRET-one\n');
+    // The match has the key in it, so a bare value is not replaced.
+    const said = await redact({}, (path) =>
+      keyed(path)!.map((f) => ({ ...f, Match: `key=${f.Match}` })),
+    );
+    expect(process.exitCode).toBe(EXIT.GENERIC_FAILURE);
+    expect(said).toContain('2 left:');
+    expect(said).toContain(`${main}  line 3 [fake-rule]`);
+    expect(said).toContain(`${tool}  line 2 [fake-rule]`);
+    expect(said).toContain('then run nomad push --full-scan');
+    expect(readFileSync(main, 'utf8')).toContain('was SECRET-one, SECRET-one ok');
+  });
+
+  it('names a value only once when the second scan reports it too', async () => {
+    const tool = put('tool-results/o.txt', 'SECRET-one\n');
+    const said = await redact({}, (path) =>
+      path === tool ? scan(path)!.map((f) => ({ ...f, Match: 'not there' })) : scan(path),
+    );
+    expect(process.exitCode).toBe(EXIT.GENERIC_FAILURE);
+    expect(said).toContain('1 left:');
+  });
+
+  it('is not stopped by a copy that an allow entry covers', async () => {
+    put('', 'key=SECRET-one\nallowed SECRET-one\n');
+    const file = 'shared/projects/p/s1.jsonl';
+    const entry = `${file}:fake-rule:2`;
+    const text = `${file}\0fake-rule\0allowed SECRET-one\n`;
+    const hash = createHash('sha256').update(text).digest('hex');
+    writeFileSync(join(root, '.gitleaksignore'), `# nomad-allow ${hash} ${entry}\n${entry}\n`);
+    const said = await redact({}, (path) =>
+      keyed(path)!.map((f) => ({ ...f, Match: `key=${f.Match}` })),
+    );
+    expect(process.exitCode).toBeUndefined();
+    expect(said).toContain('redacted 1 finding(s)');
+  });
+
+  it('warns about such a copy in a dry run', async () => {
+    put('', 'key=SECRET-one\n');
+    const tool = put('tool-results/o.txt', 'SECRET-one\n');
+    const said = await redact({ dryRun: true }, keyed);
+    expect(said).toContain(`may not be able to remove every secret from ${tool}.`);
+  });
+
+  it.skipIf(process.platform === 'win32').each([false, true])(
+    'refuses a transcript that is a link, and changes nothing (dry run: %s)',
+    async (dryRun) => {
+      const real = join(root, 'real.jsonl');
+      writeFileSync(real, 'SECRET-one\n');
+      rmSync(main);
+      symlinkSync(real, main);
+      const said = await redact({ dryRun });
+      expect(process.exitCode).toBe(EXIT.GENERIC_FAILURE);
+      expect(said).toContain(`did not redact session s1: ${main} is a link`);
+      expect(readFileSync(real, 'utf8')).toBe('SECRET-one\n');
+      expect(existsSync(join(root, '.cache', 'claude-nomad', 'backup'))).toBe(false);
+    },
+  );
 });

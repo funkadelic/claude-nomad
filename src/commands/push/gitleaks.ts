@@ -24,7 +24,8 @@ import { gitleaksInstallHint } from './checks.ts';
 import { type Finding, scanStagedTree } from './gitleaks.scan.ts';
 import { NomadFatal } from '../../core/utils.ts';
 import { tolerantMap } from './gitlink-lines.ts';
-import { fileToEdit } from './source-file.ts';
+import { fileToEdit, thenPush } from './source-file.ts';
+import { canRedact } from '../redact/redact.ts';
 
 // Re-export the staged-scan primitives (moved to commands/push/gitleaks.scan.ts to
 // keep both this module and commands/doctor/checks/shared.ts under the 200-line
@@ -161,25 +162,28 @@ const REDACTABLE_PATH = /^shared\/(?:extras\/|skills\/[^/]+\/|projects\/[^/]+\/m
  *
  * @param f The other-bucket finding.
  * @param map Parsed `path-map.json`.
+ * @param isMenuNew Whether the user has not been in the push menu yet, so it is worth naming.
  * @returns The hint, ready for inclusion in the FATAL message.
  */
 // Exported only for direct unit tests (dynamic import in commands/push/gitleaks.test.ts).
 // fallow-ignore-next-line unused-export
-export function otherFindingHint(f: Finding, map: PathMap = tolerantMap(repoHome())): string {
+export function otherFindingHint(
+  f: Finding,
+  map: PathMap = tolerantMap(repoHome()),
+  isMenuNew = true,
+): string {
   const { path, isLocal } = fileToEdit(f, map);
-  const shown = escapeUnsafe(path);
+  const edit = `the secret from ${escapeUnsafe(path)} yourself${thenPush(f.File)}.`;
   const sid = SESSION_FILE_PATH.exec(f.File)?.[1];
   if (sid !== undefined) {
-    return (
-      `  Recover with: nomad drop-session ${sid}  (or: nomad redact ${sid})\n` +
-      `  Or remove the secret from ${shown} yourself.`
-    );
+    const redact = canRedact(sid) ? `  (or: nomad redact ${sid})` : '';
+    return `  Recover with: nomad drop-session ${sid}${redact}\n  Or remove ${edit}`;
   }
   const menu =
-    isLocal && REDACTABLE_PATH.test(f.File)
-      ? ' Or run nomad push in a terminal, which can redact it for you.'
+    isMenuNew && isLocal && REDACTABLE_PATH.test(f.File)
+      ? ' Or run nomad push in a terminal: the menu offers Redact if nomad can change the file.'
       : '';
-  return `  Remove the secret from ${shown} yourself.${menu}`;
+  return `  Remove ${edit}${menu}`;
 }
 
 /**
@@ -190,13 +194,14 @@ export function otherFindingHint(f: Finding, map: PathMap = tolerantMap(repoHome
  * not). Reads `path-map.json` to name the files to edit.
  *
  * @param other - Non-session findings.
+ * @param isMenuNew - See `otherFindingHint`.
  * @returns The rendered rows (two per finding).
  */
-function renderOtherFindings(other: Finding[]): string[] {
+function renderOtherFindings(other: Finding[], isMenuNew: boolean): string[] {
   const lines: string[] = [];
   const map = tolerantMap(repoHome());
   for (const f of other) {
-    lines.push(formatOtherFinding(f), otherFindingHint(f, map));
+    lines.push(formatOtherFinding(f), otherFindingHint(f, map, isMenuNew));
   }
   return lines;
 }
@@ -224,11 +229,13 @@ function renderOtherFindings(other: Finding[]): string[] {
  *
  * @param bySession - Map of session id to per-RuleID counts (from `partitionFindings`).
  * @param other - Non-session findings for the `Also found:` block.
+ * @param isMenuNew - `false` once the user has answered the push menu.
  * @returns The formatted FATAL message string.
  */
 export function buildSessionAwareFatal(
   bySession: Map<string, Map<string, number>>,
   other: Finding[],
+  isMenuNew = true,
 ): string {
   if (bySession.size === 0 && other.length === 0) return LEGACY_FATAL;
   const lines: string[] = [];
@@ -248,12 +255,12 @@ export function buildSessionAwareFatal(
       );
     }
     if (other.length > 0) {
-      lines.push('', 'Also found:', ...renderOtherFindings(other));
+      lines.push('', 'Also found:', ...renderOtherFindings(other, isMenuNew));
     }
   } else {
     lines.push(
       `gitleaks detected secrets in ${other.length} location(s):`,
-      ...renderOtherFindings(other),
+      ...renderOtherFindings(other, isMenuNew),
     );
   }
   lines.push('', 'After recovery, re-run nomad push.');

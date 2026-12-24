@@ -36,10 +36,11 @@ import {
 } from './actions.ts';
 import { noteScanned } from './allow-gate.ts';
 import { redactBlocker } from './by-hand.ts';
+import { assertNoCopies, notingScan } from './copies-left.ts';
 import { stageAll } from '../../held-files.ts';
 import { redactAllFindings } from './redact-all.ts';
 import { EXIT } from '../../../core/exit-codes.ts';
-import type { ScanFn } from '../gitleaks.scan.ts';
+import type { Finding, ScanFn } from '../gitleaks.scan.ts';
 import { scanFile } from '../gitleaks.scan.ts';
 import { buildSessionAwareFatal, partitionFindings } from '../gitleaks.ts';
 import type { LeakVerdict } from '../leak-verdict.ts';
@@ -262,10 +263,14 @@ export async function resolveLeakFindings(
   const repo = repoHome();
 
   let current = verdict;
+  const redacted = new Map<string, Finding>();
+  const noting = notingScan(scan, redacted);
 
   if (redactAll) {
-    redactAllFindings(current.findings, ts, map, nowMs, scan, rewrites);
-    return applyThenRescan(scanVerdict, repo);
+    redactAllFindings(current.findings, ts, map, nowMs, noting, rewrites);
+    const clean = applyThenRescan(scanVerdict, repo);
+    assertNoCopies(repo, map, [...redacted.values()]);
+    return clean;
   }
 
   if (allowAll) {
@@ -312,10 +317,12 @@ export async function resolveLeakFindings(
       // returns undefined here; an explicit `=== 'skip'` needs no default.
       const unresolved = current.findings.filter((f) => actions.get(findingKey(f)) === 'skip');
       const { bySession, other } = partitionFindings(unresolved);
-      throw new NomadFatal(buildSessionAwareFatal(bySession, other), { code: EXIT.LEAK_BLOCKED });
+      throw new NomadFatal(buildSessionAwareFatal(bySession, other, false), {
+        code: EXIT.LEAK_BLOCKED,
+      });
     }
 
-    const opts = { ts, map, nowMs, repo, scan, rewrites, changedFiles };
+    const opts = { ts, map, nowMs, repo, scan: noting, rewrites, changedFiles };
     dispatchActions(current.findings, actions, opts);
     current = restageAndScan(scanVerdict, repo);
   }
@@ -325,5 +332,6 @@ export async function resolveLeakFindings(
   // verdict to a caller. Re-assert the invariant on the way out: this function
   // never returns a verdict that still reports a leak.
   if (current.leak) throw leakBlockedFatal(current.recovery);
+  assertNoCopies(repo, map, [...redacted.values()]);
   return current;
 }

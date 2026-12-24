@@ -217,29 +217,6 @@ export function findLeft(
   return scan(path, { stagedRel })?.filter((f) => gone.has(secretOf(f))) ?? null;
 }
 
-/**
- * Scan each redacted file of a session again.
- *
- * @param mainPath Absolute path to the main transcript.
- * @param dirty The files that were redacted, with what was to go.
- * @param opts Scan seam and staged dir, as for `applySubtreeRedactions`.
- * @returns `left`: the files that still hold a secret. `unchecked`: those whose scan failed.
- */
-export function recheckFiles(
-  mainPath: string,
-  dirty: readonly DirtyFile[],
-  { scan, stagedDir }: Pick<SubtreeRedactOptions, 'scan' | 'stagedDir'>,
-): { left: DirtyFile[]; unchecked: string[] } {
-  const left: DirtyFile[] = [];
-  const unchecked: string[] = [];
-  for (const { path, findings: targets } of dirty) {
-    const findings = findLeft(path, subtreeStagedRel(mainPath, path, stagedDir), targets, scan);
-    if (findings === null) unchecked.push(path);
-    else if (findings.length > 0) left.push({ path, findings });
-  }
-  return { left, unchecked };
-}
-
 /** Replace all of an open file's content. */
 export function overwrite(fd: number, text: string): void {
   const bytes = Buffer.from(text);

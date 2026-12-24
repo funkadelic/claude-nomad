@@ -7,7 +7,7 @@ import { isExtraFindingPath, preflightExtraRedactable } from './extras.ts';
 import { isMemoryFindingPath, preflightMemoryRedactable } from './memory.ts';
 import { sessionIdFromFinding } from './seams.ts';
 import { isSkillFindingPath, preflightSkillRedactable } from './skills.ts';
-import { fileToEdit } from '../source-file.ts';
+import { fileToEdit, thenPush } from '../source-file.ts';
 
 /** Why Redact cannot clean the file of a finding outside a session, or `null` when it can. */
 function blockerOf(f: Finding, map: PathMap): string | null {
@@ -29,5 +29,5 @@ export function redactBlocker(f: Finding, map: PathMap): string | null {
   const reason = blockerOf(f, map);
   if (reason === null) return null;
   const { path } = fileToEdit(f, map);
-  return escapeUnsafe(`${reason}. Remove the secret from ${path} yourself, then push again`);
+  return escapeUnsafe(`${reason}. Remove the secret from ${path} yourself${thenPush(f.File)}`);
 }
