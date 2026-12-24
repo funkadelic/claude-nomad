@@ -30,6 +30,15 @@ describe('copiesIn', () => {
     },
   );
 
+  const hex = '0123456789abcdef'.repeat(3).slice(0, 40);
+  it.each([
+    ['skips a possible commit hash', 'sourcegraph-access-token', hex, []],
+    ['finds a new Sourcegraph token', 'sourcegraph-access-token', `sgp_${hex}`, [1]],
+    ['finds the same value from another rule', 'generic-api-key', hex, [1]],
+  ])('%s', (_name, RuleID, value, lines) => {
+    expect(linesOf(`at ${value} ok`, { ...target(value), RuleID })).toEqual(lines);
+  });
+
   it.each([
     ['in JSON, reported plain', 'a\\"b-VALUE', 'a"b-VALUE'],
     ['plain, reported in JSON', 'a"b-VALUE', 'a\\"b-VALUE'],

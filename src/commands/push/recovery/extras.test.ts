@@ -13,7 +13,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -676,6 +676,56 @@ describe('Redact for files outside a session', () => {
       const { notingScan } = await import('./copies-left.ts');
       expect(notingScan(() => null, new Map())('x')).toBeNull();
     });
+
+    it('looks for a commit hash only when another rule reports it too', async () => {
+      const { assertNoCopies, notingScan } = await import('./copies-left.ts');
+      const hash = '0123456789abcdef'.repeat(3).slice(0, 40);
+      put(join(repo, 'shared/a.md'), `was ${hash}\n`);
+      git('add', '-A');
+      const check = (...rules: string[]): void => {
+        const values = new Map<string, Finding>();
+        const [found] = scanText(SECRET, 'x');
+        const all = rules.map((RuleID) => ({ ...found, RuleID, Match: hash, Secret: hash }));
+        notingScan(() => all, values)('x');
+        assertNoCopies(repo, map, [...values.values()]);
+      };
+      expect(() => check('sourcegraph-access-token')).not.toThrow();
+      expect(() => check('generic-api-key', 'sourcegraph-access-token')).toThrow(
+        'line 1 [generic-api-key]',
+      );
+    });
+
+    it.each(['session', 'skill', 'project file'])(
+      'replaces every copy of a possible commit hash in both copies of a %s',
+      async (kind) => {
+        const { resolveLeakFindings } = await import('./recovery.ts');
+        const hash = '0123456789abcdef'.repeat(3).slice(0, 40);
+        const [local, staged] = putKind(kind, `"${hash}"\n?access=${hash}&page=2\n`);
+        const file = relative(repo, staged).replaceAll('\\', '/');
+        // As gitleaks does: only a value with a quote after it, which is part of the match.
+        const scanHash = (path: string): Finding[] =>
+          (readFileSync(path, 'utf8').includes(`${hash}"`) ? scanText(SECRET, file) : []).map(
+            (f) => ({ ...f, RuleID: 'sourcegraph-access-token', Match: `${hash}"`, Secret: hash }),
+          );
+        const verdict = (): LeakVerdict => {
+          git('add', '-A');
+          const findings = scanHash(staged);
+          return { leak: findings.length > 0, verdictRow: '', recovery: 'leak', findings };
+        };
+
+        await resolveLeakFindings(verdict(), 'ts-1', map, {
+          redactAll: true,
+          nowMs: () => Date.now() + 3_600_000,
+          scan: scanHash,
+          scanVerdict: verdict,
+        });
+
+        const token = '[REDACTED:sourcegraph-access-token]';
+        for (const path of [local, staged]) {
+          expect(readFileSync(path, 'utf8')).toBe(`"${token}"\n?access=${token}&page=2\n`);
+        }
+      },
+    );
 
     it('stops when git cannot list the files', async () => {
       const { assertNoCopies } = await import('./copies-left.ts');

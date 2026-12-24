@@ -25,7 +25,13 @@ import {
 } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 
-import { applyRedactions, isEachLocated, isRecentlyModified, type RedactFinding } from './core.ts';
+import {
+  applyRedactions,
+  isEachLocated,
+  isRecentlyModified,
+  type RedactFinding,
+  secretOf,
+} from './core.ts';
 import type { ScanFn } from '../push/gitleaks.scan.ts';
 import { backupBeforeWrite } from '../../core/utils.fs.ts';
 import { warn } from '../../core/utils.ts';
@@ -191,12 +197,6 @@ function scanSubtreeFiles(
   }
   return failed;
 }
-
-/** The secret of a finding, or all of the matched text when the report has no secret. */
-export const secretOf = ({
-  Secret = '',
-  Match,
-}: Pick<RedactFinding, 'Secret' | 'Match'>): string => (Secret === '' ? Match : Secret);
 
 /**
  * Scan a rewritten file for the secrets that were to go.

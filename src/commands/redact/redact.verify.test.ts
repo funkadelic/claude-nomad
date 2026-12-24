@@ -243,6 +243,39 @@ describe('nomad redact checks the files again', () => {
     expect(said).toContain('1 left:');
   });
 
+  it('replaces a commit hash the scanner reports, but is not stopped by it elsewhere', async () => {
+    const hash = '0123456789abcdef'.repeat(3).slice(0, 40);
+    put('', `sourcegraph ${hash}\n`);
+    const tool = put('tool-results/o.txt', `commit ${hash}\n`);
+    const said = await redact({}, (path) => {
+      const isThere = path === main && readFileSync(path, 'utf8').includes(hash);
+      const at = { File: path, StartLine: 1, StartColumn: 1, EndColumn: 1, Fingerprint: '' };
+      return isThere ? [{ ...at, RuleID: 'sourcegraph-access-token', Match: hash }] : [];
+    });
+    expect(process.exitCode).toBeUndefined();
+    expect(said).toContain('redacted 1 finding(s)');
+    expect(readFileSync(main, 'utf8')).toBe('sourcegraph [REDACTED:sourcegraph-access-token]\n');
+    expect(readFileSync(tool, 'utf8')).toBe(`commit ${hash}\n`);
+  });
+
+  it('replaces every copy of a possible commit hash in the file the scanner reports it in', async () => {
+    const hash = '0123456789abcdef'.repeat(3).slice(0, 40);
+    put('', `sourcegraph api_key = "${hash}"\n?access=${hash}&page=2\n`);
+    const said = await redact({}, (path) => {
+      // As gitleaks does: only a value with a quote after it, which is part of the match.
+      const isThere = readFileSync(path, 'utf8').includes(`${hash}"`);
+      const at = { File: path, StartLine: 1, StartColumn: 1, EndColumn: 1, Fingerprint: '' };
+      const RuleID = 'sourcegraph-access-token';
+      return isThere ? [{ ...at, RuleID, Match: `${hash}"`, Secret: hash }] : [];
+    });
+    expect(process.exitCode).toBeUndefined();
+    expect(said).toContain('redacted 1 finding(s)');
+    const token = '[REDACTED:sourcegraph-access-token]';
+    expect(readFileSync(main, 'utf8')).toBe(
+      `sourcegraph api_key = "${token}"\n?access=${token}&page=2\n`,
+    );
+  });
+
   it('is not stopped by a copy that an allow entry covers', async () => {
     put('', 'key=SECRET-one\nallowed SECRET-one\n');
     const file = 'shared/projects/p/s1.jsonl';
