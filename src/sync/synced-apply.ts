@@ -34,7 +34,7 @@ import { planKept } from './synced-private.ts';
 import { BATCH, idsOnDisk, type SyncedState } from './synced-state.ts';
 
 /** Copy one file or link to `dst` under `base`, replacing whatever is in the way. */
-function copyEntry(src: string, base: string, dst: string): void {
+export function copyEntry(src: string, base: string, dst: string): void {
   rmSync(obstruction(base, dst) ?? dst, { recursive: true, force: true });
   mkdirSync(dirname(dst), { recursive: true });
   if (lstatSync(src).isSymbolicLink()) return symlinkSync(readlinkSync(src), dst);

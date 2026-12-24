@@ -24,13 +24,25 @@ export function entriesOf(
     const [repoPath, abs] = key.split('\0');
     known.set(looseKey(key), [...(known.get(looseKey(key)) ?? []), { key, repoPath, abs }]);
   }
+  // When another machine shared a folder, the files here can still be old ones an extra brought. If
+  // the extra has the same content upstream, or none, the file here is not known to be old.
+  const fromExtra = new Map<string, (typeof record)[string]>();
+  for (const [key, entry] of Object.entries(record)) {
+    const [repoPath, abs] = key.split('\0');
+    const now = state.theirs.get(repoPath);
+    const isOld = now !== undefined && now !== entry?.hash;
+    if (isOld && root.skills === undefined && repoPath.startsWith('shared/extras/')) {
+      fromExtra.set(abs, entry);
+    }
+  }
   return (at) => {
     const own = record[recordKey(at)];
     if (own) return own;
     const other = known
       .get(looseKey(recordKey(at)))
       ?.find((k) => k.repoPath === at.repoPath || k.abs === at.abs || isOneFile(k.abs, at.abs));
-    return record[other?.key ?? ''] ?? {};
+    const extra = state.theirs.has(at.repoPath) ? fromExtra.get(at.abs) : undefined;
+    return record[other?.key ?? ''] ?? extra ?? {};
   };
 }
 

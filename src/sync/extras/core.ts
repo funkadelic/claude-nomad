@@ -1,10 +1,21 @@
-import { cpSync, existsSync, lstatSync, readFileSync, rmSync } from 'node:fs';
-import { basename, join, relative } from 'node:path';
+import {
+  cpSync,
+  existsSync,
+  lstatSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+} from 'node:fs';
+import { basename, join, relative, sep } from 'node:path';
 
 import {
+  allSharedLinks,
   ALWAYS_NEVER_SYNC,
   CLAUDE_EXTRA_NEVER_SYNC,
   CLAUDE_EXTRA_ROOT_NEVER_SYNC,
+  claudeHome,
+  home,
   HOST,
   isClaudeExtraName,
   isDeniedName,
@@ -21,8 +32,10 @@ import {
   type KeptPaths,
 } from './collision.ts';
 import { assertSafeLocalRoot, assertSafeLogical } from './guards.ts';
+import { lexists } from '../../core/fs-presence.ts';
 import { log } from '../../core/utils.ts';
 import { readPathMap } from '../../core/utils.json.ts';
+import { looseKey } from '../remap.head.ts';
 import { syncedRoot, type SyncedRoot } from '../synced-roots.ts';
 
 export {
@@ -305,12 +318,51 @@ export function extrasRootExcluder(dirname: string): (name: string) => boolean {
   return (name) => claude && isDeniedName(CLAUDE_EXTRA_ROOT_NEVER_SYNC, name);
 }
 
+/** Whether both paths lead to one folder on disk, however they are spelled or linked. */
+function isSameFolder(a: string, b: string): boolean {
+  const [x, y] = [a, b].map((p) => statSync(p, { bigint: true, throwIfNoEntry: false }));
+  if (x === undefined || y === undefined) return false;
+  // Some Windows drives have no file numbers and report 0.
+  if (x.ino === 0n || y.ino === 0n) return realpathSync.native(a) === realpathSync.native(b);
+  return x.ino === y.ino && x.dev === y.dev;
+}
+
+/**
+ * Whether the project's `.claude` is `~/.claude`. A project's link to `~/.claude` is not, and a
+ * folder that cannot be looked up is not either: the step that copies it says what is wrong.
+ */
+function isHomeClaude(localRoot: string): boolean {
+  const local = join(localRoot, '.claude');
+  try {
+    const isReal = lstatSync(local, { throwIfNoEntry: false })?.isDirectory() === true;
+    return isSameFolder(localRoot, home()) || (isReal && isSameFolder(local, claudeHome()));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The names in `~/.claude` that nomad syncs by itself, as `looseKey`. A shared name that the sync
+ * repo does not have is not one of them.
+ */
+function ownedNames(map: PathMap): Set<string> {
+  const shared = allSharedLinks(map, { quiet: true }).filter((name) =>
+    lexists(join(repoHome(), 'shared', name)),
+  );
+  return new Set(['skills', 'settings.json', ...shared].map(looseKey));
+}
+
 /** A project's `.claude` as a synced folder. */
-export function claudeExtraRoot(logical: string, localRoot: string): SyncedRoot {
+export function claudeExtraRoot(logical: string, localRoot: string, map: PathMap): SyncedRoot {
   const repo = `shared/extras/${logical}/.claude`;
   const isRootDenied = extrasRootExcluder('.claude');
   const local = join(localRoot, '.claude');
-  return { ...syncedRoot(local, repo, extrasDenySet('.claude'), isRootDenied), skills: 'skills' };
+  const owned = isHomeClaude(localRoot) ? ownedNames(map) : new Set<string>();
+  return {
+    ...syncedRoot(local, repo, extrasDenySet('.claude'), isRootDenied),
+    isOwned: (rel) => owned.has(looseKey(rel.split(sep)[0])),
+    skills: 'skills',
+  };
 }
 
 /**

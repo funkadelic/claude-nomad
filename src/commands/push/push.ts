@@ -3,6 +3,7 @@ import { join } from 'node:path';
 
 import { allSharedLinks, backupBase, HOST, manifestPath, repoHome } from '../../core/config.ts';
 import { copyStep } from './copy-step.ts';
+import { updateHomeCopies } from './home-copy.ts';
 import { computeConfigHash, readManifest } from './manifest.ts';
 import { readPushStatus, rebaseHolding, reportHeld } from '../held-files.ts';
 import { assertPushPrivate } from './privacy-gate.ts';
@@ -380,7 +381,10 @@ export async function runPushCore(
   copyStep('shared config', dryRun, () => {
     // The sink keeps a dry run from printing a line per shared name, as the real push prints none.
     syncSharedLinksPush(map, ts, { linkNames, synced, dryRun, onPreview: () => undefined });
-    if (!dryRun) stripGsdHooksFromBase(repo, backup);
+    if (dryRun) return;
+    stripGsdHooksFromBase(repo, backup);
+    // Last, as these copies follow what the steps above left in shared/.
+    updateHomeCopies(map, synced, ts);
   });
   const st: PushState = { dryRun, remap, extras, globalConfig: [] };
   guardGitlinks(repo);

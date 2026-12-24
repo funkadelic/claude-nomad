@@ -26,7 +26,7 @@ import { isLiveLink, keepUpstream, pushFiles, unsentRemovals } from '../synced-a
 import { blobsEver } from '../synced-history.ts';
 import { reportRemovals } from '../synced-report.ts';
 import { recordSynced } from '../synced-record.ts';
-import { hasRealFolder, type SyncedRoot } from '../synced-roots.ts';
+import { hasRealFolder, pullRoot, type SyncedRoot } from '../synced-roots.ts';
 import { keepPrivate } from '../synced-private.ts';
 import { idsOnDisk, readForPull, readSynced, type SyncedState } from '../synced-state.ts';
 
@@ -135,7 +135,7 @@ export function remapExtrasPush(
     }),
     (src, dst, { dirname, logical, localRoot }) => {
       if (dirname === '.claude') {
-        return pushClaude(claudeExtraRoot(logical, localRoot), synced, ts, dryRun);
+        return pushClaude(claudeExtraRoot(logical, localRoot, v.map), synced, ts, dryRun);
       }
       if (!existsSync(src)) return false;
       if (dryRun) return true;
@@ -146,6 +146,16 @@ export function remapExtrasPush(
     },
   );
   return { unmapped, skipped, pushed: done, wouldPush: would };
+}
+
+/** Whether `root` is `~/.claude` and that is a link, which a pull must not replace. Warns when so. */
+function isLinkedHome(root: SyncedRoot): boolean {
+  const isLink = lstatSync(root.local, { throwIfNoEntry: false })?.isSymbolicLink() === true;
+  if (!isLink || !root.isOwned('skills')) return false;
+  warn(
+    `${escapeUnsafe(root.local)} is a link, so pull copies nothing from ${escapeUnsafe(root.repo)} into it. Skills, shared folders and settings.json still update`,
+  );
+  return true;
 }
 
 /**
@@ -246,15 +256,17 @@ export function remapExtrasPull(
     //     every extra, not just `.planning`.
     (src, dst, { dirname, logical, localRoot }) => {
       if (!existsSync(src)) return false;
+      const root = dirname === '.claude' ? claudeExtraRoot(logical, localRoot, v.map) : undefined;
+      if (root !== undefined && isLinkedHome(root)) return false;
       if (dryRun) return true;
+      const isRootExcluded = (name: string): boolean =>
+        root?.isOwned(name) === true || extrasRootExcluder(dirname)(name);
       // Snapshot the host-side dst BEFORE the copy step touches it. Anchor on
       // localRoot so the backup tree mirrors the project layout.
-      backupExtrasWrite(dst, ts, localRoot, extrasRootExcluder(dirname));
-      if (dirname === '.claude') {
-        const root = claudeExtraRoot(logical, localRoot);
-        const keep = keepPrivate(root, synced);
+      backupExtrasWrite(dst, ts, localRoot, isRootExcluded);
+      if (root !== undefined) {
+        const keep = keepPrivate(pullRoot(root), synced);
         const removals = unsentRemovals(root, synced);
-        const isRootExcluded = extrasRootExcluder(dirname);
         copyExtrasFilteredPreserving(src, dst, extrasDenySet(dirname), isRootExcluded, keep);
         reportRemovals(removals, ts);
         // Right away, so a later project that fails leaves no old record of this one.

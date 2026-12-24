@@ -520,7 +520,7 @@ describe('a project skill another machine deleted, with changes never sent', () 
     const { unsentRemovals } = await import('./synced-apply.ts');
     const { claudeExtraRoot } = await import('./extras/core.ts');
     const { readForPull } = await import('./synced-state.ts');
-    const root = claudeExtraRoot('p', w.proj);
+    const root = claudeExtraRoot('p', w.proj, { projects: {} });
     expect(unsentRemovals(root, readForPull(w.repo))).toHaveLength(1);
     applyFiles(w.repo, { 'shared/extras/p': 'a file\n' });
     expect(unsentRemovals(root, readForPull(w.repo))).toEqual([]);
@@ -535,7 +535,7 @@ it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
     const { readForPull } = await import('./synced-state.ts');
     const synced = readForPull(w.repo);
     chmodSync(w.proj, 0);
-    const found = unsentRemovals(claudeExtraRoot('p', w.proj), synced);
+    const found = unsentRemovals(claudeExtraRoot('p', w.proj, { projects: {} }), synced);
     chmodSync(w.proj, 0o700);
     expect(found).toEqual([]);
   },

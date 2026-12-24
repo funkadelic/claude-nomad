@@ -183,7 +183,7 @@ function stageExtras(tmpRoot: string, map: PathMap, synced: SyncedState): number
       const src = join(localRoot, name);
       if (!existsSync(src)) continue;
       if (name === '.claude') {
-        staged += stageChanged(claudeExtraRoot(logical, localRoot), synced, tmpRoot);
+        staged += stageChanged(claudeExtraRoot(logical, localRoot, map), synced, tmpRoot);
         continue;
       }
       const dst = join(tmpRoot, 'shared', 'extras', logical, name);
