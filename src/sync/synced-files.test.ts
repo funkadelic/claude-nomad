@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import {
   chmodSync,
+  existsSync,
   linkSync,
   lstatSync,
   mkdirSync,
@@ -9,6 +10,7 @@ import {
   readlinkSync,
   rmSync,
   symlinkSync,
+  truncateSync,
   utimesSync,
   writeFileSync,
 } from 'node:fs';
@@ -16,6 +18,7 @@ import { dirname, join, relative } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import type * as nodeFs from 'node:fs';
 import type * as remapSize from './remap.size.ts';
 import type * as syncedIgnore from './synced-ignore.ts';
 import { g, gitOut } from '../test-support/git.ts';
@@ -36,6 +39,7 @@ import {
 beforeEach(setUpSynced);
 
 afterEach(() => {
+  vi.doUnmock('node:fs');
   vi.doUnmock('./remap.size.ts');
   vi.doUnmock('./synced-ignore.ts');
   tearDownSynced();
@@ -391,6 +395,198 @@ describe.each(TESTED)('push of $name', (folder) => {
     });
   });
 
+  describe('changes made in the sync repo itself', () => {
+    const backups = (): string => join(w.home, '.cache', 'claude-nomad', 'backup');
+    /** Where the last push saved a file of this folder. */
+    const saved = (rel: string): string => {
+      const runs = existsSync(backups()) ? readdirSync(backups()) : [];
+      const last = runs.toSorted((x, y) => Number(x.slice(3)) - Number(y.slice(3))).at(-1);
+      return join(backups(), last ?? 'none', 'repo', repo, rel);
+    };
+    const edit = (files: Record<string, string | null>): void => applyFiles(inRepo('.'), files);
+    const unlessWindows = process.platform === 'win32' ? it.skip : it;
+
+    beforeEach(async () => {
+      mine({ 'x/a.md': 'a\n', 'x/b.md': 'b\n' });
+      await send();
+      rmSync(backups(), { recursive: true, force: true });
+      log.length = 0;
+    });
+
+    const KINDS: [string, () => void, string, string][] = [
+      ['a new file', () => edit({ 'x/new.md': 'hand\n' }), 'x/new.md', 'a\n'],
+      ['an edit', () => edit({ 'x/a.md': 'hand\n' }), 'x/a.md', 'a\n'],
+      [
+        'an edit of a file that changed here too',
+        () => {
+          edit({ 'x/a.md': 'hand\n' });
+          mine({ 'x/a.md': 'mine\n' });
+        },
+        'x/a.md',
+        'mine\n',
+      ],
+      [
+        'staged changes',
+        () => {
+          edit({ 'x/a.md': 'hand\n' });
+          g(['add', '-A'], w.repo);
+        },
+        'x/a.md',
+        'a\n',
+      ],
+      [
+        'a folder in place of a file',
+        () => edit({ 'x/a.md': null, 'x/a.md/c.md': 'hand\n' }),
+        'x/a.md/c.md',
+        'a\n',
+      ],
+      ['a new skill or folder', () => edit({ 'only/S.md': 'hand\n' }), 'only/S.md', 'a\n'],
+    ];
+
+    it.each(KINDS)(
+      'are saved and named before they are undone: %s',
+      async (_n, make, rel, after) => {
+        make();
+        const named = `file versions from the sync repo that were never sent: ${repo}/${rel}. An earlier run of nomad left them there, or someone edited the sync repo by hand. `;
+        const { readSynced } = await import('./synced-state.ts');
+        const before = gitOut(['status', '--porcelain', '-uall'], w.repo);
+        await push(readSynced(w.repo), true);
+        expect(said()).toContain(`would clear ${named}${local()} stays as it is.`);
+        expect(existsSync(backups())).toBe(false);
+        expect(gitOut(['status', '--porcelain', '-uall'], w.repo)).toBe(before);
+
+        await push(readSynced(w.repo));
+
+        expect(readFileSync(saved(rel), 'utf8')).toBe('hand\n');
+        const copies = saved('').slice(0, -repo.length - 1);
+        expect(said()).toContain(
+          `cleared ${named}Copies are in ${copies}. ${local()} stays as it is.`,
+        );
+        expect(readFileSync(inRepo('x/a.md'), 'utf8')).toBe(after);
+        expect(isThere(inRepo('x/new.md')) || isThere(inRepo('only'))).toBe(false);
+
+        log.length = 0;
+        await push(readSynced(w.repo));
+        expect(said()).toBe('');
+      },
+    );
+
+    unlessWindows(
+      'are saved and named when a link or an exec bit is all that changed',
+      async () => {
+        rmSync(inRepo('x/a.md'));
+        symlinkSync('nowhere', inRepo('x/a.md'));
+        chmodSync(inRepo('x/b.md'), 0o755);
+        await copy();
+        expect(said()).toContain(`never sent: ${repo}/x/a.md, ${repo}/x/b.md. `);
+        expect(readlinkSync(saved('x/a.md'))).toBe('nowhere');
+        expect(lstatSync(saved('x/b.md')).mode & 0o100).toBe(0o100);
+        expect(gitOut(['status', '--porcelain'], w.repo)).toBe('');
+      },
+    );
+
+    unlessWindows('are named with nothing a terminal would act on', async () => {
+      edit({ 'x/\u001b[2Jn.md': 'hand\n' });
+      await copy();
+      expect(said()).toContain('never sent');
+      expect(said()).not.toContain('\u001b');
+    });
+
+    unlessWindows('are undone without a word when they are neither files nor links', async () => {
+      edit({ 'x/new.md': 'hand\n' });
+      execFileSync('mkfifo', [join(local(), 'pipe')]);
+      if (name === 'skills') execFileSync('mkfifo', [inRepo('x/pipe')]);
+      await copy();
+      expect(said()).toContain(`never sent: ${repo}/x/new.md. `);
+      expect(isThere(inRepo('x/pipe'))).toBe(false);
+    });
+
+    it('are named by folder for a clone', async () => {
+      edit({ 'x/clone/S.md': 'hand\n' });
+      g(['init', '-q'], inRepo('x/clone'));
+      await copy();
+      expect(said()).toContain(`never sent: ${repo}/x/clone/. `);
+      expect(readFileSync(saved('x/clone/S.md'), 'utf8')).toBe('hand\n');
+      expect(isThere(inRepo('x/clone'))).toBe(false);
+    });
+
+    it('get no message when nothing is lost', async () => {
+      edit({ 'x/a.md': 'mine\n', 'x/b.md': null, 'x/new.md': 'new\n', 'x/.gitkeep': '' });
+      mine({ 'x/a.md': 'mine\n', 'x/new.md': 'new\n' });
+      await copy();
+      expect(said()).toBe('');
+      expect(readFileSync(inRepo('x/b.md'), 'utf8')).toBe('b\n');
+      // An ordinary edit on this machine replaces the synced version, which git has.
+      mine({ 'x/b.md': 'mine\n' });
+      await copy();
+      expect(said()).toBe('');
+      if (name === 'skills') expect(existsSync(backups())).toBe(false);
+    });
+
+    describe('in a file that is too large to read', () => {
+      const LARGE = 100 * 1024 * 1024 + 1;
+
+      it('are saved and named', async () => {
+        vi.resetModules();
+        // Node refuses to read a file from 2 GiB on.
+        vi.doMock('node:fs', async (importOriginal) => {
+          const actual = await importOriginal<typeof nodeFs>();
+          const readFile = (...args: Parameters<typeof readFileSync>): unknown => {
+            if (typeof args[0] === 'string' && actual.lstatSync(args[0]).size >= LARGE) {
+              throw new RangeError('File size is greater than 2 GiB');
+            }
+            return actual.readFileSync(...args);
+          };
+          return { ...actual, readFileSync: readFile };
+        });
+        for (const file of ['x/a.md', 'x/b.md']) truncateSync(inRepo(file), LARGE);
+        mine({ 'x/b.md': null });
+        const { readSynced } = await import('./synced-state.ts');
+        await push(readSynced(w.repo));
+        expect(said()).toContain(`never sent: ${repo}/x/a.md, ${repo}/x/b.md. `);
+        expect(isThere(inRepo('x/b.md'))).toBe(false);
+        expect(lstatSync(saved('x/a.md')).size).toBe(LARGE);
+        expect(readFileSync(inRepo('x/a.md'), 'utf8')).toBe('a\n');
+      });
+
+      it('get no message when this machine has the same file', async () => {
+        edit({ 'x/big': '' });
+        mine({ 'x/big': '' });
+        for (const file of [inRepo('x/big'), join(local(), 'x', 'big')]) truncateSync(file, LARGE);
+        const { readSynced } = await import('./synced-state.ts');
+        await push(readSynced(w.repo));
+        expect(said()).toBe('');
+      });
+    });
+
+    it('are not said to be undone in the preview of a sync, whose pull takes them over', async () => {
+      edit({ 'x/a.md': 'hand\n' });
+      const { readSynced } = await import('./synced-state.ts');
+      await push({ ...readSynced(w.repo), isPulledFirst: true }, true);
+      expect(said()).toBe('');
+    });
+
+    it('are saved without a word where git ignores the file, as nomad copies those too', async () => {
+      applyFiles(join(w.repo, '.git', 'info'), { exclude: '*.log\n' });
+      mine({ 'x/n.log': 'one\n' });
+      await copy();
+      mine({ 'x/n.log': 'two\n' });
+      await copy();
+      expect(said()).toBe('');
+      expect(readFileSync(saved('x/n.log'), 'utf8')).toBe('one\n');
+      expect(readFileSync(inRepo('x/n.log'), 'utf8')).toBe('two\n');
+    });
+
+    unlessWindows('stay when they were made through a link to that folder', async () => {
+      rmSync(join(local(), 'x'), { recursive: true });
+      symlinkSync(inRepo('x'), join(local(), 'x'));
+      edit({ 'x/a.md': 'hand\n' });
+      await copy();
+      expect(said()).toBe('');
+      expect(readFileSync(inRepo('x/a.md'), 'utf8')).toBe('hand\n');
+    });
+  });
+
   describe('what a stopped push left in the sync repo', () => {
     beforeEach(async () => {
       mine({ 'x/a.md': 'base\n' });
@@ -555,6 +751,20 @@ describe.each(TESTED)('push of $name', (folder) => {
       const synced = await send();
       expect([synced.left, synced.replaced]).toEqual([1, []]);
       expect(w.inOrigin(repo)['x/a.md']).toBe('theirs');
+    });
+
+    it('asks git about them once when this machine and the sync repo have the same copy', async () => {
+      g(['config', 'core.autocrlf', 'true'], w.repo);
+      mine({ 'x/a.md': 'one\r\ntwo\r\n' });
+      await send();
+      const trace = join(tmp, 'trace');
+      vi.stubEnv('GIT_TRACE2_EVENT', trace);
+      const { readSynced } = await import('./synced-state.ts');
+      await push(readSynced(w.repo), true);
+      vi.stubEnv('GIT_TRACE2_EVENT', undefined);
+      const calls = readFileSync(trace, 'utf8').split('\n');
+      const asked = calls.filter((c) => c.includes('"event":"start"') && c.includes('check-attr'));
+      expect(asked).toHaveLength(1);
     });
 
     it('a CRLF-only edit is sent where git stores line endings as they are', async () => {

@@ -336,6 +336,24 @@ describe('idsOnDisk', () => {
     }
   });
 
+  it('gives only the plain id when that is wanted and one is enough', async () => {
+    const { idsOnDisk, readSynced } = await load();
+    g(['config', 'core.autocrlf', 'true'], w.repo);
+    const state = readSynced(w.repo);
+    const [crlf, lf] = ['crlf', 'lf'].map((name) => join(w.repo, name));
+    writeFileSync(crlf, 'one\r\n');
+    writeFileSync(lf, 'one\n');
+    const [[crlfId], [lfId]] = idsOnDisk(
+      state,
+      [crlf, lf].map((abs) => ({ abs, repoPath: 'shared/a.md', wanted: [] })),
+    );
+    const ids = (wanted: string[], isOneEnough?: boolean): string[] =>
+      idsOnDisk(state, [{ abs: crlf, repoPath: 'shared/a.md', wanted }], isOneEnough)[0];
+    expect(ids([crlfId, lfId])).toEqual([crlfId, lfId]);
+    expect(ids([crlfId, lfId], true)).toEqual([crlfId]);
+    expect(ids([lfId], true)).toEqual([crlfId, lfId]);
+  });
+
   it('on native Windows ignores modes and reads a link target with forward slashes', async () => {
     const platform = vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
     vi.stubEnv('USERPROFILE', w.home);

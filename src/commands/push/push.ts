@@ -271,6 +271,7 @@ function toPushCoreResult(
  *   all mapped transcripts.
  * @param opts.compose - Composing-caller render mode; see above.
  * @param opts.privacyChecked - The caller already ran `assertPushPrivate`.
+ * @param opts.isPulledFirst - A dry run for a sync, whose real run pulls before it pushes.
  * @returns A `PushCoreResult` tagged `nothing`, `dry`, or `pushed`.
  */
 export async function runPushCore(
@@ -282,6 +283,7 @@ export async function runPushCore(
     fullScan?: boolean;
     compose?: boolean;
     privacyChecked?: boolean;
+    isPulledFirst?: boolean;
   } = {},
 ): Promise<PushCoreResult> {
   const dryRun = opts.dryRun === true;
@@ -344,6 +346,7 @@ export async function runPushCore(
   assertTracked(repo, true);
   const synced = readSynced(repo);
   synced.lostSessions = lost;
+  synced.isPulledFirst = opts.isPulledFirst === true;
   // remapPush runs BEFORE the empty-status check: it produces the diffs status
   // observes, so swapping the order would short-circuit before anything is staged.
   // Wrapped in a spinner: the recursive cpSync session copy is the longest

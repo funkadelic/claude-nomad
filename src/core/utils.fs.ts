@@ -6,6 +6,7 @@ import {
   lstatSync,
   mkdirSync,
   openSync,
+  readlinkSync,
   renameSync,
   rmdirSync,
   rmSync,
@@ -274,6 +275,10 @@ export function ensureSymlink(linkPath: string, target: string): void {
   log(`linked ${linkPath} -> ${target}`);
 }
 
+/** What to say when `path` could not be saved to `dst`. */
+const backupFailure = (path: string, dst: string, err: unknown): string =>
+  `could not back up ${path} into ${dst} (${errorText(err)}); a partial copy may be left there`;
+
 /**
  * Snapshot `absPath` into `destRoot/<rel>` (where `rel = relative(anchor,
  * absPath)`) before a destructive write. No-op if the source is missing or
@@ -317,10 +322,11 @@ function backupUnder(
       recursive: true,
       force: false,
       preserveTimestamps: true,
+      verbatimSymlinks: true,
       filter: (src) => dirname(src) !== absPath || !skipRoot(basename(src)),
     });
   } catch (err) {
-    const fragment = `could not back up ${absPath} into ${dst} (${errorText(err)}); a partial copy may be left there`;
+    const fragment = backupFailure(absPath, dst, err);
     throw new NomadFatal(hint === undefined ? fragment : `${fragment}. ${hint}`);
   }
   return true;
@@ -355,6 +361,20 @@ export function backupBeforeWrite(absPath: string, ts: string, hint?: string): b
  */
 export function backupRepoWrite(absPath: string, ts: string, repoHome: string): void {
   backupUnder(absPath, repoHome, join(backupBase(), ts, 'repo'));
+}
+
+/** Back up one entry of the sync repo. A link is saved as a link: copying one whose target is gone fails. */
+export function backUp(path: string, ts: string, repo: string): void {
+  if (!lstatSync(path).isSymbolicLink()) return backupRepoWrite(path, ts, repo);
+  const dst = join(backupBase(), ts, 'repo', relative(repo, path));
+  try {
+    // The native Windows mirror may have saved the whole folder earlier in this pull.
+    if (lstatSync(dst, { throwIfNoEntry: false }) !== undefined) return;
+    mkdirSync(dirname(dst), { recursive: true });
+    symlinkSync(readlinkSync(path), dst);
+  } catch (err) {
+    throw new NomadFatal(backupFailure(path, dst, err));
+  }
 }
 
 /**

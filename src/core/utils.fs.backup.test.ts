@@ -1,12 +1,21 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { EXIT } from './exit-codes.ts';
 import { NomadFatal } from './utils.ts';
 import {
+  backUp,
   backupBeforeWrite,
   backupRepoWrite,
   discardEmptyBackupDir,
@@ -196,6 +205,24 @@ describe('backupRepoWrite', () => {
     writeFileSync(outsidePath, '{"a":1}');
     backupRepoWrite(outsidePath, ts, repoHome);
     expect(existsSync(join(testHome, '.cache', 'claude-nomad', 'backup'))).toBe(false);
+  });
+});
+
+describe.skipIf(process.platform === 'win32')('backUp of a link', () => {
+  it('names the link and the reason when it cannot be saved', () => {
+    const home = mkdtempSync(join(tmpdir(), 'nomad-link-backup-'));
+    vi.stubEnv('HOME', home);
+    try {
+      const link = join(home, 'link');
+      symlinkSync('nowhere', link);
+      writeFileSync(join(home, '.cache'), 'in the way');
+      const save = (): void => backUp(link, 'ts', home);
+      expect(save).toThrow(NomadFatal);
+      expect(save).toThrow(`could not back up ${link} into `);
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 });
 

@@ -9,6 +9,7 @@ import { join, sep } from 'node:path';
 
 import { allSharedLinks, type PathMap } from '../../core/config.ts';
 import { lexists } from '../../core/fs-presence.ts';
+import { backUp } from '../../core/utils.fs.ts';
 import { gitCaptureRaw } from '../../core/utils.ts';
 import { claudeExtraRoot, eachExtrasTarget, loadValidatedExtras } from '../../sync/extras/core.ts';
 import { pruneEmptyDirs } from '../../sync/remap.mirror.ts';
@@ -17,7 +18,7 @@ import { listFiles } from '../../sync/remap.size.ts';
 import { isRootSkillExcluded } from '../../sync/skills-sync.ts';
 import { isStarterContent, isStarterUpstream } from '../../sync/starter-content.ts';
 import { copyEntry } from '../../sync/synced-apply.ts';
-import { backUp, isSameContent } from '../../sync/synced-clean.ts';
+import { isSameContent } from '../../sync/synced-clean.ts';
 import { blobsEver } from '../../sync/synced-history.ts';
 import { recordKey, upstreamFiles, type SyncedRoot } from '../../sync/synced-roots.ts';
 import { orStop, type SyncedState } from '../../sync/synced-state.ts';
