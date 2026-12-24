@@ -10,6 +10,16 @@ export type RedactFinding = {
   Secret?: string;
 };
 
+/** The secret of a finding, or all of the matched text when the report has no secret. */
+export const secretOf = ({
+  Secret = '',
+  Match,
+}: Pick<RedactFinding, 'Secret' | 'Match'>): string => (Secret === '' ? Match : Secret);
+
+/** Whether a finding can be a Git commit hash: the Sourcegraph rule takes any of them for a token. */
+export const isMaybeCommit = (f: RedactFinding): boolean =>
+  f.RuleID === 'sourcegraph-access-token' && /^[0-9a-f]{40}$/.test(secretOf(f));
+
 /** A half-open byte interval `[start, end)` derived from a `Match` value. */
 type MatchInterval = {
   start: number;
@@ -24,7 +34,7 @@ type MatchInterval = {
  * value-derived, not column-derived, so they are always correct regardless of
  * gitleaks column alignment. When a finding's
  * `Secret` occurs exactly once inside its `Match`, the interval covers only that
- * secret.
+ * secret. For a possible Git commit hash the secret alone is located.
  *
  * @param content Full file content as a single string.
  * @param findings Array of finding descriptors.
@@ -36,7 +46,8 @@ export function collectMatchIntervals(
 ): MatchInterval[] {
   const intervals: MatchInterval[] = [];
   for (const f of findings) {
-    const match = f.Match;
+    // A copy of a possible commit hash is not looked for later, so find it whatever follows it.
+    const match = isMaybeCommit(f) ? secretOf(f) : f.Match;
     if (match === '') continue;
     // Narrow to the secret: a whole generic-api-key Match spans the closing
     // quote, and replacing it breaks the JSON line it sits in. A secret that

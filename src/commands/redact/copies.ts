@@ -10,8 +10,8 @@ import { repoHome } from '../../core/config.ts';
 import { escapeUnsafe } from '../../core/escape-unsafe.ts';
 import { textsFrom, textsInGit, withoutAllowed } from '../push/allow-entries.ts';
 import type { Finding, ScanFn } from '../push/gitleaks.scan.ts';
-import type { RedactFinding } from './core.ts';
-import { type DirtyFile, findLeft, secretOf } from './subtree.ts';
+import { isMaybeCommit, type RedactFinding, secretOf } from './core.ts';
+import { type DirtyFile, findLeft } from './subtree.ts';
 
 /** Shorter values also turn up as ordinary text. */
 const MIN_LENGTH = 8;
@@ -69,7 +69,7 @@ function linesWith(text: string, form: string): Set<number> {
  */
 export function copiesIn(text: string, targets: readonly RedactFinding[]): RedactFinding[] {
   const plain = text.replace(/\[REDACTED:[^\]\r\n]*\]/g, (token) => '\0'.repeat(token.length));
-  const byValue = new Map(targets.map((f) => [secretOf(f), f]));
+  const byValue = new Map(targets.filter((f) => !isMaybeCommit(f)).map((f) => [secretOf(f), f]));
   return [...byValue].flatMap(([value, f]) => {
     const lines = new Set([...formsOf(value)].flatMap((form) => [...linesWith(plain, form)]));
     return [...lines].sort((a, b) => a - b).map((StartLine) => ({ ...f, StartLine }));

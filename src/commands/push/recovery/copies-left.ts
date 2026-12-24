@@ -7,20 +7,19 @@ import type { PathMap } from '../../../core/config.ts';
 import { EXIT } from '../../../core/exit-codes.ts';
 import { gitCaptureRaw, NomadFatal, warn } from '../../../core/utils.ts';
 import { copiesLeft, listPlaces, NEXT_PUSH } from '../../redact/copies.ts';
-import type { RedactFinding } from '../../redact/core.ts';
-import { secretOf } from '../../redact/subtree.ts';
+import { type RedactFinding, secretOf } from '../../redact/core.ts';
 import { textsInGit } from '../allow-entries.ts';
 import { isGsdDropped } from '../allowlist.ts';
 import type { Finding, ScanFn } from '../gitleaks.scan.ts';
 import { attempt } from '../../save-staged.ts';
 import { fileToEdit, thenPush } from '../source-file.ts';
 
-/** Wrap `scan` so that `values` collects each secret it reports, once. */
+/** Wrap `scan` so that `values` collects each secret it reports, once for each rule. */
 export const notingScan =
   (scan: ScanFn, values: Map<string, Finding>): ScanFn =>
   (path, opts) => {
     const found = scan(path, opts);
-    for (const f of found ?? []) values.set(secretOf(f), f);
+    for (const f of found ?? []) values.set(`${f.RuleID}\0${secretOf(f)}`, f);
     return found;
   };
 

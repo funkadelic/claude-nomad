@@ -86,7 +86,11 @@ Good to know:
   it replaced. If one is still there, for example encoded, or an API key without its name next to
   it, redact exits with an error and lists the file, line and rule. Remove those yourself, then run
   `nomad push --full-scan`. **The next push sends any copy that gitleaks does not see, if it is
-  still there.** Values shorter than 8 characters are not searched for.
+  still there.** Values shorter than 8 characters are not searched for. Neither are values of 40
+  lowercase hex digits that only the `sourcegraph-access-token` rule found, because that rule also
+  reports Git commit hashes. Redact replaces such a value everywhere in the file it was found in. A
+  real key can look like that too, so if the value was a key, search the other files for it
+  yourself.
 - It also exits with an error if that second scan fails. To redact again, wait 5 minutes first.
 - Redact refuses a transcript that is a symbolic link, because the backup would hold only the link.
 - With `--rule`, only secrets of that rule count. Others stay in the file, and push still stops on
@@ -203,8 +207,9 @@ Otherwise nomad scans again, and pushes when the scan is clean. If it finds some
 again.
 
 After Redact, also with `--redact-all`, push searches the files it is about to send for the values
-it replaced. If a copy is left that gitleaks does not see, push stops with exit code 5 and names the
-file and line. If push stops for another reason, it adds this to the message. Remove the copies.
+it replaced, apart from those that [`nomad redact`](#nomad-redact) does not search for either. If a
+copy is left that gitleaks does not see, push stops with exit code 5 and names the file and line. If
+push stops for another reason, it adds this to the message. Remove the copies.
 
 **The next push does not know these values any more, and sends the copies that are still there.** So
 a script must not just run `nomad push --redact-all` again when it exits with 5.
