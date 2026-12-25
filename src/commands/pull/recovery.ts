@@ -128,10 +128,20 @@ function abort(mode: NonNullable<WedgeMode>, repo: string): void {
   // `git merge --abort` forgets those changes before it knows that it can abort. `git reset --merge`
   // moves them to the stash, and only once it has aborted.
   const [aside] = commitsOf(repo, 'MERGE_AUTOSTASH');
-  gitOrFatal(['reset', '--merge'], 'git reset --merge', repo);
-  if (aside === undefined) return;
+  const [oldEntry] = commitsOf(repo, 'refs/stash');
+  try {
+    gitOrFatal(['reset', '--merge'], 'git reset --merge', repo);
+  } finally {
+    // Git can also fail after it aborted, for example when it cannot lock HEAD.
+    const isAborted = commitsOf(repo, 'MERGE_AUTOSTASH').length === 0;
+    if (aside !== undefined && isAborted) putBack(aside, oldEntry, repo);
+  }
+}
+
+/** Apply the changes `aside`, which git moved to the stash, and drop the entry git made for them. */
+function putBack(aside: string, oldEntry: string | undefined, repo: string): void {
   // Git also exits 0 when it could not write to the stash, and then only the ID leads to them.
-  if (commitsOf(repo, 'refs/stash')[0] === aside) {
+  if (aside !== oldEntry && commitsOf(repo, 'refs/stash')[0] === aside) {
     attempt(() => gitCapture(['stash', 'pop', '-q'], repo));
   } else gitOrFatal(['stash', 'apply', '-q', aside], `git stash apply ${aside}`, repo);
 }

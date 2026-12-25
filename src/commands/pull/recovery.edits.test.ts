@@ -394,6 +394,30 @@ describe('uncommitted changes when a forced pull recovers the sync repo', () => 
       expect(stashes()).toBe('On main: older');
     });
 
+    it.each([false, true])(
+      'are put back when git fails after it aborted (cannot write to the stash: %s)',
+      (isLocked) => {
+        getStuckInMerge();
+        const locks = [['HEAD.lock'], ...(isLocked ? [['refs', 'stash.lock']] : [])].map((path) =>
+          join(w.repo, '.git', ...path),
+        );
+        for (const lock of locks) writeFileSync(lock, '');
+        expect(() => recoverForceRemote('merge', w.repo, TS)).toThrow(/reset --merge failed/);
+        expect([read('new'), read('stashed')]).toEqual(['before\n', 'before\n']);
+        for (const lock of locks) rmSync(lock);
+        expect(stashes()).toBe('On main: older');
+      },
+    );
+
+    it('stay in a stash entry that the user made for them', () => {
+      getStuckInMerge();
+      const aside = gitOut(['rev-parse', 'MERGE_AUTOSTASH'], w.repo);
+      g(['stash', 'store', '-m', 'by hand', aside], w.repo);
+      recoverForceRemote('merge', w.repo, TS);
+      expect(saved()).toEqual([inDir(before)]);
+      expect(stashes()).toBe('by hand\nOn main: older');
+    });
+
     it('are named by ID when git can neither put them back nor write to the stash', () => {
       getStuckInMerge();
       const aside = gitOut(['rev-parse', 'MERGE_AUTOSTASH'], w.repo);
