@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { assertSafeLogical } from '../core/config.sharedDirs.guard.ts';
 import { assertSafeLocalRoot } from './extras/guards.ts';
 import { claudeHome, repoHome, HOST } from '../core/config.ts';
+import { lexists } from '../core/fs-presence.ts';
 import { encodePath, readPathMap } from '../core/utils.json.ts';
 
 /**
@@ -24,9 +25,9 @@ function countLocalOnly(src: string, dst: string): number {
     const srcPath = join(src, name);
     if (lstatSync(dstPath).isDirectory()) {
       count += countLocalOnly(srcPath, dstPath);
-    } else if (lstatSync(srcPath, { throwIfNoEntry: false }) === undefined) {
-      // lstat (no symlink follow) so a broken repo-side symlink of the same
-      // name still counts as present, not as a spurious local-only leaf.
+    } else if (!lexists(srcPath)) {
+      // No symlink follow, so a broken repo-side symlink of the same name still
+      // counts as present. A file above it in the repo counts as absent.
       count++;
     }
   }

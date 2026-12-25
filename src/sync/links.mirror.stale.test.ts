@@ -71,6 +71,22 @@ const mirror = async (dryRun = false): Promise<string[]> => {
   return events.map((e) => e.name);
 };
 
+// Only the platform is faked, so links work where the test runs on POSIX.
+it.skipIf(realPlatform === 'win32')(
+  'a pull takes over edits next to a link it leaves out',
+  async () => {
+    await record();
+    applyFiles(claude(), { 'commands/a.md': null, 'commands/b.md': '2\n' });
+    symlinkSync('b.md', join(claude(), 'commands/a.md'));
+    await mirror();
+    expect(lstatSync(inRepo('commands/a.md')).isFile()).toBe(true);
+    expect(readFileSync(inRepo('commands/b.md'), 'utf8')).toBe('2\n');
+    const said = out.join('\n');
+    expect(said).toContain('This pull puts that version here, after a backup');
+    expect(said).not.toContain('push does not send');
+  },
+);
+
 describe('push of a native Windows shared name', () => {
   it.each(['CLAUDE.md', 'commands/a.md'])('%s: keeps what another machine changed', async (f) => {
     await record();

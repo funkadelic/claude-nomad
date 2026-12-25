@@ -24,6 +24,7 @@ import {
   type PathMap,
 } from '../../core/config.ts';
 import {
+  blockedLinks,
   copyExtrasFilteredPreservingBy,
   cpSyncGuarded,
   isRootExcludedEntry,
@@ -40,6 +41,7 @@ import { looseKey } from '../remap.head.ts';
 import { hasRealFolder, syncedRoot, type SyncedRoot } from '../synced-roots.ts';
 
 export {
+  blockedLinks,
   cpSyncGuarded,
   stripCollidingDstSymlinks,
   copyExtrasFilteredPreservingBy,
@@ -179,20 +181,26 @@ export function copyExtrasOverlay(src: string, dst: string): void {
  * @param src - Source directory to copy from.
  * @param dst - Destination path; dst-only files survive unchanged.
  * @param blockSet - Basenames to exclude from the copy (see `extrasDenySet`).
- * @param skip - Files to leave alone in `dst`, by path relative to `src`.
+ * @param skip - Files to leave alone in `dst`, by path relative to `src`. A link where `dst` has a
+ *   file or folder is left out too (`blockedLinks`).
+ * @param isPull - See `blockedLinks`.
  */
 export function copyExtrasOverlayFiltered(
   src: string,
   dst: string,
   blockSet: Set<string>,
   skip: (rel: string) => boolean = () => false,
+  isPull = false,
 ): void {
   const dstStat = lstatSync(dst, { throwIfNoEntry: false });
   if (dstStat !== undefined && !dstStat.isDirectory()) {
     rmSync(dst, { recursive: true, force: true });
   }
-  const isLeft = (name: string, srcPath: string): boolean =>
+  const isSkipped = (name: string, srcPath: string): boolean =>
     isDeniedName(blockSet, name) || skip(relative(src, srcPath));
+  const blocked = blockedLinks(src, dst, isSkipped, isPull);
+  const isLeft = (name: string, srcPath: string): boolean =>
+    isSkipped(name, srcPath) || blocked.has(relative(src, srcPath));
   stripCollidingDstSymlinks(src, dst, isLeft);
   cpSyncGuarded(
     src,
@@ -203,9 +211,9 @@ export function copyExtrasOverlayFiltered(
 }
 
 /**
- * Divergence-skip preserving overlay copy for the `.planning` pull. Behaves
- * exactly like `copyExtrasOverlayFiltered` (filtered overlay, no `rmSync`, so
- * dst-only files survive) with two added guards. A local file where `src` has a
+ * Divergence-skip preserving overlay copy for the `.planning` pull. Like
+ * `copyExtrasOverlayFiltered` a filtered overlay (no `rmSync`, so dst-only
+ * files survive), but with other guards. Links in `src` are copied. A local file where `src` has a
  * link or a folder is replaced, unless `isKept` says to keep it. And any entry
  * whose path relative to `src` is in `divergedSet` is SKIPPED, so a repo-tracked
  * file the host has locally edited (content hash differs) is NOT overwritten.

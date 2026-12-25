@@ -41,6 +41,10 @@ Pull keeps your local copy of:
 - sessions that exist only on this machine, and sessions that grew here since your last push
 - a `.planning/` file or a project's root `CLAUDE.md` that differs from the synced copy (it warns
   you; push to reconcile)
+- a `.planning/` file with changes you never sent that is a link or a folder in the sync repo (it
+  warns you and says what to do)
+- a session or memory file that is a link or a folder in the sync repo, and a folder that is a file or
+  a link there (it warns you and says how to take the synced version)
 
 Your own skills, a project's `.claude` and project memory files work differently: pull takes the
 synced version. A file you changed here is replaced, and in skills and `.claude`, a file the sync
@@ -211,7 +215,7 @@ any project, push deletes [none of them](#when-nothing-is-left-in-a-folder). Wit
 every synced session and tells you how many files that is.
 
 A full scan also copies this machine's other sessions into the sync repo again, and clears what a
-stopped push left behind for sessions that are gone here. Two things to know about links:
+stopped push left behind for sessions that are gone here. What to know about links:
 
 - If a project's own folder under `~/.claude/projects/` is a link or a file, a full scan stops
   before it changes any session. Put the real folder back, then push again. If the link's target is
@@ -220,6 +224,10 @@ stopped push left behind for sessions that are gone here. Two things to know abo
 - If a folder inside a project's session folder is a link (a linked `memory/`, say), a full scan
   replaces that folder in the sync repo with the link. That removes files only another machine had
   in it. Push names them like other replaced files, and backs them up first.
+- A link that leads nowhere, to itself or to a folder that it is in is not sent. The sync repo keeps
+  what it has in that place, and push names the link unless the sync repo has the same one.
+- A relative link is sent as it is, but one that leads out of the project's session folder is sent as
+  a full path.
 
 ### Skills, project `.claude` and shared config
 

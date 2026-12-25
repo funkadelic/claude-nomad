@@ -1,7 +1,8 @@
-import { existsSync, statSync } from 'node:fs';
-import { join, sep } from 'node:path';
+import { existsSync, readlinkSync, statSync } from 'node:fs';
+import { dirname, extname, join, relative, sep } from 'node:path';
 
-import { claudeHome, HOST, type PathMap } from '../../core/config.ts';
+import { claudeHome, HOST, repoHome, type PathMap } from '../../core/config.ts';
+import { lexists } from '../../core/fs-presence.ts';
 import {
   buildManifest,
   diffManifest,
@@ -14,6 +15,36 @@ import {
   shouldFullRescan,
 } from './manifest.ts';
 import { encodePath, readPathMap } from '../../core/utils.json.ts';
+import { warn } from '../../core/utils.ts';
+import { linkToSend } from '../../sync/remap.selective.ts';
+import { isDeadLink } from '../../sync/remap.size.ts';
+import { nameList } from '../../sync/synced-report.ts';
+
+/**
+ * Whether to name the link `src` of the project folder `localDir`, which push does not follow: not
+ * one in a circle, as push lists its files elsewhere, nor when the sync repo has the same link. At
+ * the top, a name without an extension may be a folder, but push never sends a file like `x.lock`.
+ */
+function isWorthNaming(src: string, localDir: string, logical: string): boolean {
+  if (!isDeadLink(src)) return false;
+  const there = join(repoHome(), 'shared', 'projects', logical, relative(localDir, src));
+  try {
+    if (readlinkSync(there) === linkToSend(src, localDir)) return false;
+  } catch {
+    // No link there.
+  }
+  return dirname(src) !== localDir || ['', '.jsonl'].includes(extname(src)) || lexists(there);
+}
+
+/** Name the links push does not send because it cannot follow them. */
+function reportDead(links: string[]): void {
+  if (links.length === 0) return;
+  warn(
+    `push does not send ${links.length} session ${links.length === 1 ? 'link' : 'links'}: ${nameList(links)}. ` +
+      'A link here leads nowhere, or to a folder that it is in. The sync repo keeps what it has in that place. ' +
+      'Fix the link, or put back what it leads to. Or run `nomad pull`: if the sync repo has a file or folder in that place, it replaces the link here.',
+  );
+}
 
 /**
  * Enumerate all source files across every project in the path-map that has a
@@ -23,17 +54,21 @@ import { encodePath, readPathMap } from '../../core/utils.json.ts';
  * skipped.
  *
  * @param map - Parsed path-map, or `null` when `path-map.json` is absent.
- * @returns Map from absolute path to `{size, mtime}`, and the project folders found.
+ * @returns Map from absolute path to `{size, mtime}`, the project folders found, and the links
+ *   push cannot follow.
  */
 function buildCurrentMap(map: PathMap | null): {
   current: Record<string, { size: number; mtime: number }>;
   dirs: string[];
+  dead: string[];
 } {
   const current: Record<string, { size: number; mtime: number }> = {};
   const dirs: string[] = [];
-  if (map === null) return { current, dirs };
+  const dead: string[] = [];
+  const unsent: string[] = [];
+  if (map === null) return { current, dirs, dead };
   const claude = claudeHome();
-  for (const [, hostMap] of Object.entries(map.projects)) {
+  for (const [logical, hostMap] of Object.entries(map.projects)) {
     const localPath = hostMap[HOST];
     if (!localPath) continue;
     // Session transcripts live at ~/.claude/projects/<encodePath(localPath)>/,
@@ -41,12 +76,16 @@ function buildCurrentMap(map: PathMap | null): {
     const localDir = join(claude, 'projects', encodePath(localPath));
     if (!existsSync(localDir)) continue;
     dirs.push(localDir);
-    for (const f of enumerateSourceFiles(localDir)) {
+    const deadHere: string[] = [];
+    for (const f of enumerateSourceFiles(localDir, deadHere)) {
       const st = statSync(f);
       current[f] = { size: st.size, mtime: st.mtimeMs };
     }
+    dead.push(...deadHere);
+    unsent.push(...deadHere.filter((src) => isWorthNaming(src, localDir, logical)));
   }
-  return { current, dirs };
+  reportDead(unsent);
+  return { current, dirs, dead };
 }
 
 /**
@@ -83,7 +122,10 @@ function computePushSelection(
   lost: number;
   newManifest: Manifest;
 } {
-  const { current, dirs } = buildCurrentMap(map);
+  const { current, dirs, dead } = buildCurrentMap(map);
+  /** Whether a dead link hides the file, so nobody can tell if it was deleted. */
+  const isHidden = (key: string): boolean =>
+    !(key in current) && dead.some((link) => key === link || key.startsWith(`${link}${sep}`));
   const known = knownFiles(old);
   const fullRescan = shouldFullRescan(old, scannerVersion, configHash, fullScan);
   const hashCache = new Map<string, string>();
@@ -102,7 +144,7 @@ function computePushSelection(
   // Not `diffManifest`: it reads each entry, and a full rescan must survive a corrupt one.
   // Without a scanner version, only pulls wrote it.
   const gone = old?.scannerVersion
-    ? Object.keys(old.files).filter((k) => !(k in current))
+    ? Object.keys(old.files).filter((k) => !(k in current) && !isHidden(k))
     : undefined;
   const isAnyLeft = Object.keys(known).some((k) => k in current);
   const deleted = isAnyLeft ? gone : gone && [];
@@ -114,13 +156,18 @@ function computePushSelection(
     const hash = delta.changed.has(key) ? cachedHash(key) : known[key].hash;
     files[key] = { size: meta.size, mtime: meta.mtime, hash, blob: known[key]?.blob };
   }
+  // Each stays in its own list: deleting a file that was only pulled must not delete it elsewhere.
+  const pulled: Record<string, ManifestEntry> = {};
+  for (const key of Object.keys(known).filter(isHidden)) {
+    (Object.hasOwn(old!.files, key) ? files : pulled)[key] = known[key];
+  }
   // A full rescan returns NO selection so remapPush and the dry-run preview copy
   // every project in full; `deleted` then says which repo files may go.
   return {
     selection: fullRescan ? undefined : { changed: delta.changed, deleted: deleted! },
     deleted,
     lost,
-    newManifest: buildManifest(files, scannerVersion, configHash),
+    newManifest: { ...buildManifest(files, scannerVersion, configHash), pulled },
   };
 }
 
