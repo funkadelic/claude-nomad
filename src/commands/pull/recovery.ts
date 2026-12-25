@@ -21,7 +21,9 @@
 
 import { backupBase, PUSH_ALLOWED_STATIC } from '../../core/config.ts';
 import { noteHidden } from '../held-files.ts';
+import { commitsOf } from '../repo-names.ts';
 import { saveFirst, savingReplaced } from '../save-replaced.ts';
+import { attempt } from '../save-staged.ts';
 import { fileCount, nameList } from '../../sync/synced-report.ts';
 import { escapeUnsafe } from '../../sync/settings-classify.ts';
 import type { WedgeMode } from './wedge.ts';
@@ -118,6 +120,47 @@ export function freshStrandedBranch(repo: string): string {
 }
 
 /**
+ * Abort the rebase or merge, and put back the changes that git set aside before it. If git refuses, it
+ * still has them. If they do not apply, they stay in the stash.
+ */
+function abort(mode: NonNullable<WedgeMode>, repo: string): void {
+  if (mode === 'rebase') return gitOrFatal(['rebase', '--abort'], 'git rebase --abort', repo);
+  // `git merge --abort` forgets those changes before it knows that it can abort. `git reset --merge`
+  // moves them to the stash, and only once it has aborted.
+  const [aside] = commitsOf(repo, 'MERGE_AUTOSTASH');
+  const [oldEntry] = commitsOf(repo, 'refs/stash');
+  try {
+    gitOrFatal(['reset', '--merge'], 'git reset --merge', repo);
+  } catch (err) {
+    // Git can also fail after it aborted, for example when it cannot lock HEAD.
+    const isAborted = commitsOf(repo, 'MERGE_AUTOSTASH').length === 0;
+    if (aside !== undefined && isAborted && putBack(aside, oldEntry, repo)) {
+      log(
+        'the merge is aborted, and the uncommitted changes that git set aside before it are back in place. You do not need `git stash pop` for them',
+      );
+    }
+    throw err;
+  }
+  if (aside !== undefined) putBack(aside, oldEntry, repo);
+}
+
+/**
+ * Apply the changes `aside`, which git moved to the stash, and drop the entry git made for them.
+ *
+ * @returns Whether they are back. If not, they are still in the stash.
+ */
+function putBack(aside: string, oldEntry: string | undefined, repo: string): boolean {
+  const run = (...args: string[]): boolean =>
+    attempt(() => gitCapture(['stash', ...args], repo)) !== undefined;
+  if (aside !== oldEntry && commitsOf(repo, 'refs/stash')[0] === aside) return run('pop', '-q');
+  // Git also exits 0 when it could not write to the stash, and then only the ID leads to them.
+  if (run('apply', '-q', aside)) return true;
+  return die(
+    `the merge is aborted, but git could not put back the uncommitted changes that it set aside before it. To get them, run \`git stash apply ${aside}\` in ${escapeUnsafe(repo)}. If git says that a file already exists, move that file out of the repo and run it again`,
+  );
+}
+
+/**
  * Recover from a wedged REPO_HOME under `nomad pull --force-remote`.
  *
  * Abort the in-progress rebase or merge, fetch origin/main, run the safety
@@ -150,17 +193,11 @@ export function recoverForceRemote(
   const newestStash = (): string | null =>
     gitProbe(['rev-parse', '--verify', '-q', 'refs/stash'], repo);
   const oldStash = newestStash();
-  savingReplaced(
-    repo,
-    ts,
-    ['HEAD', ...before],
-    () => gitOrFatal([mode, '--abort'], `git ${mode} --abort`, repo),
-    'stuck',
-  );
+  savingReplaced(repo, ts, ['HEAD', ...before], () => abort(mode, repo), 'stuck');
   log(
     `aborted the unfinished ${mode}. If a later step stops, the next \`nomad pull\` starts over as an ordinary pull`,
   );
-  // The abort also exits 0 when it cannot put back what git set aside. It then adds a stash entry.
+  // What git set aside and could not put back is now a stash entry.
   const stash = newestStash();
   if (stash !== null && stash !== oldStash) {
     log(

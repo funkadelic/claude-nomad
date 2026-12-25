@@ -167,7 +167,7 @@ save a copy):
 ```bash
 $ cd ~/claude-nomad
 # Only if you have not run --force-remote (it already aborts the rebase or merge):
-$ git rebase --abort        # or: git merge --abort, if it was a merge
+$ git rebase --abort        # or: git reset --merge, if it was a merge
 
 # Safety check before discarding local state: what would be thrown away?
 $ git log --oneline origin/main..HEAD     # stranded local commits, if any
@@ -179,7 +179,8 @@ $ git status --short                      # uncommitted work only
 $ git branch nomad-rescue HEAD
 ```
 
-Copy out any uncommitted work you need, unless `--force-remote` just saved it. The reset also
+If Git says that your changes are safe in the stash, run `git stash pop` after the pull below.
+Copy out any other uncommitted work you need, unless `--force-remote` just saved it. The reset also
 discards a staged version that differs from the file on disk. To keep one that nomad did not save, run
 `git show :<file> > <copy>`, with a `<copy>` outside the repo. A private file that a
 `.gitignore` hides is also replaced if `origin/main` has a file with the same name, and
