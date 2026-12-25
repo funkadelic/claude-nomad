@@ -129,9 +129,9 @@ export function sharedBaselinePath(): string {
 }
 
 /**
- * Per-host record of the skills, project `.claude` files and, on native Windows, shared files that
- * were last in sync: `~/.cache/claude-nomad/synced-files-<HOST>.json`. Same call-time HOME and
- * HOST-encoding conventions as `sharedBaselinePath()`. Missing means push deletes nothing it cannot
+ * Per-host record of the skills, project files (`.claude`, `.planning`, `CLAUDE.md`) and, on native
+ * Windows, shared files that were last in sync: `~/.cache/claude-nomad/synced-files-<HOST>.json`.
+ * Same call-time HOME and HOST-encoding conventions as `sharedBaselinePath()`. Missing means push deletes nothing it cannot
  * explain.
  */
 export function syncedRecordPath(): string {
