@@ -326,7 +326,10 @@ function recordedRules(repo: string, entry: ManifestEntry | undefined): Buffer |
   }
 }
 
-/** The `.gitignore` files of the folders push copies, as the record has them for this machine. */
+/**
+ * The `.gitignore` files of skills, project `.claude` folders and native Windows shared folders, as the
+ * record has them for this machine. `dropHiddenCopies` returns paths from no other folder.
+ */
 function rulesAtLastSync(repo: string): Rules {
   const state = readSynced(repo);
   const map = join(repo, 'path-map.json');
