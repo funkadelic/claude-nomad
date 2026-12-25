@@ -120,8 +120,11 @@ function followMap(repo: string, before: Before, files: LocalFile[]): string[] {
     if (from === undefined) return [];
     const entry = find(from)!;
     // A folder stays a folder: what is below it has the same path in both.
-    const end = path.length - (from.length - entry.length);
-    return entry.endsWith('/') ? path.slice(0, end) : path;
+    if (!entry.endsWith('/')) return path;
+    // Counted in folders, as the two forms of an accent differ in length.
+    const below = from.split('/').length - bare(entry).split('/').length;
+    const parts = path.split('/');
+    return `${parts.slice(0, parts.length - below).join('/')}/`;
   });
   const paths = added.map(({ path }) => path);
   return [...moved, ...entriesBy(repo, paths, before.rules)];

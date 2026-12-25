@@ -15,7 +15,7 @@ import { die, gitCaptureBuffer, gitCaptureRaw } from '../core/utils.ts';
 import { eachExtrasTarget, extrasDenySet, loadValidatedExtras } from '../sync/extras/core.ts';
 import type { Manifest } from '../sync/manifest.ts';
 import { parentsOf } from '../sync/remap.mirror.ts';
-import { listFiles } from '../sync/remap.size.ts';
+import { isAtOrAbove, listFiles } from '../sync/remap.size.ts';
 import { escapeUnsafe } from '../sync/settings-classify.ts';
 import { skillsRoot } from '../sync/skills-sync.ts';
 import { ignoredIn, rulesFrom, rulesOnDisk } from '../sync/synced-ignore.ts';
@@ -23,6 +23,13 @@ import { recordedRoots } from '../sync/synced-record.ts';
 import { repoPathOf, syncedRoot, treeFiles, type SyncedRoot } from '../sync/synced-roots.ts';
 import { lsTree } from '../sync/synced-state.ts';
 import { rename, respelledFolders } from '../sync/synced-spelling.ts';
+
+/**
+ * A repo path in the form git has. macOS takes both forms of an accent for one name, and can store the
+ * one git does not use. Elsewhere they are two files.
+ */
+export const inGitForm = (path: string): string =>
+  process.platform === 'darwin' ? path.normalize('NFC') : path;
 
 /** Every folder above a repo path, the outermost first. */
 export const foldersOf = (path: string): string[] =>
@@ -86,7 +93,8 @@ function orStop(list: () => string[]): string[] {
 function sessionFiles(local: string, from = ''): string[] {
   const walk = (rel: string, above: string[]): string[] => {
     const real = realpathSync(join(local, rel));
-    if (above.includes(real)) return [];
+    // Push does not follow a link to a folder above, and there can be anything in it.
+    if (above.some((path) => isAtOrAbove(real, path))) return [];
     return readdirSync(real, { withFileTypes: true }).flatMap((entry) => {
       const path = join(rel, entry.name);
       const isFolder = entry.isSymbolicLink() ? isFolderAt(join(local, path)) : entry.isDirectory();
@@ -216,8 +224,7 @@ export function localFiles(repo: string, tracked: ReadonlySet<string>): LocalFil
     const names = new Map([...respelled].map(([there, here]) => [here, there]));
     return rels.map((rel) => {
       const path = repoPathOf(root, rename(rel, names));
-      // macOS can store an accent as a character of its own, and git then has the other form.
-      const composed = path.normalize('NFC');
+      const composed = inGitForm(path);
       return {
         path: !tracked.has(path) && tracked.has(composed) ? composed : path,
         abs: join(root.local, rel),

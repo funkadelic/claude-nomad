@@ -24,7 +24,7 @@ import {
 } from '../core/utils.ts';
 import { escapeUnsafe } from '../sync/settings-classify.ts';
 import { nameList } from '../sync/synced-report.ts';
-import { heldFiles, trackedFiles } from './local-copies.ts';
+import { heldFiles, inGitForm, trackedFiles } from './local-copies.ts';
 import { notingStaged } from './save-staged.ts';
 
 /** Run a git command that stages files, with `input` on its stdin. */
@@ -78,10 +78,9 @@ export const bare = (path: string): string => path.replace(/\/$/, '');
 
 /** A function that finds which of `entries` a repo path is, or is inside. The outermost one wins. */
 export function finder(entries: string[]): (path: string) => string | undefined {
-  // macOS can store an accent as a character of its own, and git then names the other form.
-  const byPath = new Map(entries.map((entry) => [bare(entry).normalize('NFC'), entry]));
+  const byPath = new Map(entries.map((entry) => [inGitForm(bare(entry)), entry]));
   return (path) => {
-    const parts = bare(path).normalize('NFC').split('/');
+    const parts = inGitForm(bare(path)).split('/');
     const at = parts.findIndex((_, i) => byPath.has(parts.slice(0, i + 1).join('/')));
     return at < 0 ? undefined : byPath.get(parts.slice(0, at + 1).join('/'));
   };

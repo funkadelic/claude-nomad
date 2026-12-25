@@ -22,6 +22,7 @@ import {
   heldFiles,
   hiddenHere,
   hiddenPaths,
+  inGitForm,
   isAlwaysCopied,
   type LocalFile,
   type Tree,
@@ -175,14 +176,11 @@ const KEPT_BY_PULL = /^shared\/(projects\/|extras\/[^/]+\/(\.planning\/|CLAUDE\.
  * would be sent once the user deletes both the file here and its line.
  */
 export function dropHeldCopies(repo: string, { paths, entries }: PushStatus): void {
-  // macOS can store an accent as a character of its own, and git then has the other form.
-  const nameOf = (path: string): string => path.normalize('NFC');
-  const kept = new Set(paths.filter((path) => KEPT_BY_PULL.test(path)));
-  const copies = new Map([...kept].map((path) => [nameOf(path), join(repo, path)]));
+  const kept = paths.filter((path) => KEPT_BY_PULL.test(path));
+  const copies = new Map(kept.map((path) => [inGitForm(path), join(repo, path)]));
   orStop(repo, () => {
     for (const { path, abs } of heldFiles(repo, entries)) {
-      // Elsewhere both forms can be two files, and both can lead to one copy.
-      const copy = kept.has(path) ? join(repo, path) : copies.get(nameOf(path));
+      const copy = copies.get(inGitForm(path));
       if (copy === undefined || !lexists(copy)) continue;
       // A link to the copy has no other original.
       if (!leadsTo(abs, copy) && isSameContent(abs, copy)) rmSync(copy);

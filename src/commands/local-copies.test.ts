@@ -434,7 +434,11 @@ it('leaves out lines of the list that lead out of the sync repo', async () => {
   expect(await holdWhile({ 'shared/other.md': 'x\n' })).toEqual(['shared/a.md']);
 });
 
-it('knows a name by either form of an accent', async () => {
+/** macOS takes both forms of an accent for one name; elsewhere they are two. */
+const onMac = (): unknown => vi.spyOn(process, 'platform', 'get').mockReturnValue('darwin');
+
+it('knows a name by either form of an accent on macOS', async () => {
+  onMac();
   setUp(RULES);
   // As macOS can store it, while git there has the other form.
   applyFiles(w.proj, { '.planning/e\u0301.private': 'x\n', '.planning/a\u0301.private': 'x\n' });
@@ -536,6 +540,7 @@ it('removes copies of held files that a pull does not need, unless they are the 
   dropHeldCopies(w.repo, { status: '', paths, entries: paths });
   expect(paths.filter((path) => existsSync(join(w.repo, path)))).toEqual(paths.slice(1));
   // macOS can store an accent as a character of its own, and git then has the other form.
+  onMac();
   const [here, inGit] = (['NFD', 'NFC'] as const).map((form) => 'é.private'.normalize(form));
   applyFiles(sessions, { [`memory/${here}`]: 'x\n' });
   applyFiles(w.repo, { [`${memory}/${inGit}`]: 'x\n' });
@@ -544,22 +549,21 @@ it('removes copies of held files that a pull does not need, unless they are the 
 });
 
 it.each([
-  ['each has a copy', ['NFC', 'NFD']],
-  ['they share one copy', ['NFC']],
-])(
-  'removes copies of two held files whose names differ only in the accent (%s)',
-  async (_, has) => {
-    setUp('');
-    const memory = 'shared/projects/p/memory';
-    const nameIn = (form: string): string => 'é.private'.normalize(form);
-    for (const form of ['NFC', 'NFD']) applyFiles(sessions, { [`memory/${nameIn(form)}`]: 'x\n' });
-    const paths = has.map((form) => `${memory}/${nameIn(form)}`);
-    for (const path of paths) applyFiles(w.repo, { [path]: 'x\n' });
-    const { dropHeldCopies } = await import('./held-clash.ts');
-    dropHeldCopies(w.repo, { status: '', paths, entries: [`${memory}/`] });
-    expect(paths.filter((path) => existsSync(join(w.repo, path)))).toEqual([]);
-  },
-);
+  ['linux', ['NFC', 'NFD']],
+  ['linux', ['NFC']],
+  ['darwin', ['NFC']],
+] as const)('removes copies of files that differ only in the accent (%s, %j)', async (os, has) => {
+  vi.spyOn(process, 'platform', 'get').mockReturnValue(os);
+  setUp('');
+  const memory = 'shared/projects/p/memory';
+  const nameIn = (form: string): string => 'é.private'.normalize(form);
+  for (const form of ['NFC', 'NFD']) applyFiles(sessions, { [`memory/${nameIn(form)}`]: 'x\n' });
+  const paths = has.map((form) => `${memory}/${nameIn(form)}`);
+  for (const path of paths) applyFiles(w.repo, { [path]: 'x\n' });
+  const { dropHeldCopies } = await import('./held-clash.ts');
+  dropHeldCopies(w.repo, { status: '', paths, entries: [`${memory}/`] });
+  expect(paths.filter((path) => existsSync(join(w.repo, path)))).toEqual([]);
+});
 
 it('stops with advice when git or the disk fails', async () => {
   setUp('');
@@ -601,4 +605,49 @@ it.each(['yes', 'TRUE', 'input'])('ignores line endings with autocrlf %s', async
   writeFileSync(abs, 'x\r\n');
   const { withBlob } = await import('../sync/synced-state.ts');
   expect(withBlob(w.repo, [file])).toEqual([file]);
+});
+
+it('keeps a line for each of two files whose names differ only in the accent', async () => {
+  vi.spyOn(process, 'platform', 'get').mockReturnValue('linux');
+  setUp('');
+  const names = ['NFC', 'NFD'].map((form) => 'shared/commands/\u00e9.private'.normalize(form));
+  const { stageAll, writeList } = await import('./held-files.ts');
+  mkdirSync(join(w.repo, '.git', 'info'), { recursive: true });
+  writeList(w.repo, names);
+  expect(await held()).toEqual(names);
+  // The user shares only the first one.
+  writeList(w.repo, names.slice(1));
+  applyFiles(w.repo, Object.fromEntries(names.map((path) => [path, 'x\n'])));
+  stageAll(w.repo);
+  const staged = gitOut(['diff', '--cached', '--name-only', '-z'], w.repo);
+  expect(staged.split('\0').filter(Boolean)).toEqual(names.slice(0, 1));
+});
+
+it('holds a file of a renamed project whose line stands for a folder', async () => {
+  setUp('');
+  applyFiles(sessions, { 'sub/n': 'x\n' });
+  applyFiles(w.repo, { '.git/info/nomad-private': 'shared/projects/p/sub/n/\n' });
+  const map = JSON.stringify({ projects: { q: { 'test-host': w.proj } } });
+  expect(await holdWhile({ 'path-map.json': map })).toContain('shared/projects/q/sub/n/');
+});
+
+it('holds a folder of a renamed project when its line has the other form of an accent', async () => {
+  onMac();
+  const memory = (project: string, form: string): string =>
+    `shared/projects/${project}/memory/${'r\u00e9sum\u00e9'.normalize(form)}/`;
+  setUp('');
+  applyFiles(sessions, { [`memory/${'r\u00e9sum\u00e9'.normalize('NFD')}/n.md`]: 'x\n' });
+  applyFiles(w.repo, { '.git/info/nomad-private': `${memory('p', 'NFC')}\n` });
+  const map = JSON.stringify({ projects: { q: { 'test-host': w.proj } } });
+  expect(await holdWhile({ 'path-map.json': map })).toContain(memory('q', 'NFD'));
+});
+
+it('does not look into a link to a folder above, which push does not follow', async () => {
+  setUp('');
+  applyFiles(sessions, { 'memory/n.md': 'x\n' });
+  symlinkSync(join(w.home, '.claude'), join(sessions, 'memory', 'up'), 'junction');
+  applyFiles(join(w.home, '.claude'), { 'other/n.md': 'x\n' });
+  const { heldFiles } = await import('./local-copies.ts');
+  const found = heldFiles(w.repo, ['shared/projects/p/memory/']);
+  expect(found.map(({ path }) => path)).toEqual(['shared/projects/p/memory/n.md']);
 });
