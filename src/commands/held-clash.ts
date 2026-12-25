@@ -3,7 +3,7 @@
  * can say which of the two should stay, so nomad changes neither.
  */
 
-import { lstatSync, rmSync } from 'node:fs';
+import { existsSync, lstatSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { backUp } from '../core/utils.fs.ts';
@@ -113,6 +113,7 @@ const untrackedIn = (repo: string): LocalFile[] =>
  * @param ts - Backup timestamp of this run.
  */
 export function clearTheWay(repo: string, isPush: boolean, ts: string): void {
+  if (!existsSync(join(repo, '.git'))) return;
   const stopAt = orStop(repo, () => {
     const list = readList(repo);
     const copies = untrackedIn(repo);
@@ -121,8 +122,11 @@ export function clearTheWay(repo: string, isPush: boolean, ts: string): void {
     const [head, tree] = [treeOf(repo), treeOf(repo, incoming)];
     const { same, clash } = compareHeld(repo, copies, tree);
     const near = [...clash, ...same];
-    const names = near.map(({ path }) => path);
-    const originals = new Map(heldFiles(repo, names).map(({ path, abs }) => [path, abs]));
+    const found = heldFiles(
+      repo,
+      near.map(({ path }) => path),
+    );
+    const originals = new Map(found.map(({ path, abs }) => [path, abs]));
     const find = finder(list);
     const isListed = ({ path }: LocalFile): boolean => find(path) !== undefined;
     const isSpare = (file: LocalFile): boolean => {
@@ -136,10 +140,14 @@ export function clearTheWay(repo: string, isPush: boolean, ts: string): void {
       if (!isSameContent(originals.get(path)!, abs)) backUp(abs, ts, repo);
       rmSync(abs);
     }
+    const isLeft = (file: LocalFile): boolean => isListed(file) && !isSpare(file);
+    const equal = same.filter(isLeft);
     // Git also stops at a file with the same content, unless a rule hides it.
-    const hidden = hiddenPaths(repo, names);
-    const isInWay = ({ path }: LocalFile): boolean => !hidden.has(path);
-    const only = [...clash, ...same.filter(isInWay)].filter((f) => isListed(f) && !isSpare(f));
+    const hidden = hiddenPaths(
+      repo,
+      equal.map(({ path }) => path),
+    );
+    const only = [...clash.filter(isLeft), ...equal.filter(({ path }) => !hidden.has(path))];
     const held = isPush ? [] : heldFiles(repo, list).filter(({ path }) => !head.has(path));
     return [...clashOf(repo, held, tree), ...only];
   });
