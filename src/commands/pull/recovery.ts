@@ -21,7 +21,9 @@
 
 import { backupBase, PUSH_ALLOWED_STATIC } from '../../core/config.ts';
 import { noteHidden } from '../held-files.ts';
+import { commitsOf } from '../repo-names.ts';
 import { saveFirst, savingReplaced } from '../save-replaced.ts';
+import { attempt } from '../save-staged.ts';
 import { fileCount, nameList } from '../../sync/synced-report.ts';
 import { escapeUnsafe } from '../../sync/settings-classify.ts';
 import type { WedgeMode } from './wedge.ts';
@@ -118,6 +120,23 @@ export function freshStrandedBranch(repo: string): string {
 }
 
 /**
+ * Abort the rebase or merge, and put back the changes that git set aside before it. If git refuses, it
+ * still has them. If they do not apply, they stay in the stash.
+ */
+function abort(mode: NonNullable<WedgeMode>, repo: string): void {
+  if (mode === 'rebase') return gitOrFatal(['rebase', '--abort'], 'git rebase --abort', repo);
+  // `git merge --abort` forgets those changes before it knows that it can abort. `git reset --merge`
+  // moves them to the stash, and only once it has aborted.
+  const [aside] = commitsOf(repo, 'MERGE_AUTOSTASH');
+  gitOrFatal(['reset', '--merge'], 'git reset --merge', repo);
+  if (aside === undefined) return;
+  // Git also exits 0 when it could not write to the stash, and then only the ID leads to them.
+  if (commitsOf(repo, 'refs/stash')[0] === aside) {
+    attempt(() => gitCapture(['stash', 'pop', '-q'], repo));
+  } else gitOrFatal(['stash', 'apply', '-q', aside], `git stash apply ${aside}`, repo);
+}
+
+/**
  * Recover from a wedged REPO_HOME under `nomad pull --force-remote`.
  *
  * Abort the in-progress rebase or merge, fetch origin/main, run the safety
@@ -150,17 +169,11 @@ export function recoverForceRemote(
   const newestStash = (): string | null =>
     gitProbe(['rev-parse', '--verify', '-q', 'refs/stash'], repo);
   const oldStash = newestStash();
-  savingReplaced(
-    repo,
-    ts,
-    ['HEAD', ...before],
-    () => gitOrFatal([mode, '--abort'], `git ${mode} --abort`, repo),
-    'stuck',
-  );
+  savingReplaced(repo, ts, ['HEAD', ...before], () => abort(mode, repo), 'stuck');
   log(
     `aborted the unfinished ${mode}. If a later step stops, the next \`nomad pull\` starts over as an ordinary pull`,
   );
-  // The abort also exits 0 when it cannot put back what git set aside. It then adds a stash entry.
+  // What git set aside and could not put back is now a stash entry.
   const stash = newestStash();
   if (stash !== null && stash !== oldStash) {
     log(
