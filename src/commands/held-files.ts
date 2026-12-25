@@ -30,6 +30,7 @@ import {
 } from '../core/utils.ts';
 import { escapeUnsafe } from '../sync/settings-classify.ts';
 import { nameList } from '../sync/synced-report.ts';
+import { hiddenHere, hiddenPaths, newLocalFiles } from './local-copies.ts';
 import { classifyWedge } from './pull/wedge.ts';
 import { notingStaged } from './save-staged.ts';
 
@@ -145,7 +146,8 @@ const filesIn = (repo: string, folder: string): string[] => {
 };
 
 /**
- * Add everything git ignores now to the list. Call it before anything that can bring another
+ * Add everything git ignores now to the list, also the files here that the next push would copy into
+ * the sync repo for the first time. Call it before anything that can bring another
  * machine's `.gitignore`: a run stopped after that must not lose what was private.
  *
  * @param shared - Hidden copies whose rule the user removed on this machine, so not private.
@@ -155,7 +157,8 @@ export function noteHidden(repo: string, shared: string[] = []): void {
     const hasShared = (folder: string): boolean =>
       folder.endsWith('/') && shared.some((path) => path.startsWith(folder));
     const hidden = hiddenIn(repo).flatMap((path) => (hasShared(path) ? filesIn(repo, path) : path));
-    const all = new Set([...readList(repo), ...hidden]);
+    const unsent = hiddenPaths(repo, newLocalFiles(repo)).values();
+    const all = new Set([...readList(repo), ...hidden, ...unsent]);
     for (const path of shared) all.delete(path);
     writeList(repo, [...all]);
   });
@@ -175,10 +178,13 @@ export function rebaseHolding(repo: string, shared: string[], rebase: () => void
     // Stopped halfway, the rules are not final: keep the whole list for the next run.
     if (classifyWedge(repo) === null) {
       orStop(repo, () => {
-        const isHidden = finder(hiddenIn(repo));
+        const list = readList(repo);
+        const hidden = hiddenPaths(repo, list);
+        const shown = list.filter((entry) => !hidden.has(entry));
+        const safe = hiddenHere(repo, shown);
         writeList(
           repo,
-          readList(repo).filter((entry) => isHidden(entry) === undefined),
+          shown.filter((entry) => !safe.has(entry)),
         );
       });
     }
@@ -283,8 +289,17 @@ export function wouldHold(repo: string, paths: string[]): string[] {
   return paths.filter((path) => find(path) !== undefined && !tracked.has(path));
 }
 
-/** Name the held files and say how to share them. */
-export function reportHeld(repo: string, { entries }: PushStatus, dryRun: boolean): void {
+/** The list entries that hold files here which push has not copied into the sync repo yet. */
+function heldHere(repo: string): string[] {
+  const list = readList(repo);
+  if (list.length === 0) return [];
+  const find = finder(list);
+  return orStop(repo, () => newLocalFiles(repo)).flatMap((path) => find(path) ?? []);
+}
+
+/** Name the held files and say how to share them. A dry run copies nothing, so it looks here too. */
+export function reportHeld(repo: string, held: PushStatus, dryRun: boolean): void {
+  const entries = [...new Set([...held.entries, ...(dryRun ? heldHere(repo) : [])])];
   if (entries.length === 0) return;
   const what =
     entries.length === 1

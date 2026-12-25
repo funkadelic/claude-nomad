@@ -112,7 +112,7 @@ describe.skipIf(!canPush)('push does not take lost files for deleted ones', () =
       for (const dir of [join(skillsOf(a), 'tool'), join(sessionsOf(a), 's')]) {
         chmodSync(dir, 0);
         try {
-          expect(nomad(a, ['pull'], 1)).toContain('could not back up');
+          expect(nomad(a, ['pull'], 1)).toContain('could not read a folder that nomad syncs');
         } finally {
           chmodSync(dir, 0o755);
         }

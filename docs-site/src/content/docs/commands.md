@@ -321,7 +321,9 @@ On macOS, Linux and WSL2, `~/.claude/commands` and the other shared folders are 
 repo. A file that a `.gitignore` hides there is not sent. If another machine removes or changes that
 rule, push still keeps your file out, this time and every later time, and names it. Everything else
 is sent as usual. The same goes for any other file in the sync repo folder that Git ignored until
-then.
+then, and for the files push copies there: skills, sessions, memory files, a project's `.claude`,
+`.planning` and `CLAUDE.md`, and shared folders on native Windows. A new file counts too, even if you
+have not pushed since you made it.
 
 Nomad keeps the names in a list on this machine, the file `.git/info/nomad-private` in the sync repo
 folder:
@@ -340,11 +342,12 @@ the file is a shared one: changes you make to it are sent to your other machines
 version again, copy it back under another name. To keep it private, add that name to a `.gitignore`
 first.
 
-If you remove the rule on this machine yourself, nomad takes that as your wish to share the file, and
-the next push sends it. The list goes by name, so a file you rename counts as a new one. It also
-covers only what nomad itself brings in: after a `git pull` by hand in the sync repo, check
-`git status` there before you push. A file whose rule was already gone before this version of nomad
-first ran here is not on the list, so it is sent like any other file.
+If you remove the rule on this machine yourself, nomad takes that as your wish to share the file,
+and the next push sends it. If another machine removes the rule before that push, nomad may still
+keep the file out and name it: delete its line in the list. The list goes by name, so a file you
+rename counts as a new one. It also covers only what nomad itself brings in: after a `git pull` by
+hand in the sync repo, check `git status` there before you push. A file whose rule was already gone
+before this version of nomad first ran here is not on the list, so it is sent like any other file.
 
 ### When a push stops or is refused
 

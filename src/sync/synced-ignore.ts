@@ -78,7 +78,10 @@ export function rulesOnDisk(path: string): Buffer | undefined {
 }
 
 /** The upstream commit's `.gitignore` at a repo path. */
-function upstreamRules(state: SyncedState, path: string): Buffer | undefined {
+function upstreamRules(
+  state: Pick<SyncedState, 'repo' | 'theirs'>,
+  path: string,
+): Buffer | undefined {
   const id = state.theirs.get(path);
   if (id === undefined || id.startsWith('120000')) return undefined;
   const args = ['cat-file', 'blob', id.split(' ')[1]];
@@ -94,11 +97,11 @@ function upstreamRules(state: SyncedState, path: string): Buffer | undefined {
  * Asked in a folder of its own, with the rules the next commit will have. The sync repo's folder
  * can hold what a stopped push left, and git refuses a path below a link.
  *
- * @param folder - Repo path of the synced folder. Above it, the rules on disk count.
+ * @param folder - Repo path of the synced folder. Above it, the rules on disk count; `''` for only those.
  * @param changed - Its `.gitignore` files that push changes, by repo path; `undefined` for a deleted one.
  */
 export function ignoreRules(
-  state: SyncedState,
+  state: Pick<SyncedState, 'repo' | 'theirs'>,
   folder: string,
   repoPaths: string[],
   changed: ReadonlyMap<string, Buffer | undefined>,
@@ -115,9 +118,9 @@ export function ignoreRules(
     for (const parent of new Set(repoPaths.flatMap((p) => parentsOf(p.split('/').join(sep))))) {
       const path = join(parent, '.gitignore');
       const text = textOf(path.split(sep).join('/'));
-      if (text === undefined) continue;
+      // Also without rules: a rule like `name/` only hides what git sees is a folder.
       mkdirSync(join(dir, parent), { recursive: true });
-      writeFileSync(join(dir, path), text);
+      if (text !== undefined) writeFileSync(join(dir, path), text);
     }
     // Four fields per path: source, line, pattern, path. A `!` pattern is one that shows the path.
     const fields = orStop(

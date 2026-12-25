@@ -139,7 +139,7 @@ export function skillOf(root: SyncedRoot, rel: string, isOne: boolean): string |
 }
 
 /** Paths in the upstream commit's copy of `root`, relative to it. */
-export function treeFiles(root: SyncedRoot, state: SyncedState): string[] {
+export function treeFiles(root: SyncedRoot, state: Pick<SyncedState, 'theirs'>): string[] {
   return [...state.theirs.keys()]
     .filter((path) => path === root.repo || path.startsWith(`${root.repo}/`))
     .map((path) => path.slice(root.repo.length + 1).replaceAll('/', sep));

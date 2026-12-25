@@ -73,7 +73,9 @@ export const both = (content: string | undefined): (string | undefined)[] => [co
 export const asWindows = (h: Host, ...args: string[]): string => {
   const script = "Object.defineProperty(process, 'platform', { value: 'win32' });";
   const preload = ['--import', `data:text/javascript,${encodeURIComponent(script)}`];
-  const r = runNomad({ ...h, env: { ...h.env, USERPROFILE: h.home } }, args, preload);
+  // Without TEMP, `tmpdir()` finds no folder on another system.
+  const env = { ...h.env, USERPROFILE: h.home, TEMP: tmpdir() };
+  const r = runNomad({ ...h, env }, args, preload);
   expect(r.status, r.stdout + r.stderr).toBe(0);
   return r.stdout + r.stderr;
 };
