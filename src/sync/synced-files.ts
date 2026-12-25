@@ -7,6 +7,7 @@
 import { basename, dirname, join } from 'node:path';
 
 import { lexists } from '../core/fs-presence.ts';
+import type { ManifestEntry } from './manifest.ts';
 import { looseKey } from './remap.head.ts';
 import { parentsOf } from './remap.mirror.ts';
 import { listFiles } from './remap.size.ts';
@@ -129,13 +130,17 @@ function readRows(root: SyncedRoot, state: SyncedState, theirs: string[]): Synce
   const files = [...new Set([...local, ...theirs])].map((rel) => {
     const abs = join(root.local, rename(rel, respelled));
     const at = { rel, repoPath: repoPathOf(root, rel), abs };
-    const { hash, mine } = entryFor(at);
+    const entry = entryFor(at);
+    const linked = entry.linked === true && !local.has(rel) ? entry : undefined;
+    const { hash, mine } = linked === undefined ? entry : {};
     const base = typeof hash === 'string' ? hash : undefined;
     return {
       ...at,
       theirs: state.theirs.get(at.repoPath),
       base: base === ABSENT ? undefined : base,
       mine: base !== undefined && typeof mine === 'string' ? mine : base,
+      // Only written back to the record, so its types are checked when it is read again.
+      linked: linked as ManifestEntry | undefined,
     };
   });
   const here = files.filter((f) => local.has(f.rel));
@@ -349,7 +354,7 @@ function planOnce(
     // Something that is neither a file nor a link is `keep` too, and not in the sync repo.
     kept: pick('keep').filter((rel) => state.theirs.has(repoPathOf(root, rel)) && !isInTheWay(rel)),
     held: pick('hold'),
-    emptied: kept.some((r) => r.mine !== undefined) ? kept.length : 0,
+    emptied: kept.some((r) => r.mine !== undefined || r.linked) ? kept.length : 0,
     unchecked,
     ...notes,
     unsent: [...notes.unsent, ...keptRules, ...blocked.map((r) => r.rel)],

@@ -7,7 +7,7 @@ import {
   rmSync,
   statSync,
 } from 'node:fs';
-import { basename, join, relative, sep } from 'node:path';
+import { basename, dirname, join, relative, sep } from 'node:path';
 
 import {
   allSharedLinks,
@@ -31,13 +31,13 @@ import {
   type IsKept,
   type KeptPaths,
 } from './collision.ts';
-import { assertSafeLocalRoot, assertSafeLogical } from './guards.ts';
+import { assertOneProjectEach, assertSafeLocalRoot, assertSafeLogical } from './guards.ts';
 import { leadsTo, replaceWhole } from './root-file.ts';
 import { lexists } from '../../core/fs-presence.ts';
 import { log } from '../../core/utils.ts';
 import { readPathMap } from '../../core/utils.json.ts';
 import { looseKey } from '../remap.head.ts';
-import { syncedRoot, type SyncedRoot } from '../synced-roots.ts';
+import { hasRealFolder, syncedRoot, type SyncedRoot } from '../synced-roots.ts';
 
 export {
   cpSyncGuarded,
@@ -81,11 +81,15 @@ export function loadValidatedExtras(opts: {
   const extrasMap = map.extras ?? {};
   if (Object.keys(extrasMap).length === 0) return null;
 
-  for (const logical of Object.keys(extrasMap)) {
+  const roots: [string, string][] = [];
+  for (const [logical, names] of Object.entries(extrasMap)) {
     assertSafeLogical(logical);
     const localRoot = map.projects[logical]?.[HOST];
-    if (localRoot && localRoot !== 'TBD') assertSafeLocalRoot(localRoot, logical);
+    if (!localRoot || localRoot === 'TBD') continue;
+    assertSafeLocalRoot(localRoot, logical);
+    if (names.length > 0) roots.push([logical, localRoot]);
   }
+  assertOneProjectEach(roots);
   return { map, extrasMap };
 }
 
@@ -367,6 +371,17 @@ export function claudeExtraRoot(logical: string, localRoot: string, map: PathMap
     isOwned: (rel) => owned.has(looseKey(rel.split(sep)[0])),
     skills: 'skills',
   };
+}
+
+/**
+ * Whether the project's `.claude` is the synced copy itself, as in a project folder that is a link to
+ * its synced folder. A `.claude` that is only a link to it is not: a pull puts a real folder there.
+ */
+export function isSyncedCopy(root: SyncedRoot, repo: string): boolean {
+  const own = join(repo, root.repo);
+  return (
+    leadsTo(dirname(root.local), dirname(own)) || (hasRealFolder(root) && leadsTo(root.local, own))
+  );
 }
 
 /**

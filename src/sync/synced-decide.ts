@@ -2,6 +2,7 @@
 
 import { basename, sep } from 'node:path';
 
+import type { ManifestEntry } from './manifest.ts';
 import { looseKey } from './remap.head.ts';
 
 /** What to do with one file. `keep` is a file only the sync repo has, `hold` one that stays private. */
@@ -21,6 +22,8 @@ export type SyncedRow = {
   base: string | undefined;
   /** Its id here at the last sync. Not `base` where a pull knowingly left a difference. */
   mine: string | undefined;
+  /** The record entry of a file that is missing here and was last seen through a link to its synced copy. */
+  linked?: ManifestEntry;
   verdict: Verdict;
   /** Content the sync repo once had at this place in the skill. Set only where that decides something. */
   isOld?: boolean;
@@ -106,7 +109,7 @@ function replaceWhole(rows: SyncedRow[]): void {
   for (const r of rows) {
     const [isMine, isTheirs] = [isChangedHere(r), isChangedThere(r)];
     // On neither side: something that is no file or link, such as a pipe.
-    if (!isHere(r)) r.verdict = r.theirs === undefined ? 'keep' : 'delete';
+    if (!isHere(r)) r.verdict = r.theirs === undefined || r.linked ? 'keep' : 'delete';
     else if (!isMine && !isTheirs) r.verdict = 'leave';
     // A file only the other machine deleted comes back, which counts as replacing its change.
     else r.verdict = isMine ? send(r) : 'replace';

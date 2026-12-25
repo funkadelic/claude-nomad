@@ -13,7 +13,13 @@ import {
 import { errorText } from '../core/error-text.ts';
 import { backupBeforeWrite, backupExtrasWrite } from '../core/utils.fs.ts';
 import { log, warn } from '../core/utils.ts';
-import { claudeExtraRoot, eachExtrasTarget, loadValidatedExtras } from './extras/core.ts';
+import {
+  claudeExtraRoot,
+  eachExtrasTarget,
+  isSyncedCopy,
+  loadValidatedExtras,
+} from './extras/core.ts';
+import { leadsTo } from './extras/root-file.ts';
 import { sharedNameRoot } from './links.mirror.ts';
 import { buildManifest, writeManifest, type ManifestEntry } from './manifest.ts';
 import { pruneEmptyDirs } from './remap.mirror.ts';
@@ -22,7 +28,15 @@ import { skillsRoot } from './skills-sync.ts';
 import { fileCount, nameList } from './synced-report.ts';
 import { ABSENT, contentOf, isCache, UNKNOWN, type SyncedRow } from './synced-decide.ts';
 import { planFiles } from './synced-files.ts';
-import { folderKey, isIn, recordKey, relOnDisk, type SyncedRoot } from './synced-roots.ts';
+import {
+  folderKey,
+  isIn,
+  recordKey,
+  relOnDisk,
+  repoPathOf,
+  treeFiles,
+  type SyncedRoot,
+} from './synced-roots.ts';
 import { findPrivate, keptPaths, noteKept, planKept } from './synced-private.ts';
 import { readRecord, readSynced, SYNCED_RECORD_KIND, type SyncedState } from './synced-state.ts';
 
@@ -147,8 +161,28 @@ function isAway(root: SyncedRoot): boolean {
   return st === undefined || st.isSymbolicLink();
 }
 
+/** The entry for a file seen only through a link to the sync repo's own copy. */
+const linkedEntry = (theirs: string): ManifestEntry => ({
+  size: 0,
+  mtime: 0,
+  hash: theirs,
+  linked: true,
+});
+
+/** Entries for a folder that is the sync repo's own copy: what is there is what is upstream. */
+function linkedEntries(root: SyncedRoot, state: SyncedState): Record<string, ManifestEntry> {
+  const known = treeFiles(root, state).filter((rel) => !root.isExcluded(rel));
+  const files = known.map((rel): [string, ManifestEntry] => {
+    const repoPath = repoPathOf(root, rel);
+    const key = recordKey({ repoPath, abs: join(root.local, rel) });
+    return [key, linkedEntry(state.theirs.get(repoPath)!)];
+  });
+  return { [folderKey(root)]: { size: 0, mtime: 0, hash: ABSENT }, ...Object.fromEntries(files) };
+}
+
 /**
- * Entries to keep as they are: of folders that are away, or that are not recorded this time.
+ * Entries to keep: of folders that are away, or that are not recorded this time. Those of a link to
+ * the sync repo's own copy are marked as `linked`.
  *
  * @param only - The folders recorded this time, when others may have entries too.
  */
@@ -160,12 +194,16 @@ function oldEntries(
   const isKept = (key: string): boolean =>
     away.some(({ root }) => isIn(root, key)) ||
     (only !== undefined && !only.some(({ root }) => isIn(root, key)));
+  const live = away.filter(({ root }) => leadsTo(root.local, join(state.repo, root.repo)));
   // Entries come from a file anybody can edit; `planFiles` skips those of the wrong type. Read anew,
   // as a pull records one folder after the other with the same state.
   return Object.fromEntries(
-    Object.entries(readRecord(state.firstCommit) ?? {}).filter(
-      (e): e is [string, ManifestEntry] => Boolean(e[1]) && isKept(e[0]),
-    ),
+    Object.entries(readRecord(state.firstCommit) ?? {})
+      .filter((e): e is [string, ManifestEntry] => Boolean(e[1]) && isKept(e[0]))
+      .map(([key, entry]) => [
+        key,
+        live.some(({ root }) => isIn(root, key)) ? { ...entry, linked: true } : entry,
+      ]),
   );
 }
 
@@ -184,11 +222,13 @@ export function recordSynced(map: PathMap | null, { ts, synced, only }: After = 
     const isPull = ts !== undefined || only !== undefined;
     const state = isPull && synced !== undefined ? synced : readSynced(repoHome());
     if (state.firstCommit === '') return;
-    const [away, folders] = [true, false].map((is) =>
+    const [away, here] = [true, false].map((is) =>
       (only === undefined ? recordedRoots(map) : [{ root: only }]).filter(
         ({ root }) => isAway(root) === is,
       ),
     );
+    const linked = here.filter(({ root }) => isSyncedCopy(root, state.repo));
+    const folders = here.filter((folder) => !linked.includes(folder));
     const plans = folders.map(({ root }) => planFiles(root, state));
     const rowsOf = (): SyncedRow[][] => folders.map(({ root }) => planFiles(root, state).rows);
     let rows = plans.map((plan) => plan.rows);
@@ -211,7 +251,8 @@ export function recordSynced(map: PathMap | null, { ts, synced, only }: After = 
     const after = { sent: synced?.sent ?? new Set<string>(), isPull };
     // Without a map the project folders are unknown, and their entries would be lost.
     const isSome = only !== undefined || !existsSync(join(state.repo, 'path-map.json'));
-    const files = oldEntries(state, away, isSome ? folders : undefined);
+    const files = oldEntries(state, away, isSome ? here : undefined);
+    for (const { root } of linked) Object.assign(files, linkedEntries(root, state));
     folders.forEach(({ root }, i) => {
       const hasRecord = state.record?.[folderKey(root)] !== undefined;
       const isPartial = state.partial.has(folderKey(root));
@@ -219,7 +260,12 @@ export function recordSynced(map: PathMap | null, { ts, synced, only }: After = 
       // Push has named the files of an emptied folder. Forgotten, they stay without a word.
       if (!isPull && plans[i].emptied > 0) return;
       for (const row of rows[i]) {
-        const entry = entryOf(row, state, { ...after, hasRecord, isPartial });
+        // One that is still missing after the link is gone was not in the folder itself since. What it
+        // had before the link tells an old copy put back later from an edit.
+        const isUnseen = row.theirs !== undefined && row.linked !== undefined;
+        const entry = isUnseen
+          ? row.linked
+          : entryOf(row, state, { ...after, hasRecord, isPartial });
         if (entry !== undefined) files[recordKey(row)] = entry;
       }
     });

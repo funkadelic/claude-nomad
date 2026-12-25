@@ -172,7 +172,8 @@ What happens to files that exist on only one side depends on the extra:
   side has. Deleting a file in your project does not delete it from the sync repo, and the next pull
   brings it back. To delete it everywhere, also delete it under `shared/extras/<logical>/.planning/`
   in the sync repo and push. Other machines then delete it on their next pull, unless they edited
-  it. Deletions are skipped with `--dry-run`, on a fresh clone, and when `.planning` is a symlink.
+  it. Deletions are skipped with `--dry-run`, on a fresh clone, and when `.planning` is a symlink to
+  another folder.
 - **`.claude`** takes the synced version on pull but keeps per-host and git-ignored files, as
   described above. Push sends only what you changed or deleted here. The first push without a record
   of that sends every file that differs, and deletes nothing unless one copy of a skill replaces
@@ -188,6 +189,17 @@ edit, copy the new version from `~/claude-nomad/shared/extras/<logical>/` into y
 you push.
 
 Pull backs up your local content under `~/.cache/claude-nomad/backup/<ts>/extras/` first.
+
+If the project folder is a link to its synced folder `shared/extras/<logical>/`, or its `.planning`
+is a link to the synced copy, both are the same files. Nomad then copies nothing for the linked
+folder, and a pull makes no backup of it. The next push sends what you changed or deleted there, and
+a pull updates the files in place. If you delete the whole `.claude` folder, the next push puts it
+back. Push stops at a file that never syncs, such as `settings.local.json`, until a `.gitignore` in
+that folder lists it. If only `.claude` or `CLAUDE.md` is such a link, the next pull puts a real
+folder or file in its place.
+
+After you replace such a link with a real folder, run `nomad pull` before you delete files in
+`.claude`. Files you delete earlier stay in the sync repo and come back with the next pull.
 
 ## Shared support dirs (sharedDirs)
 
