@@ -344,13 +344,14 @@ with the synced version. Your copy is then only in the backup folder.
 
 **If the same file changed on two machines, the last push wins.** The version it replaces stays in
 the sync repo's Git history. For sessions and memory notes, push names the file and prints a command
-that saves the other version. Skills are decided as a whole; see
+that saves the other version. For `.planning/` files and a root `CLAUDE.md`, it names the file and
+prints a command that shows the earlier versions. Skills are decided as a whole; see
 [push](/claude-nomad/commands/#skills-project-claude-and-shared-config).
 
 **Watch out for older copies.** For `.planning/` files and a root `CLAUDE.md`, nomad cannot tell
 your edit from an old copy you never touched. If another machine updated one, `nomad sync` and
-`nomad push` send your older version over the newer one. The first push after an install or upgrade
-can do the same to `.claude` files. If you expect such an update:
+`nomad push` send your older version over the newer one, and name the file. The first push after an
+install or upgrade can do the same to `.claude` files. If you expect such an update:
 
 1. Run `nomad pull` on its own. It backs up your copy and warns about each file that differs.
 2. For a file you did not edit, copy the new version from `~/claude-nomad/shared/extras/<logical>/`

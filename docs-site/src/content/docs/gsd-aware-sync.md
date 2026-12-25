@@ -24,7 +24,8 @@ updates files in both directions. It does not delete a file that only one side h
 deleted from the sync repo.
 
 - **On push,** your `.planning/` is copied to `shared/extras/<logical>/.planning/`. Credential files
-  are left out; `todos/` and `plans/` are included.
+  are left out; `todos/` and `plans/` are included. If your copy replaces a version another machine
+  may have changed, push names the file.
 - **On pull,** new and updated files are added. A file here that differs from the synced copy is
   kept, and nomad warns you to push.
 - **Deletions:** deleting a file in your project does not delete it from the sync repo, and the next

@@ -21,6 +21,7 @@ import {
 } from './core.ts';
 import { listDivergingModified } from './diff.ts';
 import { propagatePlanningDeletes } from './planning-deletes.ts';
+import { replacedExtras } from './replaced.ts';
 import { assertNotLost, leadsTo, replaceWhole, strayRootCopies } from './root-file.ts';
 import { backupExtrasWrite, backupRepoWrite } from '../../core/utils.fs.ts';
 import { warn } from '../../core/utils.ts';
@@ -129,6 +130,9 @@ function pushClaude(root: SyncedRoot, synced: SyncedState, ts: string, dryRun: b
  * - Root files (`CLAUDE.md`): replaced in the repo. Stops when the file is a link to its own copy
  *   there and that is lost (`assertNotLost`).
  *
+ * Versions of the last two that another machine may have changed are noted as replaced
+ * (`replacedExtras`).
+ *
  * What is a link to its own synced copy, or in a project folder that is one, is not copied.
  *
  * @param ts - backup timestamp namespace.
@@ -166,13 +170,15 @@ export function remapExtrasPush(
       src: join(localRoot, dirname),
       dst: join(repoExtras, logical, dirname),
     }),
-    (src, dst, { dirname, logical, localRoot }) => {
+    (src, dst, target) => {
+      const { dirname, logical, localRoot } = target;
       if (dirname === '.claude') {
         return pushClaude(claudeExtraRoot(logical, localRoot, v.map), synced, ts, dryRun);
       }
       if (!existsSync(src)) return false;
       // An edit to the synced copy itself is already there.
       if (leadsTo(src, dst)) return true;
+      synced.replaced.push(...replacedExtras(synced, target));
       const deny = extrasDenySet(dirname);
       const isOwn = (rel: string): boolean => isOwnLink(join(src, rel), join(dst, rel));
       if (dryRun) {
