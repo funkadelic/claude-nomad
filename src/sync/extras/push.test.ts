@@ -73,7 +73,8 @@ describe('remapExtrasPush (integration)', () => {
       remapExtrasPush('20261224-000000', { dryRun });
       expect(said).toHaveLength(2);
       for (const name of ['f.md', join('d', 'x.md')]) {
-        expect(said.join('\n')).toContain(`push does not send the link ${join(plan, name)}: `);
+        const line = said.find((l) => l.includes(`does not send the link ${join(plan, name)}: `));
+        expect(line).toContain(`delete ${join(synced, name)}, then push again`);
       }
     }
 
@@ -84,6 +85,24 @@ describe('remapExtrasPush (integration)', () => {
     expect(readFileSync(join(synced, 'new.md'), 'utf8')).toBe('new\n');
     expect(readlinkSync(join(synced, 'only-here.md'))).toBe('nowhere');
   });
+
+  it.skipIf(process.platform === 'win32')(
+    'does not advise to delete a synced folder that became a link here',
+    async () => {
+      const [plan, synced] = [join(projectRoot, '.planning'), join(sharedExtras, 'foo/.planning')];
+      mkdirSync(plan);
+      mkdirSync(join(synced, 'd'), { recursive: true });
+      symlinkSync('nowhere', join(plan, 'd'));
+      const projects = { foo: { 'test-host': projectRoot } };
+      writeFileSync(mapPath, JSON.stringify({ projects, extras: { foo: ['.planning'] } }));
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const { remapExtrasPush } = await import('./extras.ts');
+      remapExtrasPush('20261224-000000');
+      const said = errors.mock.calls.join('\n');
+      expect(said).toContain(`push does not send the link ${join(plan, 'd')}: `);
+      expect(said).not.toContain('delete');
+    },
+  );
 
   it('copies <localRoot>/.planning/ into shared/extras/<logical>/.planning/ byte-equal', async () => {
     mkdirSync(join(projectRoot, '.planning'), { recursive: true });

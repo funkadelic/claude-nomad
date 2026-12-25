@@ -352,7 +352,7 @@ function mirrorOneSharedName(
   // keep, so it is replaced.
   if (policy.overlay && stat.isDirectory()) {
     const isLeft = (rel: string): boolean => left.has(looseKey(rel));
-    copyExtrasOverlayFiltered(localPath, target, ALWAYS_NEVER_SYNC, isLeft);
+    copyExtrasOverlayFiltered(localPath, target, ALWAYS_NEVER_SYNC, isLeft, true);
   } else if (policy.overlay) {
     copyExtrasFiltered(localPath, target, ALWAYS_NEVER_SYNC);
   }

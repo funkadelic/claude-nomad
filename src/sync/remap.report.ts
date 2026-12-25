@@ -35,7 +35,16 @@ export function reportSessions(
     [...rels].map((rel) => `shared/projects/${p.logical}/${rel.split(sep).join('/')}`);
   const isBig = (p: ProjectPush, is: boolean): string[] =>
     [...p.judged.keep.keys()].filter((rel) => p.judged.tooBig.has(rel) === is);
-  const older = projects.flatMap((p) => pathsOf(p, isBig(p, false)));
+  const older = projects.flatMap((p) =>
+    pathsOf(
+      p,
+      isBig(p, false).filter((rel) => !p.judged.clashes.has(rel)),
+    ),
+  );
+  // Where a changed file in the same folder replaces the synced version, that is reported instead.
+  const clashes = projects.flatMap(({ judged }) =>
+    [...new Set(judged.clashes.values())].filter((path) => !judged.replaced.has(path)),
+  );
   const tooBig = projects.flatMap((p) => pathsOf(p, isBig(p, true)));
   const spared = projects.flatMap((p) => [...p.judged.spared.values()]);
   if (older.length > 0) {
@@ -43,6 +52,13 @@ export function reportSessions(
       `${verb} ${files(older.length)} in the sync repo that ${older.length === 1 ? 'is' : 'are'} different here: ${nameList(older)}. ` +
         'As far as nomad can tell, what is here has not changed since the last sync, so push does not send it. ' +
         'The next pull replaces it, after a backup. If you did change it, change it again after the pull.',
+    );
+  }
+  if (clashes.length > 0) {
+    log(
+      `${verb} ${clashes.length} ${clashes.length === 1 ? 'path in the sync repo that is' : 'paths in the sync repo that are'} another kind here (file, folder or link): ${nameList(clashes)}. ` +
+        'As far as nomad can tell, what is here has not changed since the last sync, so push does not send it. ' +
+        'To take the synced version, move yours aside and run `nomad pull`.',
     );
   }
   if (tooBig.length > 0) {

@@ -26,7 +26,6 @@ import { remapPull, remapPush } from './remap.ts';
 
 // Runs real git; the word execFileSync keeps this file in the subprocess project.
 
-const TS = '20261224-000000';
 const P = 'shared/projects/p';
 
 let root: string;
@@ -34,6 +33,9 @@ let repo: string;
 /** This machine's session folder of project `p`. */
 let local: string;
 let said: string;
+let runs = 0;
+/** Each run saves its backups apart, as a real one does. */
+const freshTs = (): string => `20261224-${String(++runs).padStart(6, '0')}`;
 
 const here = (files: Record<string, string | null>): void => applyFiles(local, files);
 /** Put a link at `rel` in the folder `dir`, in place of what is there. */
@@ -63,8 +65,8 @@ const push = (full = false): string[] => {
   said = '';
   const sel = loadSelectionForPush(join(repo, 'path-map.json'), old, 'v', 'c', full);
   const opts = { selection: sel.selection, deleted: sel.deleted, old };
-  const { wouldPush } = remapPush(TS, { ...opts, dryRun: true });
-  const { pushed, settle } = remapPush(TS, opts);
+  const { wouldPush } = remapPush(freshTs(), { ...opts, dryRun: true });
+  const { pushed, settle } = remapPush(freshTs(), opts);
   expect(wouldPush).toEqual(pushed);
   commit();
   settle!(sel.newManifest, new Map());
@@ -73,7 +75,7 @@ const push = (full = false): string[] => {
 };
 const pull = (dryRun = false): void => {
   said = '';
-  remapPull(TS, { dryRun });
+  remapPull(freshTs(), { dryRun });
 };
 
 beforeEach(() => {
@@ -150,11 +152,14 @@ describe.skipIf(process.platform === 'win32')('links in session folders', () => 
 
       it('leaves out dead links in the project folder itself', () => {
         link('nowhere', 'l.jsonl');
-        link('nowhere', 'l');
+        link('nowhere', 'm.jsonl');
+        link('nowhere', 'x.lock');
         link('memory/..', 'up');
         push(full);
-        expect(['l.jsonl', 'l', 'up'].map(sent)).toEqual([undefined, undefined, undefined]);
-        expect(said).toContain('push does not send 3 session links');
+        expect(['l.jsonl', 'x.lock', 'up'].map(sent)).toEqual([undefined, undefined, undefined]);
+        // The others are not names push sends.
+        const named = ['l.jsonl', 'm.jsonl'].map((name) => join(local, name)).join(', ');
+        expect(said).toContain(`push does not send 2 session links: ${named}.`);
       });
 
       it('keeps a folder whose link cannot be reached for a while', () => {
@@ -165,6 +170,7 @@ describe.skipIf(process.platform === 'win32')('links in session folders', () => 
         push();
         renameSync(disk, `${disk}-off`);
         push(full);
+        expect(said).toContain(`push does not send 1 session link: ${join(local, 'memory')}.`);
         expect(sent('memory/a.md')).toBe('a\nmore');
         expect(sent('memory/d/x.md')).toBe('x');
         renameSync(`${disk}-off`, disk);
@@ -174,12 +180,47 @@ describe.skipIf(process.platform === 'win32')('links in session folders', () => 
       });
     });
 
+    it.each([false, true])('never deletes a file that was only pulled (full: %s)', (full) => {
+      there((dir) => applyFiles(dir, { 'memory/new/q.md': 'q\n' }));
+      pull();
+      link('nowhere', 'memory/new');
+      here({ 's.jsonl': '1\n2\n' });
+      push(full);
+      rmSync(join(local, 'memory/new'));
+      here({ 's.jsonl': '1\n2\n3\n' });
+      push(full);
+      expect(sent('memory/new/q.md')).toBe('q');
+    });
+
+    it.each([
+      ['a file', 'memory/f.md', 'memory/f.md'],
+      ['a folder', 'memory/d', 'memory/d/x.md'],
+    ])('names a pull that puts %s back for a dead link, and that does', (_what, rel, file) => {
+      link('nowhere', rel);
+      push();
+      expect(said).toContain('Or run `nomad pull`');
+      pull();
+      push();
+      expect(lstatSync(join(local, file)).isFile()).toBe(true);
+      expect(sent(file)).toBe(readFileSync(join(local, file), 'utf8').trim());
+    });
+
+    it('keeps a newer version when a link that leads out did not change here', () => {
+      applyFiles(root, { 'outside.md': 'private\n' });
+      link(relative(join(local, 'memory'), join(root, 'outside.md')), 'memory/l.md');
+      push();
+      there((dir) => applyFiles(dir, { 'memory/l.md': 'theirs\n' }));
+      push(true);
+      expect(sent('memory/l.md')).toBe('theirs');
+    });
+
     it('ends when two folders link to each other', () => {
       here({ 'x/x.md': 'x\n', 'y/y.md': 'y\n' });
       link('../y', 'x/l');
       link('../x', 'y/l');
       push();
       expect(sent('x/x.md')).toBe('x');
+      expect(said).not.toContain('does not send');
     });
 
     it('says nothing about a dead link the sync repo has too', () => {
@@ -189,6 +230,10 @@ describe.skipIf(process.platform === 'win32')('links in session folders', () => 
       expect(push()).toEqual([]);
       push(true);
       expect(said).not.toContain('does not send');
+      expect(sent('memory/l.md')).toBe('/nonexistent/x.md');
+      link('nowhere', 'memory/l.md');
+      push();
+      expect(said).toContain('push does not send 1 session link');
       expect(sent('memory/l.md')).toBe('/nonexistent/x.md');
     });
   });
@@ -208,6 +253,14 @@ describe.skipIf(process.platform === 'win32')('links in session folders', () => 
       const head = gitOut(['rev-parse', `HEAD:${P}`], repo);
       push();
       expect(gitOut(['rev-parse', `HEAD:${P}`], repo)).toBe(head);
+    });
+
+    it('records a link that works here and leads nowhere in the sync repo', () => {
+      here({ 'only-here.txt': 'mine\n' });
+      there((dir) => link('../only-here.txt', 'memory/l.md', dir));
+      pull();
+      expect(said).not.toContain('could not record');
+      expect(knownFiles(readManifest(manifestPath()))[join(local, 'memory/l.md')].size).toBe(5);
     });
 
     it.each([
@@ -239,6 +292,10 @@ describe.skipIf(process.platform === 'win32')('links in session folders', () => 
       push();
       push(true);
       expect(gitOut(['rev-parse', `HEAD:${P}`], repo)).toBe(head);
+      expect(said).toContain(
+        `kept 1 path in the sync repo that is another kind here (file, folder or link): ${P}/memory/f.md.`,
+      );
+      expect(said).not.toContain('The next pull replaces');
 
       renameSync(file, join(root, 'aside'));
       pull();
@@ -257,6 +314,32 @@ describe.skipIf(process.platform === 'win32')('links in session folders', () => 
       expect(said).toContain(`it is a folder here and a ${kind} in the sync repo`);
       expect(readFileSync(join(local, 'memory/d/only.md'), 'utf8')).toBe('mine\n');
       expect(scanLocalOnly()).toBe(2);
+      push(true);
+      expect(said).toContain('may have changed too');
+      expect(said).not.toMatch(/another kind|The next pull replaces/);
+    });
+
+    it.each([
+      ['file', 'memory/l.md'],
+      ['folder', 'memory/l.md/n.md'],
+    ])('says that the next pull puts a %s in place of a link here, which it does', (_what, rel) => {
+      link('a.md', 'memory/l.md');
+      push();
+      there((dir) => applyFiles(dir, { 'memory/l.md': null, [rel]: 'theirs\n' }));
+      push(true);
+      expect(said).toContain(`different here: ${P}/memory/l.md. `);
+      expect(said).toContain('The next pull replaces it');
+      expect(said).not.toContain('another kind');
+      pull();
+      expect(readFileSync(join(local, rel), 'utf8')).toBe('theirs\n');
+    });
+
+    it('names a folder that became a link once when a push looks at all files', () => {
+      here({ 'memory/d/y.md': 'y\n' });
+      push();
+      there((dir) => link('a.md', 'memory/d', dir));
+      push(true);
+      expect(said).toContain(`another kind here (file, folder or link): ${P}/memory/d.`);
     });
 
     it('never writes through a link that was here', () => {

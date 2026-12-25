@@ -70,6 +70,8 @@ export type Judged = {
   keep: Map<string, string | undefined>;
   /** Those of `keep` that are over the size cap. */
   tooBig: Set<string>;
+  /** Those of `keep` that a pull leaves alone, with the repo path that is another kind here. */
+  clashes: Map<string, string>;
   /** Repo paths of files deleted here that stay in the sync repo, by path in the project folder. */
   spared: Map<string, string>;
   /** Upstream versions that this machine's replace: repo path of each, and of the file that does. */
@@ -236,6 +238,19 @@ function decide(t: Theirs, o: Open, blob: string, past: Past): 'keep' | 'replace
   return isSamePlace && isGrownEntry(theirFile(t, first), o.src) ? 'send' : 'replace';
 }
 
+/**
+ * The repo path at or above a local file that is another kind here (file, folder or link), if any.
+ * A link here is none, as a pull replaces it.
+ */
+function clashOf(t: Theirs, { src, path, theirs: [first] }: Open): string | undefined {
+  const place = path.startsWith(`${first}/`) ? first : path;
+  const here = src.slice(0, src.length - (path.length - place.length));
+  if (lstatSync(here).isSymbolicLink()) return undefined;
+  const isSameKind =
+    looseKey(first) === looseKey(path) && !lstatSync(theirFile(t, first)).isSymbolicLink();
+  return isSameKind ? undefined : place;
+}
+
 /** The files of `rels` and `gone` whose upstream version is not what was last in sync here. */
 function openFiles(
   t: Theirs,
@@ -286,6 +301,7 @@ export function judgeProject(
   const judged: Judged = {
     keep: new Map(),
     tooBig: new Set(),
+    clashes: new Map(),
     spared: new Map(),
     replaced: new Map(),
     stay: new Set(),
@@ -314,6 +330,8 @@ export function judgeProject(
     if (verdict === 'send') continue;
     if (verdict === 'keep') {
       judged.keep.set(o.rel, blob);
+      const clash = clashOf(t, o);
+      if (clash !== undefined) judged.clashes.set(o.rel, clash);
       o.theirs.forEach((p) => judged.stay.add(p));
     } else o.theirs.forEach((p) => judged.replaced.set(p, o.path));
   }

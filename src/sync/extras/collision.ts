@@ -110,11 +110,13 @@ function kindClashes(
  * has a file or folder there that may be another machine's. Names each.
  *
  * @param isLeft - Whether the copy skips an entry anyway, by its name and path in `src`.
+ * @param isPull - Whether a pull on native Windows makes the copy, to take over changes first.
  */
 export function blockedLinks(
   src: string,
   dst: string,
   isLeft: (name: string, srcPath: string) => boolean,
+  isPull = false,
 ): Set<string> {
   if (!lstatSync(src).isDirectory() || !lstatSync(dst, { throwIfNoEntry: false })?.isDirectory()) {
     return new Set();
@@ -123,9 +125,19 @@ export function blockedLinks(
     lstatSync(join(src, rel)).isSymbolicLink(),
   );
   for (const rel of links) {
-    const there = escapeUnsafe(join(dst, rel));
+    const [here, there] = [escapeUnsafe(join(src, rel)), join(dst, rel)];
+    if (isPull) {
+      warn(
+        `the link ${here} does not go to the sync repo, which has a file or folder in its place. This pull puts that version here, after a backup. To send the link instead, make it again after the pull, then push`,
+      );
+      continue;
+    }
+    // For a folder the next pull of every other machine would stop.
+    const advice = lstatSync(there).isDirectory()
+      ? ''
+      : `. To send the link instead, delete ${escapeUnsafe(there)}, then push again`;
     warn(
-      `push does not send the link ${escapeUnsafe(join(src, rel))}: the sync repo has a file or folder in its place, and keeps it. The next pull puts that version here, after a backup. To send the link instead, delete ${there}, then push again.`,
+      `push does not send the link ${here}: the sync repo has a file or folder in its place, and keeps it. The next pull puts that version here, after a backup${advice}`,
     );
   }
   return new Set(links);

@@ -118,6 +118,7 @@ describe('session files another machine changed', () => {
     (re.exec(all)?.[1] ?? '').replaceAll(`${P}/`, '').split(', ').filter(Boolean).sort();
   const saidIn = (all: string) => ({
     kept: namesIn(all, /different here: (.*?)\. As far as/s),
+    clashes: namesIn(all, /another kind here [^:]*: (.*?)\. As far as/s),
     spared: namesIn(all, /that you deleted here, because .*? too: (.*?)\. The next/s),
     replaced: namesIn(all, /may have changed too: (.*?)\. The other/s),
   });
@@ -195,7 +196,7 @@ describe('session files another machine changed', () => {
     fn();
     vi.stubEnv('PATH', path);
   };
-  const quiet = { kept: [], spared: [], replaced: [] };
+  const quiet = { kept: [], clashes: [], spared: [], replaced: [] };
 
   beforeEach(() => {
     root = mkdtempSync(join(tmpdir(), 'nomad-their-sessions-'));
@@ -630,7 +631,7 @@ describe('session files another machine changed', () => {
       there({ 'm/a': 'file\n', 'm/b': null });
       there({ 'm/b/y': 'theirs' });
       if (!hasRecord) rmSync(manifestPath());
-      expect(push({ full: true })).toMatchObject({ kept: ['m/a/x', 'm/b'], replaced: [] });
+      expect(push({ full: true })).toMatchObject({ ...quiet, clashes: ['m/a', 'm/b'] });
       expect([inRepo('m/a'), inRepo('m/b/y')]).toEqual(['file\n', 'theirs']);
     });
 
@@ -1107,7 +1108,7 @@ describe('session files another machine changed', () => {
     there({ m: null });
     there({ m: 'a file' });
     here('new.jsonl', '1\n');
-    expect(push({ full: true })).toMatchObject({ ...quiet, kept: ['m/x'] });
+    expect(push({ full: true })).toMatchObject({ ...quiet, clashes: ['m'] });
     expect(entries()[join(local, 'm/x')].blob).toBeDefined();
   });
 

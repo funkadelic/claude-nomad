@@ -1,7 +1,8 @@
 import { existsSync, readlinkSync, statSync } from 'node:fs';
-import { join, relative, sep } from 'node:path';
+import { dirname, join, relative, sep } from 'node:path';
 
 import { claudeHome, HOST, repoHome, type PathMap } from '../../core/config.ts';
+import { lexists } from '../../core/fs-presence.ts';
 import {
   buildManifest,
   diffManifest,
@@ -18,14 +19,18 @@ import { warn } from '../../core/utils.ts';
 import { linkToSend } from '../../sync/remap.selective.ts';
 import { nameList } from '../../sync/synced-report.ts';
 
-/** Whether the sync repo already has the link `src` of the project folder `localDir`. */
-function isLinkThere(src: string, localDir: string, logical: string): boolean {
+/**
+ * Whether to name the dead link `src` of the project folder `localDir`: not when the sync repo has
+ * the same link, nor for a file such as `x.lock` that push would not send in any case.
+ */
+function isWorthNaming(src: string, localDir: string, logical: string): boolean {
+  const there = join(repoHome(), 'shared', 'projects', logical, relative(localDir, src));
   try {
-    const there = join(repoHome(), 'shared', 'projects', logical, relative(localDir, src));
-    return readlinkSync(there) === linkToSend(src, localDir);
+    if (readlinkSync(there) === linkToSend(src, localDir)) return false;
   } catch {
-    return false;
+    // No link there.
   }
+  return dirname(src) !== localDir || src.endsWith('.jsonl') || lexists(there);
 }
 
 /** Name the links push does not send because it cannot follow them. */
@@ -34,7 +39,7 @@ function reportDead(links: string[]): void {
   warn(
     `push does not send ${links.length} session ${links.length === 1 ? 'link' : 'links'}: ${nameList(links)}. ` +
       'A link here leads nowhere, or to a folder that it is in. The sync repo keeps what it has in that place. ' +
-      'Put back what the link leads to, or put a real file or folder there, then push again.',
+      'Fix the link, or put back what it leads to. Or run `nomad pull`: if the sync repo has a file or folder in that place, it replaces the link here.',
   );
 }
 
@@ -74,7 +79,7 @@ function buildCurrentMap(map: PathMap | null): {
       current[f] = { size: st.size, mtime: st.mtimeMs };
     }
     dead.push(...deadHere);
-    unsent.push(...deadHere.filter((src) => !isLinkThere(src, localDir, logical)));
+    unsent.push(...deadHere.filter((src) => isWorthNaming(src, localDir, logical)));
   }
   reportDead(unsent);
   return { current, dirs, dead };
@@ -148,14 +153,18 @@ function computePushSelection(
     const hash = delta.changed.has(key) ? cachedHash(key) : known[key].hash;
     files[key] = { size: meta.size, mtime: meta.mtime, hash, blob: known[key]?.blob };
   }
-  for (const key of Object.keys(known).filter(isHidden)) files[key] = known[key];
+  // Each stays in its own list: deleting a file that was only pulled must not delete it elsewhere.
+  const pulled: Record<string, ManifestEntry> = {};
+  for (const key of Object.keys(known).filter(isHidden)) {
+    (Object.hasOwn(old!.files, key) ? files : pulled)[key] = known[key];
+  }
   // A full rescan returns NO selection so remapPush and the dry-run preview copy
   // every project in full; `deleted` then says which repo files may go.
   return {
     selection: fullRescan ? undefined : { changed: delta.changed, deleted: deleted! },
     deleted,
     lost,
-    newManifest: buildManifest(files, scannerVersion, configHash),
+    newManifest: { ...buildManifest(files, scannerVersion, configHash), pulled },
   };
 }
 

@@ -183,12 +183,14 @@ export function copyExtrasOverlay(src: string, dst: string): void {
  * @param blockSet - Basenames to exclude from the copy (see `extrasDenySet`).
  * @param skip - Files to leave alone in `dst`, by path relative to `src`. A link where `dst` has a
  *   file or folder is left out too (`blockedLinks`).
+ * @param isPull - See `blockedLinks`.
  */
 export function copyExtrasOverlayFiltered(
   src: string,
   dst: string,
   blockSet: Set<string>,
   skip: (rel: string) => boolean = () => false,
+  isPull = false,
 ): void {
   const dstStat = lstatSync(dst, { throwIfNoEntry: false });
   if (dstStat !== undefined && !dstStat.isDirectory()) {
@@ -196,7 +198,7 @@ export function copyExtrasOverlayFiltered(
   }
   const isSkipped = (name: string, srcPath: string): boolean =>
     isDeniedName(blockSet, name) || skip(relative(src, srcPath));
-  const blocked = blockedLinks(src, dst, isSkipped);
+  const blocked = blockedLinks(src, dst, isSkipped, isPull);
   const isLeft = (name: string, srcPath: string): boolean =>
     isSkipped(name, srcPath) || blocked.has(relative(src, srcPath));
   stripCollidingDstSymlinks(src, dst, isLeft);
