@@ -113,11 +113,7 @@ export const isAlwaysCopied = (path: string): boolean =>
   /^shared\/(skills|extras|projects)\//.test(path);
 
 /** The files at or below `from` in the folder `base`, as paths relative to `base`. */
-function filesBelow(
-  base: string,
-  from: string,
-  skip: (rel: string) => boolean = () => false,
-): string[] {
+function filesBelow(base: string, from: string, skip: (rel: string) => boolean): string[] {
   const relOf = (rel: string): string => (rel === '' ? from : join(from, rel));
   // `lexists` also takes a file above `from` for an absent path.
   if (!lexists(join(base, from))) return [];
