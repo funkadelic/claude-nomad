@@ -177,7 +177,8 @@ export function remapExtrasPush(
       if (!existsSync(src)) return false;
       // An edit to the synced copy itself is already there.
       if (leadsTo(src, dst)) return true;
-      synced.replaced.push(...replacedExtras(synced, target));
+      // The map can list an extra twice.
+      synced.replaced = [...new Set([...synced.replaced, ...replacedExtras(synced, target)])];
       const deny = extrasDenySet(dirname);
       const isOwn = (rel: string): boolean => isOwnLink(join(src, rel), join(dst, rel));
       if (dryRun) {

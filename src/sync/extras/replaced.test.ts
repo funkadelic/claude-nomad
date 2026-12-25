@@ -240,6 +240,16 @@ describe('what push names of .planning and root files', () => {
     expect(await push(false)).toEqual([`${EXTRAS}/${all[7]}`]);
   });
 
+  it('names a file once when the map lists its extra twice', async () => {
+    const extras = { p: ['.planning', 'CLAUDE.md', '.planning'] };
+    const map = { projects: { p: { 'test-host': w.proj } }, extras };
+    w.upstream({ 'path-map.json': JSON.stringify(map) });
+    edit('1\n');
+    await push();
+    theirs('2\n');
+    expect(await push()).toEqual([PLAN, DOC]);
+  });
+
   it('reads a damaged record like a missing entry', async () => {
     edit('1\n');
     theirs('2\n');

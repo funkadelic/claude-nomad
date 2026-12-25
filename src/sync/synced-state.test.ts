@@ -370,3 +370,17 @@ describe('idsOnDisk', () => {
     expect(readFileSync(join(w.repo, 'plain'), 'utf8')).toBe('../b.md');
   });
 });
+
+it('asks git about the line endings of any number of long paths', async () => {
+  g(['config', 'core.autocrlf', 'true'], w.repo);
+  const abs = join(tmp, 'a.md');
+  writeFileSync(abs, 'x\n');
+  const wanted = [`100644 ${gitOut(['hash-object', abs], w.repo).trim()}`];
+  writeFileSync(abs, 'x\r\n');
+  // The answer for all of them at once is more than nomad reads from one command.
+  const paths = Array.from({ length: 6500 }, (_, i) => `${'a'.repeat(3600)}${i}`);
+  const { idsOnDisk, readSynced } = await load();
+  const files = paths.map((repoPath) => ({ abs, repoPath, wanted }));
+  const ids = idsOnDisk(readSynced(w.repo), files);
+  expect(ids.filter((own) => own.includes(wanted[0]))).toHaveLength(paths.length);
+});

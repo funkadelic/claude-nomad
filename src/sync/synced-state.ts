@@ -17,6 +17,8 @@ export const SYNCED_RECORD_KIND = 'synced-files/2';
 
 /** Most paths given to one git command, since Windows limits a command line to 32K characters. */
 export const BATCH = 50;
+/** Paths per `git check-attr`, whose answer has each three times: below what `gitCaptureRaw` reads. */
+const ATTR_BATCH = 5000;
 
 /** What push compares the local files with, plus what it has to tell the user. */
 export type SyncedState = {
@@ -297,19 +299,20 @@ export function withBlob<T extends { abs: string; path: string; blob: string }>(
 /** Repo paths whose CRLF line endings git turns into LF when it stores the file. */
 function convertedPaths(state: SyncedState, paths: string[]): Set<string> {
   const converted = new Set<string>();
-  if (paths.length === 0) return converted;
   const args = ['check-attr', '--stdin', '-z', 'text', 'eol', 'crlf'];
-  const input = paths.map((path) => `${path}\0`).join('');
-  const fields = orStop(state.repo, () => gitCaptureRaw(args, state.repo, undefined, input)).split(
-    '\0',
-  );
-  paths.forEach((path, n) => {
-    // Three path, attribute, value records per path.
-    const [text, eol, crlf] = [2, 5, 8].map((at) => fields[n * 9 + at]);
-    const decides = text === 'unspecified' ? crlf : text;
-    const byDefault = eol !== 'unspecified' || /^(true|input)$/.test(state.autocrlf);
-    if (decides === 'unspecified' ? byDefault : decides !== 'unset') converted.add(path);
-  });
+  for (let i = 0; i < paths.length; i += ATTR_BATCH) {
+    const batch = paths.slice(i, i + ATTR_BATCH);
+    const input = batch.map((path) => `${path}\0`).join('');
+    const out = orStop(state.repo, () => gitCaptureRaw(args, state.repo, undefined, input));
+    const fields = out.split('\0');
+    batch.forEach((path, n) => {
+      // Three path, attribute, value records per path.
+      const [text, eol, crlf] = [2, 5, 8].map((at) => fields[n * 9 + at]);
+      const decides = text === 'unspecified' ? crlf : text;
+      const byDefault = eol !== 'unspecified' || /^(true|input)$/.test(state.autocrlf);
+      if (decides === 'unspecified' ? byDefault : decides !== 'unset') converted.add(path);
+    });
+  }
   return converted;
 }
 
