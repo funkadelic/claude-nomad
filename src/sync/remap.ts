@@ -1,4 +1,4 @@
-import { cpSync, existsSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 
 import { assertSafeLogical } from '../core/config.sharedDirs.guard.ts';
@@ -6,6 +6,7 @@ import { cpSyncGuarded, stripCollidingDstSymlinks } from './extras/core.ts';
 import { assertSafeLocalRoot } from './extras/guards.ts';
 import { claudeHome, manifestPath, repoHome, HOST, type PathMap } from '../core/config.ts';
 import { escapeUnsafe } from '../core/escape-unsafe.ts';
+import { statIfReachable } from '../core/fs-presence.ts';
 import { knownFiles, readManifest, type Manifest, type ManifestDiff } from './manifest.ts';
 import { recordPulled, settleManifest, type Look, type Rewrites } from './remap.base.ts';
 import { recordRedacted } from './remap.redacted.ts';
@@ -19,8 +20,8 @@ import {
   type PushContext,
 } from './remap.mirror.ts';
 import { replacedReporter, reportSessions } from './remap.report.ts';
-import { assertPlainProjectsRoot, skipForSelection } from './remap.selective.ts';
-import { skipOversize } from './remap.size.ts';
+import { assertPlainProjectsRoot, copyLink, skipForSelection } from './remap.selective.ts';
+import { isDeadLink, skipOversize } from './remap.size.ts';
 import { closeTheirs, isSuperseded, openTheirs } from './remap.theirs.ts';
 import { readSynced, type SyncedState } from './synced-state.ts';
 import { die, item, log } from '../core/utils.ts';
@@ -98,7 +99,7 @@ function overlaySessionDir(
   let last: string | undefined;
   // cpSync asks about an entry once it has copied the one before.
   const lookAtLast = (): void => {
-    const st = last === undefined ? undefined : statSync(last, { throwIfNoEntry: false });
+    const st = last === undefined ? undefined : statIfReachable(last);
     if (st?.isFile()) looks.set(last!, { size: st.size, mtimeMs: st.mtimeMs });
   };
   // Checked per entry as cpSync reaches it, not in an earlier walk, so an append
@@ -131,20 +132,25 @@ function overlaySessionDir(
  * there would abort the whole copy. It REPLACES `dst`, so callers pass a path
  * that holds nothing to keep: push a temp dir that `applyMirror` then merges,
  * the leak preview and doctor a throwaway tree. The filter keys off
- * `relative(src, ...)` so it is unaffected by the staging destination. Files over `cap` at any depth are skipped with a warn line.
+ * `relative(src, ...)` so it is unaffected by the staging destination.
+ * Files over `cap` at any depth are skipped with a warn line, and dead links without one, as push
+ * names those.
  */
 export function copyDirJsonlOnly(src: string, dst: string, cap?: number): void {
   atomicMirror(src, dst, {
     recursive: true,
     force: true,
-    filter: (srcPath) => {
+    filter: (srcPath, dstPath) => {
       const rel = relative(src, srcPath);
       if (rel === '') return true;
-      if (skipOversize(srcPath, cap)) return false;
-      if (rel.split(sep).length > 1) return true;
-      if (statSync(srcPath).isDirectory()) return true;
-      if (srcPath.endsWith('.jsonl')) return true;
-      item(`skip ${escapeUnsafe(rel)}: extension not in allowlist`);
+      if (isDeadLink(srcPath) || skipOversize(srcPath, cap)) return false;
+      const isRoot = !rel.includes(sep);
+      if (isRoot && !srcPath.endsWith('.jsonl') && !statSync(srcPath).isDirectory()) {
+        item(`skip ${escapeUnsafe(rel)}: extension not in allowlist`);
+        return false;
+      }
+      if (!lstatSync(srcPath).isSymbolicLink()) return true;
+      copyLink(srcPath, dstPath, src);
       return false;
     },
   });

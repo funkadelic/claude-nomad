@@ -1,5 +1,13 @@
-import { cpSync, lstatSync, lutimesSync, mkdirSync, rmSync } from 'node:fs';
-import { dirname, join, relative, sep } from 'node:path';
+import {
+  cpSync,
+  lstatSync,
+  lutimesSync,
+  mkdirSync,
+  readlinkSync,
+  rmSync,
+  symlinkSync,
+} from 'node:fs';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 
 import { die } from '../core/utils.ts';
 import { renameAtomicRetry } from '../core/utils.fs.ts';
@@ -89,6 +97,21 @@ export function refreshTime(path: string): void {
 }
 
 /**
+ * Where the copy push makes of the link `src` leads: the same text, so that it works on every
+ * machine. A relative link out of the project folder `root` becomes a full path, as elsewhere it
+ * could lead to files that are not synced.
+ */
+export function linkToSend(src: string, root: string): string {
+  const target = readlinkSync(src);
+  const full = resolve(dirname(src), target);
+  return `${full}${sep}`.startsWith(`${root}${sep}`) ? target : full;
+}
+
+/** Copy the link `src` of the project folder `root` to `dst`, where nothing is. */
+export const copyLink = (src: string, dst: string, root: string): void =>
+  symlinkSync(linkToSend(src, root), dst);
+
+/**
  * Per-file atomic copy. Creates the destination parent directory, copies `src`
  * to a sibling temp file (`<dst>.tmp.<pid>`), then renames over `dst`. The
  * rename is atomic on the same filesystem (no EXDEV), so an interrupt leaves
@@ -98,11 +121,14 @@ export function refreshTime(path: string): void {
  *
  * @param src - Absolute source file path.
  * @param dst - Absolute destination file path.
+ * @param root - The local project folder, for `linkToSend`.
  */
-export function copyFileAtomic(src: string, dst: string): void {
+export function copyFileAtomic(src: string, dst: string, root: string): void {
   mkdirSync(dirname(dst), { recursive: true });
   const tmp = `${dst}.tmp.${process.pid}`;
-  cpSync(src, tmp, { force: true, preserveTimestamps: true });
+  rmSync(tmp, { force: true });
+  if (lstatSync(src).isSymbolicLink()) copyLink(src, tmp, root);
+  else cpSync(src, tmp, { preserveTimestamps: true });
   refreshTime(tmp);
   renameAtomicRetry(tmp, dst);
 }
@@ -158,7 +184,7 @@ export function applySelective(
       changed += removeIfPresent(dst);
       continue;
     }
-    copyFileAtomic(src, dst);
+    copyFileAtomic(src, dst, localDir);
     changed++;
   }
   for (const src of sel.deleted) {

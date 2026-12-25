@@ -18,11 +18,13 @@ import {
   readdirSync,
   readFileSync,
   readSync,
+  realpathSync,
   statSync,
 } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 import { writeJsonAtomic } from '../core/utils.fs.ts';
+import { isAtOrAbove, isDeadLink } from './remap.size.ts';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -212,13 +214,19 @@ export function hashFile(absPath: string): string {
  * paths to `results`. Used internally by `enumerateSourceFiles` for subdir
  * traversal. All files under a subdirectory are tracked regardless of extension
  * (mirroring `copyDirJsonlOnly`'s unfiltered subdir copy).
+ *
+ * @param dead - Collects the links that cannot be followed.
+ * @param above - Real paths of the folders walked to get here, so that links in a circle end.
  */
-function enumerateDir(dir: string, results: string[]): void {
+function enumerateDir(dir: string, results: string[], dead: string[], above: string[] = []): void {
+  const real = realpathSync(dir);
+  if (above.some((path) => isAtOrAbove(real, path))) return;
   for (const entry of readdirSync(dir)) {
     const fullPath = join(dir, entry);
-    const st = statSync(fullPath);
-    if (st.isDirectory()) {
-      enumerateDir(fullPath, results);
+    if (isDeadLink(fullPath)) {
+      dead.push(fullPath);
+    } else if (statSync(fullPath).isDirectory()) {
+      enumerateDir(fullPath, results, dead, [...above, real]);
     } else {
       results.push(fullPath);
     }
@@ -240,15 +248,17 @@ function enumerateDir(dir: string, results: string[]): void {
  * skip the manifest and evade the scan.
  *
  * @param projectDir - Absolute path to a `~/.claude/projects/<encoded>/` dir.
+ * @param dead - Collects the links that cannot be followed (`isDeadLink`), which are not listed.
  * @returns Sorted array of absolute source file paths.
  */
-export function enumerateSourceFiles(projectDir: string): string[] {
+export function enumerateSourceFiles(projectDir: string, dead: string[] = []): string[] {
   const results: string[] = [];
   for (const entry of readdirSync(projectDir)) {
     const fullPath = join(projectDir, entry);
-    const st = statSync(fullPath);
-    if (st.isDirectory()) {
-      enumerateDir(fullPath, results);
+    if (isDeadLink(fullPath)) {
+      dead.push(fullPath);
+    } else if (statSync(fullPath).isDirectory()) {
+      enumerateDir(fullPath, results, dead);
     } else if (fullPath.endsWith('.jsonl')) {
       results.push(fullPath);
     }

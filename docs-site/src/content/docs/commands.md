@@ -211,7 +211,7 @@ any project, push deletes [none of them](#when-nothing-is-left-in-a-folder). Wit
 every synced session and tells you how many files that is.
 
 A full scan also copies this machine's other sessions into the sync repo again, and clears what a
-stopped push left behind for sessions that are gone here. Two things to know about links:
+stopped push left behind for sessions that are gone here. What to know about links:
 
 - If a project's own folder under `~/.claude/projects/` is a link or a file, a full scan stops
   before it changes any session. Put the real folder back, then push again. If the link's target is
@@ -220,6 +220,8 @@ stopped push left behind for sessions that are gone here. Two things to know abo
 - If a folder inside a project's session folder is a link (a linked `memory/`, say), a full scan
   replaces that folder in the sync repo with the link. That removes files only another machine had
   in it. Push names them like other replaced files, and backs them up first.
+- A link that leads nowhere, to itself or to a folder that it is in is not sent. The sync repo keeps
+  what it has in that place, and push names the link unless the sync repo has the same one.
 
 ### Skills, project `.claude` and shared config
 

@@ -5,7 +5,7 @@
 
 import { cpSync, lstatSync, mkdirSync, mkdtempSync, readlinkSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve, sep } from 'node:path';
+import { dirname, join, sep } from 'node:path';
 
 import { lexists } from '../core/fs-presence.ts';
 import { gitCaptureRaw } from '../core/utils.ts';
@@ -18,7 +18,7 @@ import {
   upstreamReader,
   type MatchesUpstream,
 } from './remap.head.ts';
-import { obstruction, refreshTime } from './remap.selective.ts';
+import { linkToSend, obstruction, refreshTime } from './remap.selective.ts';
 import { isOversize } from './remap.size.ts';
 import { blobsEver } from './synced-history.ts';
 import { orStop, type SyncedState } from './synced-state.ts';
@@ -119,14 +119,19 @@ function isBase(t: Theirs, src: string, path: string): boolean {
   return base !== undefined && lstatSync(file).isFile() && hashFile(file) === base.hash;
 }
 
-/** Git blobs of local files, by path: for a link, of the link that a copy of it makes. */
-export function blobsHere(repo: string, paths: string[]): Map<string, string> {
+/**
+ * Git blobs of files, by path.
+ *
+ * @param root - The project folder of local files: a link counts as the one push would send.
+ */
+export function blobsHere(repo: string, paths: string[], root?: string): Map<string, string> {
   const ask = (args: string[], input: string): string[] =>
     orStop(repo, () => gitCaptureRaw(['hash-object', ...args], repo, undefined, input)).split('\n');
   const blobs = new Map<string, string>();
   const files = paths.filter((src) => lstatSync(src).isFile());
   for (const src of paths.filter((path) => lstatSync(path).isSymbolicLink())) {
-    blobs.set(src, ask(['--stdin'], resolve(dirname(src), readlinkSync(src)))[0]);
+    const target = root === undefined ? readlinkSync(src) : linkToSend(src, root);
+    blobs.set(src, ask(['--stdin'], target)[0]);
   }
   if (files.length === 0) return blobs;
   // Git reads a quoted line with escapes, so any name fits on one.
@@ -296,6 +301,7 @@ export function judgeProject(
   const blobs = blobsHere(
     t.repo,
     rest.map((o) => o.src),
+    localDir,
   );
   const past = pastOf(
     t.repo,
