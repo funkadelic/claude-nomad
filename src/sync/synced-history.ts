@@ -64,9 +64,9 @@ export function sentFromHere(repo: string, paths: string[], folder: string): Set
   const specs = paths.length > MAX_PATHS ? [folder] : paths.map((path) => `:(literal)${path}`);
   const settings = ['log.showSignature=false', 'log.showRoot=true', 'log.follow=false'];
   const config = settings.flatMap((setting) => ['-c', setting]);
-  // The subject as it was written, whatever encoding git is set to.
+  // Not `none`, which gives the character set of the system, as on native Windows.
   const log = ['log', '--first-parent', '-m', '--name-only', '-z', '--no-renames'];
-  const format = ['--no-color', '--encoding=none', '--format=%x01%P%x01%s'];
+  const format = ['--no-color', '--encoding=UTF-8', '--format=%x01%P%x01%s'];
   const out = gitCaptureRaw([...config, ...log, ...format, '@{u}', '--', ...specs], repo);
   const own = pushSubject().trim();
   const newest = new Map<string, { isOwn: boolean; isFirst: boolean }>();
