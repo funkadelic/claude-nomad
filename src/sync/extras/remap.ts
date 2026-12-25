@@ -1,8 +1,9 @@
 import { existsSync, lstatSync, mkdirSync, rmSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 
-import { repoHome } from '../../core/config.ts';
+import { isDeniedName, repoHome } from '../../core/config.ts';
 import {
+  blockedLinks,
   claudeExtraRoot,
   copyExtrasFileSkipDiverged,
   copyExtrasFiltered,
@@ -170,11 +171,17 @@ export function remapExtrasPush(
       }
       if (!existsSync(src)) return false;
       // An edit to the synced copy itself is already there.
-      if (dryRun || leadsTo(src, dst)) return true;
-      backupRepoWrite(dst, ts, repo);
+      if (leadsTo(src, dst)) return true;
       const deny = extrasDenySet(dirname);
+      const isOwn = (rel: string): boolean => isOwnLink(join(src, rel), join(dst, rel));
+      if (dryRun) {
+        const isLeft = (name: string, path: string): boolean =>
+          isDeniedName(deny, name) || isOwn(relative(src, path));
+        blockedLinks(src, dst, isLeft);
+        return true;
+      }
+      backupRepoWrite(dst, ts, repo);
       if (dirname === '.planning') {
-        const isOwn = (rel: string): boolean => isOwnLink(join(src, rel), join(dst, rel));
         copyExtrasOverlayFiltered(src, dst, deny, isOwn);
       } else replaceWhole(dst, (tmp) => copyExtrasFiltered(src, tmp, deny));
       return true;

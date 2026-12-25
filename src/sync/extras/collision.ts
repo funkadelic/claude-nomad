@@ -105,6 +105,32 @@ function kindClashes(
   });
 }
 
+/**
+ * Links in `src` that a copy into the sync repo folder `dst` leaves out, relative to `src`, as `dst`
+ * has a file or folder there that may be another machine's. Names each.
+ *
+ * @param isLeft - Whether the copy skips an entry anyway, by its name and path in `src`.
+ */
+export function blockedLinks(
+  src: string,
+  dst: string,
+  isLeft: (name: string, srcPath: string) => boolean,
+): Set<string> {
+  if (!lstatSync(src).isDirectory() || !lstatSync(dst, { throwIfNoEntry: false })?.isDirectory()) {
+    return new Set();
+  }
+  const links = kindClashes(src, dst, isLeft).filter((rel) =>
+    lstatSync(join(src, rel)).isSymbolicLink(),
+  );
+  for (const rel of links) {
+    const there = escapeUnsafe(join(dst, rel));
+    warn(
+      `push does not send the link ${escapeUnsafe(join(src, rel))}: the sync repo has a file or folder in its place, and keeps it. The next pull puts that version here, after a backup. To send the link instead, delete ${there}, then push again.`,
+    );
+  }
+  return new Set(links);
+}
+
 /** Local files and folders a pull leaves alone, as the sync repo has another kind there. Names each. */
 export function keptClashes(src: string, dst: string): Set<string> {
   if (!statIfReachable(dst)?.isDirectory()) return new Set();

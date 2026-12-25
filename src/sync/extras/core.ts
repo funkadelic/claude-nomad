@@ -24,6 +24,7 @@ import {
   type PathMap,
 } from '../../core/config.ts';
 import {
+  blockedLinks,
   copyExtrasFilteredPreservingBy,
   cpSyncGuarded,
   isRootExcludedEntry,
@@ -40,6 +41,7 @@ import { looseKey } from '../remap.head.ts';
 import { hasRealFolder, syncedRoot, type SyncedRoot } from '../synced-roots.ts';
 
 export {
+  blockedLinks,
   cpSyncGuarded,
   stripCollidingDstSymlinks,
   copyExtrasFilteredPreservingBy,
@@ -179,7 +181,8 @@ export function copyExtrasOverlay(src: string, dst: string): void {
  * @param src - Source directory to copy from.
  * @param dst - Destination path; dst-only files survive unchanged.
  * @param blockSet - Basenames to exclude from the copy (see `extrasDenySet`).
- * @param skip - Files to leave alone in `dst`, by path relative to `src`.
+ * @param skip - Files to leave alone in `dst`, by path relative to `src`. A link where `dst` has a
+ *   file or folder is left out too (`blockedLinks`).
  */
 export function copyExtrasOverlayFiltered(
   src: string,
@@ -191,8 +194,11 @@ export function copyExtrasOverlayFiltered(
   if (dstStat !== undefined && !dstStat.isDirectory()) {
     rmSync(dst, { recursive: true, force: true });
   }
-  const isLeft = (name: string, srcPath: string): boolean =>
+  const isSkipped = (name: string, srcPath: string): boolean =>
     isDeniedName(blockSet, name) || skip(relative(src, srcPath));
+  const blocked = blockedLinks(src, dst, isSkipped);
+  const isLeft = (name: string, srcPath: string): boolean =>
+    isSkipped(name, srcPath) || blocked.has(relative(src, srcPath));
   stripCollidingDstSymlinks(src, dst, isLeft);
   cpSyncGuarded(
     src,

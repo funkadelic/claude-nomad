@@ -4,6 +4,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readlinkSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -46,6 +47,42 @@ describe('remapExtrasPush (integration)', () => {
     if (originalNomadHost !== undefined) process.env.NOMAD_HOST = originalNomadHost;
     else delete process.env.NOMAD_HOST;
     rmSync(testHome, { recursive: true, force: true });
+  });
+
+  // Links need extra rights on native Windows.
+  it.skipIf(process.platform === 'win32').each([
+    ['nothing', 'nowhere'],
+    ['a file', 'new.md'],
+    ['itself', 'f.md'],
+  ])('sends the rest when a synced file became a link to %s', async (_what, target) => {
+    const [plan, synced] = [join(projectRoot, '.planning'), join(sharedExtras, 'foo', '.planning')];
+    for (const dir of [plan, synced]) mkdirSync(join(dir, 'd'), { recursive: true });
+    for (const name of ['f.md', 'd/x.md']) writeFileSync(join(synced, name), 'theirs\n');
+    writeFileSync(join(plan, 'new.md'), 'new\n');
+    symlinkSync(target, join(plan, 'f.md'));
+    symlinkSync('../new.md', join(plan, 'd', 'x.md'));
+    symlinkSync('nowhere', join(plan, 'only-here.md'));
+    const projects = { foo: { 'test-host': projectRoot } };
+    writeFileSync(mapPath, JSON.stringify({ projects, extras: { foo: ['.planning'] } }));
+    const said: string[] = [];
+    vi.spyOn(console, 'error').mockImplementation((line) => void said.push(String(line)));
+
+    const { remapExtrasPush } = await import('./extras.ts');
+    for (const dryRun of [true, false]) {
+      said.length = 0;
+      remapExtrasPush('20261224-000000', { dryRun });
+      expect(said).toHaveLength(2);
+      for (const name of ['f.md', join('d', 'x.md')]) {
+        expect(said.join('\n')).toContain(`push does not send the link ${join(plan, name)}: `);
+      }
+    }
+
+    for (const name of ['f.md', 'd/x.md']) {
+      expect(lstatSync(join(synced, name)).isFile()).toBe(true);
+      expect(readFileSync(join(synced, name), 'utf8')).toBe('theirs\n');
+    }
+    expect(readFileSync(join(synced, 'new.md'), 'utf8')).toBe('new\n');
+    expect(readlinkSync(join(synced, 'only-here.md'))).toBe('nowhere');
   });
 
   it('copies <localRoot>/.planning/ into shared/extras/<logical>/.planning/ byte-equal', async () => {
