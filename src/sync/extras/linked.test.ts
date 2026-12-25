@@ -181,6 +181,22 @@ it('a push after .claude is a real folder again deletes and reverts nothing', as
   expect(inOrigin()).toEqual({ ...SYNCED, '.claude/rules/a.md': 'theirs' });
 });
 
+it.each(['another machine', 'this one'])(
+  'an old copy put back late does not replace a newer version from %s',
+  async (from) => {
+    await pull();
+    linkTo('.claude');
+    if (from === 'this one') applyFiles(own('.claude'), { 'b.md': 'new\n' });
+    else w.upstream({ [`${EXTRAS}/.claude/b.md`]: 'new\n' });
+    await push();
+    unlinkTo('.claude', { 'rules/a.md': 'a\n' });
+    await push();
+    applyFiles(w.proj, { '.claude/b.md': 'b\n' });
+    await push();
+    expect(inOrigin()).toEqual({ ...SYNCED, '.claude/b.md': 'new' });
+  },
+);
+
 describe('the project folder is a real one again, as a full copy', () => {
   beforeEach(async () => {
     linkTo();

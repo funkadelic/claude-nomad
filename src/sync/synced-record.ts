@@ -260,10 +260,11 @@ export function recordSynced(map: PathMap | null, { ts, synced, only }: After = 
       // Push has named the files of an emptied folder. Forgotten, they stay without a word.
       if (!isPull && plans[i].emptied > 0) return;
       for (const row of rows[i]) {
-        // One that is still missing after the link is gone was never in the folder itself.
-        const isUnseen = row.isLinked === true && row.theirs !== undefined;
+        // One that is still missing after the link is gone was not in the folder itself since. What it
+        // had before the link tells an old copy put back later from an edit.
+        const isUnseen = row.theirs !== undefined && row.linked !== undefined;
         const entry = isUnseen
-          ? linkedEntry(row.theirs!)
+          ? row.linked
           : entryOf(row, state, { ...after, hasRecord, isPartial });
         if (entry !== undefined) files[recordKey(row)] = entry;
       }
