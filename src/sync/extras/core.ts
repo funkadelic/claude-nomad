@@ -82,12 +82,12 @@ export function loadValidatedExtras(opts: {
   if (Object.keys(extrasMap).length === 0) return null;
 
   const roots: [string, string][] = [];
-  for (const logical of Object.keys(extrasMap)) {
+  for (const [logical, names] of Object.entries(extrasMap)) {
     assertSafeLogical(logical);
     const localRoot = map.projects[logical]?.[HOST];
     if (!localRoot || localRoot === 'TBD') continue;
     assertSafeLocalRoot(localRoot, logical);
-    roots.push([logical, localRoot]);
+    if (names.length > 0) roots.push([logical, localRoot]);
   }
   assertOneProjectEach(roots);
   return { map, extrasMap };

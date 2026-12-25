@@ -161,16 +161,23 @@ function isAway(root: SyncedRoot): boolean {
   return st === undefined || st.isSymbolicLink();
 }
 
+/** The entry for a file seen only through a link to the sync repo's own copy. */
+const linkedEntry = (theirs: string): ManifestEntry => ({
+  size: 0,
+  mtime: 0,
+  hash: theirs,
+  linked: true,
+});
+
 /** Entries for a folder that is the sync repo's own copy: what is there is what is upstream. */
 function linkedEntries(root: SyncedRoot, state: SyncedState): Record<string, ManifestEntry> {
-  const at = { size: 0, mtime: 0 };
   const known = treeFiles(root, state).filter((rel) => !root.isExcluded(rel));
   const files = known.map((rel): [string, ManifestEntry] => {
     const repoPath = repoPathOf(root, rel);
     const key = recordKey({ repoPath, abs: join(root.local, rel) });
-    return [key, { ...at, hash: state.theirs.get(repoPath)!, linked: true }];
+    return [key, linkedEntry(state.theirs.get(repoPath)!)];
   });
-  return { [folderKey(root)]: { ...at, hash: ABSENT }, ...Object.fromEntries(files) };
+  return { [folderKey(root)]: { size: 0, mtime: 0, hash: ABSENT }, ...Object.fromEntries(files) };
 }
 
 /**
@@ -253,7 +260,11 @@ export function recordSynced(map: PathMap | null, { ts, synced, only }: After = 
       // Push has named the files of an emptied folder. Forgotten, they stay without a word.
       if (!isPull && plans[i].emptied > 0) return;
       for (const row of rows[i]) {
-        const entry = entryOf(row, state, { ...after, hasRecord, isPartial });
+        // One that is still missing after the link is gone was never in the folder itself.
+        const isUnseen = row.isLinked === true && row.theirs !== undefined;
+        const entry = isUnseen
+          ? linkedEntry(row.theirs!)
+          : entryOf(row, state, { ...after, hasRecord, isPartial });
         if (entry !== undefined) files[recordKey(row)] = entry;
       }
     });

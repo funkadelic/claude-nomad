@@ -226,20 +226,25 @@ describe('the project folder is a real one again, as a full copy', () => {
   });
 });
 
-it('push keeps a missing file of a skill it otherwise replaces', async () => {
-  const skill = `${EXTRAS}/.claude/skills/s`;
-  const files = { 'SKILL.md': 's\n', 'x.md': 'x\n', 'y.md': 'y\n' };
-  w.upstream(Object.fromEntries(Object.entries(files).map(([rel, s]) => [`${skill}/${rel}`, s])));
-  linkTo();
-  await pull();
-  unlinkTo('', { '.claude/skills/s/SKILL.md': 'edit\n', '.claude/skills/s/x.md': 'x\n' });
-  w.upstream({ [`${skill}/x.md`]: null });
-  await push();
-  expect(inOrigin()).toMatchObject({
-    '.claude/skills/s/SKILL.md': 'edit',
-    '.claude/skills/s/y.md': 'y',
-  });
-});
+it.each([false, true])(
+  'push keeps a missing file of a skill it otherwise replaces (pushed before: %s)',
+  async (isPushed) => {
+    const skill = `${EXTRAS}/.claude/skills/s`;
+    const files = { 'SKILL.md': 's\n', 'x.md': 'x\n', 'y.md': 'y\n' };
+    w.upstream(Object.fromEntries(Object.entries(files).map(([rel, s]) => [`${skill}/${rel}`, s])));
+    linkTo();
+    await pull();
+    unlinkTo('', { '.claude/skills/s/SKILL.md': 'edit\n', '.claude/skills/s/x.md': 'x\n' });
+    if (isPushed) await push();
+    w.upstream({ [`${skill}/x.md`]: null });
+    applyFiles(w.proj, { '.claude/skills/s/SKILL.md': 'edit 2\n' });
+    await push();
+    expect(inOrigin()).toMatchObject({
+      '.claude/skills/s/SKILL.md': 'edit 2',
+      '.claude/skills/s/y.md': 'y',
+    });
+  },
+);
 
 /** Make the disk give one folder for `mine(rel)` and `own(rel)` with no link, as a bind mount does. */
 function mount(rel: string): void {
@@ -340,4 +345,16 @@ describe('a link in .planning to its own synced copy', () => {
     expect(Object.keys(inOrigin())).not.toContain('.planning/plan');
     expect(isThere(own('.planning/plan'))).toBe(false);
   });
+});
+
+it('a project without extras may lead to the synced folder of another', async () => {
+  linkTo();
+  const map = {
+    projects: { p: { 'test-host': w.proj }, q: { 'test-host': own() } },
+    extras: { p: ['.claude', '.planning'], q: [] },
+  };
+  w.upstream({ 'path-map.json': JSON.stringify(map) });
+  applyFiles(w.proj, { '.claude/b.md': 'edit\n' });
+  await push();
+  expect(inOrigin()).toEqual({ ...SYNCED, '.claude/b.md': 'edit' });
 });
