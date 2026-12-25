@@ -146,7 +146,7 @@ function cleanFolder(
   const base = join(repo, folder);
   const isHere = (rel: string): boolean =>
     local !== '' && classifyPresence(join(local, rel)) !== 'absent';
-  // A file whose rule was removed here is no longer private, and a pull needs its copy to keep it.
+  // A pull needs the copy of a file that no rule here hides, to keep that file.
   const askable = found.filter(
     (rel) => isHere(rel) && obstruction(local, join(local, rel)) === undefined,
   );
@@ -204,7 +204,7 @@ function listHidden(repo: string, folders: string[]): { folder: string; found: s
  * such a copy looks like any new file, and would be pulled or sent.
  *
  * @param ts - Backup timestamp, for copies without an identical file on this machine.
- * @returns Repo paths of the copies left there, for `dropUnmappedCopies`.
+ * @returns Repo paths of the copies left there, for `rebaseHolding` and `dropUnmappedCopies`.
  */
 export function dropHiddenCopies(repo: string, ts: string): string[] {
   if (!existsSync(join(repo, '.git'))) return [];

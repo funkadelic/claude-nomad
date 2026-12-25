@@ -407,6 +407,66 @@ it('leaves it to git to complain when the branch follows no remote', async () =>
   await expect(clear(false)).resolves.toBeUndefined();
 });
 
+const COPIES = ['a.private', 'b.private', 'priv/mine', 'priv/open'].map(
+  (rel) => `${EXTRAS}/.claude/${rel}`,
+);
+const [A, B] = COPIES;
+/** The folder stays private as a whole, because of the other file in it. */
+const PRIV = `${EXTRAS}/.claude/priv/`;
+const OPENED = 'a.private\npriv/open\n';
+
+/** The list after another machine removes a rule that hid `COPIES`, with `entry` as its record here. */
+const holdCopies = async (
+  entry?: { mine?: string; hash: string; linked?: true },
+  map?: null,
+): Promise<string[]> => {
+  const rules = `${EXTRAS}/.claude/.gitignore`;
+  setUp('', { [rules]: 'priv/\n*.private\n' });
+  const files = Object.fromEntries(COPIES.map((path) => [path, 'x\n']));
+  applyFiles(w.repo, { ...files, ...(map === null && { 'path-map.json': null }) });
+  const local = join(w.proj, '.claude');
+  const rels = COPIES.map((path) => path.slice(`${EXTRAS}/.claude/`.length));
+  applyFiles(local, Object.fromEntries(rels.map((rel) => [rel, 'x\n'])));
+  const { buildManifest, writeManifest } = await import('../sync/manifest.ts');
+  const { readSynced, SYNCED_RECORD_KIND } = await import('../sync/synced-state.ts');
+  const { syncedRecordPath } = await import('../core/config.ts');
+  const key = `${rules}\0${join(local, '.gitignore')}`;
+  const record = entry === undefined ? {} : { [key]: { size: 0, mtime: 0, ...entry } };
+  const { firstCommit } = readSynced(w.repo);
+  writeManifest(syncedRecordPath(), buildManifest(record, SYNCED_RECORD_KIND, firstCommit));
+  w.upstream({ [rules]: null });
+  const { rebaseHolding } = await import('./held-rebase.ts');
+  rebaseHolding(w.repo, COPIES, w.rebase);
+  return (await held()).sort();
+};
+/** The record's id for a `.gitignore` with this text, which the sync repo has had. */
+const idOf = (text: string): string => {
+  applyFiles(tmp, { rules: text });
+  return `100644 ${gitOut(['hash-object', '-w', join(tmp, 'rules')], w.repo)}`;
+};
+
+it.each<[string, () => { mine?: string; hash: string }]>([
+  ['had', () => ({ hash: idOf(OPENED) })],
+  ['had in a version of its own', () => ({ hash: idOf('# none\n'), mine: idOf(OPENED) })],
+])('does not hold copies whose rule this machine %s, as the user removed it', async (_, entry) => {
+  expect(await holdCopies(entry())).toEqual([B, PRIV]);
+});
+
+it.each<[string, () => { mine?: string; hash: string; linked?: true } | undefined]>([
+  ['nothing on the rules', () => undefined],
+  ['other rules here', () => ({ hash: idOf('*.log\n') })],
+  ['other rules here than in the sync repo', () => ({ hash: idOf(OPENED), mine: idOf('# x\n') })],
+  ['rules seen only through a link', () => ({ hash: idOf(OPENED), linked: true })],
+  ['a version git does not have', () => ({ hash: `100644 ${'1'.repeat(40)}` })],
+  ['no version in the sync repo', () => ({ hash: '-' })],
+])('holds copies when the record has %s', async (_, entry) => {
+  expect(await holdCopies(entry())).toEqual([A, B, PRIV]);
+});
+
+it('holds copies when no map says where their folder is', async () => {
+  expect(await holdCopies({ hash: idOf(OPENED) }, null)).toEqual([A, B, PRIV]);
+});
+
 it('checks what an unfinished run brought against the state before it', async () => {
   setUp(RULES);
   const { noteHidden } = await import('./held-rebase.ts');
