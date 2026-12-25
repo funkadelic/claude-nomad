@@ -341,6 +341,9 @@ folder:
   that ends with `/` stands for a whole folder.
 - **To keep a file private without the message,** add a rule for it to a `.gitignore` again.
 
+If you delete a file on the list, keep its line. Without the line, `nomad sync` can bring back and send
+the copy that the sync repo folder still has.
+
 A dry run updates the list too, because it also brings in changes from other machines.
 
 Another machine can also share a file with the same name and folder as your private one, but with

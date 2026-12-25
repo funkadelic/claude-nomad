@@ -515,3 +515,23 @@ it('records held files as never sent, but not shared ones beside them', async ()
   forgetHeld(w.repo, ['shared/projects/p/memory/'], manifest);
   expect(manifest.files).toEqual({ [own]: { size: -1, mtime: 0, hash: '' }, [open]: entry });
 });
+
+it('removes copies of held files that a pull does not need, unless they are the only ones', async () => {
+  setUp('');
+  const memory = 'shared/projects/p/memory';
+  applyFiles(sessions, { 'memory/n.private': 'x\n', 'memory/edited.private': 'new\n' });
+  applyFiles(join(w.home, '.claude', 'skills', 'x'), { 'n.private': 'x\n' });
+  mkdirSync(join(w.repo, EXTRAS, '.planning'), { recursive: true });
+  mkdirSync(w.proj, { recursive: true });
+  symlinkSync(join(w.repo, EXTRAS, '.planning'), join(w.proj, '.planning'), 'junction');
+  const paths = [
+    `${memory}/n.private`,
+    `${memory}/edited.private`,
+    'shared/skills/x/n.private',
+    `${EXTRAS}/.planning/n.private`,
+  ];
+  applyFiles(w.repo, Object.fromEntries(paths.map((path) => [path, 'x\n'])));
+  const { dropHeldCopies } = await import('./held-clash.ts');
+  dropHeldCopies(w.repo, { status: '', paths, entries: paths });
+  expect(paths.filter((path) => existsSync(join(w.repo, path)))).toEqual(paths.slice(1));
+});

@@ -4,8 +4,9 @@ import { join } from 'node:path';
 import { allSharedLinks, backupBase, HOST, manifestPath, repoHome } from '../../core/config.ts';
 import { copyStep } from './copy-step.ts';
 import { updateHomeCopies } from './home-copy.ts';
-import { computeConfigHash, readManifest } from './manifest.ts';
-import { readPushStatus, reportHeld } from '../held-files.ts';
+import { computeConfigHash, type Manifest, readManifest } from './manifest.ts';
+import { type PushStatus, readPushStatus, reportHeld } from '../held-files.ts';
+import { dropHeldCopies } from '../held-clash.ts';
 import { forgetHeld } from '../local-copies.ts';
 import { checkAtStart, rebaseHolding } from '../held-rebase.ts';
 import { assertPushPrivate } from './privacy-gate.ts';
@@ -297,6 +298,13 @@ export async function runPushCore(
   }
 }
 
+/** Name the private files this push holds, and leave nothing that would send one later. */
+function settleHeld(repo: string, held: PushStatus, manifest: Manifest, dryRun: boolean): void {
+  reportHeld(repo, held, dryRun);
+  forgetHeld(repo, held.entries, manifest);
+  if (!dryRun) dropHeldCopies(repo, held);
+}
+
 /**
  * The push itself. Split out so that {@link runPushCore} can name dropped staged versions at the end.
  *
@@ -423,8 +431,7 @@ async function pushSteps(
   // lets the existing allow-list accept them while keeping the gate order.
   const found = readPushStatus(repo);
   const { status } = found;
-  reportHeld(repo, found, dryRun);
-  forgetHeld(repo, found.entries, newManifest);
+  settleHeld(repo, found, newManifest, dryRun);
   // REAL-PUSH-ONLY early return: a dry-run copies nothing into shared/, so an
   // empty status is the normal headline case (clean repo, new mapped
   // sessions) and must still reach the dry-run preview below.

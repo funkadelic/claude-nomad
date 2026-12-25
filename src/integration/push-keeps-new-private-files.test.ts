@@ -166,7 +166,7 @@ describe.skipIf(!canPush)('a private file made after the last push', () => {
     for (const path of FILES) expect(inOrigin(path)).toBe('x');
   });
 
-  it('is not sent from the sync repo once the file here is deleted', () => {
+  it.each(['push', 'sync'])('is not sent by %s from the sync repo once deleted here', (cmd) => {
     nomad(a, ['push']);
     const sessions = join(a.claudeHome, 'projects', encodePath(projOf(a)));
     for (const text of ['x\n', 'y\n']) {
@@ -176,8 +176,11 @@ describe.skipIf(!canPush)('a private file made after the last push', () => {
     for (const path of FILES) rmSync(here(path));
     writeFileSync(listOf(), '');
     applyFiles(sessions, { 'memory/open.md': 'z\n' });
-    nomad(a, ['push']);
-    expect(privateInOrigin()).not.toContain(FILES[2]);
+    nomad(a, [cmd]);
+    // A pull would remove the files of the other folders here without the copy in the sync repo.
+    const left = cmd === 'sync' ? [FILES[0], FILES[3]] : [];
+    expect(privateInOrigin()).toEqual(left);
+    expect(FILES.filter((path) => existsSync(here(path)))).toEqual(left);
   });
 
   it.each([['push'], ['pull'], ['sync']])(

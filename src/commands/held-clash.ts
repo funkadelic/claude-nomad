@@ -14,7 +14,7 @@ import { escapeUnsafe } from '../sync/settings-classify.ts';
 import { isSameContent } from '../sync/synced-clean.ts';
 import { fileCount, nameList } from '../sync/synced-report.ts';
 import { withBlob } from '../sync/synced-state.ts';
-import { bare, finder, listPath, orStop, readList } from './held-files.ts';
+import { bare, finder, listPath, orStop, type PushStatus, readList } from './held-files.ts';
 import {
   commitOf,
   foldersOf,
@@ -164,4 +164,20 @@ export function clearTheWay(repo: string, isPush: boolean, ts: string): void {
   if (stopAt.length === 0) return;
   // The list would get its line again, as the rule that hides the file can still be here.
   stop(stopAt, 'copy yours back over it after that, then push.');
+}
+
+/** Repo paths of files that a pull keeps here although the sync repo does not have them. */
+const KEPT_BY_PULL = /^shared\/(projects\/|extras\/[^/]+\/(\.planning\/|CLAUDE\.md$))/;
+
+/**
+ * Remove nomad's copies of the files a push held, where a pull does not need them. A copy that stays
+ * would be sent once the user deletes both the file here and its line.
+ */
+export function dropHeldCopies(repo: string, { paths, entries }: PushStatus): void {
+  const copies = new Set(paths.filter((path) => KEPT_BY_PULL.test(path)));
+  for (const { path, abs } of heldFiles(repo, entries).filter((file) => copies.has(file.path))) {
+    const copy = join(repo, path);
+    // A link to the copy has no other original.
+    if (!leadsTo(abs, copy) && isSameContent(abs, copy)) rmSync(copy);
+  }
 }
