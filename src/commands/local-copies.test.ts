@@ -64,6 +64,7 @@ beforeEach(async () => {
 afterEach(() => {
   vi.doUnmock('node:fs');
   vi.doUnmock('../sync/remap.size.ts');
+  vi.doUnmock('../sync/synced-clean.ts');
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
   rmSync(tmp, { recursive: true, force: true });
@@ -559,3 +560,45 @@ it.each([
     expect(paths.filter((path) => existsSync(join(w.repo, path)))).toEqual([]);
   },
 );
+
+it('stops with advice when git or the disk fails', async () => {
+  setUp('');
+  const file = 'shared/projects/p/memory/n.private';
+  applyFiles(sessions, { 'memory/n.private': 'x\n' });
+  applyFiles(w.repo, { [file]: 'x\n' });
+  vi.resetModules();
+  vi.doMock('../sync/synced-clean.ts', async (importOriginal) => ({
+    ...(await importOriginal<object>()),
+    isSameContent: () => {
+      throw new Error('disk error');
+    },
+  }));
+  const { dropHeldCopies } = await import('./held-clash.ts');
+  const held = { status: '', paths: [file], entries: [file] };
+  const says = /private \(.+\)\. Nothing was sent/;
+  expect(() => dropHeldCopies(w.repo, held)).toThrow(says);
+
+  // In a linked work tree, git has to say where the list is.
+  const repo = join(tmp, 'linked');
+  applyFiles(repo, { '.git': 'gitdir: gone\n' });
+  const { checkAtStart } = await import('./held-rebase.ts');
+  expect(() => checkAtStart(repo, true)).toThrow(says);
+});
+
+it('does not take a broken link in place of the mark for a finished check', async () => {
+  setUp('');
+  mkdirSync(join(w.repo, '.git', 'info'), { recursive: true });
+  symlinkSync(join(tmp, 'gone'), join(w.repo, '.git', 'info', 'nomad-private-from'), 'junction');
+  const { checkAtStart } = await import('./held-rebase.ts');
+  expect(() => checkAtStart(w.repo, true)).toThrow(/Nothing was sent/);
+});
+
+it.each(['yes', 'TRUE', 'input'])('ignores line endings with autocrlf %s', async (autocrlf) => {
+  g(['config', 'core.autocrlf', autocrlf], w.repo);
+  const [path, abs] = ['a.md', join(w.repo, 'a.md')];
+  writeFileSync(abs, 'x\n');
+  const file = { path, abs, blob: gitOut(['hash-object', 'a.md'], w.repo).trim() };
+  writeFileSync(abs, 'x\r\n');
+  const { withBlob } = await import('../sync/synced-state.ts');
+  expect(withBlob(w.repo, [file])).toEqual([file]);
+});

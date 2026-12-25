@@ -211,7 +211,8 @@ export function assertNotWedged(repo: string): void {
  * marker text, silently pushing conflict markers into shared config that
  * every other host parses.
  *
- * The first push to an empty `origin` skips the pull; see `prepareFirstPush`.
+ * The first push to an empty `origin` skips the pull; see `prepareFirstPush`. A private file with the
+ * name of one another machine shares can also stop it first; the message says what to do.
  *
  * `cmdPull` may adopt the same helper in a future refactor.
  *

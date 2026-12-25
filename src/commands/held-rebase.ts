@@ -79,7 +79,7 @@ const markedCommit = (repo: string, mark: string): string =>
 export function noteHidden(repo: string, shared: string[] = []): Before {
   return orStop(repo, () => {
     const mark = markPath(repo);
-    const isUnfinished = existsSync(mark);
+    const isUnfinished = lexists(mark);
     const old = isUnfinished ? markedCommit(repo, mark) : undefined;
     // What an unfinished run brought is not checked yet, so it counts as new.
     const tracked = old === undefined ? trackedFiles(repo) : new Set(treeOf(repo, old).keys());
@@ -181,7 +181,11 @@ function settle(repo: string, before: Before, isPush: boolean): void {
  * @param isPush - See {@link rebaseHolding}.
  */
 export function checkAtStart(repo: string, isPush: boolean): void {
-  if (existsSync(join(repo, '.git')) && existsSync(markPath(repo))) {
+  const isUnfinished = orStop(
+    repo,
+    () => existsSync(join(repo, '.git')) && lexists(markPath(repo)),
+  );
+  if (isUnfinished) {
     const before = noteHidden(repo);
     orStop(repo, () => settle(repo, before, isPush));
   }

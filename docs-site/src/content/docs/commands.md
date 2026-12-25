@@ -361,8 +361,9 @@ same goes for a private file where the other machine has a folder, or the other 
 file in a skill, a project's `.claude` or a native Windows shared folder that a `.gitignore` in that
 folder on this machine still hides stops nothing: it stays as it is, and so does the other version.
 
-A pull makes your skills and each project's `.claude` the same as in the sync repo. If that removes
-a private file nomad keeps on the list, it saves the file first, names it and says where the copy
+A pull that finishes makes the files it syncs in your skills and each project's `.claude` the same as
+in the sync repo. Files that a `.gitignore` there hides stay as they are. If the pull removes a
+private file nomad keeps on the list, it saves the file first, names it and says where the copy
 is.
 
 If you remove the rule on this machine yourself, nomad takes that as your wish to share the file,
