@@ -191,9 +191,9 @@ you push.
 Pull backs up your local content under `~/.cache/claude-nomad/backup/<ts>/extras/` first.
 
 If the project folder is a link to its synced folder `shared/extras/<logical>/`, or its `.planning`
-is a link to the synced copy, both are the same files. Nomad then copies nothing, and a pull makes no
-backup of `.claude` and `.planning`. The next push sends what you changed or deleted there, and a
-pull updates the files in place. If you delete the whole `.claude` folder, the next push puts it
+is a link to the synced copy, both are the same files. Nomad then copies nothing for the linked
+folder, and a pull makes no backup of it. The next push sends what you changed or deleted there, and
+a pull updates the files in place. If you delete the whole `.claude` folder, the next push puts it
 back. Push stops at a file that never syncs, such as `settings.local.json`, until a `.gitignore` in
 that folder lists it. If only `.claude` or `CLAUDE.md` is such a link, the next pull puts a real
 folder or file in its place.
