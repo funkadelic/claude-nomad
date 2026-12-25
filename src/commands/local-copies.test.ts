@@ -651,3 +651,18 @@ it('does not look into a link to a folder above, which push does not follow', as
   const found = heldFiles(w.repo, ['shared/projects/p/memory/']);
   expect(found.map(({ path }) => path)).toEqual(['shared/projects/p/memory/n.md']);
 });
+
+it('lists what push sends through links that lead back to the session folder', async () => {
+  setUp('');
+  applyFiles(sessions, { 'a.jsonl': '{}\n', 'sub/n.md': 'x\n' });
+  const elsewhere = join(tmp, 'elsewhere');
+  applyFiles(elsewhere, { 'n.md': 'x\n' });
+  symlinkSync(elsewhere, join(sessions, 'memory'), 'junction');
+  symlinkSync(sessions, join(elsewhere, 'back'), 'junction');
+  const { heldFiles } = await import('./local-copies.ts');
+  const { enumerateSourceFiles } = await import('../sync/manifest.ts');
+  const sent = enumerateSourceFiles(sessions);
+  expect(sent).toContain(join(sessions, 'memory', 'back', 'sub', 'n.md'));
+  const found = heldFiles(w.repo, ['shared/projects/p/']);
+  expect(found.map(({ abs }) => abs).sort()).toEqual(sent.sort());
+});

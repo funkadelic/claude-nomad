@@ -15,7 +15,7 @@ import { die, gitCaptureBuffer, gitCaptureRaw } from '../core/utils.ts';
 import { eachExtrasTarget, extrasDenySet, loadValidatedExtras } from '../sync/extras/core.ts';
 import type { Manifest } from '../sync/manifest.ts';
 import { parentsOf } from '../sync/remap.mirror.ts';
-import { isAtOrAbove, listFiles } from '../sync/remap.size.ts';
+import { isAtOrAbove, isDeadLink, listFiles } from '../sync/remap.size.ts';
 import { escapeUnsafe } from '../sync/settings-classify.ts';
 import { skillsRoot } from '../sync/skills-sync.ts';
 import { ignoredIn, rulesFrom, rulesOnDisk } from '../sync/synced-ignore.ts';
@@ -93,12 +93,14 @@ function orStop(list: () => string[]): string[] {
 function sessionFiles(local: string, from = ''): string[] {
   const walk = (rel: string, above: string[]): string[] => {
     const real = realpathSync(join(local, rel));
-    // Push does not follow a link to a folder above, and there can be anything in it.
+    // The same rule as in `enumerateSourceFiles`: what push sends and this misses could be private.
+    if (rel !== '' && isDeadLink(join(local, rel))) return [];
     if (above.some((path) => isAtOrAbove(real, path))) return [];
+    const walked = rel === '' ? [] : [...above, real];
     return readdirSync(real, { withFileTypes: true }).flatMap((entry) => {
       const path = join(rel, entry.name);
       const isFolder = entry.isSymbolicLink() ? isFolderAt(join(local, path)) : entry.isDirectory();
-      return isFolder ? walk(path, [...above, real]) : [path];
+      return isFolder ? walk(path, walked) : [path];
     });
   };
   if (!lexists(join(local, from))) return [];
