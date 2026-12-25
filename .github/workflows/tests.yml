@@ -277,8 +277,9 @@ jobs:
   windows:
     name: test (${{ matrix.os }}, node ${{ matrix.node-version }}, shard ${{ matrix.shard }})
     runs-on: ${{ matrix.os }}
-    # Windows runners are slower, and a cancelled job does not say which test was running.
-    timeout-minutes: 20
+    # Windows runners are slower, and a cancelled job does not say which test was running. One file
+    # alone can take 18 minutes.
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:

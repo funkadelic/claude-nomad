@@ -4,8 +4,8 @@ import { BaseSequencer, type TestSpecification } from 'vitest/node';
 
 /** Estimated minutes per file on the Windows CI runners; only the slow ones. */
 export const MINUTES: Record<string, number> = {
-  'src/integration/push-keeps-private-after-foreign-rule.test.ts': 11,
-  'src/integration/push-keeps-new-private-files.test.ts': 10.4,
+  'src/integration/push-keeps-private-after-foreign-rule.test.ts': 18,
+  'src/integration/push-keeps-new-private-files.test.ts': 11,
   'src/integration/push-allow-entries.test.ts': 9.9,
   'src/sync/remap.theirs.test.ts': 8.6,
   'src/integration/push-keeps-other-files.skills.test.ts': 7.5,
