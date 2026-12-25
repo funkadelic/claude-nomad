@@ -1,5 +1,5 @@
 import { existsSync, lstatSync, mkdirSync, rmSync } from 'node:fs';
-import { dirname, join, relative, sep } from 'node:path';
+import { join, relative, sep } from 'node:path';
 
 import { repoHome } from '../../core/config.ts';
 import {
@@ -12,6 +12,7 @@ import {
   eachExtrasTarget,
   extrasDenySet,
   extrasRootExcluder,
+  isSyncedCopy,
   loadValidatedExtras,
   type ExtrasCounts,
   type ExtrasTarget,
@@ -70,17 +71,6 @@ function runExtrasOp(
     if (apply(src, dst, t)) items.push(`${t.logical}/${t.dirname}`);
   }
   return { ...counts, done: dryRun ? [] : items, would: dryRun ? items : [] };
-}
-
-/**
- * Whether the project's `.claude` is the synced copy itself, as in a project folder that is a link to
- * its synced folder. A `.claude` that is only a link to it is not: a pull puts a real folder there.
- */
-function isSyncedCopy(root: SyncedRoot, repo: string): boolean {
-  const own = join(repo, root.repo);
-  return (
-    leadsTo(dirname(root.local), dirname(own)) || (hasRealFolder(root) && leadsTo(root.local, own))
-  );
 }
 
 /** Push one project's `.claude`. Returns `false` when this machine has no real folder to send. */

@@ -1,5 +1,15 @@
 // Runs real git through the fixtures (execFileSync), so it belongs in the bounded project.
-import { lstatSync, mkdirSync, mkdtempSync, readlinkSync, rmSync, symlinkSync } from 'node:fs';
+import type * as nodeFs from 'node:fs';
+import {
+  cpSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readlinkSync,
+  rmSync,
+  symlinkSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -13,6 +23,7 @@ import {
   makeSyncedWorld,
   type SyncedWorld,
 } from '../../test-support/synced.ts';
+import type { SyncedState } from '../synced-state.ts';
 
 const isWin = process.platform === 'win32';
 const EXTRAS = 'shared/extras/p';
@@ -27,7 +38,10 @@ const own = (rel = ''): string => join(w.repo, EXTRAS, rel);
 const inOrigin = (): Record<string, string> => w.inOrigin(EXTRAS);
 
 /** `push` for the extras: take in other machines' commits, copy, send, record. */
-async function push(): Promise<string[]> {
+const push = async (): Promise<string[]> => (await pushState()).pushed;
+
+/** `push`, with what it noted for its messages. */
+async function pushState(): Promise<SyncedState & { pushed: string[] }> {
   w.rebase();
   const { readSynced } = await import('../synced-state.ts');
   const synced = readSynced(w.repo);
@@ -35,7 +49,7 @@ async function push(): Promise<string[]> {
   w.commit();
   g(['push', '-q'], w.repo);
   (await import('../synced-record.ts')).recordSynced(null, { synced });
-  return pushed;
+  return { ...synced, pushed };
 }
 
 /** `pull` for the extras: take in other machines' commits, copy, record. */
@@ -141,6 +155,7 @@ describe('the project folder is a link to its synced folder', () => {
     await push();
     await pull();
     expect(readlinkSync(own('.claude'))).toBe(tmp);
+    expect(inOrigin()).toMatchObject({ '.claude': tmp });
   });
 });
 
@@ -166,16 +181,113 @@ it('a push after .claude is a real folder again deletes and reverts nothing', as
   expect(inOrigin()).toEqual({ ...SYNCED, '.claude/rules/a.md': 'theirs' });
 });
 
-it('push and pull leave a .claude alone that the disk says is the synced folder', async () => {
+describe('the project folder is a real one again, as a full copy', () => {
+  beforeEach(async () => {
+    linkTo();
+    await pull();
+    const copy = join(tmp, 'copy');
+    cpSync(own(), copy, { recursive: true });
+    rmSync(w.proj, { recursive: true });
+    cpSync(copy, w.proj, { recursive: true });
+  });
+
+  it.each([{ theirs: 'theirs\n' }, { theirs: null }])(
+    'push keeps what another machine did to an untouched file ($theirs)',
+    async ({ theirs }) => {
+      w.upstream({ [`${EXTRAS}/.claude/b.md`]: theirs });
+      await push();
+      expect(inOrigin()['.claude/b.md']).toBe(theirs?.trim());
+    },
+  );
+
+  it('push sends an edit without blaming another machine', async () => {
+    applyFiles(w.proj, { '.claude/b.md': 'edit\n' });
+    const { replaced } = await pushState();
+    expect(inOrigin()).toEqual({ ...SYNCED, '.claude/b.md': 'edit' });
+    expect(replaced).toEqual([]);
+  });
+
+  it('a file deleted before the next push comes back, one deleted after it does not', async () => {
+    applyFiles(w.proj, { '.claude/b.md': null });
+    await push();
+    expect(inOrigin()).toEqual(SYNCED);
+    await pull();
+    applyFiles(w.proj, { '.claude/b.md': null });
+    await push();
+    expect(Object.keys(inOrigin())).not.toContain('.claude/b.md');
+  });
+
+  it('push says that it keeps the files when none is left here', async () => {
+    rmSync(mine('.claude'), { recursive: true });
+    mkdirSync(mine('.claude'));
+    const { emptied } = await pushState();
+    expect(emptied).toMatchObject([{ count: 2 }]);
+    expect(inOrigin()).toEqual(SYNCED);
+  });
+});
+
+it('push keeps a missing file of a skill it otherwise replaces', async () => {
+  const skill = `${EXTRAS}/.claude/skills/s`;
+  const files = { 'SKILL.md': 's\n', 'x.md': 'x\n', 'y.md': 'y\n' };
+  w.upstream(Object.fromEntries(Object.entries(files).map(([rel, s]) => [`${skill}/${rel}`, s])));
+  linkTo();
   await pull();
-  rmSync(mine('.claude'), { recursive: true });
-  // As with a bind mount, no link is involved.
-  vi.doMock('node:fs', asOneFolder(mine('.claude'), own('.claude')));
+  unlinkTo('', { '.claude/skills/s/SKILL.md': 'edit\n', '.claude/skills/s/x.md': 'x\n' });
+  w.upstream({ [`${skill}/x.md`]: null });
+  await push();
+  expect(inOrigin()).toMatchObject({
+    '.claude/skills/s/SKILL.md': 'edit',
+    '.claude/skills/s/y.md': 'y',
+  });
+});
+
+/** Make the disk give one folder for `mine(rel)` and `own(rel)` with no link, as a bind mount does. */
+function mount(rel: string): void {
+  const alias = asOneFolder(mine(rel), own(rel));
+  vi.doMock('node:fs', async (importOriginal: <T>() => Promise<T>) => {
+    const { realpathSync } = await importOriginal<typeof nodeFs>();
+    return { ...(await alias(importOriginal)), realpathSync };
+  });
   vi.resetModules();
+}
+
+it.each(['', '.claude'])('a mounted synced folder is left alone (%j)', async (rel) => {
+  await pull();
+  mount(rel);
   applyFiles(own('.claude'), { 'b.md': 'edit\n' });
   await push();
   await pull();
-  expect(inOrigin()).toEqual({ ...SYNCED, '.claude/b.md': 'edit' });
+  const sent = { ...SYNCED, '.claude/b.md': 'edit' };
+  expect(inOrigin()).toEqual(sent);
+  vi.doUnmock('node:fs');
+  vi.resetModules();
+  unlinkTo('', { '.claude/mine.md': 'mine\n' });
+  await push();
+  expect(inOrigin()).toEqual({ ...sent, '.claude/mine.md': 'mine' });
+});
+
+it.each(['link', 'path'])('stops when another project leads there too, by its %s', async (kind) => {
+  linkTo();
+  const alias = join(tmp, 'alias');
+  symlinkSync(own(), alias, 'junction');
+  const q = kind === 'link' ? alias : own();
+  const map = {
+    projects: { p: { 'test-host': w.proj }, q: { 'test-host': q } },
+    extras: { p: ['.claude'], q: ['.claude'] },
+  };
+  w.upstream({
+    'path-map.json': JSON.stringify(map),
+    'shared/extras/q/.claude/b.md': 'other\n',
+  });
+  w.rebase();
+  applyFiles(w.proj, { '.claude/b.md': 'edit\n' });
+  const { divergenceCheckExtras, remapExtrasPush } = await import('./extras.ts');
+  const text = `the projects p and q both lead to ${own()}`;
+  // The first step of a pull that looks at project folders.
+  expect(() => divergenceCheckExtras('ts')).toThrow(text);
+  expect(() => remapExtrasPush('ts')).toThrow(text);
+  expect(readFileSync(own('.claude/b.md'), 'utf8')).toBe('edit\n');
+  expect(readFileSync(join(w.repo, 'shared/extras/q/.claude/b.md'), 'utf8')).toBe('other\n');
 });
 
 it('push stops when the synced folder is a link to the project', async () => {

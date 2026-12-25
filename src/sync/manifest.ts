@@ -35,6 +35,11 @@ export type ManifestEntry = {
   hash: string;
   /** Synced files only: git's id of this machine's file, where a pull left it different from `hash`. */
   mine?: string;
+  /**
+   * Synced files only: a link had the sync repo's own copy in this file's place. A real folder put
+   * there later may never have had the file, so its absence is no deletion.
+   */
+  linked?: true;
   /** Session files only: git blob of the version that was last in sync here. */
   blob?: string;
   /** Session files only: git blob of the local file after Redact changed nothing but its secrets. */

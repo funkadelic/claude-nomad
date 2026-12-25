@@ -188,13 +188,18 @@ never touched. So an update from another machine does not replace a file you alr
 edit, copy the new version from `~/claude-nomad/shared/extras/<logical>/` into your project before
 you push.
 
-If the project folder is a link to its synced folder `shared/extras/<logical>/`, or its `.planning`
-is a link to the synced copy, both are the same files, so nomad copies nothing. The next push sends
-what you changed or deleted there, and a pull updates the files in place. Push stops at a file that
-never syncs, such as `settings.local.json`, until a `.gitignore` in that folder lists it. If only
-`.claude` or `CLAUDE.md` is such a link, the next pull puts a real folder or file in its place.
-
 Pull backs up your local content under `~/.cache/claude-nomad/backup/<ts>/extras/` first.
+
+If the project folder is a link to its synced folder `shared/extras/<logical>/`, or its `.planning`
+is a link to the synced copy, both are the same files. Nomad then copies nothing, and a pull makes no
+backup of `.claude` and `.planning`. The next push sends what you changed or deleted there, and a
+pull updates the files in place. If you delete the whole `.claude` folder, the next push puts it
+back. Push stops at a file that never syncs, such as `settings.local.json`, until a `.gitignore` in
+that folder lists it. If only `.claude` or `CLAUDE.md` is such a link, the next pull puts a real
+folder or file in its place.
+
+After you replace such a link with a real folder, run `nomad pull` before you delete files in
+`.claude`. Files you delete earlier stay in the sync repo and come back with the next pull.
 
 ## Shared support dirs (sharedDirs)
 

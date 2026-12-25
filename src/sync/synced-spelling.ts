@@ -16,7 +16,11 @@ import type { SyncedState } from './synced-state.ts';
 export function entriesOf(
   root: SyncedRoot,
   state: SyncedState,
-): (at: Pick<SyncedRow, 'repoPath' | 'abs'>) => { hash?: unknown; mine?: unknown } {
+): (at: Pick<SyncedRow, 'repoPath' | 'abs'>) => {
+  hash?: unknown;
+  mine?: unknown;
+  linked?: unknown;
+} {
   const record = state.record ?? {};
   const known = new Map<string, { key: string; repoPath: string; abs: string }[]>();
   // Only this folder's: a project with another name, if only by case, is another project.
