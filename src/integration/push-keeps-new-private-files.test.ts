@@ -154,6 +154,67 @@ describe.skipIf(!canPush)('a private file made after the last push', () => {
     for (const path of FILES) expect(inOrigin(path)).toBe('x');
   });
 
+  it.each([['push'], ['pull'], ['sync']])(
+    'names the file here, not its older copy, when %s stops, and one step is enough',
+    (cmd) => {
+      nomad(a, ['push']);
+      for (const path of FILES) writeFileSync(here(path), 'edited\n');
+      for (const path of FILES) upstream(path, 'theirs\n');
+      const said = nomad(a, [cmd], 1);
+      for (const path of FILES) expect(said).toContain(here(path));
+      expect(said).not.toContain(join(a.repo, 'shared'));
+      for (const path of FILES) rmSync(here(path));
+      nomad(a, ['pull']);
+      for (const path of FILES) expect(readFileSync(here(path), 'utf8')).toBe('theirs\n');
+    },
+  );
+
+  it('sends the edited file, not its older copy, once the lines are deleted', () => {
+    nomad(a, ['push']);
+    for (const path of FILES) writeFileSync(here(path), 'edited\n');
+    for (const path of FILES) upstream(path, 'theirs\n');
+    nomad(a, ['push'], 1);
+    writeFileSync(listOf(), '');
+    nomad(a, ['push']);
+    for (const path of FILES) expect(inOrigin(path)).toBe('edited');
+  });
+
+  it.each([
+    [['pull'], true],
+    [['sync'], true],
+    [['push'], true],
+    [['pull', '--force-remote'], true],
+    [['pull'], false],
+  ])(
+    'on native Windows, %j first ends the check a conflict cut short (takes theirs: %s)',
+    (args, isTheirs) => {
+      const file = join(a.claudeHome, 'commands', 'n.private');
+      const shared = 'shared/commands/n.private';
+      applyFiles(a.repo, { 'shared/settings.base.json': '{"a":1}\n' });
+      g(['commit', '-q', '-am', 'mine'], a.repo);
+      upstream('shared/settings.base.json', '{"b":1}\n');
+      upstream(shared, 'theirs\n');
+      for (const path of FILES) rmSync(here(path));
+      runAsWindows(a, ['push'], 1);
+      applyFiles(a.repo, { 'shared/settings.base.json': '{"c":1}\n' });
+      g(['add', '-A'], a.repo);
+      g(['-c', 'core.editor=true', 'rebase', '--continue'], a.repo);
+      applyFiles(a.claudeHome, { 'commands/n.private': 'x\n' });
+
+      expect(runAsWindows(a, args, 1)).toContain(file);
+      expect(readFileSync(join(a.repo, shared), 'utf8')).toBe('theirs\n');
+      if (isTheirs) {
+        rmSync(file);
+        runAsWindows(a, ['pull']);
+      } else {
+        writeFileSync(listOf(), '');
+        runAsWindows(a, ['push']);
+      }
+      expect(readFileSync(file, 'utf8')).toBe(isTheirs ? 'theirs\n' : 'x\n');
+      expect(inOrigin(shared)).toBe(isTheirs ? 'theirs' : 'x');
+    },
+  );
+
   it('stops after a conflict was resolved by hand, for what that rebase brought', () => {
     applyFiles(a.repo, { 'shared/settings.base.json': '{"a":1}\n' });
     g(['commit', '-q', '-am', 'mine'], a.repo);

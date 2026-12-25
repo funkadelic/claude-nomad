@@ -5,9 +5,8 @@ import { allSharedLinks, backupBase, HOST, manifestPath, repoHome } from '../../
 import { copyStep } from './copy-step.ts';
 import { updateHomeCopies } from './home-copy.ts';
 import { computeConfigHash, readManifest } from './manifest.ts';
-import { stopAtClash } from '../held-clash.ts';
 import { readPushStatus, reportHeld } from '../held-files.ts';
-import { rebaseHolding } from '../held-rebase.ts';
+import { checkAtStart, rebaseHolding } from '../held-rebase.ts';
 import { assertPushPrivate } from './privacy-gate.ts';
 import { loadSelectionForPush } from './selection.ts';
 import { enforceAllowList } from './allowlist.ts';
@@ -337,7 +336,7 @@ async function pushSteps(
   // Before anything reads the map or a .gitignore: they may hold conflict markers.
   assertNotWedged(repo);
   assertTracked(repo);
-  stopAtClash(repo);
+  checkAtStart(repo, true);
   // Compute the config identity hash and read the prior manifest. A missing or
   // malformed manifest is treated as a cold start (full rescan). Load the
   // path-map now so the same instance drives both selection and allow-list

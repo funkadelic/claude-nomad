@@ -331,7 +331,7 @@ export function pullSaving(
 ): void {
   // The pull looks up in the reflog where a rewritten remote branch was before.
   run(['-c', 'core.logAllRefUpdates=true', 'fetch']);
-  clearTheWay(repo, isPush);
+  clearTheWay(repo, isPush, ts);
   // Not covered is what changes between here and the pull, seconds at most: a file with the name of
   // one here that another machine pushes, and an edit here to a file that was just saved.
   savingReplaced(repo, ts, ['HEAD', 'FETCH_HEAD', '@{u}'], () => run(pull));

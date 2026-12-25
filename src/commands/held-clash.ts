@@ -4,22 +4,23 @@
  */
 
 import { lstatSync, rmSync } from 'node:fs';
-import { join, sep } from 'node:path';
+import { join } from 'node:path';
 
-import { die } from '../core/utils.ts';
-import { isOneFile } from '../sync/remap.head.ts';
+import { backUp } from '../core/utils.fs.ts';
+import { die, gitCaptureRaw } from '../core/utils.ts';
+import { leadsTo } from '../sync/extras/root-file.ts';
 import { escapeUnsafe } from '../sync/settings-classify.ts';
 import { isSameContent } from '../sync/synced-clean.ts';
 import { nameList } from '../sync/synced-report.ts';
 import { withBlob } from '../sync/synced-state.ts';
-import { bare, listPath, orStop, readList } from './held-files.ts';
+import { bare, finder, listPath, orStop, readList } from './held-files.ts';
 import {
   commitOf,
-  filesBelow,
   foldersOf,
   heldFiles,
   hiddenHere,
   hiddenPaths,
+  isAlwaysCopied,
   type LocalFile,
   type Tree,
   treeOf,
@@ -94,53 +95,55 @@ export function stopAtClash(repo: string): void {
   stop(clash, `delete its line in ${escapeUnsafe(listPath(repo))}, then push again.`);
 }
 
-/** The files not in git that list entries stand for in the sync repo folder. */
-function copiesIn(repo: string, entries: string[], tree: Tree): LocalFile[] {
-  return entries
-    .map(bare)
-    .filter((entry) => !tree.has(entry))
-    .flatMap((entry) => filesBelow(repo, entry.replaceAll('/', sep)))
-    .map((path) => path.split(sep).join('/'))
-    .filter((path) => !tree.has(path))
-    .map((path) => ({ path, abs: join(repo, path) }));
-}
+/** The files of the sync repo folder that are not in git, hidden ones too. */
+const untrackedIn = (repo: string): LocalFile[] =>
+  gitCaptureRaw(['ls-files', '-z', '--others', '--', 'shared'], repo)
+    .split('\0')
+    .filter(Boolean)
+    .map((path) => ({ path: bare(path), abs: join(repo, bare(path)) }));
 
 /**
- * Between fetch and rebase: remove nomad's own copies of private files where git needs their place,
- * as git stops at them. Stop instead when the file is only there, as in a linked shared folder.
+ * Between fetch and rebase: remove nomad's own copies of files here where git needs their place, as
+ * git stops at them. A copy that is not as the file here is saved first. Stop instead at a private
+ * file without another original, as in a linked shared folder: it is not nomad's copy.
  *
  * @param isPush - Leave a file with an original elsewhere to `stopAtClash` after the rebase: the
  *   line the user then deletes stays deleted. A pull stops here, as it applies some changes only in
  *   the run that brings them.
+ * @param ts - Backup timestamp of this run.
  */
-export function clearTheWay(repo: string, isPush: boolean): void {
-  const list = readList(repo);
-  if (list.length === 0) return;
-  const found = orStop(repo, () => {
+export function clearTheWay(repo: string, isPush: boolean, ts: string): void {
+  const stopAt = orStop(repo, () => {
+    const list = readList(repo);
+    const copies = untrackedIn(repo);
     const incoming = commitOf(repo, '@{u}');
-    if (incoming === undefined) return { stopAt: [], remove: [] };
+    if (incoming === undefined || list.length + copies.length === 0) return [];
     const [head, tree] = [treeOf(repo), treeOf(repo, incoming)];
-    const held = heldFiles(repo, list).filter(({ path }) => !head.has(path));
-    const originals = new Map(held.map(({ path, abs }) => [path, abs]));
-    const isSpare = ({ path, abs }: LocalFile): boolean => {
-      const original = originals.get(path);
-      return original !== undefined && !isOneFile(original, abs) && isSameContent(original, abs);
+    const { same, clash } = compareHeld(repo, copies, tree);
+    const near = [...clash, ...same];
+    const names = near.map(({ path }) => path);
+    const originals = new Map(heldFiles(repo, names).map(({ path, abs }) => [path, abs]));
+    const find = finder(list);
+    const isListed = ({ path }: LocalFile): boolean => find(path) !== undefined;
+    const isSpare = (file: LocalFile): boolean => {
+      const original = originals.get(file.path);
+      return original !== undefined && !leadsTo(original, file.abs);
     };
-    const { same, clash } = compareHeld(repo, copiesIn(repo, list, head), tree);
+    // A pull on native Windows has a message of its own for the other shared folders.
+    const isOurs = (file: LocalFile): boolean =>
+      isListed(file) || isPush || isAlwaysCopied(file.path);
+    for (const { path, abs } of near.filter((file) => isSpare(file) && isOurs(file))) {
+      if (!isSameContent(originals.get(path)!, abs)) backUp(abs, ts, repo);
+      rmSync(abs);
+    }
     // Git also stops at a file with the same content, unless a rule hides it.
-    const hidden = hiddenPaths(
-      repo,
-      same.map(({ path }) => path),
-    );
-    const only = [...clash, ...same.filter(({ path }) => !hidden.has(path))];
-    const mine = isPush ? [] : clashOf(repo, held, tree);
-    return {
-      stopAt: [...mine, ...only.filter((file) => !isSpare(file))],
-      remove: [...clash, ...same].filter(isSpare),
-    };
+    const hidden = hiddenPaths(repo, names);
+    const isInWay = ({ path }: LocalFile): boolean => !hidden.has(path);
+    const only = [...clash, ...same.filter(isInWay)].filter((f) => isListed(f) && !isSpare(f));
+    const held = isPush ? [] : heldFiles(repo, list).filter(({ path }) => !head.has(path));
+    return [...clashOf(repo, held, tree), ...only];
   });
-  orStop(repo, () => found.remove.forEach(({ abs }) => rmSync(abs)));
-  if (found.stopAt.length === 0) return;
+  if (stopAt.length === 0) return;
   // The list would get its line again, as the rule that hides the file can still be here.
-  stop(found.stopAt, 'copy yours back over it after that, then push.');
+  stop(stopAt, 'copy yours back over it after that, then push.');
 }

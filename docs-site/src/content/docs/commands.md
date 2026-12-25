@@ -337,7 +337,8 @@ A dry run updates the list too, because it also brings in changes from other mac
 
 Another machine can also share a file with the same name and folder as your private one, but with
 other content. Push, pull and sync then stop with exit code 1, also with `--dry-run`. They name your
-files and change neither version. The next run stops again until you choose:
+files, or the first ten of them, and change neither version. The next run stops again until you
+choose:
 
 - **To get the other version,** move your file out of the synced folder and run `nomad pull`.
 - **To replace the other version with yours,** do what the message says. If push stopped, that is

@@ -304,7 +304,7 @@ it('after a pull, releases what it brought and names what it removed', async () 
 /** Run the fetch of a pull, then what clears the way for its rebase. */
 const clear = async (isPush: boolean): Promise<void> => {
   g(['fetch', '-q'], w.repo);
-  (await import('./held-clash.ts')).clearTheWay(w.repo, isPush);
+  (await import('./held-clash.ts')).clearTheWay(w.repo, isPush, 'ts');
 };
 
 it('removes its own copies where git needs the place, and lets a push go on to the rebase', async () => {
@@ -340,6 +340,61 @@ it('does not touch a file that is only in the sync repo, and stops', async () =>
   expect(readFileSync(join(dir, 'n.md'), 'utf8')).toBe('x\n');
   expect(existsSync(join(w.repo, 'shared/rules/same.private'))).toBe(true);
 });
+
+it('saves its own older copy before it removes it, also when the line is gone', async () => {
+  setUp(RULES);
+  fill();
+  await holdWhile({ '.gitignore': null });
+  applyFiles(w.repo, theirs('older\n'));
+  applyFiles(w.repo, { 'shared/extras/p/.planning/open.md': 'older\n' });
+  w.upstream(theirs('theirs\n'));
+  applyFiles(w.repo, { '.git/info/nomad-private': null });
+  await clear(true);
+  const { backupBase } = await import('../core/config.ts');
+  for (const path of Object.keys(theirs(''))) {
+    expect(existsSync(join(w.repo, path))).toBe(false);
+    expect(readFileSync(join(backupBase(), 'ts', 'repo', path), 'utf8')).toBe('older\n');
+  }
+  // Nothing needs the place of this one.
+  expect(existsSync(join(w.repo, EXTRAS, '.planning', 'open.md'))).toBe(true);
+});
+
+it('leaves a new shared file on native Windows to the message pull has for it', async () => {
+  vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
+  vi.stubEnv('USERPROFILE', w.home);
+  vi.stubEnv('TEMP', tmp);
+  setUp('', { 'shared/commands/a.md': 'x\n' });
+  const file = 'shared/commands/new.md';
+  applyFiles(join(w.home, '.claude', 'commands'), { 'new.md': 'x\n' });
+  applyFiles(w.repo, { [file]: 'x\n' });
+  w.upstream({ [file]: 'theirs\n' });
+  await clear(false);
+  expect(existsSync(join(w.repo, file))).toBe(true);
+  await clear(true);
+  expect(existsSync(join(w.repo, file))).toBe(false);
+});
+
+it('stops when a renamed project already has a file of that name', async () => {
+  const theirFile = 'shared/projects/q/memory/n.md';
+  setUp(RULES, { [theirFile]: 'theirs\n' });
+  applyFiles(sessions, { 'memory/n.md': 'x\n' });
+  await holdWhile({ '.gitignore': null });
+  const change = { 'path-map.json': mapOf('q', []) };
+  await expect(holdWhile(change)).rejects.toThrow('same name as a private file here');
+  expect(await held()).toContain(theirFile);
+});
+
+it.skipIf(process.platform === 'win32')(
+  'forgets a file in a linked shared folder once another machine shares it',
+  async () => {
+    setUp(RULES);
+    const file = 'shared/rules/n.private';
+    applyFiles(w.repo, { [file]: 'x\n' });
+    expect(await holdWhile({ '.gitignore': null })).toEqual([file]);
+    applyFiles(w.repo, { [file]: null });
+    expect(await holdWhile({ [file]: 'theirs\n' })).toEqual([]);
+  },
+);
 
 it('leaves it to git to complain when the branch follows no remote', async () => {
   setUp(RULES);

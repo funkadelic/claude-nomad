@@ -19,6 +19,7 @@ import {
   heldFiles,
   hiddenHere,
   hiddenPaths,
+  isAlwaysCopied,
   localFiles,
   type LocalFile,
   type LocalFiles,
@@ -65,7 +66,7 @@ const entriesBy = (repo: string, paths: string[], rules: Rules[]): string[] =>
 const markedCommit = (repo: string, mark: string): string =>
   commitOf(repo, readFileSync(mark, 'utf8').trim()) ??
   die(
-    `${escapeUnsafe(mark)} names no commit, so nomad cannot tell which files were private before an earlier run stopped. Nothing was sent. Check that no private file is missing from ${escapeUnsafe(listPath(repo))}, one per line, then delete the first file and try again.`,
+    `${escapeUnsafe(mark)} names no commit, so nomad cannot tell which files were private before an earlier run stopped. Nothing was sent. Add any private file that is missing from ${escapeUnsafe(listPath(repo))}, one path in the sync repo per line. Then delete ${escapeUnsafe(mark)} and try again.`,
   );
 
 /**
@@ -127,8 +128,7 @@ function followMap(repo: string, before: Before, files: LocalFile[]): string[] {
 }
 
 /** Whether push copies a repo path from elsewhere. Other shared folders are links, but on native Windows. */
-const isCopied = (path: string): boolean =>
-  process.platform === 'win32' || /^shared\/(skills|extras|projects)\//.test(path);
+const isCopied = (path: string): boolean => process.platform === 'win32' || isAlwaysCopied(path);
 
 /** The files here that list entries stand for and that are the same in a commit. */
 const sameIn = (repo: string, entries: string[], tree: Tree): Set<string> =>
@@ -172,6 +172,20 @@ function settle(repo: string, before: Before, isPush: boolean): void {
     !safe.has(entry) || (!tracked.has(entry) && lexists(join(repo, bare(entry))));
   writeList(repo, shown.filter(isOpen));
   rmSync(markPath(repo), { force: true });
+}
+
+/**
+ * Stop at a clash before this run copies anything. First finish the check of an earlier run, whose
+ * rebase can have brought the other version without a line for it on the list.
+ *
+ * @param isPush - See {@link rebaseHolding}.
+ */
+export function checkAtStart(repo: string, isPush: boolean): void {
+  if (existsSync(join(repo, '.git')) && existsSync(markPath(repo))) {
+    const before = noteHidden(repo);
+    orStop(repo, () => settle(repo, before, isPush));
+  }
+  stopAtClash(repo);
 }
 
 /**

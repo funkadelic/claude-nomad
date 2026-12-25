@@ -108,8 +108,12 @@ export type LocalFiles = {
   isMapThere: boolean;
 };
 
+/** Whether push copies a repo path from elsewhere on every system. */
+export const isAlwaysCopied = (path: string): boolean =>
+  /^shared\/(skills|extras|projects)\//.test(path);
+
 /** The files at or below `from` in the folder `base`, as paths relative to `base`. */
-export function filesBelow(
+function filesBelow(
   base: string,
   from: string,
   skip: (rel: string) => boolean = () => false,

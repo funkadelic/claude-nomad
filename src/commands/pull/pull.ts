@@ -14,10 +14,9 @@ import {
   planSharedReconcileBeforePull,
   reconcileSharedLinksBeforePull,
 } from './win32.ts';
-import { stopAtClash } from '../held-clash.ts';
 import { heldFiles } from '../local-copies.ts';
 import { readList } from '../held-files.ts';
-import { finishPull, rebaseHolding } from '../held-rebase.ts';
+import { checkAtStart, finishPull, rebaseHolding } from '../held-rebase.ts';
 import { isSystemError } from '../push/copy-step.ts';
 import { pullWithCollisionRunbook } from './collision.ts';
 import { buildWetPullSections } from './wet-sections.ts';
@@ -347,7 +346,7 @@ function runPullWithBackupTs(
     );
   }
   // Before anything here is copied into the sync repo.
-  stopAtClash(repo);
+  checkAtStart(repo, false);
   // win32-only: reconcile the host-side copies into shared/ BEFORE the rebase,
   // so the autostash carries an unpublished local edit exactly the way a posix
   // symlink already does. Both directions: an edit or addition is staged in, and
