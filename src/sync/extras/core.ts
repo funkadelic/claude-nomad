@@ -211,9 +211,9 @@ export function copyExtrasOverlayFiltered(
 }
 
 /**
- * Divergence-skip preserving overlay copy for the `.planning` pull. Behaves
- * exactly like `copyExtrasOverlayFiltered` (filtered overlay, no `rmSync`, so
- * dst-only files survive) with two added guards. A local file where `src` has a
+ * Divergence-skip preserving overlay copy for the `.planning` pull. Like
+ * `copyExtrasOverlayFiltered` a filtered overlay (no `rmSync`, so dst-only
+ * files survive), but with other guards. Links in `src` are copied. A local file where `src` has a
  * link or a folder is replaced, unless `isKept` says to keep it. And any entry
  * whose path relative to `src` is in `divergedSet` is SKIPPED, so a repo-tracked
  * file the host has locally edited (content hash differs) is NOT overwritten.

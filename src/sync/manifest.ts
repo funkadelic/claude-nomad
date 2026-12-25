@@ -215,12 +215,15 @@ export function hashFile(absPath: string): string {
  * traversal. All files under a subdirectory are tracked regardless of extension
  * (mirroring `copyDirJsonlOnly`'s unfiltered subdir copy).
  *
- * @param dead - Collects the links that cannot be followed.
+ * @param dead - Collects the links that cannot be followed, or not further as they form a circle.
  * @param above - Real paths of the folders walked to get here, so that links in a circle end.
  */
 function enumerateDir(dir: string, results: string[], dead: string[], above: string[] = []): void {
   const real = realpathSync(dir);
-  if (above.some((path) => isAtOrAbove(real, path))) return;
+  if (above.some((path) => isAtOrAbove(real, path))) {
+    dead.push(dir);
+    return;
+  }
   for (const entry of readdirSync(dir)) {
     const fullPath = join(dir, entry);
     if (isDeadLink(fullPath)) {
@@ -248,7 +251,7 @@ function enumerateDir(dir: string, results: string[], dead: string[], above: str
  * skip the manifest and evade the scan.
  *
  * @param projectDir - Absolute path to a `~/.claude/projects/<encoded>/` dir.
- * @param dead - Collects the links that cannot be followed (`isDeadLink`), which are not listed.
+ * @param dead - Collects the links that are not followed (`enumerateDir`), which are not listed.
  * @returns Sorted array of absolute source file paths.
  */
 export function enumerateSourceFiles(projectDir: string, dead: string[] = []): string[] {

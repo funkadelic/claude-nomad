@@ -6,6 +6,7 @@ import {
   mkdtempSync,
   readFileSync,
   readlinkSync,
+  realpathSync,
   renameSync,
   rmSync,
   symlinkSync,
@@ -157,9 +158,9 @@ describe.skipIf(process.platform === 'win32')('links in session folders', () => 
         link('memory/..', 'up');
         push(full);
         expect(['l.jsonl', 'x.lock', 'up'].map(sent)).toEqual([undefined, undefined, undefined]);
-        // The others are not names push sends.
-        const named = ['l.jsonl', 'm.jsonl'].map((name) => join(local, name)).join(', ');
-        expect(said).toContain(`push does not send 2 session links: ${named}.`);
+        // `up` may be a folder.
+        const named = ['l.jsonl', 'm.jsonl', 'up'].map((name) => join(local, name)).join(', ');
+        expect(said).toContain(`push does not send 3 session links: ${named}.`);
       });
 
       it('keeps a folder whose link cannot be reached for a while', () => {
@@ -212,6 +213,38 @@ describe.skipIf(process.platform === 'win32')('links in session folders', () => 
       there((dir) => applyFiles(dir, { 'memory/l.md': 'theirs\n' }));
       push(true);
       expect(sent('memory/l.md')).toBe('theirs');
+    });
+
+    describe.each([false, true])('a folder that becomes part of a circle (full: %s)', (full) => {
+      it('keeps the files behind an older link to it', () => {
+        here({ 'memory/A/a.md': 'a\n', 'memory/B/d/k.md': 'k\n' });
+        link('../B', 'memory/A/lb');
+        push();
+        expect(sent('memory/A/lb/d/k.md')).toBe('k');
+        renameSync(join(local, 'memory/B/d'), join(root, 'saved'));
+        link('../A', 'memory/B/d');
+        here({ 's.jsonl': '1\n2\n' });
+        push();
+        expect(sent('memory/A/lb/d/k.md')).toBe('k');
+        expect(said).not.toContain('does not send');
+        rmSync(join(local, 'memory/B/d'));
+        renameSync(join(root, 'saved'), join(local, 'memory/B/d'));
+        here({ 's.jsonl': '1\n2\n3\n' });
+        push(full);
+        expect(sent('memory/B/d/k.md')).toBe('k');
+        // A full scan sends the link itself.
+        expect(sent(full ? 'memory/A/lb' : 'memory/A/lb/d/k.md')).toBe(full ? '../B' : 'k');
+      });
+    });
+
+    it('sends a link below a linked folder with the path it really leads to', () => {
+      applyFiles(root, { 'out/ext/n.md': 'n\n', 'out/x.md': 'private\n' });
+      here({ 'memory/x.md': 'unrelated\n' });
+      symlinkSync('../x.md', join(root, 'out/ext/l.md'));
+      link(join(root, 'out/ext'), 'memory/ext');
+      push();
+      expect(sent('memory/ext/l.md')).toBe(join(realpathSync(root), 'out/x.md'));
+      expect(push()).toEqual([]);
     });
 
     it('ends when two folders link to each other', () => {

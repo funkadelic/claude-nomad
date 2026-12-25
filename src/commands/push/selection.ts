@@ -1,5 +1,5 @@
 import { existsSync, readlinkSync, statSync } from 'node:fs';
-import { dirname, join, relative, sep } from 'node:path';
+import { dirname, extname, join, relative, sep } from 'node:path';
 
 import { claudeHome, HOST, repoHome, type PathMap } from '../../core/config.ts';
 import { lexists } from '../../core/fs-presence.ts';
@@ -17,20 +17,23 @@ import {
 import { encodePath, readPathMap } from '../../core/utils.json.ts';
 import { warn } from '../../core/utils.ts';
 import { linkToSend } from '../../sync/remap.selective.ts';
+import { isDeadLink } from '../../sync/remap.size.ts';
 import { nameList } from '../../sync/synced-report.ts';
 
 /**
- * Whether to name the dead link `src` of the project folder `localDir`: not when the sync repo has
- * the same link, nor for a file such as `x.lock` that push would not send in any case.
+ * Whether to name the link `src` of the project folder `localDir`, which push does not follow: not
+ * one in a circle, as push lists its files elsewhere, nor when the sync repo has the same link. At
+ * the top, a name without an extension may be a folder, but push never sends a file like `x.lock`.
  */
 function isWorthNaming(src: string, localDir: string, logical: string): boolean {
+  if (!isDeadLink(src)) return false;
   const there = join(repoHome(), 'shared', 'projects', logical, relative(localDir, src));
   try {
     if (readlinkSync(there) === linkToSend(src, localDir)) return false;
   } catch {
     // No link there.
   }
-  return dirname(src) !== localDir || src.endsWith('.jsonl') || lexists(there);
+  return dirname(src) !== localDir || ['', '.jsonl'].includes(extname(src)) || lexists(there);
 }
 
 /** Name the links push does not send because it cannot follow them. */

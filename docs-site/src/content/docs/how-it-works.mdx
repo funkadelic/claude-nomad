@@ -173,7 +173,7 @@ What happens to files that exist on only one side depends on the extra:
   brings it back. To delete it everywhere, also delete it under `shared/extras/<logical>/.planning/`
   in the sync repo and push. Other machines then delete it on their next pull, unless they edited
   it. Deletions are skipped with `--dry-run`, on a fresh clone, and when `.planning` is a symlink to
-  another folder. If you replace a synced file or folder with a link, push names the link and keeps the
+  another folder. If you replace a synced file or folder inside `.planning` with a link, push names the link and keeps the
   synced version, and the next pull puts that back.
 - **`.claude`** takes the synced version on pull but keeps per-host and git-ignored files, as
   described above. Push sends only what you changed or deleted here. The first push without a record

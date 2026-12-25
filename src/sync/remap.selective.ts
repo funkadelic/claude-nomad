@@ -4,6 +4,7 @@ import {
   lutimesSync,
   mkdirSync,
   readlinkSync,
+  realpathSync,
   rmSync,
   symlinkSync,
 } from 'node:fs';
@@ -99,11 +100,15 @@ export function refreshTime(path: string): void {
 /**
  * Where the copy push makes of the link `src` leads: the same text, so that it works on every
  * machine. A relative link out of the project folder `root` becomes a full path, as elsewhere it
- * could lead to files that are not synced.
+ * could lead to files that are not synced. So does one below a linked folder, as push sends that as
+ * a real folder, where the same text leads somewhere else.
  */
 export function linkToSend(src: string, root: string): string {
   const target = readlinkSync(src);
-  const full = resolve(dirname(src), target);
+  const dir = dirname(src);
+  const real = realpathSync(dir);
+  if (real !== join(realpathSync(root), relative(root, dir))) return resolve(real, target);
+  const full = resolve(dir, target);
   return `${full}${sep}`.startsWith(`${root}${sep}`) ? target : full;
 }
 

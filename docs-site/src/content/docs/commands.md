@@ -41,6 +41,8 @@ Pull keeps your local copy of:
 - sessions that exist only on this machine, and sessions that grew here since your last push
 - a `.planning/` file or a project's root `CLAUDE.md` that differs from the synced copy (it warns
   you; push to reconcile)
+- a `.planning/` file with changes you never sent that is a link or a folder in the sync repo (it
+  warns you and says what to do)
 - a session or memory file that is a link or a folder in the sync repo, and a folder that is a file or
   a link there (it warns you and says how to take the synced version)
 

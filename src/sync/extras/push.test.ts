@@ -104,6 +104,24 @@ describe('remapExtrasPush (integration)', () => {
     },
   );
 
+  it.skipIf(process.platform === 'win32')(
+    'sends a link in a CLAUDE.md folder, and a dry run does not say otherwise',
+    async () => {
+      const [here, synced] = [join(projectRoot, 'CLAUDE.md'), join(sharedExtras, 'foo/CLAUDE.md')];
+      for (const dir of [here, synced]) mkdirSync(dir, { recursive: true });
+      writeFileSync(join(synced, 'x.md'), 'x\n');
+      symlinkSync('y.md', join(here, 'x.md'));
+      const projects = { foo: { 'test-host': projectRoot } };
+      writeFileSync(mapPath, JSON.stringify({ projects, extras: { foo: ['CLAUDE.md'] } }));
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const { remapExtrasPush } = await import('./extras.ts');
+      remapExtrasPush('20261224-000000', { dryRun: true });
+      expect(errors).not.toHaveBeenCalled();
+      remapExtrasPush('20261224-000000');
+      expect(readlinkSync(join(synced, 'x.md'))).toBe('y.md');
+    },
+  );
+
   it('copies <localRoot>/.planning/ into shared/extras/<logical>/.planning/ byte-equal', async () => {
     mkdirSync(join(projectRoot, '.planning'), { recursive: true });
     writeFileSync(join(projectRoot, '.planning', 'PLAN.md'), '# plan\n');

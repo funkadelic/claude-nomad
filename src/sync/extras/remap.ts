@@ -121,7 +121,8 @@ function pushClaude(root: SyncedRoot, synced: SyncedState, ts: string, dryRun: b
  *   ALWAYS_NEVER_SYNC basenames at the copy layer (defense-in-depth before
  *   the allow-list gate), preventing secret residue from accumulating in the
  *   repo working tree between push invocations. Push-side delete detection is
- *   DEFERRED (per-host last-synced manifest, backlog candidate). The
+ *   DEFERRED (per-host last-synced manifest, backlog candidate). A link where
+ *   the repo has a file or folder is named and left out (`blockedLinks`). The
  *   allow-list gate (`enforceAllowList`) remains the security boundary.
  * - `.claude`: `pushFiles` sends what changed or was deleted here and keeps what another
  *   machine synced. Never-sync names are left out and removed from the repo folder.
@@ -177,7 +178,7 @@ export function remapExtrasPush(
       if (dryRun) {
         const isLeft = (name: string, path: string): boolean =>
           isDeniedName(deny, name) || isOwn(relative(src, path));
-        blockedLinks(src, dst, isLeft);
+        if (dirname === '.planning') blockedLinks(src, dst, isLeft);
         return true;
       }
       backupRepoWrite(dst, ts, repo);

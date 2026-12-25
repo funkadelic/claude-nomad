@@ -74,7 +74,8 @@ function atomicMirror(src: string, dst: string, options: Parameters<typeof cpSyn
  *
  * An upstream file/folder/link type flip (e.g. a `subagents/` dir replaced by a
  * regular `subagents` file) leaves the local one alone (`keptClashes`), as it may
- * hold what only this machine has, and the rest of the pull goes on.
+ * hold what only this machine has, and the rest of the pull goes on. A local link
+ * is replaced, after the caller's backup.
  *
  * A `.jsonl` whose local copy grew since the last push (longer, and starting
  * with the repo bytes) keeps the local copy instead of being truncated. One that is unchanged since
