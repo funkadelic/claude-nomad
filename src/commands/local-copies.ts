@@ -13,15 +13,21 @@ import { classifyPresence, lexists } from '../core/fs-presence.ts';
 import { encodePath, readPathMap } from '../core/utils.json.ts';
 import { die, gitCaptureBuffer, gitCaptureRaw } from '../core/utils.ts';
 import { eachExtrasTarget, extrasDenySet, loadValidatedExtras } from '../sync/extras/core.ts';
-import type { Manifest } from '../sync/manifest.ts';
+import type { Manifest, ManifestEntry } from '../sync/manifest.ts';
 import { parentsOf } from '../sync/remap.mirror.ts';
 import { isAtOrAbove, isDeadLink, listFiles } from '../sync/remap.size.ts';
 import { escapeUnsafe } from '../sync/settings-classify.ts';
 import { skillsRoot } from '../sync/skills-sync.ts';
 import { ignoredIn, rulesFrom, rulesOnDisk } from '../sync/synced-ignore.ts';
 import { recordedRoots } from '../sync/synced-record.ts';
-import { repoPathOf, syncedRoot, treeFiles, type SyncedRoot } from '../sync/synced-roots.ts';
-import { lsTree } from '../sync/synced-state.ts';
+import {
+  recordKey,
+  repoPathOf,
+  syncedRoot,
+  treeFiles,
+  type SyncedRoot,
+} from '../sync/synced-roots.ts';
+import { lsTree, readSynced } from '../sync/synced-state.ts';
 import { rename, respelledFolders } from '../sync/synced-spelling.ts';
 
 /**
@@ -303,4 +309,58 @@ export function hiddenHere(repo: string, entries: string[]): Set<string> {
     return own.filter((entry) => hidden?.has(relOf(entry)));
   });
   return new Set(found);
+}
+
+/** Text of a `.gitignore` as the record has it for this machine, `undefined` when that is not known. */
+function recordedRules(repo: string, entry: ManifestEntry | undefined): Buffer | undefined {
+  // Seen only through a link to the sync repo, a rule may never have been in a folder here.
+  if (!entry || entry.linked) return undefined;
+  // `mine` is set where a pull left another version here. Git reads no rules from a link.
+  const [, blob] = /^100\d{3} ([\da-f]{40,64})$/.exec(entry.mine ?? entry.hash) ?? [];
+  if (blob === undefined) return undefined;
+  try {
+    return gitCaptureBuffer(['cat-file', 'blob', blob], repo);
+  } catch {
+    // A version that was never in the sync repo.
+    return undefined;
+  }
+}
+
+/**
+ * The `.gitignore` files of skills, project `.claude` folders and native Windows shared folders, as the
+ * record has them for this machine. `dropHiddenCopies` returns paths from no other folder.
+ */
+function rulesAtLastSync(repo: string): Rules {
+  const state = readSynced(repo);
+  const map = join(repo, 'path-map.json');
+  const roots = recordedRoots(existsSync(map) ? readPathMap(map) : null).map(({ root }) => {
+    // The record has the spelling on disk. Only where the disk takes both for one folder do they differ.
+    const local = listFiles(root.local, root.isExcluded);
+    return { root, respelled: respelledFolders(root, local, treeFiles(root, state)) };
+  });
+  return (path) => {
+    const found = roots.find(({ root }) => path.startsWith(`${root.repo}/`));
+    if (found === undefined) return undefined;
+    const { root, respelled } = found;
+    const rel = path.slice(root.repo.length + 1).replaceAll('/', sep);
+    const abs = join(root.local, rename(rel, respelled));
+    return recordedRules(repo, state.record?.[recordKey({ repoPath: path, abs })]);
+  };
+}
+
+/**
+ * Those of `paths` that a `.gitignore` in the same folder on this machine hid at its last push or
+ * pull. For a file that is not hidden here now, that means the user removed the rule here. A rule
+ * that only another machine had is not in the record. What the record does not say counts as no.
+ */
+export function wereHiddenHere(repo: string, paths: string[]): string[] {
+  if (paths.length === 0) return [];
+  try {
+    const rules = rulesFrom(repo, paths, rulesAtLastSync(repo));
+    // The user's global ignore file can hide a path too.
+    return paths.filter((path) => rules.get(path)?.startsWith('shared/'));
+  } catch {
+    // Nothing is known, as before a fetch that brings back the remote branch. The files stay private.
+    return [];
+  }
 }

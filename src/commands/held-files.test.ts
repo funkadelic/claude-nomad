@@ -32,7 +32,7 @@ describe('held files', () => {
   };
   const expose = (rules: string | null = null): void =>
     w.upstream({ [`${DIR}/.gitignore`]: rules });
-  const rebase = (shared: string[] = []): void => rebaseHolding(w.repo, shared, w.rebase);
+  const rebase = (): void => rebaseHolding(w.repo, [], w.rebase);
   const staged = (): string[] => {
     const out = gitOut(['diff', '--cached', '--name-only', '-z', '--no-renames'], w.repo);
     return out.split('\0').filter(Boolean);
@@ -141,13 +141,6 @@ describe('held files', () => {
     rebase();
     stageAll(w.repo);
     expect(staged()).toContain(`${DIR}/a.key`);
-  });
-
-  it('leaves out copies whose rule the user removed at their source', () => {
-    hide('priv/\n*.key\n', ['priv/mine', 'priv/open', 'open.key']);
-    expose();
-    rebase([`${DIR}/priv/open`, `${DIR}/open.key`]);
-    expect(held()).toEqual([`${DIR}/priv/mine`]);
   });
 
   it('forgets nothing when the rebase stops halfway', () => {

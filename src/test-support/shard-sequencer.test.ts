@@ -19,10 +19,10 @@ describe('assignShards', () => {
   });
 
   it('spreads the slow files so the shards take about the same time', () => {
-    const shards = assignShards(FILES, 4);
+    const shards = assignShards(FILES, 5);
     const loads = shards.map((s) => s.reduce((sum, path) => sum + (MINUTES[path] ?? 0.072), 0));
     expect(Math.max(...loads) - Math.min(...loads)).toBeLessThan(1);
-    expect(shards.map((s) => s[0]).sort()).toEqual(SLOW.slice(0, 4).sort());
+    expect(shards.map((s) => s[0]).sort()).toEqual(SLOW.slice(0, 5).sort());
   });
 
   it('names only files that exist, so the table cannot go stale unnoticed', () => {

@@ -29,6 +29,7 @@ import {
   rulesNow,
   trackedFiles,
   treeOf,
+  wereHiddenHere,
 } from './local-copies.ts';
 import { classifyWedge } from './pull/wedge.ts';
 
@@ -74,10 +75,12 @@ const markedCommit = (repo: string, mark: string): string =>
  * the sync repo for the first time. Call it before anything that can bring another
  * machine's `.gitignore`: a run stopped after that must not lose what was private.
  *
- * @param shared - Hidden copies whose rule the user removed on this machine, so not private.
+ * @param left - Hidden copies in the sync repo that no rule on this machine hides. Where one did, the
+ *   user removed it here to share the file. The others are private, as only another machine had a rule.
  */
-export function noteHidden(repo: string, shared: string[] = []): Before {
+export function noteHidden(repo: string, left: string[] = []): Before {
   return orStop(repo, () => {
+    const shared = wereHiddenHere(repo, left);
     const mark = markPath(repo);
     const isUnfinished = lexists(mark);
     const old = isUnfinished ? markedCommit(repo, mark) : undefined;
@@ -198,17 +201,17 @@ export function checkAtStart(repo: string, isPush: boolean): void {
 /**
  * Run `rebase` and remember the files it exposes: those git ignored before it and not after.
  *
- * @param shared - See {@link noteHidden}.
+ * @param left - See {@link noteHidden}.
  * @param isPush - Whether this run sends files, and so must stop when it cannot tell which are private.
  */
 export function rebaseHolding(
   repo: string,
-  shared: string[],
+  left: string[],
   rebase: () => void,
   isPush = false,
 ): void {
   if (!existsSync(join(repo, '.git'))) return rebase();
-  const before = noteHidden(repo, shared);
+  const before = noteHidden(repo, left);
   try {
     rebase();
   } finally {
