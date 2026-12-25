@@ -326,6 +326,25 @@ function recordedRules(repo: string, entry: ManifestEntry | undefined): Buffer |
   }
 }
 
+/** The `.gitignore` files of the folders push copies, as the record has them for this machine. */
+function rulesAtLastSync(repo: string): Rules {
+  const state = readSynced(repo);
+  const map = join(repo, 'path-map.json');
+  const roots = recordedRoots(existsSync(map) ? readPathMap(map) : null).map(({ root }) => {
+    // The record has the spelling on disk. Only where the disk takes both for one folder do they differ.
+    const local = listFiles(root.local, root.isExcluded);
+    return { root, respelled: respelledFolders(root, local, treeFiles(root, state)) };
+  });
+  return (path) => {
+    const found = roots.find(({ root }) => path.startsWith(`${root.repo}/`));
+    if (found === undefined) return undefined;
+    const { root, respelled } = found;
+    const rel = path.slice(root.repo.length + 1).replaceAll('/', sep);
+    const abs = join(root.local, rename(rel, respelled));
+    return recordedRules(repo, state.record?.[recordKey({ repoPath: path, abs })]);
+  };
+}
+
 /**
  * Those of `paths` that a `.gitignore` in the same folder on this machine hid at its last push or
  * pull. For a file that is not hidden here now, that means the user removed the rule here. A rule
@@ -333,15 +352,12 @@ function recordedRules(repo: string, entry: ManifestEntry | undefined): Buffer |
  */
 export function wereHiddenHere(repo: string, paths: string[]): string[] {
   if (paths.length === 0) return [];
-  const { record } = readSynced(repo);
-  const map = join(repo, 'path-map.json');
-  const roots = recordedRoots(existsSync(map) ? readPathMap(map) : null);
-  const rules = rulesFrom(repo, paths, (path) => {
-    const root = roots.find((one) => path.startsWith(`${one.root.repo}/`))?.root;
-    if (root === undefined) return undefined;
-    const abs = join(root.local, path.slice(root.repo.length + 1).replaceAll('/', sep));
-    return recordedRules(repo, record?.[recordKey({ repoPath: path, abs })]);
-  });
-  // The user's global ignore file can hide a path too.
-  return paths.filter((path) => rules.get(path)?.startsWith('shared/'));
+  try {
+    const rules = rulesFrom(repo, paths, rulesAtLastSync(repo));
+    // The user's global ignore file can hide a path too.
+    return paths.filter((path) => rules.get(path)?.startsWith('shared/'));
+  } catch {
+    // Nothing is known, as before a fetch that brings back the remote branch. The files stay private.
+    return [];
+  }
 }

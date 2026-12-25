@@ -3,7 +3,7 @@ import { join } from 'node:path';
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { gitOut, pushUpstreamChange } from '../test-support/git.ts';
+import { g, gitOut, pushUpstreamChange } from '../test-support/git.ts';
 import { applyFiles } from '../test-support/synced.ts';
 import {
   a,
@@ -131,6 +131,21 @@ describe.skipIf(!canPush)('a private file that only a rule of another machine hi
     expect(readFileSync(join(a.claudeHome, 'commands', 'n.private'), 'utf8')).toBe('theirs\n');
     run(['push']);
   });
+
+  it.each(['push', 'pull'])(
+    '%s goes on when only the fetch can bring back the remote branch',
+    (cmd) => {
+      here('n.private', 'x\n');
+      there('.gitignore', RULE);
+      run(['push']);
+      there('.gitignore', '# none\n');
+      g(['update-ref', 'refs/remotes/origin/other', 'HEAD'], a.repo);
+      g(['update-ref', '-d', 'refs/remotes/origin/main'], a.repo);
+      run([cmd]);
+      expect(run(['push'])).toContain('did not send 3 private files or folders');
+      expect(privateInOrigin()).toEqual([]);
+    },
+  );
 
   it('stays here when the same change renames the project', () => {
     here('n.private', 'x\n');
