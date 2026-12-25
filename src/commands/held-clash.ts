@@ -174,9 +174,13 @@ const KEPT_BY_PULL = /^shared\/(projects\/|extras\/[^/]+\/(\.planning\/|CLAUDE\.
  * would be sent once the user deletes both the file here and its line.
  */
 export function dropHeldCopies(repo: string, { paths, entries }: PushStatus): void {
-  const copies = new Set(paths.filter((path) => KEPT_BY_PULL.test(path)));
-  for (const { path, abs } of heldFiles(repo, entries).filter((file) => copies.has(file.path))) {
-    const copy = join(repo, path);
+  // macOS can store an accent as a character of its own, and git then has the other form.
+  const nameOf = (path: string): string => path.normalize('NFC');
+  const kept = paths.filter((path) => KEPT_BY_PULL.test(path));
+  const copies = new Map(kept.map((path) => [nameOf(path), join(repo, path)]));
+  for (const { path, abs } of heldFiles(repo, entries)) {
+    const copy = copies.get(nameOf(path));
+    if (copy === undefined) continue;
     // A link to the copy has no other original.
     if (!leadsTo(abs, copy) && isSameContent(abs, copy)) rmSync(copy);
   }

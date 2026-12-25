@@ -534,4 +534,10 @@ it('removes copies of held files that a pull does not need, unless they are the 
   const { dropHeldCopies } = await import('./held-clash.ts');
   dropHeldCopies(w.repo, { status: '', paths, entries: paths });
   expect(paths.filter((path) => existsSync(join(w.repo, path)))).toEqual(paths.slice(1));
+  // macOS can store an accent as a character of its own, and git then has the other form.
+  const [here, inGit] = (['NFD', 'NFC'] as const).map((form) => 'é.private'.normalize(form));
+  applyFiles(sessions, { [`memory/${here}`]: 'x\n' });
+  applyFiles(w.repo, { [`${memory}/${inGit}`]: 'x\n' });
+  dropHeldCopies(w.repo, { status: '', paths: [`${memory}/${inGit}`], entries: [`${memory}/`] });
+  expect(existsSync(join(w.repo, memory, inGit))).toBe(false);
 });
