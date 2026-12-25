@@ -35,7 +35,13 @@ export function reportSessions(
     [...rels].map((rel) => `shared/projects/${p.logical}/${rel.split(sep).join('/')}`);
   const isBig = (p: ProjectPush, is: boolean): string[] =>
     [...p.judged.keep.keys()].filter((rel) => p.judged.tooBig.has(rel) === is);
-  const older = projects.flatMap((p) => pathsOf(p, isBig(p, false)));
+  // Push names those without a blob itself, as private files.
+  const older = projects.flatMap((p) =>
+    pathsOf(
+      p,
+      isBig(p, false).filter((rel) => p.judged.keep.get(rel) !== undefined),
+    ),
+  );
   const tooBig = projects.flatMap((p) => pathsOf(p, isBig(p, true)));
   const spared = projects.flatMap((p) => [...p.judged.spared.values()]);
   if (older.length > 0) {

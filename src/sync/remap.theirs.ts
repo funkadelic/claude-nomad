@@ -31,6 +31,7 @@ export type Theirs = {
   repo: string;
   /** Git blobs of the upstream commit's session files, by repo path. */
   sessions: SyncedState['sessions'];
+  held: SyncedState['held'];
   /** Files of the manifest, by absolute local path. */
   record: Manifest['files'];
   /** Every folder that has files upstream. */
@@ -47,11 +48,15 @@ const foldersOf = (path: string): string[] =>
   path.split('/').map((_, i, names) => names.slice(0, i).join('/'));
 
 /** Read what the other machines have. Call `closeTheirs` when done. */
-export function openTheirs({ repo, sessions }: SyncedState, old: Manifest | null = null): Theirs {
+export function openTheirs(
+  { repo, sessions, held }: SyncedState,
+  old: Manifest | null = null,
+): Theirs {
   const paths = [...sessions.keys()];
   return {
     repo,
     sessions,
+    held,
     record: knownFiles(old),
     folders: new Set(paths.flatMap(foldersOf)),
     loose: new Map(paths.map((path) => [looseKey(path), path])),
@@ -66,7 +71,7 @@ export function closeTheirs({ tmp }: Theirs): void {
 
 /** What push does with the files of one project that changed upstream. */
 export type Judged = {
-  /** Older local files that are not sent, by path in the project folder, with their git blob if known. */
+  /** Older local files that are not sent, by path in the project folder, with their git blob if known; none for a private one. */
   keep: Map<string, string | undefined>;
   /** Those of `keep` that are over the size cap. */
   tooBig: Set<string>;
@@ -287,10 +292,13 @@ export function judgeProject(
   };
   if (t.sessions.size === 0) return judged;
   const { changed, deleted } = openFiles(t, logical, localDir, files);
-  const [big, rest] = [true, false].map((is) => changed.filter((o) => isOversize(o.src) === is));
+  const isHeld = (o: Open): boolean => t.held?.has(o.path) === true;
+  const [big, rest] = [true, false].map((is) =>
+    changed.filter((o) => (isHeld(o) || isOversize(o.src)) === is),
+  );
   for (const o of big) {
     judged.keep.set(o.rel, undefined);
-    judged.tooBig.add(o.rel);
+    if (!isHeld(o)) judged.tooBig.add(o.rel);
     for (const p of o.theirs) judged.stay.add(p);
   }
   const blobs = blobsHere(

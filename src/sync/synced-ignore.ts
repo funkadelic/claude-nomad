@@ -78,10 +78,7 @@ export function rulesOnDisk(path: string): Buffer | undefined {
 }
 
 /** The upstream commit's `.gitignore` at a repo path. */
-function upstreamRules(
-  state: Pick<SyncedState, 'repo' | 'theirs'>,
-  path: string,
-): Buffer | undefined {
+function upstreamRules(state: SyncedState, path: string): Buffer | undefined {
   const id = state.theirs.get(path);
   if (id === undefined || id.startsWith('120000')) return undefined;
   const args = ['cat-file', 'blob', id.split(' ')[1]];
@@ -97,22 +94,30 @@ function upstreamRules(
  * Asked in a folder of its own, with the rules the next commit will have. The sync repo's folder
  * can hold what a stopped push left, and git refuses a path below a link.
  *
- * @param folder - Repo path of the synced folder. Above it, the rules on disk count; `''` for only those.
+ * @param folder - Repo path of the synced folder. Above it, the rules on disk count.
  * @param changed - Its `.gitignore` files that push changes, by repo path; `undefined` for a deleted one.
  */
 export function ignoreRules(
-  state: Pick<SyncedState, 'repo' | 'theirs'>,
+  state: SyncedState,
   folder: string,
   repoPaths: string[],
   changed: ReadonlyMap<string, Buffer | undefined>,
 ): Map<string, string> {
-  const rules = new Map<string, string>();
-  // Without its own .git, git would answer for a repo further up.
-  if (repoPaths.length === 0 || !existsSync(join(state.repo, '.git'))) return rules;
-  const textOf = (path: string): Buffer | undefined => {
+  return rulesFrom(state.repo, repoPaths, (path) => {
     if (!path.startsWith(`${folder}/`)) return rulesOnDisk(join(state.repo, path));
     return changed.has(path) ? changed.get(path) : upstreamRules(state, path);
-  };
+  });
+}
+
+/** `ignoreRules` with the text of each `.gitignore` from `textOf`, by its repo path. */
+export function rulesFrom(
+  repo: string,
+  repoPaths: string[],
+  textOf: (path: string) => Buffer | undefined,
+): Map<string, string> {
+  const rules = new Map<string, string>();
+  // Without its own .git, git would answer for a repo further up.
+  if (repoPaths.length === 0 || !existsSync(join(repo, '.git'))) return rules;
   const dir = mkdtempSync(join(tmpdir(), 'nomad-ignore-'));
   try {
     for (const parent of new Set(repoPaths.flatMap((p) => parentsOf(p.split('/').join(sep))))) {
@@ -124,8 +129,8 @@ export function ignoreRules(
     }
     // Four fields per path: source, line, pattern, path. A `!` pattern is one that shows the path.
     const fields = orStop(
-      state.repo,
-      () => checkIgnore(state.repo, dir, repoPaths, [], ['-v']) ?? die('git check-ignore'),
+      repo,
+      () => checkIgnore(repo, dir, repoPaths, [], ['-v']) ?? die('git check-ignore'),
     );
     for (let i = 0; i < fields.length; i += 4) {
       if (!fields[i + 2].startsWith('!')) rules.set(fields[i + 3].slice(2), fields[i]);

@@ -5,7 +5,8 @@ import { allSharedLinks, backupBase, HOST, manifestPath, repoHome } from '../../
 import { copyStep } from './copy-step.ts';
 import { updateHomeCopies } from './home-copy.ts';
 import { computeConfigHash, readManifest } from './manifest.ts';
-import { readPushStatus, rebaseHolding, reportHeld } from '../held-files.ts';
+import { putBackTaken, readPushStatus, reportHeld, takenPaths } from '../held-files.ts';
+import { rebaseHolding } from '../held-rebase.ts';
 import { assertPushPrivate } from './privacy-gate.ts';
 import { loadSelectionForPush } from './selection.ts';
 import { enforceAllowList } from './allowlist.ts';
@@ -356,7 +357,7 @@ async function pushSteps(
   // now): surfaces remote conflicts against the user's committed state, not
   // against in-flight remapPush copies. Runs under dryRun too so the network round-trip mirrors a real push.
   withSpinner('Rebasing onto origin', () =>
-    rebaseHolding(repo, left, () => rebaseBeforePush(repo, dryRun, ts)),
+    rebaseHolding(repo, left, () => rebaseBeforePush(repo, dryRun, ts), true),
   );
   dropUnmappedCopies(repo, left, ts);
   // Before the copies below, so that only what the user staged can differ from the file on disk.
@@ -366,6 +367,7 @@ async function pushSteps(
   assertTracked(repo, true);
   const synced = readSynced(repo);
   synced.lostSessions = lost;
+  synced.held = new Set(takenPaths(repo));
   synced.isPulledFirst = opts.isPulledFirst === true;
   // remapPush runs BEFORE the empty-status check: it produces the diffs status
   // observes, so swapping the order would short-circuit before anything is staged.
@@ -405,6 +407,7 @@ async function pushSteps(
     // The sink keeps a dry run from printing a line per shared name, as the real push prints none.
     syncSharedLinksPush(map, ts, { linkNames, synced, dryRun, onPreview: () => undefined });
     if (dryRun) return;
+    putBackTaken(repo);
     stripGsdHooksFromBase(repo, backup);
     // Last, as these copies follow what the steps above left in shared/.
     updateHomeCopies(map, synced, ts);

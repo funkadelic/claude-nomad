@@ -296,7 +296,9 @@ function planOnce(
       .filter((r) => r.ids.length > 0 && isOwnLink(r.abs, join(state.repo, r.repoPath)))
       .map((r) => r.rel),
   );
-  for (const r of rows) if (isWithin(r.rel, linked)) r.verdict = 'hold';
+  for (const r of rows) {
+    if (isWithin(r.rel, linked) || state.held?.has(r.repoPath)) r.verdict = 'hold';
+  }
   const isBlocked = blockedBy(root, state, inGit);
   holdOwned(root, rows, isBlocked);
   const unchecked = holdIgnored(root, state, rows);

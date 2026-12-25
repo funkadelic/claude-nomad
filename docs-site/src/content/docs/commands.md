@@ -322,8 +322,9 @@ repo. A file that a `.gitignore` hides there is not sent. If another machine rem
 rule, push still keeps your file out, this time and every later time, and names it. Everything else
 is sent as usual. The same goes for any other file in the sync repo folder that Git ignored until
 then, and for the files push copies there: skills, sessions, memory files, a project's `.claude`,
-`.planning` and `CLAUDE.md`, and shared folders on native Windows. A new file counts too, even if you
-have not pushed since you made it.
+`.planning` and `CLAUDE.md`, and shared folders on native Windows. A new file counts too, even if
+you have not pushed since you made it. Push says nothing about a file that a `.gitignore` in the
+same skill, `.claude` folder or native Windows shared folder on this machine still hides.
 
 Nomad keeps the names in a list on this machine, the file `.git/info/nomad-private` in the sync repo
 folder:
@@ -334,13 +335,19 @@ folder:
 
 A dry run updates the list too, because it also brings in changes from other machines.
 
-Another machine can also send a file with the same name and folder as your private one. On native
-Windows yours stays as it is. On macOS, Linux and WSL2, if the contents differ, the next pull or push
-replaces yours, also with `--dry-run`. Nomad saves your version first, names the file and says where
-the copy is. If it cannot save a copy, it stops before anything is replaced. From then on
-the file is a shared one: changes you make to it are sent to your other machines. To use your own
-version again, copy it back under another name. To keep it private, add that name to a `.gitignore`
-first.
+Another machine can also send a file with the same name and folder as your private one:
+
+- **In a linked shared folder,** the next pull or push replaces yours if the contents differ, also
+  with `--dry-run`.
+- **In a folder that push copies from,** push sends neither file over the other: the sync repo keeps
+  the other version, yours stays as it is, and push names it. A pull keeps your file in `.planning`
+  and your project's `CLAUDE.md`, and replaces it in the other folders. A private file that a
+  `.gitignore` in the same folder on this machine hides stays as it is.
+
+Before nomad replaces your version it saves it, and it names the file and says where the copy is. If
+it cannot save a copy, it stops before anything is replaced. From then on the file is a shared one:
+changes you make to it are sent to your other machines. To use your own version again, copy it back
+under another name. To keep it private, add that name to a `.gitignore` first.
 
 If you remove the rule on this machine yourself, nomad takes that as your wish to share the file,
 and the next push sends it. If another machine removes the rule before that push, nomad may still

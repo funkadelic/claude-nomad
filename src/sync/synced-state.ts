@@ -62,6 +62,8 @@ export type SyncedState = {
   unsure: Set<string>;
   /** `folderKey` of each folder a pull failed in, so that it may not have applied every file. */
   partial: Set<string>;
+  /** Repo paths of private files whose name another machine now shares; push leaves both as they are. */
+  held?: ReadonlySet<string>;
   /** Whether this previews a sync, whose pull takes over unsent changes, so that its push sends them. */
   isPulledFirst?: boolean;
   /** Whether a pull could not read the sync repo; everything above is then empty. */

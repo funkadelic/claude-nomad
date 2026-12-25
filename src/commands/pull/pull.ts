@@ -14,7 +14,7 @@ import {
   planSharedReconcileBeforePull,
   reconcileSharedLinksBeforePull,
 } from './win32.ts';
-import { rebaseHolding } from '../held-files.ts';
+import { rebaseHolding, releaseReplaced } from '../held-rebase.ts';
 import { isSystemError } from '../push/copy-step.ts';
 import { pullWithCollisionRunbook } from './collision.ts';
 import { buildWetPullSections } from './wet-sections.ts';
@@ -476,6 +476,7 @@ function runPullWithBackupTs(
       mirrorEvents.filter((e) => e.kind === 'mirror').map((e) => e.name),
       synced,
     );
+  releaseReplaced(repo, ts);
   // An unborn/uncapturable pre-rebase HEAD (fresh clone) is treated as
   // "changes present" so a first-ever pull is never collapsed to a no-op;
   // otherwise the signal is the rebase's own HEAD delta, not the sections

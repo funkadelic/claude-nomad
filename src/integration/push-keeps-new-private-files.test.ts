@@ -90,4 +90,32 @@ describe.skipIf(!canPush)('a private file made after the last push', () => {
     expect(privateInOrigin()).toEqual([FILES[1]]);
     expect(existsSync(join(projOf(a), '.planning', 'n.private'))).toBe(true);
   });
+
+  it.each([['push'], ['pull'], ['sync']])(
+    'leaves another machine its own file of that name, brought by %s',
+    (cmd) => {
+      for (const path of FILES) upstream(path, 'theirs\n');
+      const first = nomad(a, [cmd]);
+      const said = nomad(a, ['push']);
+      for (const path of FILES) expect(gitOut(['show', `main:${path}`], origin)).toBe('theirs');
+
+      // A pull keeps the file in .planning, and replaces and names the others.
+      const n = cmd === 'push' ? '4 private files or folders' : '1 private file or folder';
+      expect(said).toContain(`did not send ${n} because another machine shared a file`);
+      expect(readFileSync(join(projOf(a), '.planning', 'n.private'), 'utf8')).toBe('x\n');
+      if (cmd !== 'push') expect(first).toContain('replaced 3 files that only this machine had');
+
+      writeFileSync(listOf(), '');
+      nomad(a, ['push']);
+      expect(gitOut(['show', `main:${FILES[1]}`], origin)).toBe('x');
+    },
+  );
+
+  it('goes on when another machine shares a file of that name later', () => {
+    nomad(a, ['push']);
+    for (const path of FILES) upstream(path, 'theirs\n');
+    expect(nomad(a, ['push'])).toContain('did not send 4 private files or folders because');
+    for (const path of FILES) expect(gitOut(['show', `main:${path}`], origin)).toBe('theirs');
+    expect(nomad(a, ['pull'])).toContain('replaced 3 files');
+  });
 });

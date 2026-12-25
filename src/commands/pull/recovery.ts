@@ -20,7 +20,7 @@
  */
 
 import { backupBase, PUSH_ALLOWED_STATIC } from '../../core/config.ts';
-import { noteHidden } from '../held-files.ts';
+import { noteHidden } from '../held-rebase.ts';
 import { commitsOf } from '../repo-names.ts';
 import { saveFirst, savingReplaced } from '../save-replaced.ts';
 import { attempt } from '../save-staged.ts';

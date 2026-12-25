@@ -8,7 +8,8 @@ import { g, gitInit, gitOut, makeCommit } from '../test-support/git.ts';
 import { applyFiles, makeSyncedWorld, type SyncedWorld } from '../test-support/synced.ts';
 import { section } from '../render/output-tree.ts';
 import { reportRebaseClean } from './doctor/checks/git-state.ts';
-import { readPushStatus, rebaseHolding, reportHeld, stageAll, wouldHold } from './held-files.ts';
+import { readPushStatus, reportHeld, stageAll, wouldHold } from './held-files.ts';
+import { rebaseHolding } from './held-rebase.ts';
 import { recoverForceRemote } from './pull/recovery.ts';
 import { repoExecOpts, stageForScan } from './push/gitleaks.stage.ts';
 import type { PreviewOpts } from './push/preview.ts';
@@ -186,6 +187,7 @@ describe('held files', () => {
 
     g(['add', `${DIR}/a.key`], w.repo);
     g(['commit', '-q', '-m', 'share'], w.repo);
+    rebase();
     applyFiles(join(w.repo, DIR), { 'a.key': 'new\n' });
     stageAll(w.repo);
     expect(staged()).toEqual([`${DIR}/a.key`]);
@@ -275,14 +277,14 @@ describe('held files', () => {
   it('names held files and escapes them', () => {
     const said = vi.spyOn(console, 'error').mockReturnValue(undefined);
     const entries = ['a\u001b.key', 'priv/'];
-    reportHeld(w.repo, { status: '', paths: [], entries }, false);
+    reportHeld(w.repo, { status: '', paths: [], taken: [], entries }, false);
     const text = String(said.mock.calls[0]?.[0]);
     expect(text).toContain('did not send 2 private files or folders');
     expect(text).not.toContain('a\u001b');
 
-    reportHeld(w.repo, { status: '', paths: [], entries: ['a.key'] }, true);
+    reportHeld(w.repo, { status: '', paths: [], taken: [], entries: ['a.key'] }, true);
     expect(String(said.mock.calls[1]?.[0])).toContain('would not send 1 private file or folder');
-    reportHeld(w.repo, { status: '', paths: [], entries: [] }, true);
+    reportHeld(w.repo, { status: '', paths: [], taken: [], entries: [] }, true);
     expect(said).toHaveBeenCalledTimes(2);
   });
 
