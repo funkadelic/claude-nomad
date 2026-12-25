@@ -189,14 +189,17 @@ export function heldFiles(repo: string, entries: string[]): LocalFile[] {
 }
 
 /**
- * Take the private files `entries` stand for out of the record of sent sessions. Otherwise a push
- * after the user deletes their line sees no change in them. Files in git stay, as they are shared.
+ * Record the private files `entries` stand for as never sent, so that a push looks at them again once
+ * the user deletes their line, and still sees when one is deleted. Files in git are shared.
  */
 export function forgetHeld(repo: string, entries: string[], { files }: Manifest): void {
   const held = heldFiles(repo, entries);
   if (held.length === 0) return;
   const tracked = trackedFiles(repo);
-  for (const { path, abs } of held) if (!tracked.has(path)) delete files[abs];
+  for (const { path, abs } of held) {
+    if (files[abs] !== undefined && !tracked.has(path))
+      files[abs] = { size: -1, mtime: 0, hash: '' };
+  }
 }
 
 /** The files push would copy from this machine, under the names git has for them. */

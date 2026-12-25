@@ -166,6 +166,20 @@ describe.skipIf(!canPush)('a private file made after the last push', () => {
     for (const path of FILES) expect(inOrigin(path)).toBe('x');
   });
 
+  it('is not sent from the sync repo once the file here is deleted', () => {
+    nomad(a, ['push']);
+    const sessions = join(a.claudeHome, 'projects', encodePath(projOf(a)));
+    for (const text of ['x\n', 'y\n']) {
+      applyFiles(sessions, { 'memory/open.md': text });
+      nomad(a, ['push']);
+    }
+    for (const path of FILES) rmSync(here(path));
+    writeFileSync(listOf(), '');
+    applyFiles(sessions, { 'memory/open.md': 'z\n' });
+    nomad(a, ['push']);
+    expect(privateInOrigin()).not.toContain(FILES[2]);
+  });
+
   it.each([['push'], ['pull'], ['sync']])(
     'names the file here, not its older copy, when %s stops, and one step is enough',
     (cmd) => {
