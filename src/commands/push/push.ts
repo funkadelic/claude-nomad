@@ -6,6 +6,7 @@ import { copyStep } from './copy-step.ts';
 import { updateHomeCopies } from './home-copy.ts';
 import { computeConfigHash, readManifest } from './manifest.ts';
 import { readPushStatus, reportHeld } from '../held-files.ts';
+import { forgetHeld } from '../local-copies.ts';
 import { checkAtStart, rebaseHolding } from '../held-rebase.ts';
 import { assertPushPrivate } from './privacy-gate.ts';
 import { loadSelectionForPush } from './selection.ts';
@@ -423,6 +424,7 @@ async function pushSteps(
   const found = readPushStatus(repo);
   const { status } = found;
   reportHeld(repo, found, dryRun);
+  forgetHeld(repo, found.entries, newManifest);
   // REAL-PUSH-ONLY early return: a dry-run copies nothing into shared/, so an
   // empty status is the normal headline case (clean repo, new mapped
   // sessions) and must still reach the dry-run preview below.

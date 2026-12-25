@@ -499,3 +499,19 @@ it.each([
   await expect(holdWhile({ '.gitignore': null })).rejects.toThrow(says);
   expect(readFileSync(join(w.repo, '.gitignore'), 'utf8')).toBe(RULES);
 });
+
+it('takes held files out of the record of a push, but not shared ones beside them', async () => {
+  setUp('');
+  applyFiles(sessions, { 'memory/n.private': 'x\n', 'memory/open.md': 'x\n' });
+  w.upstream({ 'shared/projects/p/memory/open.md': 'x\n' });
+  w.rebase();
+  const { buildManifest } = await import('../sync/manifest.ts');
+  const [own, open] = ['n.private', 'open.md'].map((name) => join(sessions, 'memory', name));
+  const entry = { size: 2, mtime: 0, hash: 'x' };
+  const manifest = buildManifest({ [own]: entry, [open]: entry }, 'v', 'c');
+  const { forgetHeld } = await import('./local-copies.ts');
+  forgetHeld(w.repo, [], manifest);
+  expect(Object.keys(manifest.files)).toHaveLength(2);
+  forgetHeld(w.repo, ['shared/projects/p/memory/'], manifest);
+  expect(Object.keys(manifest.files)).toEqual([open]);
+});

@@ -13,6 +13,7 @@ import { classifyPresence, lexists } from '../core/fs-presence.ts';
 import { encodePath, readPathMap } from '../core/utils.json.ts';
 import { die, gitCaptureBuffer, gitCaptureRaw } from '../core/utils.ts';
 import { eachExtrasTarget, extrasDenySet, loadValidatedExtras } from '../sync/extras/core.ts';
+import type { Manifest } from '../sync/manifest.ts';
 import { parentsOf } from '../sync/remap.mirror.ts';
 import { listFiles } from '../sync/remap.size.ts';
 import { escapeUnsafe } from '../sync/settings-classify.ts';
@@ -185,6 +186,17 @@ export function heldFiles(repo: string, entries: string[]): LocalFile[] {
   }
   for (const root of sessions) look(root, (from) => sessionFiles(root.local, from));
   return [...found.values()];
+}
+
+/**
+ * Take the private files `entries` stand for out of the record of sent sessions. Otherwise a push
+ * after the user deletes their line sees no change in them. Files in git stay, as they are shared.
+ */
+export function forgetHeld(repo: string, entries: string[], { files }: Manifest): void {
+  const held = heldFiles(repo, entries);
+  if (held.length === 0) return;
+  const tracked = trackedFiles(repo);
+  for (const { path, abs } of held) if (!tracked.has(path)) delete files[abs];
 }
 
 /** The files push would copy from this machine, under the names git has for them. */

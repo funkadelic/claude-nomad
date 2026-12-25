@@ -154,6 +154,18 @@ describe.skipIf(!canPush)('a private file made after the last push', () => {
     for (const path of FILES) expect(inOrigin(path)).toBe('x');
   });
 
+  it('replaces the other version also when an earlier push sent something else', () => {
+    nomad(a, ['push']);
+    applyFiles(projOf(a), { '.planning/open.md': 'x\n' });
+    applyFiles(join(a.claudeHome, 'projects', encodePath(projOf(a))), { 'memory/open.md': 'x\n' });
+    nomad(a, ['push']);
+    for (const path of FILES) upstream(path, 'theirs\n');
+    nomad(a, ['push'], 1);
+    writeFileSync(listOf(), '');
+    nomad(a, ['push']);
+    for (const path of FILES) expect(inOrigin(path)).toBe('x');
+  });
+
   it.each([['push'], ['pull'], ['sync']])(
     'names the file here, not its older copy, when %s stops, and one step is enough',
     (cmd) => {
