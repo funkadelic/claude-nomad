@@ -131,19 +131,33 @@ function abort(mode: NonNullable<WedgeMode>, repo: string): void {
   const [oldEntry] = commitsOf(repo, 'refs/stash');
   try {
     gitOrFatal(['reset', '--merge'], 'git reset --merge', repo);
-  } finally {
+  } catch (err) {
     // Git can also fail after it aborted, for example when it cannot lock HEAD.
     const isAborted = commitsOf(repo, 'MERGE_AUTOSTASH').length === 0;
-    if (aside !== undefined && isAborted) putBack(aside, oldEntry, repo);
+    if (aside !== undefined && isAborted && putBack(aside, oldEntry, repo)) {
+      log(
+        'the merge is aborted, and the uncommitted changes that git set aside before it are back in place. You do not need `git stash pop` for them',
+      );
+    }
+    throw err;
   }
+  if (aside !== undefined) putBack(aside, oldEntry, repo);
 }
 
-/** Apply the changes `aside`, which git moved to the stash, and drop the entry git made for them. */
-function putBack(aside: string, oldEntry: string | undefined, repo: string): void {
+/**
+ * Apply the changes `aside`, which git moved to the stash, and drop the entry git made for them.
+ *
+ * @returns Whether they are back. If not, they are still in the stash.
+ */
+function putBack(aside: string, oldEntry: string | undefined, repo: string): boolean {
+  const run = (...args: string[]): boolean =>
+    attempt(() => gitCapture(['stash', ...args], repo)) !== undefined;
+  if (aside !== oldEntry && commitsOf(repo, 'refs/stash')[0] === aside) return run('pop', '-q');
   // Git also exits 0 when it could not write to the stash, and then only the ID leads to them.
-  if (aside !== oldEntry && commitsOf(repo, 'refs/stash')[0] === aside) {
-    attempt(() => gitCapture(['stash', 'pop', '-q'], repo));
-  } else gitOrFatal(['stash', 'apply', '-q', aside], `git stash apply ${aside}`, repo);
+  if (run('apply', '-q', aside)) return true;
+  return die(
+    `the merge is aborted, but git could not put back the uncommitted changes that it set aside before it. To get them, run \`git stash apply ${aside}\` in ${escapeUnsafe(repo)}. If git says that a file already exists, move that file out of the repo and run it again`,
+  );
 }
 
 /**

@@ -404,10 +404,20 @@ describe('uncommitted changes when a forced pull recovers the sync repo', () => 
         for (const lock of locks) writeFileSync(lock, '');
         expect(() => recoverForceRemote('merge', w.repo, TS)).toThrow(/reset --merge failed/);
         expect([read('new'), read('stashed')]).toEqual(['before\n', 'before\n']);
+        expect(logged.mock.calls.join('\n')).toContain('You do not need `git stash pop`');
         for (const lock of locks) rmSync(lock);
         expect(stashes()).toBe('On main: older');
       },
     );
+
+    it('stay in the stash when git fails after it aborted and cannot put them back', () => {
+      getStuckInMerge();
+      mine({ new: 'during\n' });
+      writeFileSync(join(w.repo, '.git', 'HEAD.lock'), '');
+      expect(() => recoverForceRemote('merge', w.repo, TS)).toThrow(/reset --merge failed/);
+      expect(logged.mock.calls.join('\n')).not.toContain('back in place');
+      expect(stashes()).toBe('autostash\nOn main: older');
+    });
 
     it('stay in a stash entry that the user made for them', () => {
       getStuckInMerge();
@@ -423,8 +433,8 @@ describe('uncommitted changes when a forced pull recovers the sync repo', () => 
       const aside = gitOut(['rev-parse', 'MERGE_AUTOSTASH'], w.repo);
       mine({ new: 'during\n' });
       writeFileSync(join(w.repo, '.git', 'refs', 'stash.lock'), '');
-      const failed = `git stash apply ${aside} failed`;
-      expect(() => recoverForceRemote('merge', w.repo, TS)).toThrow(failed);
+      const advice = `run \`git stash apply ${aside}\` in ${w.repo}`;
+      expect(() => recoverForceRemote('merge', w.repo, TS)).toThrow(advice);
       expect(read('new')).toBe('during\n');
     });
   });
