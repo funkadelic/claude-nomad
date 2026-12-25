@@ -10,7 +10,7 @@
  * `exit-codes.ts` and `user-abort.ts`: zero imports, safe for any other
  * module to import without creating a cycle.
  */
-import { lstatSync, statSync } from 'node:fs';
+import { lstatSync, statSync, type Stats } from 'node:fs';
 
 /**
  * The four states a path can be in, distinguishing "nothing here" from
@@ -127,4 +127,13 @@ export function isUnusableTarget(state: PresenceState): boolean {
  */
 export function lexists(p: string): boolean {
   return classifyPresence(p) !== 'absent';
+}
+
+/** `statSync`, or `undefined` for what cannot be followed, a link to itself included. */
+export function statIfReachable(p: string): Stats | undefined {
+  try {
+    return statSync(p);
+  } catch {
+    return undefined;
+  }
 }

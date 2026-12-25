@@ -1,11 +1,13 @@
-import { cpSync, existsSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 
 import { assertSafeLogical } from '../core/config.sharedDirs.guard.ts';
+import { keptClashes } from './extras/collision.ts';
 import { cpSyncGuarded, stripCollidingDstSymlinks } from './extras/core.ts';
 import { assertSafeLocalRoot } from './extras/guards.ts';
 import { claudeHome, manifestPath, repoHome, HOST, type PathMap } from '../core/config.ts';
 import { escapeUnsafe } from '../core/escape-unsafe.ts';
+import { statIfReachable } from '../core/fs-presence.ts';
 import { knownFiles, readManifest, type Manifest, type ManifestDiff } from './manifest.ts';
 import { recordPulled, settleManifest, type Look, type Rewrites } from './remap.base.ts';
 import { recordRedacted } from './remap.redacted.ts';
@@ -19,8 +21,8 @@ import {
   type PushContext,
 } from './remap.mirror.ts';
 import { replacedReporter, reportSessions } from './remap.report.ts';
-import { assertPlainProjectsRoot, skipForSelection } from './remap.selective.ts';
-import { skipOversize } from './remap.size.ts';
+import { assertPlainProjectsRoot, copyLink, skipForSelection } from './remap.selective.ts';
+import { isDeadLink, skipOversize } from './remap.size.ts';
 import { closeTheirs, isSuperseded, openTheirs } from './remap.theirs.ts';
 import { readSynced, type SyncedState } from './synced-state.ts';
 import { die, item, log } from '../core/utils.ts';
@@ -70,11 +72,10 @@ function atomicMirror(src: string, dst: string, options: Parameters<typeof cpSyn
  * hosts (see nodejs/node issue 41693). Pull-only: `remapPush` merges through
  * `planProject`.
  *
- * The copy runs through `cpSyncGuarded` so an upstream file/directory type flip
- * in a session tree (e.g. a `subagents/` dir replaced by a regular `subagents`
- * file) surfaces as an actionable `NomadFatal` pointing at
- * `nomad pull --force-remote`, matching the `.planning` extras overlays rather
- * than crashing `cmdPull` with a raw fs error.
+ * An upstream file/folder/link type flip (e.g. a `subagents/` dir replaced by a
+ * regular `subagents` file) leaves the local one alone (`keptClashes`), as it may
+ * hold what only this machine has, and the rest of the pull goes on. A local link
+ * is replaced, after the caller's backup.
  *
  * A `.jsonl` whose local copy grew since the last push (longer, and starting
  * with the repo bytes) keeps the local copy instead of being truncated. One that is unchanged since
@@ -94,11 +95,12 @@ function overlaySessionDir(
   looks: Map<string, Look>,
   isGrown: typeof isGrownEntry,
 ): void {
+  const clashes = keptClashes(src, dst);
   stripCollidingDstSymlinks(src, dst, () => false);
   let last: string | undefined;
   // cpSync asks about an entry once it has copied the one before.
   const lookAtLast = (): void => {
-    const st = last === undefined ? undefined : statSync(last, { throwIfNoEntry: false });
+    const st = last === undefined ? undefined : statIfReachable(last);
     if (st?.isFile()) looks.set(last!, { size: st.size, mtimeMs: st.mtimeMs });
   };
   // Checked per entry as cpSync reaches it, not in an earlier walk, so an append
@@ -108,7 +110,12 @@ function overlaySessionDir(
     dst,
     (srcEntry) => {
       lookAtLast();
-      const dstEntry = join(dst, relative(src, srcEntry));
+      const rel = relative(src, srcEntry);
+      const dstEntry = join(dst, rel);
+      if (clashes.has(rel)) {
+        last = undefined;
+        return false;
+      }
       const isKept = isGrown(srcEntry, dstEntry);
       last = isKept ? undefined : dstEntry;
       if (!isKept) return true;
@@ -131,20 +138,25 @@ function overlaySessionDir(
  * there would abort the whole copy. It REPLACES `dst`, so callers pass a path
  * that holds nothing to keep: push a temp dir that `applyMirror` then merges,
  * the leak preview and doctor a throwaway tree. The filter keys off
- * `relative(src, ...)` so it is unaffected by the staging destination. Files over `cap` at any depth are skipped with a warn line.
+ * `relative(src, ...)` so it is unaffected by the staging destination.
+ * Files over `cap` at any depth are skipped with a warn line, and dead links without one, as push
+ * names those.
  */
 export function copyDirJsonlOnly(src: string, dst: string, cap?: number): void {
   atomicMirror(src, dst, {
     recursive: true,
     force: true,
-    filter: (srcPath) => {
+    filter: (srcPath, dstPath) => {
       const rel = relative(src, srcPath);
       if (rel === '') return true;
-      if (skipOversize(srcPath, cap)) return false;
-      if (rel.split(sep).length > 1) return true;
-      if (statSync(srcPath).isDirectory()) return true;
-      if (srcPath.endsWith('.jsonl')) return true;
-      item(`skip ${escapeUnsafe(rel)}: extension not in allowlist`);
+      if (isDeadLink(srcPath) || skipOversize(srcPath, cap)) return false;
+      const isRoot = !rel.includes(sep);
+      if (isRoot && !srcPath.endsWith('.jsonl') && !statSync(srcPath).isDirectory()) {
+        item(`skip ${escapeUnsafe(rel)}: extension not in allowlist`);
+        return false;
+      }
+      if (!lstatSync(srcPath).isSymbolicLink()) return true;
+      copyLink(srcPath, dstPath, src);
       return false;
     },
   });
@@ -258,6 +270,7 @@ export function remapPull(
       const dst = join(localProjects, encodePath(localPath));
       if (dryRun) {
         wouldPull.push(logical);
+        keptClashes(src, dst);
         grownKept += listGrownLocally(src, dst, isGrown).size;
         emitPreview(
           opts.onPreview,

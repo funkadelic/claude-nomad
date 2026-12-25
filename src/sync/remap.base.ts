@@ -4,11 +4,11 @@
  */
 
 import { existsSync, lstatSync, readlinkSync, statSync } from 'node:fs';
-import { dirname, join, relative, resolve, sep } from 'node:path';
+import { join, relative, sep } from 'node:path';
 
 import { manifestPath, MAX_SESSION_FILE_BYTES } from '../core/config.ts';
 import { errorText } from '../core/error-text.ts';
-import { lexists } from '../core/fs-presence.ts';
+import { lexists, statIfReachable } from '../core/fs-presence.ts';
 import { gitCaptureRaw, warn } from '../core/utils.ts';
 import {
   buildManifest,
@@ -21,6 +21,7 @@ import {
 } from './manifest.ts';
 import { isOneFile, looseKey, upstreamReader } from './remap.head.ts';
 import { type ProjectPush } from './remap.mirror.ts';
+import { linkToSend } from './remap.selective.ts';
 import { blobInRepo, blobsHere, SYNCED_REF, type Theirs } from './remap.theirs.ts';
 import { escapeUnsafe } from './settings-classify.ts';
 import { lsTree } from './synced-state.ts';
@@ -82,6 +83,20 @@ export type PullCopy = {
   isComplete: boolean;
 };
 
+/** Whether a link is at `path`. */
+const isLink = (path: string): boolean => lexists(path) && lstatSync(path).isSymbolicLink();
+
+/**
+ * Whether a pull put the file `synced` at `src`. It leaves a file alone where the sync repo has a
+ * link, and what was last in sync then stays on record.
+ */
+const isPulled = (src: string, synced: string): boolean =>
+  statIfReachable(src)?.isFile() === true && (isLink(src) || !isLink(synced));
+
+/** Whether a local file looked, right after its copy, like `synced`. A copied link always does. */
+const isSyncedLook = (synced: string, look: Look | undefined): look is Look =>
+  look !== undefined && (isLink(synced) || statSync(synced).size === look.size);
+
 /** Entries for what a pull copied, by local path. Size -1 where the local file is not the synced one. */
 function copiedFiles(
   repo: string,
@@ -95,9 +110,9 @@ function copiedFiles(
     const [, , logical, ...rest] = path.split('/');
     const dir = dirs.get(logical);
     const src = dir === undefined ? undefined : join(dir, ...rest);
-    if (src === undefined || !existsSync(src) || !statSync(src).isFile()) continue;
+    if (src === undefined || !isPulled(src, join(repo, path))) continue;
     const look = looks.get(src);
-    const isSynced = same.has(path) && statSync(join(repo, path)).size === look?.size;
+    const isSynced = same.has(path) && isSyncedLook(join(repo, path), look);
     const old = known[src];
     // Where the sync repo still has an unsent copy from here, upstream's version never came here.
     // Unless Redact made that copy from it, and changed nothing else.
@@ -148,9 +163,10 @@ const markSynced = (repo: string, commit: string): string =>
 /** Whether Redact alone made `src` what it is now, starting from what the push looked at. */
 function isOnlyRedacted(rewrites: Rewrites, src: string, looked: Look): boolean {
   const rewrite = rewrites.get(src);
-  const now = statSync(src, { throwIfNoEntry: false });
   return (
-    rewrite !== undefined && isSameLook(looked, rewrite.before) && isSameLook(now, rewrite.after)
+    rewrite !== undefined &&
+    isSameLook(looked, rewrite.before) &&
+    isSameLook(statIfReachable(src), rewrite.after)
   );
 }
 
@@ -158,15 +174,11 @@ function isOnlyRedacted(rewrites: Rewrites, src: string, looked: Look): boolean 
 const isSameFile = (path: string, { size, hash }: ManifestEntry): boolean =>
   existsSync(path) && statSync(path).size === size && hashFile(path) === hash;
 
-/** Where the link at `path` leads, or `undefined` when it is no link. */
-const linkTarget = (path: string): string | undefined =>
-  lexists(path) && lstatSync(path).isSymbolicLink()
-    ? resolve(dirname(path), readlinkSync(path))
-    : undefined;
-
-/** Whether `sent` is a copy of `src` as `entry` describes it. A copy of a link is the same link. */
-const isCopy = (src: string, sent: string, entry: ManifestEntry): boolean =>
-  linkTarget(src) === linkTarget(sent) && isSameFile(sent, entry);
+/** Whether `sent` is a copy of `src`, in the project folder `root`, as `entry` describes it. */
+const isCopy = (src: string, sent: string, entry: ManifestEntry, root: string): boolean =>
+  isLink(src)
+    ? isLink(sent) && readlinkSync(sent) === linkToSend(src, root)
+    : !isLink(sent) && isSameFile(sent, entry);
 
 /** Whether the sync repo still has the version `entry` says was last in sync here. */
 const isStillSynced = (sent: string, blob: string | undefined, entry: ManifestEntry): boolean =>
@@ -198,9 +210,10 @@ function markSent(
   sent: string,
   old: ManifestEntry | undefined,
   blobs: Blobs,
+  root: string,
 ): void {
   // The copy also differs when lines came in after push looked. Those only get another look.
-  if (isCopy(src, sent, files[src])) files[src] = { ...files[src], blob: blobs.now };
+  if (isCopy(src, sent, files[src], root)) files[src] = { ...files[src], blob: blobs.now };
   else markUnsent(files, src, old, blobs);
 }
 
@@ -258,7 +271,7 @@ function settleProject(
     } else if (judged.keep.has(rel)) {
       next.files[src] = { ...entry, blob: oldBlob ?? record[src]?.blob };
     } else if (blob !== undefined && wasSent) {
-      markSent(next.files, src, sent, record[src], blobsOf(rel));
+      markSent(next.files, src, sent, record[src], blobsOf(rel), localDir);
     }
   }
 }
