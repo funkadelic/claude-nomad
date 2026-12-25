@@ -3,8 +3,9 @@
  * hid them. Shared folders are links into the sync repo, so the file there is the only copy: this
  * module leaves it out of the commit and does not move or delete it. A list in the repo's git folder
  * remembers which files; `held-rebase.ts` fills it. `save-replaced.ts` saves their content before git
- * replaces one. A listed path that is in git is a file here that another machine shares its own
- * version of: push sends neither, until the line is gone.
+ * replaces one. While a listed file has the name of another machine's, `held-clash.ts` stops the
+ * command. If the path is in git after that, a push sends later changes to it like those to any
+ * other file.
  */
 
 import { lstatSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -23,7 +24,7 @@ import {
 } from '../core/utils.ts';
 import { escapeUnsafe } from '../sync/settings-classify.ts';
 import { nameList } from '../sync/synced-report.ts';
-import { localFiles, trackedFiles } from './local-copies.ts';
+import { heldFiles, trackedFiles } from './local-copies.ts';
 import { notingStaged } from './save-staged.ts';
 
 /** Run a git command that stages files, with `input` on its stdin. */
@@ -40,8 +41,6 @@ export type PushStatus = {
   paths: string[];
   /** Entries of the list those files are held by. */
   entries: string[];
-  /** Repo paths of private files whose name is in git, as another machine shared one. */
-  taken: string[];
 };
 
 /** Where the list is. Git's own folder is never pushed. */
@@ -131,29 +130,19 @@ export function writeList(repo: string, entries: string[]): void {
   renameAtomicRetry(tmp, path);
 }
 
-/** Repo paths of private files whose name is in git, as another machine shared one. */
-export function takenPaths(repo: string): string[] {
-  const list = readList(repo);
-  if (list.length === 0) return [];
-  const tracked = orStop(repo, () => trackedFiles(repo));
-  return list.filter((entry) => tracked.has(entry));
-}
-
-/** Read the sync repo's status, with the held files set apart. */
+/** Read the sync repo's status, with the held files set apart. A file in a commit is not held. */
 export function readPushStatus(repo: string, env?: Env): PushStatus {
   return orStop(repo, () => {
     const list = readList(repo, env);
     if (list.length === 0) {
       const status = gitStatusPorcelainZ(repo, { untrackedAll: true, env });
-      return { status, paths: [], entries: [], taken: [] };
+      return { status, paths: [], entries: [] };
     }
     const status = gitStatusPorcelainZ(repo, { untrackedAll: true, noRenames: true, env });
     const find = finder(list);
-    const taken = takenPaths(repo);
     const paths: string[] = [];
     const entries = new Set<string>();
     const others = status.split('\0').filter((record) => {
-      if (taken.includes(record.slice(3))) return false;
       // ` A` is what `git add -N` leaves.
       const entry = /^(\?\?|A| A)/.test(record) ? find(record.slice(3)) : undefined;
       if (entry === undefined) return true;
@@ -161,7 +150,7 @@ export function readPushStatus(repo: string, env?: Env): PushStatus {
       entries.add(entry);
       return false;
     });
-    return { status: others.join('\0'), paths, entries: [...entries], taken };
+    return { status: others.join('\0'), paths, entries: [...entries] };
   });
 }
 
@@ -197,9 +186,8 @@ export function stageAll(
 function addAll(repo: string, run: RunGit, env: Env): void {
   // Most repos have no list, and then need no extra status.
   const isEmpty = orStop(repo, () => readList(repo, env)).length === 0;
-  const none = { paths: [], entries: [], taken: [] };
-  const { paths, entries, taken } = isEmpty ? none : readPushStatus(repo, env);
-  if (paths.length + taken.length === 0) return run(['add', '-A']);
+  const { paths, entries } = isEmpty ? { paths: [], entries: [] } : readPushStatus(repo, env);
+  if (paths.length === 0) return run(['add', '-A']);
   // Git would not find a name that reads back changed, and so would not leave the file out.
   const garbled = paths.filter((path) => path.includes('\ufffd'));
   if (garbled.length > 0 && !isAllUtf8(repo, env)) {
@@ -214,9 +202,7 @@ function addAll(repo: string, run: RunGit, env: Env): void {
   if (staged.length > 0) {
     run(['--literal-pathspecs', 'rm', '--cached', '-q', '-f', ...fromStdin], staged.join('\0'));
   }
-  const others = [...foldHeld(entries, held, tracked), ...taken].map(
-    (path) => `:(top,exclude,literal)${path}`,
-  );
+  const others = foldHeld(entries, held, tracked).map((path) => `:(top,exclude,literal)${path}`);
   run(['add', '-A', ...fromStdin], ['.', ...others].join('\0'));
 }
 
@@ -244,20 +230,7 @@ export function wouldHold(repo: string, paths: string[]): string[] {
   if (list.length === 0) return [];
   const find = finder(list);
   const tracked = orStop(repo, () => trackedFiles(repo));
-  return paths.filter((path) => (tracked.has(path) ? list.includes(path) : find(path)));
-}
-
-/**
- * Give the files in the sync repo that a private one here has the name of their committed content,
- * after push copied over them. Call it before the status is read.
- */
-export function putBackTaken(repo: string): void {
-  const taken = takenPaths(repo);
-  if (taken.length === 0) return;
-  const restore = ['restore', '--source=HEAD', '--staged', '--worktree'];
-  const fromStdin = ['--pathspec-from-file=-', '--pathspec-file-nul'];
-  const args = ['--literal-pathspecs', ...restore, ...fromStdin];
-  gitOrFatal(args, 'git restore', repo, taken.join('\0'));
+  return paths.filter((path) => find(path) !== undefined && !tracked.has(path));
 }
 
 /** The list entries that hold files here which push has not copied into the sync repo yet. */
@@ -265,29 +238,20 @@ function heldHere(repo: string): string[] {
   const list = readList(repo);
   if (list.length === 0) return [];
   const find = finder(list);
-  return orStop(repo, () => {
-    const tracked = trackedFiles(repo);
-    const { files } = localFiles(repo, tracked);
-    return files.flatMap(({ path }) => (tracked.has(path) ? [] : (find(path) ?? [])));
-  });
+  const paths = orStop(repo, () => heldFiles(repo, list)).map(({ path }) => path);
+  return wouldHold(repo, paths).map((path) => find(path)!);
 }
 
 /** Name the held files and say how to share them. A dry run copies nothing, so it looks here too. */
 export function reportHeld(repo: string, held: PushStatus, dryRun: boolean): void {
   const entries = [...new Set([...held.entries, ...(dryRun ? heldHere(repo) : [])])];
-  const countOf = (n: number): string =>
-    n === 1 ? '1 private file or folder' : `${n} private files or folders`;
-  const verb = dryRun ? 'would not send' : 'did not send';
-  const list = escapeUnsafe(listPath(repo));
-  if (entries.length > 0) {
-    warn(
-      `${verb} ${countOf(entries.length)} that a .gitignore no longer hides: ${nameList(entries)}. ` +
-        `Another machine changed the rule, so nomad keeps them out of every push. To share one, delete its line in ${list}, then push again`,
-    );
-  }
-  if (held.taken.length === 0) return;
+  if (entries.length === 0) return;
+  const what =
+    entries.length === 1
+      ? '1 private file or folder'
+      : `${entries.length} private files or folders`;
   warn(
-    `${verb} ${countOf(held.taken.length)} because another machine shared a file with the same name: ${nameList(held.taken)}. ` +
-      `The sync repo keeps the other version. To keep yours private, rename it and add the new name to a .gitignore; the next pull then brings the other one. To replace the other version with yours, delete its line in ${list}, then push again`,
+    `${dryRun ? 'would not send' : 'did not send'} ${what} that a .gitignore no longer hides: ${nameList(entries)}. ` +
+      `Another machine changed the rule, so nomad keeps them out of every push. To share one, delete its line in ${escapeUnsafe(listPath(repo))}, then push again`,
   );
 }

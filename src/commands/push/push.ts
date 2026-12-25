@@ -5,7 +5,8 @@ import { allSharedLinks, backupBase, HOST, manifestPath, repoHome } from '../../
 import { copyStep } from './copy-step.ts';
 import { updateHomeCopies } from './home-copy.ts';
 import { computeConfigHash, readManifest } from './manifest.ts';
-import { putBackTaken, readPushStatus, reportHeld, takenPaths } from '../held-files.ts';
+import { stopAtClash } from '../held-clash.ts';
+import { readPushStatus, reportHeld } from '../held-files.ts';
 import { rebaseHolding } from '../held-rebase.ts';
 import { assertPushPrivate } from './privacy-gate.ts';
 import { loadSelectionForPush } from './selection.ts';
@@ -336,6 +337,7 @@ async function pushSteps(
   // Before anything reads the map or a .gitignore: they may hold conflict markers.
   assertNotWedged(repo);
   assertTracked(repo);
+  stopAtClash(repo);
   // Compute the config identity hash and read the prior manifest. A missing or
   // malformed manifest is treated as a cold start (full rescan). Load the
   // path-map now so the same instance drives both selection and allow-list
@@ -367,7 +369,6 @@ async function pushSteps(
   assertTracked(repo, true);
   const synced = readSynced(repo);
   synced.lostSessions = lost;
-  synced.held = new Set(takenPaths(repo));
   synced.isPulledFirst = opts.isPulledFirst === true;
   // remapPush runs BEFORE the empty-status check: it produces the diffs status
   // observes, so swapping the order would short-circuit before anything is staged.
@@ -407,7 +408,6 @@ async function pushSteps(
     // The sink keeps a dry run from printing a line per shared name, as the real push prints none.
     syncSharedLinksPush(map, ts, { linkNames, synced, dryRun, onPreview: () => undefined });
     if (dryRun) return;
-    putBackTaken(repo);
     stripGsdHooksFromBase(repo, backup);
     // Last, as these copies follow what the steps above left in shared/.
     updateHomeCopies(map, synced, ts);

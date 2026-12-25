@@ -335,19 +335,23 @@ folder:
 
 A dry run updates the list too, because it also brings in changes from other machines.
 
-Another machine can also send a file with the same name and folder as your private one:
+Another machine can also share a file with the same name and folder as your private one, but with
+other content. Push, pull and sync then stop with exit code 1, also with `--dry-run`. They name your
+files and change neither version. The next run stops again until you choose:
 
-- **In a linked shared folder,** the next pull or push replaces yours if the contents differ, also
-  with `--dry-run`.
-- **In a folder that push copies from,** push sends neither file over the other: the sync repo keeps
-  the other version, yours stays as it is, and push names it. A pull keeps your file in `.planning`
-  and your project's `CLAUDE.md`, and replaces it in the other folders. A private file that a
-  `.gitignore` in the same folder on this machine hides stays as it is.
+- **To get the other version,** move your file out of the synced folder and run `nomad pull`.
+- **To replace the other version with yours,** do what the message says. If push stopped, that is
+  mostly to delete the line of the file in the list and push again. Otherwise get the other version
+  first, then copy yours back over it and push.
 
-Before nomad replaces your version it saves it, and it names the file and says where the copy is. If
-it cannot save a copy, it stops before anything is replaced. From then on the file is a shared one:
-changes you make to it are sent to your other machines. To use your own version again, copy it back
-under another name. To keep it private, add that name to a `.gitignore` first.
+From then on the file is a shared one: changes you make to it are sent to your other machines. The
+same goes for a private file where the other machine has a folder, or the other way round. A private
+file in a skill, a project's `.claude` or a native Windows shared folder that a `.gitignore` in that
+folder on this machine still hides stops nothing: it stays as it is, and so does the other version.
+
+A pull makes your skills and each project's `.claude` the same as in the sync repo. If that removes
+a private file nomad keeps on the list, it saves the file first, names it and says where the copy
+is.
 
 If you remove the rule on this machine yourself, nomad takes that as your wish to share the file,
 and the next push sends it. If another machine removes the rule before that push, nomad may still

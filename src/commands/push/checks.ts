@@ -228,9 +228,10 @@ export function rebaseBeforePush(
   // First push to an empty remote: nothing to pull, so skip the rebase.
   if (prepareFirstPush(repo, dryRun)) return;
   try {
-    pullSaving(repo, ts, ['pull', '--rebase', '--autostash'], (args) => {
+    const run = (args: string[]): void => {
       execFileSync('git', args, { cwd: repo, stdio: ['ignore', 'pipe', 'pipe'] });
-    });
+    };
+    pullSaving(repo, ts, ['pull', '--rebase', '--autostash'], run, true);
   } catch (err) {
     if (err instanceof NomadFatal) throw err;
     const e = err as NodeJS.ErrnoException & { stderr?: Buffer };

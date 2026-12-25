@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -13,6 +13,7 @@ import {
   nomad,
   origin,
   projOf,
+  runAsWindows,
   skillsOf,
   tmp,
   useTwoHosts,
@@ -91,31 +92,108 @@ describe.skipIf(!canPush)('a private file made after the last push', () => {
     expect(existsSync(join(projOf(a), '.planning', 'n.private'))).toBe(true);
   });
 
-  it.each([['push'], ['pull'], ['sync']])(
-    'leaves another machine its own file of that name, brought by %s',
-    (cmd) => {
+  const inOrigin = (path: string): string => gitOut(['show', `main:${path}`], origin);
+  const here = (path: string): string => {
+    const sessions = join(a.claudeHome, 'projects', encodePath(projOf(a)));
+    const [, , , ...rest] = path.split('/');
+    if (path.startsWith('shared/skills')) return join(skillsOf(a), 'tool', 'n.private');
+    return join(path.startsWith('shared/projects') ? sessions : projOf(a), ...rest);
+  };
+
+  it.each([['push'], ['pull'], ['sync'], ['push', '--dry-run'], ['pull', '--dry-run']])(
+    'stops %s %s and changes nothing when another machine shares files of that name',
+    (...args) => {
       for (const path of FILES) upstream(path, 'theirs\n');
-      const first = nomad(a, [cmd]);
-      const said = nomad(a, ['push']);
-      for (const path of FILES) expect(gitOut(['show', `main:${path}`], origin)).toBe('theirs');
-
-      // A pull keeps the file in .planning, and replaces and names the others.
-      const n = cmd === 'push' ? '4 private files or folders' : '1 private file or folder';
-      expect(said).toContain(`did not send ${n} because another machine shared a file`);
-      expect(readFileSync(join(projOf(a), '.planning', 'n.private'), 'utf8')).toBe('x\n');
-      if (cmd !== 'push') expect(first).toContain('replaced 3 files that only this machine had');
-
-      writeFileSync(listOf(), '');
-      nomad(a, ['push']);
-      expect(gitOut(['show', `main:${FILES[1]}`], origin)).toBe('x');
+      // Also when the clash is there from the start.
+      for (const said of [nomad(a, args, 1), nomad(a, args, 1)]) {
+        expect(said).toContain('shared something with the same name as 4 private files here');
+        for (const path of FILES) expect(said).toContain(here(path));
+      }
+      for (const path of FILES) {
+        expect(inOrigin(path)).toBe('theirs');
+        expect(readFileSync(here(path), 'utf8')).toBe('x\n');
+        const copy = join(a.repo, path);
+        if (existsSync(copy)) expect(readFileSync(copy, 'utf8')).toBe('theirs\n');
+      }
     },
   );
 
-  it('goes on when another machine shares a file of that name later', () => {
-    nomad(a, ['push']);
+  it('finds a clash that is there already before it brings or copies anything', () => {
     for (const path of FILES) upstream(path, 'theirs\n');
-    expect(nomad(a, ['push'])).toContain('did not send 4 private files or folders because');
-    for (const path of FILES) expect(gitOut(['show', `main:${path}`], origin)).toBe('theirs');
-    expect(nomad(a, ['pull'])).toContain('replaced 3 files');
+    const shared = 'shared/commands/n.private';
+    upstream(shared, 'theirs\n');
+    applyFiles(a.claudeHome, { 'commands/n.private': 'x\n' });
+    runAsWindows(a, ['push'], 1);
+    upstream('shared/later.md', 'x\n');
+    const head = gitOut(['rev-parse', 'HEAD'], a.repo);
+    for (const args of [['push'], ['pull'], ['sync']]) {
+      expect(runAsWindows(a, args, 1)).toContain('same name as 5 private files here');
+      expect(gitOut(['rev-parse', 'HEAD'], a.repo)).toBe(head);
+      expect(readFileSync(join(a.repo, shared), 'utf8')).toBe('theirs\n');
+    }
+  });
+
+  it.each([false, true])('goes on once the files are moved away (pushed before: %s)', (isLater) => {
+    if (isLater) nomad(a, ['push']);
+    for (const path of FILES) upstream(path, 'theirs\n');
+    nomad(a, ['push'], 1);
+    for (const path of FILES) renameSync(here(path), join(tmp, encodePath(path)));
+    nomad(a, ['pull']);
+    for (const path of FILES) expect(readFileSync(here(path), 'utf8')).toBe('theirs\n');
+    // They are ordinary shared files now.
+    for (const path of FILES) writeFileSync(here(path), 'mine\n');
+    nomad(a, ['push']);
+    for (const path of FILES) expect(inOrigin(path)).toBe('mine');
+  });
+
+  it('replaces the other version once the lines are deleted', () => {
+    for (const path of FILES) upstream(path, 'theirs\n');
+    nomad(a, ['push'], 1);
+    writeFileSync(listOf(), '');
+    nomad(a, ['push']);
+    for (const path of FILES) expect(inOrigin(path)).toBe('x');
+  });
+
+  it('stops after a conflict was resolved by hand, for what that rebase brought', () => {
+    applyFiles(a.repo, { 'shared/settings.base.json': '{"a":1}\n' });
+    g(['commit', '-q', '-am', 'mine'], a.repo);
+    upstream('shared/settings.base.json', '{"b":1}\n');
+    for (const path of FILES) upstream(path, 'theirs\n');
+    // Made between the two runs, so on no list yet.
+    for (const path of FILES) rmSync(here(path));
+    nomad(a, ['push'], 1);
+    applyFiles(a.repo, { 'shared/settings.base.json': '{"c":1}\n' });
+    g(['add', '-A'], a.repo);
+    g(['-c', 'core.editor=true', 'rebase', '--continue'], a.repo);
+    write();
+    expect(nomad(a, ['push'], 1)).toContain('same name as 4 private files here');
+    for (const path of FILES) expect(inOrigin(path)).toBe('theirs');
+  });
+
+  it.each([['push'], ['pull']])('does not stop %s for files a local rule still hides', (cmd) => {
+    const [claude, , , skill] = FILES;
+    for (const path of FILES) rmSync(here(path));
+    for (const path of [claude, skill]) {
+      const dir = path.replace('/n.private', '');
+      upstream(`${dir}/.gitignore`, '*.private\n');
+    }
+    nomad(a, ['pull']);
+    for (const path of [claude, skill]) writeFileSync(here(path), 'x\n');
+    for (const path of [claude, skill]) {
+      upstream(path.replace('n.private', '.gitignore'), '# none\n');
+      upstream(path, 'theirs\n');
+    }
+    nomad(a, [cmd]);
+    nomad(a, ['push']);
+    for (const path of [claude, skill]) {
+      expect(readFileSync(here(path), 'utf8')).toBe('x\n');
+      expect(inOrigin(path)).toBe('theirs');
+    }
+  });
+
+  it('names what a pull removes from the folders it mirrors', () => {
+    const said = nomad(a, ['pull']);
+    expect(said).toContain('removed 2 files that nomad keeps private');
+    for (const path of [FILES[0], FILES[3]]) expect(said).toContain(here(path));
   });
 });

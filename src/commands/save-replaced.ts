@@ -7,12 +7,11 @@
  */
 
 import { isUtf8 } from 'node:buffer';
-import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { existsSync, lstatSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { join } from 'node:path';
 
 import { backupBase } from '../core/config.ts';
 import { errorText } from '../core/error-text.ts';
-import { lexists } from '../core/fs-presence.ts';
 import { gitProbe } from '../core/git-probe.ts';
 import { backUp, discardEmptyBackupDir, freshBackupTs } from '../core/utils.fs.ts';
 import { die, warn } from '../core/utils.ts';
@@ -22,8 +21,7 @@ import { escapeUnsafe } from '../sync/settings-classify.ts';
 import { isSameContent } from '../sync/synced-clean.ts';
 import { fileCount, nameList } from '../sync/synced-report.ts';
 import { detectWedge, unmergedIndexPresent } from './pull/wedge.ts';
-import { finder as heldFinder, readList } from './held-files.ts';
-import { localFiles, trackedFiles } from './local-copies.ts';
+import { clearTheWay } from './held-clash.ts';
 import { bytes, commitsOf, listBytes, textOf } from './repo-names.ts';
 import {
   attempt,
@@ -223,7 +221,6 @@ function drop(copy: string): false {
  * @param refs - Commits whose files git may write, first the one whose own commits a rebase applies
  *   again. One that does not exist is left out.
  * @param recovery - See {@link saveFirst}.
- * @param isInWay - Which of the saved files not in git to remove first, as git would stop at them.
  * @throws {NomadFatal} When a copy cannot be saved. `step` has not run then.
  */
 export function savingReplaced(
@@ -232,22 +229,14 @@ export function savingReplaced(
   refs: string[],
   step: () => void,
   recovery?: Recovery,
-  isInWay: (path: string) => boolean = () => false,
 ): void {
   if (!existsSync(join(repo, '.git'))) return step();
   const saved = saveFirst(repo, ts, refs, recovery);
-  const removed = saved.own.filter(isInWay);
   let isDone = false;
   try {
-    for (const path of removed) rmSync(join(repo, path));
     notingStaged(repo, step);
     isDone = true;
   } finally {
-    // Git stopped before it wrote its own.
-    for (const path of removed.filter((one) => !lexists(join(repo, one)))) {
-      mkdirSync(dirname(join(repo, path)), { recursive: true });
-      cpSync(join(saved.copies, path), join(repo, path), { verbatimSymlinks: true });
-    }
     report(repo, saved, isDone);
   }
 }
@@ -272,17 +261,6 @@ const PUT_BACK =
   'When this command is done, compare it with the file that is there and put back what you still need. ' +
   'For a file in shared/extras or shared/projects, change the original in your project or in ~/.claude, as a push copies it from there';
 
-/** Those of the replaced `paths` that are not just a copy of a file elsewhere on this machine. */
-function withoutOriginal(repo: string, copies: string, paths: string[]): string[] {
-  if (paths.length === 0) return paths;
-  const { files } = localFiles(repo, trackedFiles(repo));
-  const originals = new Map(files.map(({ path, abs }) => [path, abs]));
-  return paths.filter((path) => {
-    const original = originals.get(path);
-    return original === undefined || isReplaced(original, join(copies, path));
-  });
-}
-
 /**
  * Drop the copies nobody needs, and name the files git replaced.
  *
@@ -303,8 +281,7 @@ function report(repo: string, saved: Saved, isDone: boolean): void {
     }
     return gone;
   };
-  const [gone, undone] = [own, edits].map((paths) => goneOf(copies, paths));
-  const replaced = withoutOriginal(repo, copies, gone);
+  const [replaced, undone] = [own, edits].map((paths) => goneOf(copies, paths));
   for (const files of staged) {
     const { copies, paths } = files;
     // When git refuses to abort, the user has to drop a version by hand, so its copy stays.
@@ -343,20 +320,19 @@ function report(repo: string, saved: Saved, isDone: boolean): void {
  * @param ts - Backup timestamp of this run.
  * @param pull - Arguments of the `git pull`.
  * @param run - Runs git in the sync repo and throws when it fails.
+ * @param isPush - Whether nothing here is replaced after the pull; see {@link clearTheWay}.
  */
 export function pullSaving(
   repo: string,
   ts: string,
   pull: string[],
   run: (args: string[]) => void,
+  isPush = false,
 ): void {
   // The pull looks up in the reflog where a rewritten remote branch was before.
   run(['-c', 'core.logAllRefUpdates=true', 'fetch']);
+  clearTheWay(repo, isPush);
   // Not covered is what changes between here and the pull, seconds at most: a file with the name of
   // one here that another machine pushes, and an edit here to a file that was just saved.
-  // Git replaces a hidden file, but stops at a private one that no rule hides any more.
-  const find = heldFinder(readList(repo));
-  const isHeld = (path: string): boolean => find(path) !== undefined;
-  const refs = ['HEAD', 'FETCH_HEAD', '@{u}'];
-  savingReplaced(repo, ts, refs, () => run(pull), undefined, isHeld);
+  savingReplaced(repo, ts, ['HEAD', 'FETCH_HEAD', '@{u}'], () => run(pull));
 }

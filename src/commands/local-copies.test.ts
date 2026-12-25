@@ -1,4 +1,13 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -196,137 +205,149 @@ it('holds files whose folder the same change starts to sync', async () => {
   expect(list).toEqual(expect.arrayContaining([`${EXTRAS}/.planning/n.private`]));
 });
 
-it('follows a project to its new name, with the copies it has in the sync repo', async () => {
+it('follows a project to its new name, and keeps the old one for its copies', async () => {
   setUp(RULES);
   fill();
-  await holdWhile({ '.gitignore': null });
-  // As the last push left them: one as it is here, one older.
-  applyFiles(w.repo, {
-    [PRIVATE[1]]: 'x\n',
-    [PRIVATE[2]]: 'old\n',
-    [`${PRIVATE[3]}MEMORY.md`]: 'x\n',
-  });
+  const old = await holdWhile({ '.gitignore': null });
   const list = await holdWhile({ 'path-map.json': mapOf('q', ['.planning', 'CLAUDE.md']) });
-  expect(list).toEqual(
-    expect.arrayContaining([
-      'shared/extras/q/.planning/n.private',
-      'shared/extras/q/CLAUDE.md',
-      'shared/projects/q/memory/',
-      // It still protects the older copy.
-      PRIVATE[2],
-    ]),
-  );
-  expect(list).not.toContain(PRIVATE[1]);
-  expect(list).not.toContain(PRIVATE[3]);
-  expect(existsSync(join(w.repo, PRIVATE[1]))).toBe(false);
-  expect(existsSync(join(w.repo, PRIVATE[2]))).toBe(true);
-});
-
-it('keeps the old name as well while this machine still syncs the project under it', async () => {
-  setUp(RULES);
-  fill();
-  await holdWhile({ '.gitignore': null });
-  const at = { 'test-host': w.proj };
-  const map = { projects: { p: at, q: at }, extras: { p: ['.planning'], q: ['.planning'] } };
-  const list = await holdWhile({ 'path-map.json': JSON.stringify(map) });
-  for (const name of ['p', 'q'])
-    expect(list).toContain(`shared/extras/${name}/.planning/n.private`);
+  const added = ['extras/q/.planning/n.private', 'extras/q/CLAUDE.md', 'projects/q/memory/'];
+  expect(list.sort()).toEqual([...old, ...added.map((path) => `shared/${path}`)].sort());
 });
 
 /** Their file for every private one of `fill`. */
 const theirs = (text: string): Record<string, string> =>
   Object.fromEntries(PRIVATE.map((path) => [path.replace(/\/$/, '/MEMORY.md'), text]));
+const clashes = /shared something with the same name as 5 private files here[^]*changed neither/;
 
-it('sends neither a private file nor anything in place of one of that name', async () => {
+it('stops while another machine has a file of the same name, until its line is deleted', async () => {
   setUp(RULES);
   fill();
-  const names = Object.keys(theirs(''));
-  const list = await holdWhile({ '.gitignore': null, ...theirs('theirs\n') });
-  expect(list).toEqual(expect.arrayContaining(names));
-  const { putBackTaken, readPushStatus, reportHeld, stageAll, wouldHold } =
-    await import('./held-files.ts');
-  expect(wouldHold(w.repo, names)).toEqual(names);
+  const { stopAtClash } = await import('./held-clash.ts');
+  const change = { '.gitignore': null, ...theirs('theirs\n') };
+  await expect(holdWhile(change)).rejects.toThrow(clashes);
+  const list = await held();
+  expect(list).toEqual(expect.arrayContaining(Object.keys(theirs(''))));
+  expect(() => stopAtClash(w.repo)).toThrow(
+    /delete its line in [^]*nomad-private, then push again/,
+  );
 
-  // As a push that stopped halfway leaves it, and as the next one goes on.
-  applyFiles(w.repo, theirs('x\n'));
-  stageAll(w.repo);
-  expect(gitOut(['diff', '--cached', '--name-only'], w.repo)).toBe('');
-  putBackTaken(w.repo);
-  expect(readFileSync(join(w.repo, names[0]), 'utf8')).toBe('theirs\n');
+  // Moved away for a run, a file is still private when it is back.
+  const claude = join(w.proj, 'CLAUDE.md');
+  renameSync(claude, `${claude}.away`);
+  await expect(holdWhile({ 'shared/a.md': 'x\n' })).rejects.toThrow('4 private files');
+  renameSync(`${claude}.away`, claude);
+  expect(() => stopAtClash(w.repo)).toThrow(clashes);
 
-  // It stays so, also when their version changes.
-  expect(await holdWhile(theirs('new\n'))).toEqual(expect.arrayContaining(names));
-  reportHeld(w.repo, readPushStatus(w.repo), true);
-  expect(said.join()).toContain('would not send 5 private files or folders because another');
-  expect(said.join()).not.toContain('no longer hides');
+  // The line of the folder stays, and the rest of it is not private by that.
+  const kept = list.filter((entry) => !(entry in theirs('')));
+  expect(kept).toEqual(['shared/projects/p/memory/']);
+  applyFiles(w.repo, { '.git/info/nomad-private': `${kept[0]}\n` });
+  expect(await holdWhile({ 'shared/b.md': 'x\n' })).toEqual(kept);
 });
 
-it('neither copies such a file nor says that it replaced the other one', async () => {
+it('stops at a file where the other one needs a folder, and the other way round', async () => {
   setUp(RULES);
-  fill();
-  await holdWhile({ '.gitignore': null, ...theirs('theirs\n') });
-  const { takenPaths } = await import('./held-files.ts');
-  const { remapPush } = await import('../sync/remap.ts');
-  const { syncSkillsPush } = await import('../sync/skills-sync.ts');
-  const { readSynced } = await import('../sync/synced-state.ts');
-  const { reportPush } = await import('../sync/synced-report.ts');
-  const log = vi.spyOn(console, 'log').mockReturnValue(undefined);
-  const synced = readSynced(w.repo);
-  synced.held = new Set(takenPaths(w.repo));
-
-  remapPush('ts', { synced });
-  syncSkillsPush('ts', { synced });
-  reportPush(synced);
-
-  const paths = Object.keys(theirs('')).filter((path) => !path.startsWith('shared/extras'));
-  for (const path of paths) expect(readFileSync(join(w.repo, path), 'utf8')).toBe('theirs\n');
-  expect(existsSync(join(w.repo, 'shared/projects/p/open.jsonl'))).toBe(true);
-  expect(`${said.join()}${log.mock.calls.join()}`).not.toMatch(/MEMORY\.md|n\.private/);
+  applyFiles(w.proj, { '.planning/a.private': 'x\n', '.planning/b.private/c.private': 'x\n' });
+  await holdWhile({ '.gitignore': null });
+  const change = {
+    [`${EXTRAS}/.planning/a.private/f`]: 'theirs\n',
+    [`${EXTRAS}/.planning/b.private`]: 'theirs\n',
+  };
+  await expect(holdWhile(change)).rejects.toThrow('2 private files here');
 });
 
-it('lets a file go once a pull replaced it with the shared one, and names it', async () => {
+it('takes a file off the list once it is the same on both machines', async () => {
   setUp(RULES);
   fill();
-  await holdWhile({ '.gitignore': null, ...theirs('theirs\n') });
-  const { releaseReplaced } = await import('./held-rebase.ts');
-  releaseReplaced(w.repo, 'ts');
-  expect(said).toEqual([]);
-
-  applyFiles(w.proj, { 'CLAUDE.md': 'theirs\n' });
-  releaseReplaced(w.repo, 'ts');
-  expect(said.join()).toContain(`same name: ${EXTRAS}/CLAUDE.md. Your version is in`);
-  expect(await held()).not.toContain(`${EXTRAS}/CLAUDE.md`);
-  // A change to it is an ordinary one now.
+  const shared = { [`${EXTRAS}/CLAUDE.md`]: 'x\n' };
+  expect(await holdWhile({ '.gitignore': null, ...shared })).not.toContain(`${EXTRAS}/CLAUDE.md`);
   applyFiles(w.proj, { 'CLAUDE.md': 'mine\n' });
-  expect(await holdWhile({ 'shared/other.md': 'x\n' })).not.toContain(`${EXTRAS}/CLAUDE.md`);
-
-  applyFiles(w.repo, { '.git/info/nomad-private': 'shared/none\n' });
-  releaseReplaced(w.repo, 'ts');
-  expect(await held()).toEqual(['shared/none']);
+  expect(await holdWhile({ 'shared/a.md': 'x\n' })).not.toContain(`${EXTRAS}/CLAUDE.md`);
 });
 
-it('clears held copies out of the way of a pull, and puts them back if it fails', async () => {
+it('after a pull, releases what it brought and names what it removed', async () => {
+  setUp(RULES);
+  fill();
+  rmSync(join(w.proj, 'CLAUDE.md'));
+  await holdWhile({ '.gitignore': null });
+  const { heldFiles } = await import('./local-copies.ts');
+  const { finishPull } = await import('./held-rebase.ts');
+  const before = heldFiles(w.repo, await held());
+  finishPull(w.repo, before, 'ts');
+  expect(said).toEqual([]);
+  const lines = [...(await held()), `${EXTRAS}/CLAUDE.md`, ''].join('\n');
+  applyFiles(w.repo, { '.git/info/nomad-private': lines });
+  w.upstream({ [`${EXTRAS}/CLAUDE.md`]: 'theirs\n' });
+  w.rebase();
+  // What a pull does with a `.claude` file the sync repo lacks, and with a missing CLAUDE.md.
+  applyFiles(w.proj, { '.claude/a/n.private': null, 'CLAUDE.md': 'theirs\n' });
+  finishPull(w.repo, before, 'ts');
+  expect(await held()).not.toContain(`${EXTRAS}/CLAUDE.md`);
+  expect(said.join()).toMatch(
+    /removed 1 file that nomad keeps private[^]*n\.private\. Copies are in/,
+  );
+
+  applyFiles(w.repo, { '.git/info/nomad-private': null });
+  finishPull(w.repo, before, 'ts');
+  expect(said).toHaveLength(1);
+});
+
+/** Run the fetch of a pull, then what clears the way for its rebase. */
+const clear = async (isPush: boolean): Promise<void> => {
+  g(['fetch', '-q'], w.repo);
+  (await import('./held-clash.ts')).clearTheWay(w.repo, isPush);
+};
+
+it('removes its own copies where git needs the place, and lets a push go on to the rebase', async () => {
   setUp(RULES);
   fill();
   await holdWhile({ '.gitignore': null });
+  await clear(true);
   applyFiles(w.repo, theirs('x\n'));
-  w.upstream(theirs('theirs\n'));
-  const { pullSaving } = await import('./save-replaced.ts');
-  const run =
-    (isFailing: boolean) =>
-    (args: string[]): void => {
-      if (isFailing && args[0] === 'pull') throw new Error('refused');
-      g(args, w.repo);
-    };
-  const claude = join(w.repo, `${EXTRAS}/CLAUDE.md`);
-  expect(() => pullSaving(w.repo, 'ts', ['pull', '--rebase'], run(true))).toThrow('refused');
-  expect(readFileSync(claude, 'utf8')).toBe('x\n');
+  // One is the same as here, the others differ.
+  w.upstream({ ...theirs('theirs\n'), [PRIVATE[0]]: 'x\n' });
+  await clear(true);
+  for (const path of Object.keys(theirs(''))) expect(existsSync(join(w.repo, path))).toBe(false);
+  // A pull changes nothing in the sync repo.
+  await expect(clear(false)).rejects.toThrow(/4 private files here[^]*copy yours back over it/);
+  expect(readFileSync(join(w.proj, 'CLAUDE.md'), 'utf8')).toBe('x\n');
+});
 
-  // One differs from the file here, so its content is worth a word.
-  applyFiles(w.repo, { [`${EXTRAS}/CLAUDE.md`]: 'other\n' });
-  pullSaving(w.repo, 'ts', ['pull', '--rebase'], run(false));
-  expect(readFileSync(claude, 'utf8')).toBe('theirs\n');
-  expect(said.join()).toContain('git replaced or removed 1 file');
+it('does not touch a file that is only in the sync repo, and stops', async () => {
+  setUp(RULES);
+  const dir = join(w.repo, 'shared', 'projects', 'p', 'memory');
+  applyFiles(w.repo, { 'shared/rules/n.private': 'x\n', 'shared/rules/same.private': 'x\n' });
+  applyFiles(dir, { 'n.md': 'x\n' });
+  mkdirSync(sessions, { recursive: true });
+  // The file here and the one in the sync repo are one.
+  symlinkSync(dir, join(sessions, 'memory'), 'junction');
+  await holdWhile({ '.gitignore': null });
+  w.upstream({
+    'shared/rules/n.private': 'theirs\n',
+    'shared/rules/same.private': 'x\n',
+    'shared/projects/p/memory/n.md': 'theirs\n',
+  });
+  await expect(clear(true)).rejects.toThrow('3 private files here');
+  expect(readFileSync(join(dir, 'n.md'), 'utf8')).toBe('x\n');
+  expect(existsSync(join(w.repo, 'shared/rules/same.private'))).toBe(true);
+});
+
+it('checks what an unfinished run brought against the state before it', async () => {
+  setUp(RULES);
+  const { noteHidden } = await import('./held-rebase.ts');
+  noteHidden(w.repo);
+  // The rebase finished, but nomad did not.
+  w.upstream({ '.gitignore': null, ...theirs('theirs\n') });
+  w.rebase();
+  fill();
+  await expect(holdWhile({ 'shared/a.md': 'x\n' })).rejects.toThrow(clashes);
+});
+
+it('stops when git fails, and does not take that for an empty sync repo', async () => {
+  setUp(RULES);
+  const { treeOf } = await import('./local-copies.ts');
+  writeFileSync(join(w.repo, '.git', 'HEAD'), 'broken\n');
+  expect(() => treeOf(w.repo)).toThrow();
 });
 
 it('leaves out lines of the list that lead out of the sync repo', async () => {
@@ -343,14 +364,16 @@ it('knows a name by either form of an accent', async () => {
   // As macOS can store it, while git there has the other form.
   applyFiles(w.proj, { '.planning/e\u0301.private': 'x\n', '.planning/a\u0301.private': 'x\n' });
   await holdWhile({ '.gitignore': null, [`${EXTRAS}/.planning/\u00e1.private`]: 'theirs\n' });
-  expect(await held()).toContain(`${EXTRAS}/.planning/\u00e1.private`);
+  // This one another machine shares, in the form git has.
+  const paths = [...(await import('./local-copies.ts')).trackedFiles(w.repo)];
+  expect((await import('./held-files.ts')).wouldHold(w.repo, paths)).toEqual([]);
   applyFiles(w.repo, { [`${EXTRAS}/.planning/\u00e9.private`]: 'x\n' });
   const { stageAll } = await import('./held-files.ts');
   stageAll(w.repo);
   expect(gitOut(['diff', '--cached', '--name-only'], w.repo)).toBe('');
 });
 
-it('goes on after a check that never finished, also when git no longer has its commit', async () => {
+it('keeps the commit from before a check that never finished', async () => {
   setUp(RULES);
   fill();
   rmSync(join(w.repo, '.git', 'info'), { recursive: true });
@@ -358,9 +381,13 @@ it('goes on after a check that never finished, also when git no longer has its c
   noteHidden(w.repo);
   const mark = join(w.repo, '.git', 'info', 'nomad-private-from');
   expect(readFileSync(mark, 'utf8')).toBe(gitOut(['rev-parse', 'HEAD'], w.repo));
-  applyFiles(w.repo, { '.git/info/nomad-private-from': 'gone' });
-  expect((await holdWhile({ '.gitignore': null })).sort()).toEqual(PRIVATE);
+  w.upstream({ '.gitignore': null });
+  w.rebase();
+  expect((await holdWhile({ 'shared/a.md': 'x\n' })).sort()).toEqual(PRIVATE);
   expect(existsSync(mark)).toBe(false);
+
+  writeFileSync(mark, 'gone');
+  await expect(holdWhile({ 'shared/b.md': 'x\n' })).rejects.toThrow(/names no commit/);
 });
 
 it('works in a sync repo without a commit', async () => {

@@ -10,7 +10,6 @@ import { claudeHome, HOST, type PathMap } from '../core/config.ts';
 import { assertSafeLogical } from '../core/config.sharedDirs.guard.ts';
 import { errorText } from '../core/error-text.ts';
 import { classifyPresence, lexists } from '../core/fs-presence.ts';
-import { gitProbe } from '../core/git-probe.ts';
 import { encodePath, readPathMap } from '../core/utils.json.ts';
 import { die, gitCaptureBuffer, gitCaptureRaw } from '../core/utils.ts';
 import { eachExtrasTarget, extrasDenySet, loadValidatedExtras } from '../sync/extras/core.ts';
@@ -21,10 +20,11 @@ import { skillsRoot } from '../sync/skills-sync.ts';
 import { ignoredIn, rulesFrom, rulesOnDisk } from '../sync/synced-ignore.ts';
 import { recordedRoots } from '../sync/synced-record.ts';
 import { repoPathOf, syncedRoot, treeFiles, type SyncedRoot } from '../sync/synced-roots.ts';
+import { lsTree } from '../sync/synced-state.ts';
 import { rename, respelledFolders } from '../sync/synced-spelling.ts';
 
 /** Every folder above a repo path, the outermost first. */
-const foldersOf = (path: string): string[] =>
+export const foldersOf = (path: string): string[] =>
   parentsOf(path.split('/').join(sep))
     .slice(1)
     .map((dir) => dir.split(sep).join('/'));
@@ -55,6 +55,10 @@ function sessionRoots(map: PathMap | null): SyncedRoot[] {
   });
 }
 
+/** Whether a path leads to a folder. A broken link does not. Push stops at one, but a pull does not. */
+const isFolderAt = (path: string): boolean =>
+  classifyPresence(path) === 'resolves' && statSync(path).isDirectory();
+
 /** List local files. One that cannot be listed could be private, so a failure stops the command. */
 function orStop(list: () => string[]): string[] {
   try {
@@ -73,21 +77,24 @@ function orStop(list: () => string[]): string[] {
   }
 }
 
-/** The session files push would send, as relative paths. Like push, looks into linked folders. */
-function sessionFiles(local: string): string[] {
+/**
+ * The session files push would send, as relative paths. Like push, looks into linked folders.
+ *
+ * @param from - Only this file, or what is in this folder.
+ */
+function sessionFiles(local: string, from = ''): string[] {
   const walk = (rel: string, above: string[]): string[] => {
     const real = realpathSync(join(local, rel));
     if (above.includes(real)) return [];
-    return readdirSync(real).flatMap((name) => {
-      const path = join(rel, name);
-      const abs = join(local, path);
-      // A broken link counts as a file. Push stops at it, but a pull does not.
-      const isFolder = classifyPresence(abs) === 'resolves' && statSync(abs).isDirectory();
+    return readdirSync(real, { withFileTypes: true }).flatMap((entry) => {
+      const path = join(rel, entry.name);
+      const isFolder = entry.isSymbolicLink() ? isFolderAt(join(local, path)) : entry.isDirectory();
       return isFolder ? walk(path, [...above, real]) : [path];
     });
   };
-  if (!existsSync(local)) return [];
-  return walk('', []).filter((rel) => rel.includes(sep) || rel.endsWith('.jsonl'));
+  if (!lexists(join(local, from))) return [];
+  const files = isFolderAt(join(local, from)) ? walk(from, []) : [from];
+  return files.filter((rel) => rel.includes(sep) || rel.endsWith('.jsonl'));
 }
 
 /** A file push copies: its repo path, and where it is here. */
@@ -100,6 +107,18 @@ export type LocalFiles = {
   problem?: string;
   isMapThere: boolean;
 };
+
+/** The files at or below `from` in the folder `base`, as paths relative to `base`. */
+export function filesBelow(
+  base: string,
+  from: string,
+  skip: (rel: string) => boolean = () => false,
+): string[] {
+  const relOf = (rel: string): string => (rel === '' ? from : join(from, rel));
+  // `lexists` also takes a file above `from` for an absent path.
+  if (!lexists(join(base, from))) return [];
+  return listFiles(join(base, from), (rel) => skip(relOf(rel))).map(relOf);
+}
 
 /** The folders push copies from this machine, or those known without a usable path-map.json. */
 function copiedRoots(repo: string): {
@@ -120,11 +139,52 @@ function copiedRoots(repo: string): {
   }
 }
 
+/** The files of a commit: git blobs by repo path. */
+export type Tree = Map<string, string>;
+
+/** ID of the commit `ref` names; `undefined` when there is none. Any other failure is thrown. */
+export function commitOf(repo: string, ref: string): string | undefined {
+  try {
+    return gitCaptureRaw(['rev-parse', '--verify', '-q', `${ref}^{commit}`], repo).trim();
+  } catch (err) {
+    if ((err as { status?: number }).status === 1) return undefined;
+    throw err;
+  }
+}
+
+/** The files of a commit, none without a commit. */
+export function treeOf(repo: string, commit = commitOf(repo, 'HEAD')): Tree {
+  if (commit === undefined) return new Map();
+  return new Map(lsTree(repo, commit, '.').map(({ path, blob }) => [path, blob]));
+}
+
 /** Repo paths of the files in the last commit. */
-export function trackedFiles(repo: string): Set<string> {
-  if (gitProbe(['rev-parse', '--verify', '-q', 'HEAD'], repo) === null) return new Set();
-  const list = gitCaptureRaw(['ls-tree', '-r', '-z', '--name-only', 'HEAD'], repo);
-  return new Set(list.split('\0').filter(Boolean));
+export const trackedFiles = (repo: string): Set<string> => new Set(treeOf(repo).keys());
+
+/**
+ * The files on this machine that list entries stand for, where push copies from. Files in a linked
+ * shared folder are only in the sync repo, so they are not among them.
+ */
+export function heldFiles(repo: string, entries: string[]): LocalFile[] {
+  if (entries.length === 0) return [];
+  const { roots, sessions } = copiedRoots(repo);
+  const found = new Map<string, LocalFile>();
+  const look = (root: SyncedRoot, list: (from: string) => string[]): void => {
+    for (const path of entries.map((entry) => entry.replace(/\/$/, ''))) {
+      const isAbove = `${root.repo}/`.startsWith(`${path}/`);
+      if (!isAbove && !path.startsWith(`${root.repo}/`)) continue;
+      const from = isAbove ? '' : path.slice(root.repo.length + 1).replaceAll('/', sep);
+      for (const rel of orStop(() => list(from))) {
+        const file = { path: repoPathOf(root, rel), abs: join(root.local, rel) };
+        found.set(file.path, file);
+      }
+    }
+  };
+  for (const root of roots) {
+    look(root, (from) => filesBelow(root.local, from, (rel) => root.isExcluded(rel)));
+  }
+  for (const root of sessions) look(root, (from) => sessionFiles(root.local, from));
+  return [...found.values()];
 }
 
 /** The files push would copy from this machine, under the names git has for them. */
@@ -200,25 +260,16 @@ export function hiddenPaths(
   );
 }
 
-/** Whether a local file is the one in the sync repo's last commit. */
-export function isCommitted(repo: string, { path, abs }: LocalFile): boolean {
-  const hash = (...args: string[]): string | null => gitProbe(args, repo);
-  const own = hash('hash-object', `--path=${path}`, '--', abs);
-  return own !== null && own === hash('rev-parse', `HEAD:${path}`);
-}
-
 /**
  * Those of `entries` that a `.gitignore` in the same folder on this machine still hides. Push does
- * not copy them and a pull keeps that rule, so they need no other protection. An entry with a copy
- * in the sync repo does.
+ * not copy them and a pull keeps that rule, so they need no other protection.
  */
 export function hiddenHere(repo: string, entries: string[]): Set<string> {
-  const absent = entries.filter((entry) => !lexists(join(repo, entry.replace(/\/$/, ''))));
-  if (absent.length === 0) return new Set();
+  if (entries.length === 0) return new Set();
   const path = join(repo, 'path-map.json');
   const roots = recordedRoots(existsSync(path) ? readPathMap(path) : null);
   const found = roots.flatMap(({ root }) => {
-    const own = absent.filter((entry) => entry.startsWith(`${root.repo}/`));
+    const own = entries.filter((entry) => entry.startsWith(`${root.repo}/`));
     const relOf = (entry: string): string =>
       entry
         .slice(root.repo.length + 1)

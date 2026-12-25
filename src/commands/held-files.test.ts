@@ -187,7 +187,6 @@ describe('held files', () => {
 
     g(['add', `${DIR}/a.key`], w.repo);
     g(['commit', '-q', '-m', 'share'], w.repo);
-    rebase();
     applyFiles(join(w.repo, DIR), { 'a.key': 'new\n' });
     stageAll(w.repo);
     expect(staged()).toEqual([`${DIR}/a.key`]);
@@ -277,14 +276,14 @@ describe('held files', () => {
   it('names held files and escapes them', () => {
     const said = vi.spyOn(console, 'error').mockReturnValue(undefined);
     const entries = ['a\u001b.key', 'priv/'];
-    reportHeld(w.repo, { status: '', paths: [], taken: [], entries }, false);
+    reportHeld(w.repo, { status: '', paths: [], entries }, false);
     const text = String(said.mock.calls[0]?.[0]);
     expect(text).toContain('did not send 2 private files or folders');
     expect(text).not.toContain('a\u001b');
 
-    reportHeld(w.repo, { status: '', paths: [], taken: [], entries: ['a.key'] }, true);
+    reportHeld(w.repo, { status: '', paths: [], entries: ['a.key'] }, true);
     expect(String(said.mock.calls[1]?.[0])).toContain('would not send 1 private file or folder');
-    reportHeld(w.repo, { status: '', paths: [], taken: [], entries: [] }, true);
+    reportHeld(w.repo, { status: '', paths: [], entries: [] }, true);
     expect(said).toHaveBeenCalledTimes(2);
   });
 

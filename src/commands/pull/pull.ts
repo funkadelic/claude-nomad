@@ -14,7 +14,10 @@ import {
   planSharedReconcileBeforePull,
   reconcileSharedLinksBeforePull,
 } from './win32.ts';
-import { rebaseHolding, releaseReplaced } from '../held-rebase.ts';
+import { stopAtClash } from '../held-clash.ts';
+import { heldFiles } from '../local-copies.ts';
+import { readList } from '../held-files.ts';
+import { finishPull, rebaseHolding } from '../held-rebase.ts';
 import { isSystemError } from '../push/copy-step.ts';
 import { pullWithCollisionRunbook } from './collision.ts';
 import { buildWetPullSections } from './wet-sections.ts';
@@ -343,6 +346,8 @@ function runPullWithBackupTs(
         : `pull on host=${HOST} (backup=${ts})`,
     );
   }
+  // Before anything here is copied into the sync repo.
+  stopAtClash(repo);
   // win32-only: reconcile the host-side copies into shared/ BEFORE the rebase,
   // so the autostash carries an unpublished local edit exactly the way a posix
   // symlink already does. Both directions: an edit or addition is staged in, and
@@ -467,6 +472,7 @@ function runPullWithBackupTs(
   // apply's derivation stays audible there, and cleared whenever the rebase
   // moved `sharedDirs` out from under those WARNs, so an entry the fetch
   // delivered is still reported rather than silently dropped.
+  const held = heldFiles(repo, readList(repo));
   const { sections, localOnly, settingsLabel, settingsBlocked, unmapped, extrasSkipped } =
     buildWetPullSections(
       ts,
@@ -476,7 +482,7 @@ function runPullWithBackupTs(
       mirrorEvents.filter((e) => e.kind === 'mirror').map((e) => e.name),
       synced,
     );
-  releaseReplaced(repo, ts);
+  finishPull(repo, held, ts);
   // An unborn/uncapturable pre-rebase HEAD (fresh clone) is treated as
   // "changes present" so a first-ever pull is never collapsed to a no-op;
   // otherwise the signal is the rebase's own HEAD delta, not the sections

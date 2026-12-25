@@ -8,24 +8,26 @@ import { dirname, join } from 'node:path';
 
 import { backupBase } from '../core/config.ts';
 import { lexists } from '../core/fs-presence.ts';
-import { gitProbe } from '../core/git-probe.ts';
+import { renameAtomicRetry } from '../core/utils.fs.ts';
 import { die, gitCaptureRaw, gitStatusPorcelainZ, warn } from '../core/utils.ts';
-import { pruneEmptyDirs } from '../sync/remap.mirror.ts';
 import { escapeUnsafe } from '../sync/settings-classify.ts';
-import { isSameContent } from '../sync/synced-clean.ts';
 import { fileCount, nameList } from '../sync/synced-report.ts';
+import { compareHeld, stopAtClash } from './held-clash.ts';
 import { bare, finder, listPath, orStop, readList, writeList } from './held-files.ts';
 import {
+  commitOf,
+  heldFiles,
   hiddenHere,
   hiddenPaths,
-  isCommitted,
   localFiles,
   type LocalFile,
   type LocalFiles,
   type Rules,
+  type Tree,
   rulesIn,
   rulesNow,
   trackedFiles,
+  treeOf,
 } from './local-copies.ts';
 import { classifyWedge } from './pull/wedge.ts';
 
@@ -59,6 +61,13 @@ const filesIn = (repo: string, folder: string): string[] => {
 const entriesBy = (repo: string, paths: string[], rules: Rules[]): string[] =>
   rules.flatMap((one) => [...hiddenPaths(repo, paths, one).values()]);
 
+/** The commit in the mark. Without it, nomad cannot tell what was private before. */
+const markedCommit = (repo: string, mark: string): string =>
+  commitOf(repo, readFileSync(mark, 'utf8').trim()) ??
+  die(
+    `${escapeUnsafe(mark)} names no commit, so nomad cannot tell which files were private before an earlier run stopped. Nothing was sent. Check that no private file is missing from ${escapeUnsafe(listPath(repo))}, one per line, then delete the first file and try again.`,
+  );
+
 /**
  * Add everything git ignores now to the list, also the files here that the next push would copy into
  * the sync repo for the first time. Call it before anything that can bring another
@@ -70,11 +79,11 @@ export function noteHidden(repo: string, shared: string[] = []): Before {
   return orStop(repo, () => {
     const mark = markPath(repo);
     const isUnfinished = existsSync(mark);
-    const from = isUnfinished ? `${readFileSync(mark, 'utf8').trim()}^{commit}` : '';
-    const old = gitProbe(['rev-parse', '--verify', '-q', from], repo)?.trim();
-    const tracked = trackedFiles(repo);
+    const old = isUnfinished ? markedCommit(repo, mark) : undefined;
+    // What an unfinished run brought is not checked yet, so it counts as new.
+    const tracked = old === undefined ? trackedFiles(repo) : new Set(treeOf(repo, old).keys());
     const local = localFiles(repo, tracked);
-    const rules = [rulesNow(repo), ...(old ? [rulesIn(repo, old)] : [])];
+    const rules = [rulesNow(repo), ...(old === undefined ? [] : [rulesIn(repo, old)])];
 
     const hasShared = (folder: string): boolean =>
       folder.endsWith('/') && shared.some((path) => path.startsWith(folder));
@@ -83,67 +92,52 @@ export function noteHidden(repo: string, shared: string[] = []): Before {
     const all = new Set([...readList(repo), ...hidden, ...entriesBy(repo, unsent, rules)]);
     for (const path of shared) all.delete(path);
     writeList(repo, [...all]);
-    const head = gitProbe(['rev-parse', '--verify', '-q', 'HEAD'], repo);
-    if (!isUnfinished && head !== null) {
+    const head = commitOf(repo, 'HEAD');
+    if (!isUnfinished && head !== undefined) {
       mkdirSync(dirname(mark), { recursive: true });
-      writeFileSync(mark, head.trim());
+      writeFileSync(`${mark}.tmp`, head);
+      renameAtomicRetry(`${mark}.tmp`, mark);
     }
     return { local, tracked, rules, isUnfinished };
   });
 }
 
-/** Remove the sync repo's copy of a file that now has another path there, if this machine has it. */
-function removeOldCopy(repo: string, path: string, abs: string): void {
-  const copy = join(repo, path);
-  if (!lexists(copy) || !isSameContent(copy, abs)) return;
-  rmSync(copy);
-  pruneEmptyDirs(dirname(copy));
-}
-
 /**
- * Follow a changed path-map.json: files on the list whose project has another name now, and files
- * push only copies since then that the rules before the rebase hide.
- *
- * @returns The new list, and the repo paths that are new.
+ * List entries that a changed path-map.json adds: for files on the list whose project has another
+ * name now, and for files push only copies since then that the rules before the rebase hide. The old
+ * entries stay, as the sync repo folder can still have copies under them.
  */
-function followMap(
-  repo: string,
-  before: Before,
-  files: LocalFile[],
-  tracked: ReadonlySet<string>,
-): { entries: string[]; added: Set<string> } {
-  const list = readList(repo);
-  const find = finder(list);
+function followMap(repo: string, before: Before, files: LocalFile[]): string[] {
+  const find = finder(readList(repo));
   const oldPaths = new Map<string, string[]>();
   for (const { abs, path } of before.local.files) {
     oldPaths.set(abs, [...(oldPaths.get(abs) ?? []), path]);
   }
-  const paths = new Set(files.map(({ path }) => path));
-  const added = new Set<string>();
-  const entries: string[] = [];
-  const left = new Set<string>();
-  for (const { abs, path } of files) {
-    const old = oldPaths.get(abs) ?? [];
-    if (old.includes(path)) continue;
-    added.add(path);
-    const from = old.find((one) => find(one) !== undefined);
-    if (from === undefined) continue;
+  const added = files.filter(({ abs, path }) => oldPaths.get(abs)?.includes(path) !== true);
+  const moved = added.flatMap(({ abs, path }) => {
+    const from = oldPaths.get(abs)?.find((one) => find(one) !== undefined);
+    if (from === undefined) return [];
     const entry = find(from)!;
     // A folder stays a folder: what is below it has the same path in both.
     const end = path.length - (from.length - entry.length);
-    entries.push(entry.endsWith('/') ? path.slice(0, end) : path);
-    if (paths.has(from) || tracked.has(from)) continue;
-    removeOldCopy(repo, from, abs);
-    left.add(entry);
-  }
-  const isGone = (entry: string): boolean => left.has(entry) && !lexists(join(repo, bare(entry)));
-  entries.push(...list.filter((entry) => !isGone(entry)));
-  return { entries: [...entries, ...entriesBy(repo, [...added], before.rules)], added };
+    return entry.endsWith('/') ? path.slice(0, end) : path;
+  });
+  const paths = added.map(({ path }) => path);
+  return [...moved, ...entriesBy(repo, paths, before.rules)];
 }
+
+/** Whether push copies a repo path from elsewhere. Other shared folders are links, but on native Windows. */
+const isCopied = (path: string): boolean =>
+  process.platform === 'win32' || /^shared\/(skills|extras|projects)\//.test(path);
+
+/** The files here that list entries stand for and that are the same in a commit. */
+const sameIn = (repo: string, entries: string[], tree: Tree): Set<string> =>
+  new Set(compareHeld(repo, heldFiles(repo, entries), tree).same.map(({ path }) => path));
 
 /** Update the list after a rebase: what is still hidden goes, and what became exposed comes. */
 function settle(repo: string, before: Before, isPush: boolean): void {
-  const tracked = trackedFiles(repo);
+  const tree = treeOf(repo);
+  const tracked = new Set(tree.keys());
   const { files, problem, isMapThere } = localFiles(repo, tracked);
   if (problem !== undefined && (isMapThere || before.local.isMapThere || before.isUnfinished)) {
     // The mark stays, so that the next run checks against the same rules.
@@ -152,26 +146,31 @@ function settle(repo: string, before: Before, isPush: boolean): void {
       `${escapeUnsafe(problem)}. Without it nomad cannot tell which files of your projects are private. Nothing was sent. Repair path-map.json in ${escapeUnsafe(repo)}, or run \`nomad pull\` once another machine has pushed a repaired one, then push again.`,
     );
   }
-  const { entries, added } = followMap(repo, before, files, tracked);
-  const listed = new Set(entries);
-  const find = finder(entries);
-  // Another machine shares a file of that name. One that was in git before is only private if the
-  // list has it by its own name: otherwise it was shared, and has been changed here since.
-  const taken = files.filter(
-    (file) =>
-      tracked.has(file.path) &&
-      find(file.path) !== undefined &&
-      (listed.has(file.path) || added.has(file.path) || !before.tracked.has(file.path)) &&
-      !isCommitted(repo, file),
+  const listed = readList(repo);
+  const added = followMap(repo, before, files);
+  const entries = [...new Set([...listed, ...added])];
+  const [find, findAdded] = [finder(entries), finder(added)];
+  const own = new Set(entries);
+  // Another machine's file of that name gets a line of its own, also while there is none here. One
+  // that was in git before and has no line was shared, and may have been changed here since.
+  const taken = [...tracked].filter(
+    (path) =>
+      isCopied(path) &&
+      find(path) !== undefined &&
+      (own.has(path) || !before.tracked.has(path) || findAdded(path) !== undefined),
   );
+  const same = sameIn(repo, taken, tree);
   const open = entries.filter((entry) => !tracked.has(entry));
   const hidden = hiddenPaths(repo, open);
-  const shown = open.filter((entry) => !hidden.has(entry));
+  const shown = [
+    ...open.filter((entry) => !hidden.has(entry)),
+    ...taken.filter((path) => !same.has(path)),
+  ];
   const safe = hiddenHere(repo, shown);
-  writeList(repo, [
-    ...shown.filter((entry) => !safe.has(entry)),
-    ...taken.map((file) => file.path),
-  ]);
+  // A copy in the sync repo that is not in git could still go out.
+  const isOpen = (entry: string): boolean =>
+    !safe.has(entry) || (!tracked.has(entry) && lexists(join(repo, bare(entry))));
+  writeList(repo, shown.filter(isOpen));
   rmSync(markPath(repo), { force: true });
 }
 
@@ -195,33 +194,32 @@ export function rebaseHolding(
     // Stopped halfway, the rules are not final: keep the whole list for the next run.
     if (classifyWedge(repo) === null) orStop(repo, () => settle(repo, before, isPush));
   }
+  stopAtClash(repo);
 }
 
 /**
- * After a pull was applied, name the private files it replaced with another machine's. They are
- * shared from now on.
+ * After a pull was applied: take off the list what is the same file on every machine now, and name
+ * the private files the pull removed because the sync repo does not have them.
  *
+ * @param held - The private files here before the pull copied anything.
  * @param ts - Backup timestamp of the pull, which saved them.
  */
-export function releaseReplaced(repo: string, ts: string): void {
+export function finishPull(repo: string, held: LocalFile[], ts: string): void {
   const list = readList(repo);
   if (list.length === 0) return;
   orStop(repo, () => {
-    const tracked = trackedFiles(repo);
-    const kept = new Set(
-      localFiles(repo, tracked)
-        .files.filter((file) => !isCommitted(repo, file))
-        .map(({ path }) => path),
-    );
-    const replaced = list.filter((entry) => tracked.has(entry) && !kept.has(entry));
-    if (replaced.length === 0) return;
-    writeList(
-      repo,
-      list.filter((entry) => !replaced.includes(entry)),
-    );
-    warn(
-      `replaced ${fileCount(replaced.length)} that only this machine had, because another machine shared a file with the same name: ${nameList(replaced)}. ` +
-        `Your version is in ${escapeUnsafe(join(backupBase(), ts))}. To use it again, copy it back under another name. To keep it private, first add the new name to a .gitignore`,
-    );
+    const same = sameIn(repo, list, treeOf(repo));
+    if (list.some((entry) => same.has(entry))) {
+      writeList(
+        repo,
+        list.filter((entry) => !same.has(entry)),
+      );
+    }
   });
+  const gone = held.filter(({ abs }) => !lexists(abs)).map(({ abs }) => abs);
+  if (gone.length === 0) return;
+  warn(
+    `removed ${fileCount(gone.length)} that nomad keeps private, as a pull makes that folder the same as in the sync repo: ${nameList(gone)}. ` +
+      `Copies are in ${escapeUnsafe(join(backupBase(), ts))}`,
+  );
 }

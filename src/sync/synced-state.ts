@@ -62,8 +62,6 @@ export type SyncedState = {
   unsure: Set<string>;
   /** `folderKey` of each folder a pull failed in, so that it may not have applied every file. */
   partial: Set<string>;
-  /** Repo paths of private files whose name another machine now shares; push leaves both as they are. */
-  held?: ReadonlySet<string>;
   /** Whether this previews a sync, whose pull takes over unsent changes, so that its push sends them. */
   isPulledFirst?: boolean;
   /** Whether a pull could not read the sync repo; everything above is then empty. */
@@ -273,6 +271,21 @@ export function readForPull(repo: string): SyncedState {
     );
     return { ...emptyState(repo), isFailed: true };
   }
+}
+
+/** Those of `files` with the content of their git blob, also when only the line endings differ. */
+export function withBlob<T extends { abs: string; path: string; blob: string }>(
+  repo: string,
+  files: T[],
+): T[] {
+  if (files.length === 0) return [];
+  const autocrlf = configValue(repo, 'core.autocrlf').toLowerCase();
+  // Without modes, an id is this prefix and the blob for every kind of file.
+  const state = { ...emptyState(repo), modes: false, autocrlf };
+  const idOf = ({ blob }: T): string => `100644 ${blob}`;
+  const wanted = files.map((f) => ({ abs: f.abs, repoPath: f.path, wanted: [idOf(f)] }));
+  const ids = idsOnDisk(state, wanted);
+  return files.filter((f, i) => ids[i].includes(idOf(f)));
 }
 
 /** Repo paths whose CRLF line endings git turns into LF when it stores the file. */
