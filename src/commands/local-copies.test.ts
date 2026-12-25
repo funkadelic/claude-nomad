@@ -256,6 +256,15 @@ it('stops at a file where the other one needs a folder, and the other way round'
   await expect(holdWhile(change)).rejects.toThrow('2 private files here');
 });
 
+it('does not stop at a linked folder that push sent as a link', async () => {
+  setUp(RULES);
+  applyFiles(tmp, { 'elsewhere/n.private': 'x\n' });
+  mkdirSync(sessions, { recursive: true });
+  symlinkSync(join(tmp, 'elsewhere'), join(sessions, 'notes'), 'junction');
+  const list = await holdWhile({ '.gitignore': null, 'shared/projects/p/notes': 'the link\n' });
+  expect(list).toEqual(['shared/projects/p/notes/n.private']);
+});
+
 it('takes a file off the list once it is the same on both machines', async () => {
   setUp(RULES);
   fill();

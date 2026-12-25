@@ -3,7 +3,7 @@
  * can say which of the two should stay, so nomad changes neither.
  */
 
-import { rmSync } from 'node:fs';
+import { lstatSync, rmSync } from 'node:fs';
 import { join, sep } from 'node:path';
 
 import { die } from '../core/utils.ts';
@@ -25,6 +25,13 @@ import {
   treeOf,
 } from './local-copies.ts';
 
+/** Whether the folder `dir` above a private file is a link here, which push can have sent as one. */
+function isLinkAt({ path, abs }: LocalFile, dir: string): boolean {
+  const up = path.slice(dir.length + 1).split('/');
+  const folder = join(abs, ...up.map(() => '..'));
+  return lstatSync(folder, { throwIfNoEntry: false })?.isSymbolicLink() === true;
+}
+
 /**
  * Compare private files with the files of a commit.
  *
@@ -37,8 +44,10 @@ export function compareHeld(
   tree: Tree,
 ): { same: LocalFile[]; clash: LocalFile[] } {
   const folders = new Set([...tree.keys()].flatMap(foldersOf));
-  const isNear = ({ path }: LocalFile): boolean =>
-    tree.has(path) || folders.has(path) || foldersOf(path).some((dir) => tree.has(dir));
+  const isNear = (file: LocalFile): boolean =>
+    tree.has(file.path) ||
+    folders.has(file.path) ||
+    foldersOf(file.path).some((dir) => tree.has(dir) && !isLinkAt(file, dir));
   const near = held.filter(isNear);
   const both = near.flatMap((file) => {
     const blob = tree.get(file.path);
