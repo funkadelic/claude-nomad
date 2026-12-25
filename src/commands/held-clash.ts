@@ -7,6 +7,7 @@ import { existsSync, lstatSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { backupBase } from '../core/config.ts';
+import { lexists } from '../core/fs-presence.ts';
 import { backUp } from '../core/utils.fs.ts';
 import { die, gitCaptureRaw, warn } from '../core/utils.ts';
 import { leadsTo } from '../sync/extras/root-file.ts';
@@ -179,8 +180,9 @@ export function dropHeldCopies(repo: string, { paths, entries }: PushStatus): vo
   const kept = paths.filter((path) => KEPT_BY_PULL.test(path));
   const copies = new Map(kept.map((path) => [nameOf(path), join(repo, path)]));
   for (const { path, abs } of heldFiles(repo, entries)) {
-    const copy = copies.get(nameOf(path));
-    if (copy === undefined) continue;
+    // Elsewhere both forms can be two files, and both can lead to one copy.
+    const copy = kept.includes(path) ? join(repo, path) : copies.get(nameOf(path));
+    if (copy === undefined || !lexists(copy)) continue;
     // A link to the copy has no other original.
     if (!leadsTo(abs, copy) && isSameContent(abs, copy)) rmSync(copy);
   }

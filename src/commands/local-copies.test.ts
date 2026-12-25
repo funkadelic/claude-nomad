@@ -541,3 +541,21 @@ it('removes copies of held files that a pull does not need, unless they are the 
   dropHeldCopies(w.repo, { status: '', paths: [`${memory}/${inGit}`], entries: [`${memory}/`] });
   expect(existsSync(join(w.repo, memory, inGit))).toBe(false);
 });
+
+it.each([
+  ['each has a copy', ['NFC', 'NFD']],
+  ['they share one copy', ['NFC']],
+])(
+  'removes copies of two held files whose names differ only in the accent (%s)',
+  async (_, has) => {
+    setUp('');
+    const memory = 'shared/projects/p/memory';
+    const nameIn = (form: string): string => 'é.private'.normalize(form);
+    for (const form of ['NFC', 'NFD']) applyFiles(sessions, { [`memory/${nameIn(form)}`]: 'x\n' });
+    const paths = has.map((form) => `${memory}/${nameIn(form)}`);
+    for (const path of paths) applyFiles(w.repo, { [path]: 'x\n' });
+    const { dropHeldCopies } = await import('./held-clash.ts');
+    dropHeldCopies(w.repo, { status: '', paths, entries: [`${memory}/`] });
+    expect(paths.filter((path) => existsSync(join(w.repo, path)))).toEqual([]);
+  },
+);
