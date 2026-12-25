@@ -4,6 +4,7 @@ import { EXIT } from '../core/exit-codes.ts';
 import { ProcessExit } from '../core/utils.ts';
 import pkg from '../../package.json' with { type: 'json' };
 import type * as Bootstrap from './bootstrap.ts';
+import { DEFAULT_HELP } from './help.ts';
 
 // `process.exit` is stubbed to throw a ProcessExit sentinel so a `never`-typed
 // branch returns to the test instead of killing the worker, and
@@ -122,5 +123,35 @@ describe('cli/bootstrap', () => {
     process.env.NOMAD_TEST_FORCE_CRASH = '1';
     const { forceTestCrash } = await import('./bootstrap.ts');
     expect(() => forceTestCrash()).toThrow('forced test crash (NOMAD_TEST_FORCE_CRASH)');
+  });
+
+  describe('printVersionLine', () => {
+    /** Every top-level command named in the help output. */
+    const helpCommands = DEFAULT_HELP.split('\n').flatMap(
+      (line) => /^ {2}([a-z][a-z-]*)/.exec(line)?.[1] ?? [],
+    );
+    const showsItsOwn = ['doctor', 'update'];
+
+    it('prints one version line to stderr for every command that does not show it itself', async () => {
+      const { printVersionLine } = await import('./bootstrap.ts');
+      const logSpy = vi.spyOn(console, 'log').mockReturnValue(undefined);
+      const expected = helpCommands.filter((cmd) => !showsItsOwn.includes(cmd));
+      expect(expected).toContain('push');
+      for (const cmd of expected) {
+        errSpy.mockClear();
+        printVersionLine(cmd);
+        expect(errSpy.mock.calls, cmd).toEqual([[`claude-nomad v${pkg.version}`]]);
+      }
+      expect(logSpy).not.toHaveBeenCalled();
+    });
+
+    it.each([...showsItsOwn, '--version', '--help', 'bogus', undefined])(
+      'prints nothing for %s',
+      async (cmd) => {
+        const { printVersionLine } = await import('./bootstrap.ts');
+        printVersionLine(cmd);
+        expect(errSpy).not.toHaveBeenCalled();
+      },
+    );
   });
 });

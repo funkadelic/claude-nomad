@@ -53,6 +53,33 @@ export function requireHome(): void {
   process.exit(EXIT.GENERIC_FAILURE);
 }
 
+/** Commands that do not already show the nomad version in their own output. */
+const VERSION_LINE_COMMANDS = new Set([
+  'pull',
+  'push',
+  'sync',
+  'init',
+  'diff',
+  'adopt',
+  'eject',
+  'capture-settings',
+  'drop-session',
+  'redact',
+  'allow',
+  'clean',
+]);
+
+/**
+ * Print the nomad version to stderr before a command runs, so stdout stays unchanged.
+ * `doctor --resume-cmd` prints only the resume line, so unlike plain `doctor` it needs this too.
+ */
+export function printVersionLine(cmd = '', firstArg?: string): void {
+  const isResume = cmd === 'doctor' && firstArg === '--resume-cmd';
+  if (isResume || VERSION_LINE_COMMANDS.has(cmd)) {
+    console.error(`claude-nomad v${pkg.version}`);
+  }
+}
+
 /**
  * Test-only crash seam, gated on env vars set exclusively by
  * `src/nomad.crash.test.ts`; never fires in normal use. Not documented in

@@ -44,6 +44,7 @@ import {
   forceTestCrash,
   handleTopLevelError,
   installTopLevelHandlers,
+  printVersionLine,
   requireHome,
 } from './cli/bootstrap.ts';
 import { resumeCmd } from './sync/resume.ts';
@@ -67,6 +68,7 @@ try {
   forceTestCrash();
 
   const cmd = process.argv[2];
+  printVersionLine(cmd, process.argv[3]);
   switch (cmd) {
     case '--version':
       // Early-arm placement so a broken --version invocation never falls
