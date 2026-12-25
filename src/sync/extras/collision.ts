@@ -13,6 +13,7 @@ import { basename, dirname, join, relative } from 'node:path';
 
 import { errorText } from '../../core/error-text.ts';
 import { escapeUnsafe } from '../../core/escape-unsafe.ts';
+import { statIfReachable } from '../../core/fs-presence.ts';
 import { renameAtomicRetry } from '../../core/utils.fs.ts';
 import { NomadFatal, warn } from '../../core/utils.ts';
 
@@ -79,6 +80,47 @@ export function stripCollidingDstSymlinks(
       stripCollidingDstSymlinks(join(src, name), dstPath, isExcluded);
     }
   }
+}
+
+/**
+ * Entries of `src` that `dst` has as another kind (file, folder or link), relative to `src`. A link
+ * in `dst` is not one, as `stripCollidingDstSymlinks` removes it.
+ *
+ * @param isExcluded - As in `stripCollidingDstSymlinks`.
+ */
+function kindClashes(
+  src: string,
+  dst: string,
+  isExcluded: (name: string, srcPath: string) => boolean = () => false,
+): string[] {
+  return readdirSync(src).flatMap((name) => {
+    const [from, to] = [join(src, name), join(dst, name)];
+    const here = lstatSync(to, { throwIfNoEntry: false });
+    if (here === undefined || here.isSymbolicLink() || isExcluded(name, from)) return [];
+    const there = lstatSync(from);
+    if (there.isDirectory() && here.isDirectory()) {
+      return kindClashes(from, to, isExcluded).map((rel) => join(name, rel));
+    }
+    return there.isSymbolicLink() || there.isDirectory() !== here.isDirectory() ? [name] : [];
+  });
+}
+
+/** Local files and folders a pull leaves alone, as the sync repo has another kind there. Names each. */
+export function keptClashes(src: string, dst: string): Set<string> {
+  if (!statIfReachable(dst)?.isDirectory()) return new Set();
+  const clashes = kindClashes(src, dst);
+  const kindOf = (path: string): string => {
+    const st = lstatSync(path);
+    if (st.isSymbolicLink()) return 'link';
+    return st.isDirectory() ? 'folder' : 'file';
+  };
+  for (const rel of clashes) {
+    const [here, there] = [join(dst, rel), join(src, rel)];
+    warn(
+      `pull leaves ${escapeUnsafe(here)} as it is: it is a ${kindOf(here)} here and a ${kindOf(there)} in the sync repo. To take the synced version, move yours aside and run \`nomad pull\` again. If yours has changes, the next push replaces the synced version with it`,
+    );
+  }
+  return new Set(clashes);
 }
 
 /** Whether the link `path` leads to a folder. One that leads nowhere, or to itself, does not. */

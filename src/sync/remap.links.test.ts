@@ -1,6 +1,7 @@
 import {
   appendFileSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -20,6 +21,7 @@ import { encodePath } from '../core/utils.json.ts';
 import { g, gitInit, gitOut, makeBareOrigin } from '../test-support/git.ts';
 import { applyFiles } from '../test-support/synced.ts';
 import { knownFiles, readManifest, writeManifest } from './manifest.ts';
+import { scanLocalOnly } from './remap.scan.ts';
 import { remapPull, remapPush } from './remap.ts';
 
 // Runs real git; the word execFileSync keeps this file in the subprocess project.
@@ -206,6 +208,55 @@ describe.skipIf(process.platform === 'win32')('links in session folders', () => 
       const head = gitOut(['rev-parse', `HEAD:${P}`], repo);
       push();
       expect(gitOut(['rev-parse', `HEAD:${P}`], repo)).toBe(head);
+    });
+
+    it.each([
+      ['a link', (dir: string) => link('a.md', 'memory/f.md', dir), 'a link'],
+      ['a dead link', (dir: string) => link('nowhere', 'memory/f.md', dir), 'a link'],
+      [
+        'a folder',
+        (dir: string) => applyFiles(dir, { 'memory/f.md': null, 'memory/f.md/n.md': 'n' }),
+        'a folder',
+      ],
+    ])('leaves a file that became %s alone and brings the rest', (_what, edit, kind) => {
+      there((dir) => {
+        edit(dir);
+        applyFiles(dir, { 'memory/z.md': 'new\n' });
+      });
+      const file = join(local, 'memory/f.md');
+      for (const dryRun of [true, false]) {
+        pull(dryRun);
+        expect(said).toContain(
+          `pull leaves ${file} as it is: it is a file here and ${kind} in the sync repo`,
+        );
+      }
+      expect(lstatSync(file).isFile()).toBe(true);
+      expect(readFileSync(file, 'utf8')).toBe('file\n');
+      expect(readFileSync(join(local, 'memory/z.md'), 'utf8')).toBe('new\n');
+
+      // Not changed here, so no push puts it back in place of the other machine's.
+      const head = gitOut(['rev-parse', `HEAD:${P}`], repo);
+      push();
+      push(true);
+      expect(gitOut(['rev-parse', `HEAD:${P}`], repo)).toBe(head);
+
+      renameSync(file, join(root, 'aside'));
+      pull();
+      expect(said).not.toContain('pull leaves');
+      expect(lstatSync(file).isFile()).toBe(false);
+    });
+
+    it.each([
+      ['link', (dir: string) => link('a.md', 'memory/d', dir)],
+      ['file', (dir: string) => applyFiles(join(dir, 'memory'), { 'd/x.md': null, d: 'file\n' })],
+    ])('leaves a folder that became a %s alone, with what is only here', (kind, edit) => {
+      here({ 'memory/d/only.md': 'mine\n' });
+      there(edit);
+      pull(true);
+      pull();
+      expect(said).toContain(`it is a folder here and a ${kind} in the sync repo`);
+      expect(readFileSync(join(local, 'memory/d/only.md'), 'utf8')).toBe('mine\n');
+      expect(scanLocalOnly()).toBe(2);
     });
 
     it('never writes through a link that was here', () => {

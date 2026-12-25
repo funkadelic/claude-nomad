@@ -2,6 +2,7 @@ import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, rmSync, statSync
 import { join, relative, sep } from 'node:path';
 
 import { assertSafeLogical } from '../core/config.sharedDirs.guard.ts';
+import { keptClashes } from './extras/collision.ts';
 import { cpSyncGuarded, stripCollidingDstSymlinks } from './extras/core.ts';
 import { assertSafeLocalRoot } from './extras/guards.ts';
 import { claudeHome, manifestPath, repoHome, HOST, type PathMap } from '../core/config.ts';
@@ -71,11 +72,9 @@ function atomicMirror(src: string, dst: string, options: Parameters<typeof cpSyn
  * hosts (see nodejs/node issue 41693). Pull-only: `remapPush` merges through
  * `planProject`.
  *
- * The copy runs through `cpSyncGuarded` so an upstream file/directory type flip
- * in a session tree (e.g. a `subagents/` dir replaced by a regular `subagents`
- * file) surfaces as an actionable `NomadFatal` pointing at
- * `nomad pull --force-remote`, matching the `.planning` extras overlays rather
- * than crashing `cmdPull` with a raw fs error.
+ * An upstream file/folder/link type flip (e.g. a `subagents/` dir replaced by a
+ * regular `subagents` file) leaves the local one alone (`keptClashes`), as it may
+ * hold what only this machine has, and the rest of the pull goes on.
  *
  * A `.jsonl` whose local copy grew since the last push (longer, and starting
  * with the repo bytes) keeps the local copy instead of being truncated. One that is unchanged since
@@ -95,6 +94,7 @@ function overlaySessionDir(
   looks: Map<string, Look>,
   isGrown: typeof isGrownEntry,
 ): void {
+  const clashes = keptClashes(src, dst);
   stripCollidingDstSymlinks(src, dst, () => false);
   let last: string | undefined;
   // cpSync asks about an entry once it has copied the one before.
@@ -109,7 +109,12 @@ function overlaySessionDir(
     dst,
     (srcEntry) => {
       lookAtLast();
-      const dstEntry = join(dst, relative(src, srcEntry));
+      const rel = relative(src, srcEntry);
+      const dstEntry = join(dst, rel);
+      if (clashes.has(rel)) {
+        last = undefined;
+        return false;
+      }
       const isKept = isGrown(srcEntry, dstEntry);
       last = isKept ? undefined : dstEntry;
       if (!isKept) return true;
@@ -264,6 +269,7 @@ export function remapPull(
       const dst = join(localProjects, encodePath(localPath));
       if (dryRun) {
         wouldPull.push(logical);
+        keptClashes(src, dst);
         grownKept += listGrownLocally(src, dst, isGrown).size;
         emitPreview(
           opts.onPreview,
