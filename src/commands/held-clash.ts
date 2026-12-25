@@ -6,12 +6,13 @@
 import { existsSync, lstatSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { backupBase } from '../core/config.ts';
 import { backUp } from '../core/utils.fs.ts';
-import { die, gitCaptureRaw } from '../core/utils.ts';
+import { die, gitCaptureRaw, warn } from '../core/utils.ts';
 import { leadsTo } from '../sync/extras/root-file.ts';
 import { escapeUnsafe } from '../sync/settings-classify.ts';
 import { isSameContent } from '../sync/synced-clean.ts';
-import { nameList } from '../sync/synced-report.ts';
+import { fileCount, nameList } from '../sync/synced-report.ts';
 import { withBlob } from '../sync/synced-state.ts';
 import { bare, finder, listPath, orStop, readList } from './held-files.ts';
 import {
@@ -102,6 +103,14 @@ const untrackedIn = (repo: string): LocalFile[] =>
     .filter(Boolean)
     .map((path) => ({ path: bare(path), abs: join(repo, bare(path)) }));
 
+/** Say where the copies are that differed from the file here: it can be a version nobody else has. */
+function nameSaved(files: LocalFile[], ts: string): void {
+  if (files.length === 0) return;
+  warn(
+    `moved ${fileCount(files.length)} out of the way in the sync repo, as another machine shared something with the same name: ${nameList(files.map(({ path }) => path))}. What was there is saved in ${escapeUnsafe(join(backupBase(), ts, 'repo'))}`,
+  );
+}
+
 /**
  * Between fetch and rebase: remove nomad's own copies of files here where git needs their place, as
  * git stops at them. A copy that is not as the file here is saved first. Stop instead at a private
@@ -136,10 +145,11 @@ export function clearTheWay(repo: string, isPush: boolean, ts: string): void {
     // A pull on native Windows has a message of its own for the other shared folders.
     const isOurs = (file: LocalFile): boolean =>
       isListed(file) || isPush || isAlwaysCopied(file.path);
-    for (const { path, abs } of near.filter((file) => isSpare(file) && isOurs(file))) {
-      if (!isSameContent(originals.get(path)!, abs)) backUp(abs, ts, repo);
-      rmSync(abs);
-    }
+    const spare = near.filter((file) => isSpare(file) && isOurs(file));
+    const older = spare.filter(({ path, abs }) => !isSameContent(originals.get(path)!, abs));
+    for (const { abs } of older) backUp(abs, ts, repo);
+    for (const { abs } of spare) rmSync(abs);
+    nameSaved(older, ts);
     const isLeft = (file: LocalFile): boolean => isListed(file) && !isSpare(file);
     const equal = same.filter(isLeft);
     // Git also stops at a file with the same content, unless a rule hides it.

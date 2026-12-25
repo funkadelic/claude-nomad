@@ -252,6 +252,17 @@ describe.skipIf(!canPush)('a private file made after the last push', () => {
     }
   });
 
+  it('names a file put into the sync repo by hand that a pull saves and moves away', () => {
+    const path = 'shared/skills/tool/h.md';
+    applyFiles(join(skillsOf(a), 'tool'), { 'h.md': 'here\n' });
+    applyFiles(join(a.repo, 'shared', 'skills', 'tool'), { 'h.md': 'by hand\n' });
+    upstream(path, 'theirs\n');
+    const said = nomad(a, ['pull']);
+    expect(said).toContain(`moved 1 file out of the way in the sync repo, as another machine`);
+    const [, dir] = /What was there is saved in (\S+)/.exec(said)!;
+    expect(readFileSync(join(dir, path), 'utf8')).toBe('by hand\n');
+  });
+
   it('names what a pull removes from the folders it mirrors', () => {
     const said = nomad(a, ['pull']);
     expect(said).toContain('removed 2 files that nomad keeps private');
