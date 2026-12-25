@@ -332,6 +332,16 @@ it('does not touch a file that is only in the sync repo, and stops', async () =>
   expect(existsSync(join(w.repo, 'shared/rules/same.private'))).toBe(true);
 });
 
+it('leaves it to git to complain when the branch follows no remote', async () => {
+  setUp(RULES);
+  applyFiles(w.proj, { 'CLAUDE.md': 'x\n' });
+  await holdWhile({ '.gitignore': null });
+  w.upstream({ [`${EXTRAS}/CLAUDE.md`]: 'theirs\n' });
+  await expect(clear(false)).rejects.toThrow('same name as a private file here');
+  g(['branch', '--unset-upstream'], w.repo);
+  await expect(clear(false)).resolves.toBeUndefined();
+});
+
 it('checks what an unfinished run brought against the state before it', async () => {
   setUp(RULES);
   const { noteHidden } = await import('./held-rebase.ts');
