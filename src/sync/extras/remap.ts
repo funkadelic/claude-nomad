@@ -1,5 +1,5 @@
 import { existsSync, lstatSync, mkdirSync, rmSync } from 'node:fs';
-import { join, relative, sep } from 'node:path';
+import { dirname, join, relative, sep } from 'node:path';
 
 import { repoHome } from '../../core/config.ts';
 import {
@@ -28,7 +28,13 @@ import { isLiveLink, keepUpstream, pushFiles, unsentRemovals } from '../synced-a
 import { blobsEver } from '../synced-history.ts';
 import { reportRemovals } from '../synced-report.ts';
 import { recordApplied } from '../synced-record.ts';
-import { hasRealFolder, pullRoot, type SyncedRoot } from '../synced-roots.ts';
+import {
+  hasRealFolder,
+  isOwnLink,
+  pullRoot,
+  upstreamFiles,
+  type SyncedRoot,
+} from '../synced-roots.ts';
 import { keepPrivate } from '../synced-private.ts';
 import { idsOnDisk, readForPull, readSynced, type SyncedState } from '../synced-state.ts';
 
@@ -66,8 +72,25 @@ function runExtrasOp(
   return { ...counts, done: dryRun ? [] : items, would: dryRun ? items : [] };
 }
 
+/**
+ * Whether the project's `.claude` is the synced copy itself, as in a project folder that is a link to
+ * its synced folder. A `.claude` that is only a link to it is not: a pull puts a real folder there.
+ */
+function isSyncedCopy(root: SyncedRoot, repo: string): boolean {
+  const own = join(repo, root.repo);
+  return (
+    leadsTo(dirname(root.local), dirname(own)) || (hasRealFolder(root) && leadsTo(root.local, own))
+  );
+}
+
 /** Push one project's `.claude`. Returns `false` when this machine has no real folder to send. */
 function pushClaude(root: SyncedRoot, synced: SyncedState, ts: string, dryRun: boolean): boolean {
+  const isThere = lstatSync(root.local, { throwIfNoEntry: false }) !== undefined;
+  if (isThere && isSyncedCopy(root, synced.repo)) {
+    // Stops at a link in place of a folder above the copy.
+    upstreamFiles(root, synced);
+    return true;
+  }
   if (hasRealFolder(root)) {
     if (!dryRun) backupRepoWrite(join(synced.repo, root.repo), ts, synced.repo);
     pushFiles(root, synced, ts, dryRun);
@@ -79,7 +102,7 @@ function pushClaude(root: SyncedRoot, synced: SyncedState, ts: string, dryRun: b
     warn(
       `${escapeUnsafe(root.local)} is a link to the sync repo's own copy, so push ${dryRun ? 'would send' : 'sends'} what changed there as it is, without comparing it with other machines${next}`,
     );
-  } else if (lstatSync(root.local, { throwIfNoEntry: false }) !== undefined) {
+  } else if (isThere) {
     warn(
       `${escapeUnsafe(root.local)} is a link or a file, not a real folder, so push ${dryRun ? 'would send' : 'sent'} nothing from it. Put the real folder there, then push again.`,
     );
@@ -111,8 +134,10 @@ function pushClaude(root: SyncedRoot, synced: SyncedState, ts: string, dryRun: b
  *   allow-list gate (`enforceAllowList`) remains the security boundary.
  * - `.claude`: `pushFiles` sends what changed or was deleted here and keeps what another
  *   machine synced. Never-sync names are left out and removed from the repo folder.
- * - Root files (`CLAUDE.md`): replaced in the repo, unless the file is a link to its own copy
- *   there. Stops when that copy is lost (`assertNotLost`).
+ * - Root files (`CLAUDE.md`): replaced in the repo. Stops when the file is a link to its own copy
+ *   there and that is lost (`assertNotLost`).
+ *
+ * What is a link to its own synced copy, or in a project folder that is one, is not copied.
  *
  * @param ts - backup timestamp namespace.
  * @param opts.dryRun - when `true`, collect `wouldPush` without mutating.
@@ -154,13 +179,14 @@ export function remapExtrasPush(
         return pushClaude(claudeExtraRoot(logical, localRoot, v.map), synced, ts, dryRun);
       }
       if (!existsSync(src)) return false;
-      const isPlanning = dirname === '.planning';
       // An edit to the synced copy itself is already there.
-      if (dryRun || (!isPlanning && leadsTo(src, dst))) return true;
+      if (dryRun || leadsTo(src, dst)) return true;
       backupRepoWrite(dst, ts, repo);
       const deny = extrasDenySet(dirname);
-      if (isPlanning) copyExtrasOverlayFiltered(src, dst, deny);
-      else replaceWhole(dst, (tmp) => copyExtrasFiltered(src, tmp, deny));
+      if (dirname === '.planning') {
+        const isOwn = (rel: string): boolean => isOwnLink(join(src, rel), join(dst, rel));
+        copyExtrasOverlayFiltered(src, dst, deny, isOwn);
+      } else replaceWhole(dst, (tmp) => copyExtrasFiltered(src, tmp, deny));
       return true;
     },
   );
@@ -277,7 +303,9 @@ export function remapExtrasPull(
       if (!existsSync(src)) return false;
       const root = dirname === '.claude' ? claudeExtraRoot(logical, localRoot, v.map) : undefined;
       if (root !== undefined && isLinkedHome(root)) return false;
-      if (dryRun) return true;
+      const isSame = root === undefined ? leadsTo(dst, src) : isSyncedCopy(root, repo);
+      // A linked root file is not left out: it gets a real file in its place.
+      if (dryRun || (isSame && dirname !== 'CLAUDE.md')) return true;
       const isRootExcluded = (name: string): boolean =>
         root?.isOwned(name) === true || extrasRootExcluder(dirname)(name);
       // Snapshot the host-side dst BEFORE the copy step touches it. Anchor on

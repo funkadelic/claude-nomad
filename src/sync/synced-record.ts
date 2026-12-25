@@ -19,6 +19,7 @@ import { buildManifest, writeManifest, type ManifestEntry } from './manifest.ts'
 import { pruneEmptyDirs } from './remap.mirror.ts';
 import { escapeUnsafe } from './settings-classify.ts';
 import { skillsRoot } from './skills-sync.ts';
+import { isLiveLink } from './synced-apply.ts';
 import { fileCount, nameList } from './synced-report.ts';
 import { ABSENT, contentOf, isCache, UNKNOWN, type SyncedRow } from './synced-decide.ts';
 import { planFiles } from './synced-files.ts';
@@ -141,14 +142,16 @@ export type After = {
   only?: SyncedRoot;
 };
 
-/** Whether nothing, or a link, is where the folder should be. */
-function isAway(root: SyncedRoot): boolean {
+/** Whether nothing, a link, or the sync repo's own copy is where the folder should be. */
+function isAway(root: SyncedRoot, state: SyncedState): boolean {
   const st = lstatSync(root.local, { throwIfNoEntry: false });
-  return st === undefined || st.isSymbolicLink();
+  return st === undefined || st.isSymbolicLink() || isLiveLink(root, state);
 }
 
 /**
- * Entries to keep as they are: of folders that are away, or that are not recorded this time.
+ * Entries to keep: of folders that are away, or that are not recorded this time. Where the sync
+ * repo's own copy is in the folder's place, a real folder put there later may never have had the
+ * files, so its entries no longer let a push take a missing file for deleted.
  *
  * @param only - The folders recorded this time, when others may have entries too.
  */
@@ -160,19 +163,25 @@ function oldEntries(
   const isKept = (key: string): boolean =>
     away.some(({ root }) => isIn(root, key)) ||
     (only !== undefined && !only.some(({ root }) => isIn(root, key)));
+  const live = away.filter(({ root }) => isLiveLink(root, state));
   // Entries come from a file anybody can edit; `planFiles` skips those of the wrong type. Read anew,
   // as a pull records one folder after the other with the same state.
   return Object.fromEntries(
-    Object.entries(readRecord(state.firstCommit) ?? {}).filter(
-      (e): e is [string, ManifestEntry] => Boolean(e[1]) && isKept(e[0]),
-    ),
+    Object.entries(readRecord(state.firstCommit) ?? {})
+      .filter((e): e is [string, ManifestEntry] => Boolean(e[1]) && isKept(e[0]))
+      .map(([key, entry]) => [
+        key,
+        live.some(({ root }) => isIn(root, key))
+          ? { ...entry, hash: UNKNOWN, mine: entry.mine ?? entry.hash }
+          : entry,
+      ]),
   );
 }
 
 /**
  * Record what each file was here and in the upstream commit at this sync. A file that differs keeps
- * its old entry, and one gone from both sides loses it. A folder that is missing here, or a link,
- * keeps all of its entries, as it may come back. Call it only after a push reached the remote, after
+ * its old entry, and one gone from both sides loses it. A folder that is away (`isAway`) keeps
+ * its entries, as it may come back. Call it only after a push reached the remote, after
  * a push with nothing to send, or after a pull was applied. Without a path-map.json only the
  * folders known without it are recorded, and the rest of the record stays. A failure warns and never
  * throws.
@@ -186,7 +195,7 @@ export function recordSynced(map: PathMap | null, { ts, synced, only }: After = 
     if (state.firstCommit === '') return;
     const [away, folders] = [true, false].map((is) =>
       (only === undefined ? recordedRoots(map) : [{ root: only }]).filter(
-        ({ root }) => isAway(root) === is,
+        ({ root }) => isAway(root, state) === is,
       ),
     );
     const plans = folders.map(({ root }) => planFiles(root, state));
