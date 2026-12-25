@@ -48,8 +48,10 @@ describe.skipIf(!canPush)('another version of .planning files and CLAUDE.md', ()
     edit(a, '1\n');
     expect(isNaming(nomad(a, ['push']))).toBe(false);
     nomad(b, ['pull']);
-    edit(b, 'b\n');
+    // Another length: on native Windows, git can miss an edit in the same second that keeps the size.
+    edit(b, 'theirs\n');
     expect(isNaming(nomad(b, ['push']))).toBe(false);
+    expect(inOrigin()).toEqual(['theirs', 'theirs']);
   });
 
   it('is named once by a push without a pull, and first by a dry run', () => {
@@ -76,7 +78,7 @@ describe.skipIf(!canPush)('another version of .planning files and CLAUDE.md', ()
     allow();
     // Its commit waits for the user, so this one sends nothing.
     expect(isNaming(nomad(a, ['push']))).toBe(false);
-    expect(inOrigin()).toEqual(['b', 'b']);
+    expect(inOrigin()).toEqual(['theirs', 'theirs']);
   });
 
   it('is not named for own edits with the record of an older nomad, nor for private files', () => {

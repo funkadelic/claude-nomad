@@ -30,6 +30,8 @@ async function push(isRecorded = true, subject = 'chore: sync from test-host'): 
   const synced = readSynced(w.repo);
   remapExtrasPush(`push-${runs++}`, { synced });
   expect(preview.replaced).toEqual(synced.replaced);
+  // Git then compares every file by content. By size and time it can miss an edit on native Windows.
+  g(['read-tree', 'HEAD'], w.repo);
   g(['add', '-A'], w.repo);
   g(['commit', '-q', '--allow-empty', '-m', subject], w.repo);
   g(['push', '-q'], w.repo);
