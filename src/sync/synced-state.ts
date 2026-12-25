@@ -89,6 +89,15 @@ const ask = (repo: string, args: readonly string[]): string =>
 const configValue = (repo: string, key: string): string =>
   ask(repo, ['config', '--default', '', '--get', key]).trim();
 
+/** `core.autocrlf` as `input`, `true` or `false`, also when it is spelled `yes` or `1`. */
+function autocrlfOf(repo: string): string {
+  const read = (...type: string[]): string =>
+    ask(repo, ['config', ...type, '--default', 'false', '--get', 'core.autocrlf']).trim();
+  // Not `--type=bool-or-str`, which older git does not have.
+  const value = read().toLowerCase();
+  return value === 'input' ? value : read('--type=bool');
+}
+
 /** Whether the branch's upstream commit is known here. */
 function hasUpstream(repo: string): boolean {
   try {
@@ -245,8 +254,6 @@ export function readSynced(repo: string): SyncedState {
   if (!hasUpstream(repo) && isRemoteEmpty(repo)) return state;
   const config = (key: string, fallback: string, ...type: string[]): string =>
     ask(repo, ['config', ...type, '--default', fallback, '--get', key]).trim();
-  // Not `--type=bool-or-str`, which older git does not have.
-  const crlf = config('core.autocrlf', 'false').toLowerCase();
   const roots = ask(repo, ['rev-list', '--max-parents=0', '@{u}']).trim().split('\n');
   roots.sort((a, b) => a.localeCompare(b));
   const firstCommit = roots.join(' ');
@@ -257,7 +264,7 @@ export function readSynced(repo: string): SyncedState {
     modes,
     ...readTheirs(repo, modes),
     record: readRecord(firstCommit),
-    autocrlf: crlf === 'input' ? crlf : config('core.autocrlf', 'false', '--type=bool'),
+    autocrlf: autocrlfOf(repo),
   };
 }
 
@@ -271,6 +278,20 @@ export function readForPull(repo: string): SyncedState {
     );
     return { ...emptyState(repo), isFailed: true };
   }
+}
+
+/** Those of `files` with the content of their git blob, also when only the line endings differ. */
+export function withBlob<T extends { abs: string; path: string; blob: string }>(
+  repo: string,
+  files: T[],
+): T[] {
+  if (files.length === 0) return [];
+  // Without modes, an id is this prefix and the blob for every kind of file.
+  const state = { ...emptyState(repo), modes: false, autocrlf: autocrlfOf(repo) };
+  const idOf = ({ blob }: T): string => `100644 ${blob}`;
+  const wanted = files.map((f) => ({ abs: f.abs, repoPath: f.path, wanted: [idOf(f)] }));
+  const ids = idsOnDisk(state, wanted);
+  return files.filter((f, i) => ids[i].includes(idOf(f)));
 }
 
 /** Repo paths whose CRLF line endings git turns into LF when it stores the file. */

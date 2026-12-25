@@ -21,6 +21,7 @@ import { escapeUnsafe } from '../sync/settings-classify.ts';
 import { isSameContent } from '../sync/synced-clean.ts';
 import { fileCount, nameList } from '../sync/synced-report.ts';
 import { detectWedge, unmergedIndexPresent } from './pull/wedge.ts';
+import { clearTheWay } from './held-clash.ts';
 import { bytes, commitsOf, listBytes, textOf } from './repo-names.ts';
 import {
   attempt,
@@ -319,15 +320,18 @@ function report(repo: string, saved: Saved, isDone: boolean): void {
  * @param ts - Backup timestamp of this run.
  * @param pull - Arguments of the `git pull`.
  * @param run - Runs git in the sync repo and throws when it fails.
+ * @param isPush - Whether nothing here is replaced after the pull; see {@link clearTheWay}.
  */
 export function pullSaving(
   repo: string,
   ts: string,
   pull: string[],
   run: (args: string[]) => void,
+  isPush = false,
 ): void {
   // The pull looks up in the reflog where a rewritten remote branch was before.
   run(['-c', 'core.logAllRefUpdates=true', 'fetch']);
+  clearTheWay(repo, isPush, ts);
   // Not covered is what changes between here and the pull, seconds at most: a file with the name of
   // one here that another machine pushes, and an edit here to a file that was just saved.
   savingReplaced(repo, ts, ['HEAD', 'FETCH_HEAD', '@{u}'], () => run(pull));

@@ -103,26 +103,34 @@ export function ignoreRules(
   repoPaths: string[],
   changed: ReadonlyMap<string, Buffer | undefined>,
 ): Map<string, string> {
-  const rules = new Map<string, string>();
-  // Without its own .git, git would answer for a repo further up.
-  if (repoPaths.length === 0 || !existsSync(join(state.repo, '.git'))) return rules;
-  const textOf = (path: string): Buffer | undefined => {
+  return rulesFrom(state.repo, repoPaths, (path) => {
     if (!path.startsWith(`${folder}/`)) return rulesOnDisk(join(state.repo, path));
     return changed.has(path) ? changed.get(path) : upstreamRules(state, path);
-  };
+  });
+}
+
+/** `ignoreRules` with the text of each `.gitignore` from `textOf`, by its repo path. */
+export function rulesFrom(
+  repo: string,
+  repoPaths: string[],
+  textOf: (path: string) => Buffer | undefined,
+): Map<string, string> {
+  const rules = new Map<string, string>();
+  // Without its own .git, git would answer for a repo further up.
+  if (repoPaths.length === 0 || !existsSync(join(repo, '.git'))) return rules;
   const dir = mkdtempSync(join(tmpdir(), 'nomad-ignore-'));
   try {
     for (const parent of new Set(repoPaths.flatMap((p) => parentsOf(p.split('/').join(sep))))) {
       const path = join(parent, '.gitignore');
       const text = textOf(path.split(sep).join('/'));
-      if (text === undefined) continue;
+      // Also without rules: a rule like `name/` only hides what git sees is a folder.
       mkdirSync(join(dir, parent), { recursive: true });
-      writeFileSync(join(dir, path), text);
+      if (text !== undefined) writeFileSync(join(dir, path), text);
     }
     // Four fields per path: source, line, pattern, path. A `!` pattern is one that shows the path.
     const fields = orStop(
-      state.repo,
-      () => checkIgnore(state.repo, dir, repoPaths, [], ['-v']) ?? die('git check-ignore'),
+      repo,
+      () => checkIgnore(repo, dir, repoPaths, [], ['-v']) ?? die('git check-ignore'),
     );
     for (let i = 0; i < fields.length; i += 4) {
       if (!fields[i + 2].startsWith('!')) rules.set(fields[i + 3].slice(2), fields[i]);

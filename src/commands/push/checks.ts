@@ -211,7 +211,8 @@ export function assertNotWedged(repo: string): void {
  * marker text, silently pushing conflict markers into shared config that
  * every other host parses.
  *
- * The first push to an empty `origin` skips the pull; see `prepareFirstPush`.
+ * The first push to an empty `origin` skips the pull; see `prepareFirstPush`. A private file with the
+ * name of one another machine shares can also stop it first; the message says what to do.
  *
  * `cmdPull` may adopt the same helper in a future refactor.
  *
@@ -228,9 +229,10 @@ export function rebaseBeforePush(
   // First push to an empty remote: nothing to pull, so skip the rebase.
   if (prepareFirstPush(repo, dryRun)) return;
   try {
-    pullSaving(repo, ts, ['pull', '--rebase', '--autostash'], (args) => {
+    const run = (args: string[]): void => {
       execFileSync('git', args, { cwd: repo, stdio: ['ignore', 'pipe', 'pipe'] });
-    });
+    };
+    pullSaving(repo, ts, ['pull', '--rebase', '--autostash'], run, true);
   } catch (err) {
     if (err instanceof NomadFatal) throw err;
     const e = err as NodeJS.ErrnoException & { stderr?: Buffer };

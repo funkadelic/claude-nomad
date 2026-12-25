@@ -2,19 +2,13 @@
  * Keeps private files out of every push after another machine removes the `.gitignore` rule that
  * hid them. Shared folders are links into the sync repo, so the file there is the only copy: this
  * module leaves it out of the commit and does not move or delete it. A list in the repo's git folder
- * remembers which files. `save-replaced.ts` saves their content before git replaces one. If
- * the path is in git after that, a push sends later changes to it like those to any other file.
+ * remembers which files; `held-rebase.ts` fills it. `save-replaced.ts` saves their content before git
+ * replaces one. While a listed file has the name of another machine's, `held-clash.ts` stops the
+ * command. If the path is in git after that, a push sends later changes to it like those to any
+ * other file.
  */
 
-import {
-  existsSync,
-  lstatSync,
-  mkdirSync,
-  readFileSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from 'node:fs';
+import { lstatSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 
 import { errorText } from '../core/error-text.ts';
@@ -30,7 +24,7 @@ import {
 } from '../core/utils.ts';
 import { escapeUnsafe } from '../sync/settings-classify.ts';
 import { nameList } from '../sync/synced-report.ts';
-import { classifyWedge } from './pull/wedge.ts';
+import { heldFiles, inGitForm, trackedFiles } from './local-copies.ts';
 import { notingStaged } from './save-staged.ts';
 
 /** Run a git command that stages files, with `input` on its stdin. */
@@ -50,7 +44,7 @@ export type PushStatus = {
 };
 
 /** Where the list is. Git's own folder is never pushed. */
-const listPath = (repo: string, env?: Env): string => {
+export const listPath = (repo: string, env?: Env): string => {
   const git = join(repo, '.git');
   // Only in a linked work tree is `.git` a file.
   if (statSync(git, { throwIfNoEntry: false })?.isFile() !== true) {
@@ -61,7 +55,7 @@ const listPath = (repo: string, env?: Env): string => {
 };
 
 /** Any failure stops the command before it can send a private file. */
-function orStop<T>(repo: string, step: () => T): T {
+export function orStop<T>(repo: string, step: () => T): T {
   try {
     return step();
   } catch (err) {
@@ -80,13 +74,13 @@ const toLine = (path: string): string =>
   /[\x00-\x1f]|^["\s]|\s$/.test(path) ? JSON.stringify(path) : path;
 
 /** A repo path without the slash git puts after a folder. */
-const bare = (path: string): string => path.replace(/\/$/, '');
+export const bare = (path: string): string => path.replace(/\/$/, '');
 
 /** A function that finds which of `entries` a repo path is, or is inside. The outermost one wins. */
-function finder(entries: string[]): (path: string) => string | undefined {
-  const byPath = new Map(entries.map((entry) => [bare(entry), entry]));
+export function finder(entries: string[]): (path: string) => string | undefined {
+  const byPath = new Map(entries.map((entry) => [inGitForm(bare(entry)), entry]));
   return (path) => {
-    const parts = bare(path).split('/');
+    const parts = inGitForm(bare(path)).split('/');
     const at = parts.findIndex((_, i) => byPath.has(parts.slice(0, i + 1).join('/')));
     return at < 0 ? undefined : byPath.get(parts.slice(0, at + 1).join('/'));
   };
@@ -104,7 +98,9 @@ export function readList(repo: string, env?: Env): string[] {
     const text = new TextDecoder('utf-8', { fatal: true }).decode(readFileSync(path));
     if (text.includes('\0')) throw new Error('UTF-16');
     const lines = text.split(/\r?\n/).filter(Boolean);
-    return lines.map((line) => (line.startsWith('"') ? String(JSON.parse(line)) : line));
+    const entries = lines.map((line) => (line.startsWith('"') ? String(JSON.parse(line)) : line));
+    // No file in the repo has such a path, and it must not lead out of it.
+    return entries.filter((entry) => bare(entry) !== '' && !entry.split('/').includes('..'));
   } catch (err) {
     // Looked at only now, so there is no check before the read. A link whose target is gone is there.
     const isMissing = (err as NodeJS.ErrnoException).code === 'ENOENT';
@@ -117,72 +113,20 @@ export function readList(repo: string, env?: Env): string[] {
 
 /**
  * Replace the list in one step, so a stopped run leaves the old or the new one. An entry inside
- * another is left out: deleting the line of one would not share the file.
+ * another is left out, as deleting the line of one would not share the file. One in git is not:
+ * the line of its folder does not hold it.
  */
-function writeList(repo: string, entries: string[]): void {
+export function writeList(repo: string, entries: string[]): void {
   const path = listPath(repo);
   if (entries.length === 0) return rmSync(path, { force: true });
   mkdirSync(dirname(path), { recursive: true });
   const tmp = `${path}.tmp.${process.pid}`;
   const find = finder(entries);
-  const outer = entries.filter((entry) => find(entry) === entry);
+  const isInner = (entry: string): boolean => find(entry) !== entry;
+  const tracked = entries.some(isInner) ? trackedFiles(repo) : new Set<string>();
+  const outer = [...new Set(entries)].filter((entry) => !isInner(entry) || tracked.has(entry));
   writeFileSync(tmp, outer.map((entry) => `${toLine(entry)}\n`).join(''));
   renameAtomicRetry(tmp, path);
-}
-
-/** What git ignores, a folder as one path with a slash at the end if a rule hides all of it. */
-const hiddenIn = (repo: string): string[] =>
-  gitStatusPorcelainZ(repo, { untrackedAll: true, noRenames: true, ignored: true })
-    .split('\0')
-    .filter((record) => record.startsWith('!!'))
-    .map((record) => record.slice(3));
-
-/** The hidden files in one hidden folder, one by one. */
-const filesIn = (repo: string, folder: string): string[] => {
-  const list = ['ls-files', '-z', '--others', '--ignored', '--exclude-standard'];
-  const files = gitCaptureRaw(['--literal-pathspecs', ...list, '--', folder], repo);
-  return files.split('\0').filter(Boolean);
-};
-
-/**
- * Add everything git ignores now to the list. Call it before anything that can bring another
- * machine's `.gitignore`: a run stopped after that must not lose what was private.
- *
- * @param shared - Hidden copies whose rule the user removed on this machine, so not private.
- */
-export function noteHidden(repo: string, shared: string[] = []): void {
-  orStop(repo, () => {
-    const hasShared = (folder: string): boolean =>
-      folder.endsWith('/') && shared.some((path) => path.startsWith(folder));
-    const hidden = hiddenIn(repo).flatMap((path) => (hasShared(path) ? filesIn(repo, path) : path));
-    const all = new Set([...readList(repo), ...hidden]);
-    for (const path of shared) all.delete(path);
-    writeList(repo, [...all]);
-  });
-}
-
-/**
- * Run `rebase` and remember the files it exposes: those git ignored before it and not after.
- *
- * @param shared - See {@link noteHidden}.
- */
-export function rebaseHolding(repo: string, shared: string[], rebase: () => void): void {
-  if (!existsSync(join(repo, '.git'))) return rebase();
-  noteHidden(repo, shared);
-  try {
-    rebase();
-  } finally {
-    // Stopped halfway, the rules are not final: keep the whole list for the next run.
-    if (classifyWedge(repo) === null) {
-      orStop(repo, () => {
-        const isHidden = finder(hiddenIn(repo));
-        writeList(
-          repo,
-          readList(repo).filter((entry) => isHidden(entry) === undefined),
-        );
-      });
-    }
-  }
 }
 
 /** Read the sync repo's status, with the held files set apart. A file in a commit is not held. */
@@ -267,7 +211,12 @@ function addAll(repo: string, run: RunGit, env: Env): void {
  */
 function foldHeld(entries: string[], held: Set<string>, tracked: string[]): string[] {
   const find = finder(entries);
-  const mixed = new Set(tracked.filter((path) => !held.has(path)).map(find));
+  // Git would not find an entry with another form of an accent than its own.
+  const isRespelled = (path: string): boolean => !`${path}/`.startsWith(`${bare(find(path)!)}/`);
+  const mixed = new Set([
+    ...tracked.filter((path) => !held.has(path)).map(find),
+    ...[...held].filter(isRespelled).map(find),
+  ]);
   return [
     ...entries.filter((entry) => !mixed.has(entry)).map(bare),
     ...[...held].filter((path) => mixed.has(find(path))),
@@ -279,12 +228,22 @@ export function wouldHold(repo: string, paths: string[]): string[] {
   const list = readList(repo);
   if (list.length === 0) return [];
   const find = finder(list);
-  const tracked = orStop(repo, () => new Set(gitCaptureRaw(['ls-files', '-z'], repo).split('\0')));
+  const tracked = orStop(repo, () => trackedFiles(repo));
   return paths.filter((path) => find(path) !== undefined && !tracked.has(path));
 }
 
-/** Name the held files and say how to share them. */
-export function reportHeld(repo: string, { entries }: PushStatus, dryRun: boolean): void {
+/** The list entries that hold files here which push has not copied into the sync repo yet. */
+function heldHere(repo: string): string[] {
+  const list = readList(repo);
+  if (list.length === 0) return [];
+  const find = finder(list);
+  const paths = orStop(repo, () => heldFiles(repo, list)).map(({ path }) => path);
+  return wouldHold(repo, paths).map((path) => find(path)!);
+}
+
+/** Name the held files and say how to share them. A dry run copies nothing, so it looks here too. */
+export function reportHeld(repo: string, held: PushStatus, dryRun: boolean): void {
+  const entries = [...new Set([...held.entries, ...(dryRun ? heldHere(repo) : [])])];
   if (entries.length === 0) return;
   const what =
     entries.length === 1

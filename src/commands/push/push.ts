@@ -4,8 +4,11 @@ import { join } from 'node:path';
 import { allSharedLinks, backupBase, HOST, manifestPath, repoHome } from '../../core/config.ts';
 import { copyStep } from './copy-step.ts';
 import { updateHomeCopies } from './home-copy.ts';
-import { computeConfigHash, readManifest } from './manifest.ts';
-import { readPushStatus, rebaseHolding, reportHeld } from '../held-files.ts';
+import { computeConfigHash, type Manifest, readManifest } from './manifest.ts';
+import { type PushStatus, readPushStatus, reportHeld } from '../held-files.ts';
+import { dropHeldCopies } from '../held-clash.ts';
+import { forgetHeld } from '../local-copies.ts';
+import { checkAtStart, rebaseHolding } from '../held-rebase.ts';
 import { assertPushPrivate } from './privacy-gate.ts';
 import { loadSelectionForPush } from './selection.ts';
 import { enforceAllowList } from './allowlist.ts';
@@ -295,6 +298,13 @@ export async function runPushCore(
   }
 }
 
+/** Name the private files this push holds, and leave nothing that would send one later. */
+function settleHeld(repo: string, held: PushStatus, manifest: Manifest, dryRun: boolean): void {
+  reportHeld(repo, held, dryRun);
+  forgetHeld(repo, held.entries, manifest);
+  if (!dryRun) dropHeldCopies(repo, held);
+}
+
 /**
  * The push itself. Split out so that {@link runPushCore} can name dropped staged versions at the end.
  *
@@ -335,6 +345,7 @@ async function pushSteps(
   // Before anything reads the map or a .gitignore: they may hold conflict markers.
   assertNotWedged(repo);
   assertTracked(repo);
+  checkAtStart(repo, true);
   // Compute the config identity hash and read the prior manifest. A missing or
   // malformed manifest is treated as a cold start (full rescan). Load the
   // path-map now so the same instance drives both selection and allow-list
@@ -356,7 +367,7 @@ async function pushSteps(
   // now): surfaces remote conflicts against the user's committed state, not
   // against in-flight remapPush copies. Runs under dryRun too so the network round-trip mirrors a real push.
   withSpinner('Rebasing onto origin', () =>
-    rebaseHolding(repo, left, () => rebaseBeforePush(repo, dryRun, ts)),
+    rebaseHolding(repo, left, () => rebaseBeforePush(repo, dryRun, ts), true),
   );
   dropUnmappedCopies(repo, left, ts);
   // Before the copies below, so that only what the user staged can differ from the file on disk.
@@ -420,7 +431,7 @@ async function pushSteps(
   // lets the existing allow-list accept them while keeping the gate order.
   const found = readPushStatus(repo);
   const { status } = found;
-  reportHeld(repo, found, dryRun);
+  settleHeld(repo, found, newManifest, dryRun);
   // REAL-PUSH-ONLY early return: a dry-run copies nothing into shared/, so an
   // empty status is the normal headline case (clean repo, new mapped
   // sessions) and must still reach the dry-run preview below.

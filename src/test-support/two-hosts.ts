@@ -70,11 +70,16 @@ export const inOrigin = (file: string, claude = CLAUDE): (string | undefined)[] 
 export const both = (content: string | undefined): (string | undefined)[] => [content, content];
 
 /** Run nomad as on native Windows. Only the platform value is faked, not the file system. */
-export const asWindows = (h: Host, ...args: string[]): string => {
+export const asWindows = (h: Host, ...args: string[]): string => runAsWindows(h, args);
+
+/** `asWindows` that expects `status`. */
+export const runAsWindows = (h: Host, args: string[], status = 0): string => {
   const script = "Object.defineProperty(process, 'platform', { value: 'win32' });";
   const preload = ['--import', `data:text/javascript,${encodeURIComponent(script)}`];
-  const r = runNomad({ ...h, env: { ...h.env, USERPROFILE: h.home } }, args, preload);
-  expect(r.status, r.stdout + r.stderr).toBe(0);
+  // Without TEMP, `tmpdir()` finds no folder on another system.
+  const env = { ...h.env, USERPROFILE: h.home, TEMP: tmpdir() };
+  const r = runNomad({ ...h, env }, args, preload);
+  expect(r.status, r.stdout + r.stderr).toBe(status);
   return r.stdout + r.stderr;
 };
 

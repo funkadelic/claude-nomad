@@ -329,7 +329,10 @@ On macOS, Linux and WSL2, `~/.claude/commands` and the other shared folders are 
 repo. A file that a `.gitignore` hides there is not sent. If another machine removes or changes that
 rule, push still keeps your file out, this time and every later time, and names it. Everything else
 is sent as usual. The same goes for any other file in the sync repo folder that Git ignored until
-then.
+then, and for the files push copies there: skills, sessions, memory files, a project's `.claude`,
+`.planning` and `CLAUDE.md`, and shared folders on native Windows. A new file counts too, even if
+you have not pushed since you made it. Push says nothing about a file that a `.gitignore` in the
+same skill, `.claude` folder or native Windows shared folder on this machine still hides.
 
 Nomad keeps the names in a list on this machine, the file `.git/info/nomad-private` in the sync repo
 folder:
@@ -338,21 +341,37 @@ folder:
   that ends with `/` stands for a whole folder.
 - **To keep a file private without the message,** add a rule for it to a `.gitignore` again.
 
+If you delete a file on the list, keep its line. Without the line, `nomad sync` can bring back and send
+the copy that the sync repo folder still has.
+
 A dry run updates the list too, because it also brings in changes from other machines.
 
-Another machine can also send a file with the same name and folder as your private one. On native
-Windows yours stays as it is. On macOS, Linux and WSL2, if the contents differ, the next pull or push
-replaces yours, also with `--dry-run`. Nomad saves your version first, names the file and says where
-the copy is. If it cannot save a copy, it stops before anything is replaced. From then on
-the file is a shared one: changes you make to it are sent to your other machines. To use your own
-version again, copy it back under another name. To keep it private, add that name to a `.gitignore`
-first.
+Another machine can also share a file with the same name and folder as your private one, but with
+other content. Push, pull and sync then stop with exit code 1, also with `--dry-run`. They name your
+files, or the first ten of them, and change neither version. The next run stops again until you
+choose:
 
-If you remove the rule on this machine yourself, nomad takes that as your wish to share the file, and
-the next push sends it. The list goes by name, so a file you rename counts as a new one. It also
-covers only what nomad itself brings in: after a `git pull` by hand in the sync repo, check
-`git status` there before you push. A file whose rule was already gone before this version of nomad
-first ran here is not on the list, so it is sent like any other file.
+- **To get the other version,** move your file out of the synced folder and run `nomad pull`.
+- **To replace the other version with yours,** do what the message says. If push stopped, that is
+  mostly to delete the line of the file in the list and push again. Otherwise get the other version
+  first, then copy yours back over it and push.
+
+From then on the file is a shared one: changes you make to it are sent to your other machines. The
+same goes for a private file where the other machine has a folder, or the other way round. A private
+file in a skill, a project's `.claude` or a native Windows shared folder that a `.gitignore` in that
+folder on this machine still hides stops nothing: it stays as it is, and so does the other version.
+
+A pull that finishes makes the files it syncs in your skills and each project's `.claude` the same as
+in the sync repo. Files that a `.gitignore` there hides stay as they are. If the pull removes a
+private file nomad keeps on the list, it saves the file first, names it and says where the copy
+is.
+
+If you remove the rule on this machine yourself, nomad takes that as your wish to share the file,
+and the next push sends it. If another machine removes the rule before that push, nomad may still
+keep the file out and name it: delete its line in the list. The list goes by name, so a file you
+rename counts as a new one. It also covers only what nomad itself brings in: after a `git pull` by
+hand in the sync repo, check `git status` there before you push. A file whose rule was already gone
+before this version of nomad first ran here is not on the list, so it is sent like any other file.
 
 ### When a push stops or is refused
 
