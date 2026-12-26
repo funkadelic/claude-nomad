@@ -84,7 +84,8 @@ describe('hiddenCopies', () => {
     const percent = { Tags: ['decoded:percent', 'decode-depth:1'] };
     const deep = { Tags: ['decoded:percent', 'decoded:base64', 'decode-depth:2'] };
     const mixed = { Tags: ['decoded:base64', 'decoded:percent', 'decode-depth:1'] };
-    for (const tags of [percent, deep, mixed]) {
+    const twice = { Tags: ['decoded:base64', 'decode-depth:2'] };
+    for (const tags of [percent, deep, mixed, twice]) {
       expect(look([own], { own: [found(1), found(1, tags)] })).toEqual(['own:1']);
     }
   });
