@@ -37,7 +37,7 @@ import {
 import { lexists } from '../../core/fs-presence.ts';
 import { backupExtrasWrite, backupRepoWrite } from '../../core/utils.fs.ts';
 import { warn } from '../../core/utils.ts';
-import { parentsOf } from '../remap.mirror.ts';
+import { parentsOf, TMP_SUFFIX } from '../remap.mirror.ts';
 import { obstruction } from '../remap.selective.ts';
 import { listFiles } from '../remap.size.ts';
 import { escapeUnsafe } from '../settings-classify.ts';
@@ -429,6 +429,9 @@ export function remapExtrasPull(
     //     every extra, not just `.planning`.
     (src, dst, target) => {
       const { dirname, logical, localRoot } = target;
+      // A pull that was killed can have left this. In `.planning` its own step removes them.
+      const isRootFile = dirname !== '.claude' && dirname !== '.planning';
+      if (isRootFile && !dryRun) attempt(() => rmSync(`${dst}${TMP_SUFFIX}`), undefined);
       const untouched = dryRun ? [] : pullable(synced, untouchedFiles(synced, target));
       // First, as the sync repo can have a folder in a file's place, or the other way round.
       applyUntouched(synced, target, untouched.filter(isGone), ts);

@@ -24,6 +24,7 @@ import {
   type SyncedWorld,
 } from '../../test-support/synced.ts';
 import { encodePath } from '../../core/utils.json.ts';
+import type * as nodeFs from 'node:fs';
 import type * as utilsFs from '../../core/utils.fs.ts';
 import type { SyncedState } from '../synced-state.ts';
 
@@ -425,6 +426,40 @@ describe('a push of files nobody edited here', () => {
     expect(gitOut(['status', '--porcelain'], w.repo)).toBe('');
   });
 
+  it('undoes only the files it names, although git reads their names as patterns', async () => {
+    here({ '.planning/[ab].md': '1\n', '.planning/a.md': '1\n' });
+    await push();
+    theirs({ '.planning/[ab].md': '2\n' });
+    w.rebase();
+    const stopped = { '.planning/[ab].md': 'stopped\n', '.planning/a.md': 'other\n' };
+    applyFiles(join(w.repo, EXTRAS), stopped);
+    const { readSynced } = await import('../synced-state.ts');
+    const { restoreUntouched, untouchedFiles } = await import('./untouched.ts');
+    const synced = readSynced(w.repo);
+    const target = { logical: 'p', localRoot: w.proj, dirname: '.planning' };
+    restoreUntouched(synced, untouchedFiles(synced, target));
+    const now = Object.keys(stopped).map((f) => readFileSync(join(w.repo, EXTRAS, f), 'utf8'));
+    expect(now).toEqual(['2\n', 'other\n']);
+  });
+
+  it('knows a version that only a merge brought, whatever git is set to show', async () => {
+    g(['config', 'log.diffMerges', 'off'], w.repo);
+    here({ 'CLAUDE.md': '1\n' });
+    await push();
+    w.upstreamEdit((clone) => {
+      g(['checkout', '-q', '-b', 'side'], clone);
+      applyFiles(join(clone, EXTRAS), { 'CLAUDE.md': '2\n' });
+      g(['commit', '-qam', 'side'], clone);
+      g(['checkout', '-q', '-'], clone);
+      g(['merge', '-q', '--no-ff', '-m', 'merge', 'side'], clone);
+    });
+    await pull();
+    expect(read('CLAUDE.md')).toBe('2\n');
+    theirs({ 'CLAUDE.md': '3\n' });
+    await pull();
+    expect(read('CLAUDE.md')).toBe('3\n');
+  });
+
   it.skipIf(isWin)('neither reads nor changes what a link in the sync repo leads to', async () => {
     here({ '.planning/x.md': '1\n', '.planning/gone.md': '1\n' });
     await push();
@@ -519,6 +554,46 @@ describe('a file another machine deleted from .planning', () => {
     expect(changes(0).at(-1)).toContain(
       `edit: ${join(w.proj, '.planning/last.md')}. Copies are in `,
     );
+    expect(changes(0).at(-1)).toContain('removed 1 file that was deleted');
+  });
+
+  it('stays while the sync repo has a file in place of the folder', async () => {
+    here({ '.planning/d/a.md': '1\n', '.planning/edited.md': '1\n' });
+    await push();
+    const pre = gitOut(['rev-parse', 'HEAD'], w.repo);
+    theirs({ '.planning': null });
+    theirs({ '.planning': 'a file\n' });
+    here({ '.planning/edited.md': 'edit\n' });
+    w.rebase();
+    const prePostHeads = { pre, post: gitOut(['rev-parse', 'HEAD'], w.repo) };
+    const { divergenceCheckExtras, remapExtrasPull } = await import('./extras.ts');
+    divergenceCheckExtras('dry', prePostHeads, true);
+    expect(changes(0)).toEqual([]);
+    // It stops with an error that depends on the platform.
+    const { attempt } = await import('./replaced.ts');
+    attempt(() => remapExtrasPull('stops', { prePostHeads }), undefined);
+    expect(['d/a', 'edited'].map((n) => read(`.planning/${n}.md`))).toEqual(['1\n', 'edit\n']);
+  });
+
+  it('leaves a folder that got a file while it was removed', async () => {
+    here({ '.planning/d/last.md': '1\n' });
+    await push();
+    vi.doMock('node:fs', async (importOriginal) => {
+      const fs = await importOriginal<typeof nodeFs>();
+      const rmSyncThenSave = (...args: Parameters<typeof fs.rmSync>): void => {
+        fs.rmSync(...args);
+        if (String(args[0]).endsWith('last.md')) here({ '.planning/d/new.md': 'new\n' });
+      };
+      return { ...fs, rmSync: rmSyncThenSave };
+    });
+    vi.resetModules();
+    try {
+      theirs({ '.planning/d/last.md': null });
+      await pull();
+    } finally {
+      vi.doUnmock('node:fs');
+    }
+    expect(['last', 'new'].map((n) => read(`.planning/d/${n}.md`))).toEqual([undefined, 'new\n']);
   });
 
   it('stays when it was deleted here too and then put back', async () => {
@@ -552,6 +627,14 @@ describe('a file another machine deleted from .planning', () => {
     await pull();
     expect(read('.planning/x.md')).toBeUndefined();
     expect(said.join('\n')).not.toContain('keeping locally-edited');
+  });
+
+  it('is counted in one message with others', async () => {
+    here({ '.planning/a.md': '1\n', '.planning/b.md': '1\n' });
+    await push();
+    theirs({ '.planning/a.md': null, '.planning/b.md': null });
+    await pull();
+    expect(changes(0).at(-1)).toContain('removed 2 files that were deleted');
   });
 
   it('is still known when it is a root file that came back in another version', async () => {
@@ -747,19 +830,37 @@ describe('an older version that is in the sync repo again', () => {
     await pull();
     expect(readBoth()).toEqual(['2\n', '2\n']);
     const paths = BOTH.map((f) => join(w.proj, f)).join(', ');
-    expect(said.join('\n')).toContain('an older version of 2 files again');
     expect(said.join('\n')).toContain(
-      `${paths}. What you have here stays, and your next push sends it again`,
+      `went back from the version here to an earlier one for 2 files: ${paths}. Two machines`,
     );
+    expect(said.join('\n')).toContain('What you have here stays, and your next push sends it. ');
     const synced = await push();
     expect([...synced.replaced].sort()).toEqual(BOTH.map((f) => `${EXTRAS}/${f}`));
     expect(synced).toMatchObject({ left: 0 });
     expect(BOTH.map(inOrigin)).toEqual(['2', '2']);
     const { reportPush } = await import('../synced-report.ts');
     reportPush(synced);
-    expect(said.join('\n')).toContain(`${paths}. Push sent yours again`);
+    expect(said.join('\n')).toContain('Push sent the version here. ');
     reportPush(synced, true);
-    expect(said.join('\n')).toContain(`${paths}. Push would send yours again`);
+    expect(said.join('\n')).toContain('Push would send the version here. ');
+  });
+
+  it('is named the same way on the machine that has the older one', async () => {
+    here(both('1\n'));
+    await push();
+    theirs(both('2\n'));
+    // As a machine without a record, which cannot tell that its copy is old.
+    rmSync(await recordPath());
+    await push();
+    theirs(both('2\n'));
+    await pull();
+    expect(readBoth()).toEqual(['1\n', '1\n']);
+    expect(said.join('\n')).toContain('went back from the version here to an earlier one for 2');
+    expect(said.join('\n')).not.toContain('older version');
+    // The small change that the message asks for ends it.
+    theirs(both('2 \n'));
+    await pull();
+    expect(readBoth()).toEqual(['2 \n', '2 \n']);
   });
 
   it('gives way to a version that is new', async () => {
@@ -819,6 +920,25 @@ describe('after a pull that was stopped', () => {
     ]);
     expect(said.slice(before).join('\n')).not.toContain('changed here during the pull');
     expect(changes(before).at(-1)).toContain('updated 2 files');
+  });
+
+  it('removes the temporary file next to a root file, and no other name', async () => {
+    const others = ['.planning.nomad-tmp', 'CLAUDE.md.nomad-tmp2'];
+    const leftover = 'CLAUDE.md.nomad-tmp';
+    for (const synced of ['1\n', null]) {
+      here({ ...both('1\n'), [leftover]: null });
+      theirs({ 'CLAUDE.md': synced });
+      here({ [leftover]: 'half', [others[0]]: 'mine', [others[1]]: 'mine' });
+      w.rebase();
+      const { divergenceCheckExtras, remapExtrasPull } = await import('./extras.ts');
+      divergenceCheckExtras('dry', undefined, true);
+      remapExtrasPull('dry', { dryRun: true });
+      expect(read(leftover)).toBe('half');
+      await pull();
+      expect(isThere(join(w.proj, leftover))).toBe(false);
+      expect(others.map(read)).toEqual(['mine', 'mine']);
+      expect(read('CLAUDE.md')).toBe('1\n');
+    }
   });
 
   it('does not send or keep a temporary file it left', async () => {

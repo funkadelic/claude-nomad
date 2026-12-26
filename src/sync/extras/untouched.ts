@@ -12,7 +12,7 @@ import { backupExtrasWrite, renameAtomicRetry } from '../../core/utils.fs.ts';
 import { errorText } from '../../core/error-text.ts';
 import { gitOrFatal, warn } from '../../core/utils.ts';
 import type { ExtrasTarget } from './core.ts';
-import { deletePlanningTarget } from './planning-deletes.ts';
+import { deletePlanningTarget, isNoFolder } from './planning-deletes.ts';
 import { attempt, compare, gonePairs, isFile, isKnown, pairsOf, type Pair } from './replaced.ts';
 import { leadsTo } from './root-file.ts';
 import { TMP_SUFFIX } from '../remap.mirror.ts';
@@ -43,10 +43,8 @@ const idHere = (state: SyncedState, { abs, repoPath }: Pair): string =>
   attempt(() => idsOnDisk(state, [{ abs, repoPath, wanted: [] }])[0].join(''), '');
 
 /**
- * The files of one extra that another machine changed or deleted, and that are here exactly as last
- * synced. Leaves out what cannot be told. A `.gitignore` never counts: another version of it could
- * send files that are private here. Nor does a file that has an older version in the sync repo again,
- * as from a machine without a record: those go into `state.older`.
+ * The files of one extra that another machine changed or deleted, and that are here as last synced.
+ * Those that went back to an earlier version in the sync repo go into `state.older` instead.
  */
 export function untouchedFiles(state: SyncedState, target: ExtrasTarget): Untouched[] {
   if (target.dirname === '.claude') return [];
@@ -57,6 +55,7 @@ export function untouchedFiles(state: SyncedState, target: ExtrasTarget): Untouc
   // A root file that is gone from the sync repo stays here.
   const gone = target.dirname === '.planning' ? gonePairs(state, target) : [];
   const files = [...changed, ...gone]
+    // Another version of it could send files that are private here.
     .filter((p) => basename(p.repoPath).toLowerCase() !== '.gitignore')
     // `String`, as the record is a file that can be damaged.
     .map((p) => ({ ...p, base: String(state.record?.[recordKey(p)]?.hash) }))
@@ -105,8 +104,12 @@ export function coming(state: SyncedState, files: Untouched[]): Untouched[] {
 }
 
 /** Those of `files` that a pull changes with `applyUntouched`. The copy step brings links. */
-export const pullable = (state: SyncedState, files: Untouched[]): Untouched[] =>
-  coming(state, files).filter((p) => isGone(p) || isFile(join(state.repo, p.repoPath)));
+export function pullable(state: SyncedState, files: Untouched[]): Untouched[] {
+  const extraOf = (p: Pair): string => join(state.repo, p.repoPath.slice(0, -p.rel.length - 1));
+  return coming(state, files).filter((p) =>
+    isGone(p) ? !isNoFolder(extraOf(p)) : isFile(join(state.repo, p.repoPath)),
+  );
+}
 
 /** File mode for the new version: the one here, with the exec bit another machine changed. */
 function modeOf(state: SyncedState, { abs, base, theirs }: Untouched): number {
@@ -180,9 +183,6 @@ function reportKept(failed: string[], why: string, edited: string[]): void {
 /**
  * Give this machine the synced version of `files`, each backed up and compared once more first. One
  * that fails stays as it is, and the pull goes on.
- *
- * The record has no entry of a file while that is replaced: if nomad is stopped then, the old entry
- * would make a copy that the user puts back later look untouched. With many files, a few at a time.
  */
 export function applyUntouched(
   state: SyncedState,
@@ -194,6 +194,7 @@ export function applyUntouched(
   const done: Untouched[] = [];
   const [edited, failed]: string[][] = [[], []];
   let why = '';
+  // No entry for a file in work: if nomad is stopped then, an old copy put back must not look untouched.
   const save = (busy: Untouched[]): boolean =>
     patchRecord(
       Object.fromEntries(

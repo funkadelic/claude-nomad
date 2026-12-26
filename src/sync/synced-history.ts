@@ -86,8 +86,9 @@ type Change = {
  */
 function changesOf(repo: string, paths: string[], folder: string): Change[] {
   const specs = paths.length > MAX_PATHS ? [folder] : paths.map((path) => `:(literal)${path}`);
-  const settings = ['log.showSignature=false', 'log.showRoot=true', 'log.follow=false'];
-  const config = settings.flatMap((setting) => ['-c', setting]);
+  // The user's git config must not change the output, such as leave out what a merge brought.
+  const settings = ['log.showSignature=false', 'log.showRoot=true', 'log.diffMerges=separate'];
+  const config = [...settings, 'log.follow=false'].flatMap((setting) => ['-c', setting]);
   // Not `none`, which gives the character set of the system, as on native Windows.
   const log = ['log', '--first-parent', '-m', '--raw', '-z', '--no-renames', '--no-abbrev'];
   const format = ['--no-color', '--encoding=UTF-8', '--format=%x01%P%x01%s'];
@@ -109,8 +110,7 @@ function changesOf(repo: string, paths: string[], folder: string): Change[] {
 
 /**
  * What the upstream history says of a file here: `old` when the branch had the upstream version before
- * the one here. Else `edited` when a push from this machine changed the file after this version, as
- * the user may have gone back to it. Else the upstream version is `new`.
+ * the one here, `edited` when a push from here changed the file after this version, or else `new`.
  */
 export type Standing = 'edited' | 'new' | 'old';
 

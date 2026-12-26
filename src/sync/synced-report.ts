@@ -143,23 +143,24 @@ export function reportFromOthers(updated: string[], removed: string[], ts?: stri
     );
   };
   say('update', updated, 'another machine changed');
-  say('remove', removed, 'that was deleted from the sync repo');
+  const were = removed.length === 1 ? 'was' : 'were';
+  say('remove', removed, `that ${were} deleted from the sync repo`);
 }
 
 /**
- * Tell the user which `.planning` and root files have an older version in the sync repo again, and
- * that the newer one here stays.
+ * Tell the user which `.planning` and root files the sync repo has in an earlier version again, on
+ * either of the two machines: each sees the version of the other as the earlier one.
  *
- * @param verb - What push does with the newer one. Absent for a pull.
+ * @param verb - What push does with the version here. Absent for a pull.
  */
 export function reportOlder({ older }: SyncedState, verb?: string): void {
   if (older.size === 0) return;
   const next =
     verb === undefined
       ? 'What you have here stays, and your next push sends it'
-      : `Push ${verb} yours`;
+      : `Push ${verb} the version here`;
   warn(
-    `the sync repo has an older version of ${fileCount(older.size)} again, maybe from a machine that had no record of the newer one: ${nameList([...older])}. ${next} again. If you want the older text back, save it with a small change, so that your other machines take it`,
+    `the sync repo went back from the version here to an earlier one for ${fileCount(older.size)}: ${nameList([...older])}. Two machines probably have different versions, which replace each other in the sync repo. ${next}. To end this, make a small change to such a file on the machine whose text you want to keep, and run \`nomad push\` there. All your machines need this version of nomad or a newer one for that`,
   );
 }
 

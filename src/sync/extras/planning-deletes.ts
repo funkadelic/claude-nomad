@@ -112,6 +112,13 @@ function planningDiffArgs(pre: string, post: string, logical: string): string[] 
   return ['diff', '--name-status', '-z', pre, post, '--', `shared/extras/${logical}/.planning/`];
 }
 
+/**
+ * Whether the synced `.planning` at `path` is a file or a link. Its files then count as not deleted,
+ * as the pull can stop there and would leave nothing in their place.
+ */
+export const isNoFolder = (path: string): boolean =>
+  lstatSync(path, { throwIfNoEntry: false })?.isDirectory() === false;
+
 /** One upstream-deleted `.planning` file: host path, host-relative, and repo-relative forms. */
 type DeletePair = { target: string; relToLocal: string; repoRel: string };
 
@@ -122,6 +129,7 @@ type DeletePair = { target: string; relToLocal: string; repoRel: string };
  * preview so the two never drift on path derivation.
  */
 function deletePairsFor(t: ExtrasTarget, raw: string, repo: string): DeletePair[] {
+  if (isNoFolder(join(repo, 'shared', 'extras', t.logical, t.dirname))) return [];
   return (
     planningDeleteTargets({ raw, logical: t.logical, localRoot: t.localRoot })
       .map((target) => {
@@ -177,10 +185,8 @@ function linkedRootWarnLines(planningRoot: string, pairs: DeletePair[]): string[
 }
 
 /**
- * Read-only companion to `propagatePlanningDeletes`: the files a pull would
- * delete, and one WARN line per file it would KEEP because the host edited it
- * since the last sync, or one per symlinked `.planning`. Mirrors the wet
- * decision without mutating, and a git failure yields nothing rather than throwing.
+ * What `propagatePlanningDeletes` would do: the files it would delete, and the WARN lines for those
+ * it would keep. A git failure yields nothing rather than throwing.
  *
  * @param named - Host paths the pull has removed by then (`applyUntouched`).
  */
