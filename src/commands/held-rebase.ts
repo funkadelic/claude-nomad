@@ -15,7 +15,9 @@ import { fileCount, nameList } from '../sync/synced-report.ts';
 import { compareHeld, stopAtClash } from './held-clash.ts';
 import { bare, finder, listPath, orStop, readList, writeList } from './held-files.ts';
 import {
+  asInGit,
   commitOf,
+  foldersOf,
   heldFiles,
   hiddenHere,
   hiddenPaths,
@@ -136,9 +138,12 @@ function followMap(repo: string, before: Before, files: LocalFile[]): string[] {
 /** Whether push copies a repo path from elsewhere. Other shared folders are links, but on native Windows. */
 const isCopied = (path: string): boolean => process.platform === 'win32' || isAlwaysCopied(path);
 
-/** The files here that list entries stand for and that are the same in a commit. */
-const sameIn = (repo: string, entries: string[], tree: Tree): Set<string> =>
-  new Set(compareHeld(repo, heldFiles(repo, entries), tree).same.map(({ path }) => path));
+/** The files here that list entries stand for and that are the same in a commit, in both spellings. */
+const sameIn = (repo: string, entries: string[], tree: Tree): Set<string> => {
+  const files = asInGit(heldFiles(repo, entries), tree.keys());
+  const { same } = compareHeld(repo, files, tree);
+  return new Set(same.flatMap(({ path, own = path }) => [path, own]));
+};
 
 /** Update the list after a rebase: what is still hidden goes, and what became exposed comes. */
 function settle(repo: string, before: Before, isPush: boolean): void {
@@ -152,7 +157,12 @@ function settle(repo: string, before: Before, isPush: boolean): void {
       `${escapeUnsafe(problem)}. Without it nomad cannot tell which files of your projects are private. Nothing was sent. Repair path-map.json in ${escapeUnsafe(repo)}, or run \`nomad pull\` once another machine has pushed a repaired one, then push again.`,
     );
   }
-  const listed = readList(repo);
+  // Where git has another spelling of a file's name, the file gets the line of that name.
+  const inGit = new Set([...tracked].flatMap((path) => [path, ...foldersOf(path)]));
+  const names = new Map(
+    files.flatMap(({ path, own }) => (own && inGit.has(path) ? [[own, path]] : [])),
+  );
+  const listed = readList(repo).map((entry) => names.get(entry) ?? entry);
   const added = followMap(repo, before, files);
   const entries = [...new Set([...listed, ...added])];
   const [find, findAdded] = [finder(entries), finder(added)];
