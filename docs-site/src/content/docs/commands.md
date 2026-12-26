@@ -398,6 +398,18 @@ before this version of nomad first ran here is not on the list, so it is sent li
   change any of your files. Run the commands in the message, then try again. The
   [FAQ](/claude-nomad/faq/#nomad-says-git-does-not-keep-track-of-the-remote-branch-what-do-i-do)
   explains why this happens.
+- **Your sync repo follows a branch on this machine:** the same commands stop, as your other machines
+  may not get what you push. Run the commands in the message, then try again.
+- **Git pushes to another branch or address than your sync repo pulls from:** push and sync stop if
+  that place has files that no nomad push from this machine sent, as they could delete or undo them.
+  A fork that only this machine's nomad pushes to works. nomad knows its own pushes by their commit
+  message, so files count as from elsewhere if you committed them by hand, or if this machine had
+  another host name then. For a changed name, set
+  `NOMAD_HOST` back. Otherwise run the commands in the message. After those for another branch, this
+  machine no longer gets what your other machines send to the old one.
+- **Git does not say where it pushes:** if your sync repo has files from elsewhere that are not in the
+  branch it pulls from, push asks Git first. When the remote does not answer, or your `push.default`
+  setting makes Git refuse, push stops and sends nothing. Run the command in the message to see why.
 - **`path-map.json` is damaged:** run `nomad pull`, in case another machine pushed a repair. If that
   stops too, follow its message, or fix the file by hand.
 - **A file is over 100 MiB:** GitHub rejects those. Push leaves such a session out, warns you and
@@ -422,7 +434,9 @@ up. The same goes for a session that you and another machine both continued. In 
 `nomad push` first.
 
 - If GitHub says the sync repo is not private, sync stops before it changes anything.
-- If Git does not keep track of the remote branch, sync stops the same way. See
+- If Git does not keep track of the remote branch, or your sync repo follows a branch on this machine,
+  sync stops the same way. It also does if Git pushes to another branch or address that has files from
+  elsewhere. See
   [When a push stops or is refused](#when-a-push-stops-or-is-refused).
 - If the pull half fails, nothing is pushed. For a stuck repo, run `nomad pull --force-remote`, then
   sync again.

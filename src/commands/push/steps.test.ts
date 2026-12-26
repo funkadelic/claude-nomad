@@ -635,7 +635,7 @@ function mockPipeline(
     return {
       ...actual,
       execFileSync: vi.fn((_cmd: string, args?: readonly string[]) => {
-        if (args?.[0] === 'rev-list') {
+        if (args?.[0] === 'rev-list' && args[1] === '--count') {
           if (opts.revListFails === true) throw new Error('no upstream configured');
           return Buffer.from(opts.revListCount ?? '0\n');
         }

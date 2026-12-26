@@ -23,6 +23,7 @@ import { syncSharedLinksPush } from '../../sync/links.mirror.ts';
 import { syncSkillsPush } from '../../sync/skills-sync.ts';
 import { reportPush } from '../../sync/synced-report.ts';
 import { assertTracked, readSynced } from '../../sync/synced-state.ts';
+import { assertPushTarget } from './push-target.ts';
 import { dropHiddenCopies, dropUnmappedCopies } from '../../sync/synced-clean.ts';
 import { recordSynced } from '../../sync/synced-record.ts';
 import { assertNotWedged, probeGitleaks, rebaseBeforePush } from './checks.ts';
@@ -190,9 +191,11 @@ function toPushCoreResult(
  *   1. `probeGitleaks` (fail fast if the secret scanner isn't on PATH)
  *      then `assertPushPrivate` (refuse a repo GitHub says is not private),
  *      `assertNotWedged`, and `assertTracked` (refuse when git keeps no copy
- *      of the remote branch)
+ *      of the remote branch) with `assertPushTarget` (refuse when git sends to
+ *      another branch or address, with files nomad does not compare with)
  *   2. `rebaseBeforePush` (surface remote conflicts against committed state,
- *      not against in-flight `remapPush` copies), then `assertTracked` again
+ *      not against in-flight `remapPush` copies), then both again, the second
+ *      only if it did not ask the remote before
  *   3. `remapPush` (copy host-encoded session dirs into shared logical names)
  *   4. `remapExtrasPush` (copy whitelisted per-project extras under
  *      `shared/extras/<logical>/<dirname>/`, between `remapPush` and the
@@ -275,6 +278,7 @@ function toPushCoreResult(
  *   all mapped transcripts.
  * @param opts.compose - Composing-caller render mode; see above.
  * @param opts.privacyChecked - The caller already ran `assertPushPrivate`.
+ * @param opts.targetChecked - What the caller's `assertPushTarget` returned.
  * @param opts.isPulledFirst - A dry run for a sync, whose real run pulls before it pushes.
  * @returns A `PushCoreResult` tagged `nothing`, `dry`, or `pushed`.
  */
@@ -287,6 +291,7 @@ export async function runPushCore(
     fullScan?: boolean;
     compose?: boolean;
     privacyChecked?: boolean;
+    targetChecked?: boolean;
     isPulledFirst?: boolean;
   } = {},
 ): Promise<PushCoreResult> {
@@ -345,6 +350,7 @@ async function pushSteps(
   // Before anything reads the map or a .gitignore: they may hold conflict markers.
   assertNotWedged(repo);
   assertTracked(repo);
+  const isTargetKnown = assertPushTarget(repo, false, opts.targetChecked);
   checkAtStart(repo, true);
   // Compute the config identity hash and read the prior manifest. A missing or
   // malformed manifest is treated as a cold start (full rescan). Load the
@@ -375,6 +381,7 @@ async function pushSteps(
   // What the other machines have, and what was last in sync here. After the rebase, so it is
   // current, and before any copy, so a git failure stops the push with nothing written.
   assertTracked(repo, true);
+  assertPushTarget(repo, true, isTargetKnown);
   const synced = readSynced(repo);
   synced.lostSessions = lost;
   synced.isPulledFirst = opts.isPulledFirst === true;

@@ -24,6 +24,8 @@ import { join } from 'node:path';
 
 import { PULL_SUMMARY_HEADER, runPullCore, type PullCoreResult } from './pull/pull.ts';
 import { assertPushPrivate } from './push/privacy-gate.ts';
+import { classifyWedge } from './pull/wedge.ts';
+import { assertPushTarget } from './push/push-target.ts';
 import { runPushCore, type PushCoreResult } from './push/push.ts';
 import { HOST, repoHome } from '../core/config.ts';
 import { keyList } from '../sync/settings-classify.ts';
@@ -322,11 +324,12 @@ function renderWetSync(pull: WetPull, pushOutcome: PushOutcome, verbose: boolean
  * rollback). Sets `process.exitCode = 1` on failure; a non-fatal error still
  * propagates unchanged.
  *
+ * @param targetChecked - See `runPushCore`.
  * @returns The push half's outcome.
  */
-async function runSyncPushHalf(): Promise<PushOutcome> {
+async function runSyncPushHalf(targetChecked: boolean): Promise<PushOutcome> {
   try {
-    const result = await runPushCore({ compose: true, privacyChecked: true });
+    const result = await runPushCore({ compose: true, privacyChecked: true, targetChecked });
     return { ok: true, result };
   } catch (err) {
     if (err instanceof NomadFatal) {
@@ -346,10 +349,11 @@ async function runSyncPushHalf(): Promise<PushOutcome> {
  * cast below carries no risk.
  *
  * @param verbose - Threaded into `renderWetSync`; see its JSDoc.
+ * @param targetChecked - See `runPushCore`.
  */
-async function runSyncWet(verbose: boolean): Promise<void> {
+async function runSyncWet(verbose: boolean, targetChecked: boolean): Promise<void> {
   const pull = runPullCore({ compose: true }) as WetPull;
-  const pushOutcome = await runSyncPushHalf();
+  const pushOutcome = await runSyncPushHalf(targetChecked);
   renderWetSync(pull, pushOutcome, verbose);
 }
 
@@ -388,11 +392,13 @@ async function runSyncWet(verbose: boolean): Promise<void> {
  * `runPullCore` deliberately leaves it to its caller (see the dry branch
  * there), so the only 'complete' line a user sees is the one that actually
  * ends the command.
+ *
+ * @param targetChecked - See `runPushCore`.
  */
-async function runSyncDryRun(): Promise<void> {
+async function runSyncDryRun(targetChecked: boolean): Promise<void> {
   runPullCore({ dryRun: true });
   log('push preview below is computed against pre-pull state (a real sync pushes after pull)');
-  await runPushCore({ dryRun: true, privacyChecked: true, isPulledFirst: true });
+  await runPushCore({ dryRun: true, privacyChecked: true, targetChecked, isPulledFirst: true });
   log('dry-run complete; nothing applied to ~/.claude/, nothing pushed');
 }
 
@@ -410,7 +416,9 @@ async function runSyncDryRun(): Promise<void> {
  *   (`runPullCore`'s `git pull --rebase --autostash` and `runPushCore`'s
  *   `rebaseBeforePush`). That is the deliberate, documented
  *   `pull --dry-run` / `push --dry-run` contract: a preview computed against
- *   pre-fetch state would describe a sync nobody is about to run.
+ *   pre-fetch state would describe a sync nobody is about to run. Like the
+ *   real run, it stops before both previews when the push would go to a
+ *   wrong place (`assertPushTarget`).
  * @param opts.verbose - Wet-path only: render the full merged tree before
  *   the Sync summary (default renders the Sync summary alone).
  */
@@ -427,12 +435,14 @@ export async function cmdSync(opts: { dryRun?: boolean; verbose?: boolean } = {}
   const handle = acquireLock('sync');
   if (handle === null) process.exit(EXIT.SUCCESS);
   try {
-    // Before the pull half, so a refused sync changes nothing. A dry run carries on.
+    // Before the pull half, so a refused sync changes nothing. The first lets a dry run carry on.
     assertPushPrivate(repo, dryRun);
+    // The pull half says how to get a stuck repo going again.
+    const targetChecked = classifyWedge(repo) === null && assertPushTarget(repo);
     if (dryRun) {
-      await runSyncDryRun();
+      await runSyncDryRun(targetChecked);
     } else {
-      await runSyncWet(verbose);
+      await runSyncWet(verbose, targetChecked);
     }
   } catch (err) {
     if (err instanceof NomadFatal) {

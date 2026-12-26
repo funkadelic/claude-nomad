@@ -189,6 +189,72 @@ describe('assertTracked', () => {
     },
   );
 
+  it.each<[string, () => void]>([
+    ['itself', () => undefined],
+    ['another one', () => g(['branch', '-q', '--set-upstream-to=base'], w.repo)],
+    [
+      'one with the name to follow, from a branch only this machine has',
+      () => g(['checkout', '-q', '-b', 'work', '--track', 'main'], w.repo),
+    ],
+    ['one that is gone', () => config('branch.main.merge', 'refs/heads/gone')],
+    [
+      'another one the remote has too',
+      () => {
+        g(['push', '-q', 'origin', 'base'], w.repo);
+        g(['branch', '-q', '--set-upstream-to=base'], w.repo);
+      },
+    ],
+    [
+      'the copy of a remote branch',
+      () => {
+        g(['checkout', '-q', '-b', 'work'], w.repo);
+        config('branch.work.remote', '.');
+        config('branch.work.merge', 'refs/remotes/origin/main');
+      },
+    ],
+  ])('refuses a branch that follows one on this machine: %s', async (_what, breakIt) => {
+    g(['branch', 'base'], w.repo);
+    follow('.');
+    breakIt();
+    const message = await refusal();
+    expect(message).toMatch(/follows a branch on this machine \(`branch\.\w+\.remote` is `\.`\)/);
+    runFix(message);
+    w.rebase();
+    expect(await refusal()).toBe('');
+    expect(gitOut(['rev-parse', '--abbrev-ref', '@{u}'], w.repo)).toBe('origin/main');
+  });
+
+  it('suggests the branch of the same name when git has fetched none yet', async () => {
+    g(['branch', 'base'], w.repo);
+    g(['branch', '-q', '--set-upstream-to=base'], w.repo);
+    g(['update-ref', '-d', 'refs/remotes/origin/main'], w.repo);
+    expect(await refusal()).toContain('"branch.main.merge" "refs/heads/main"');
+  });
+
+  it('refuses an address of another repo, although origin is empty', async () => {
+    const empty = join(tmp, 'empty.git');
+    g(['init', '-q', '--bare', empty], tmp);
+    g(['remote', 'set-url', 'origin', empty], w.repo);
+    g(['update-ref', '-d', 'refs/remotes/origin/main'], w.repo);
+    follow(w.origin);
+    expect(await refusal()).toContain('git does not keep track of the remote branch');
+    follow(empty);
+    expect(await refusal()).toBe('');
+  });
+
+  it('keeps the remote branch that is set, although one with the local name exists', async () => {
+    g(['checkout', '-q', '-b', 'work', '--track', 'origin/main'], w.repo);
+    g(['push', '-q', 'origin', 'work'], w.repo);
+    config('branch.work.remote', w.origin);
+    expect(await refusal()).toContain('"branch.work.merge" "refs/heads/main"');
+  });
+
+  it('does not suggest a remote without an address', async () => {
+    config('remote.x.push', 'main');
+    follow('x');
+    expect(await refusal()).toContain('remote get-url origin\n');
+  });
+
   it('names the only remote when it is not origin', async () => {
     g(['remote', 'rename', 'origin', 'backup'], w.repo);
     g(['branch', '--unset-upstream'], w.repo);
@@ -246,6 +312,16 @@ describe('assertTracked', () => {
     expect(() => assertTracked(w.repo)).not.toThrow();
     g(['checkout', '-q', '--detach'], w.repo);
     expect(() => assertTracked(w.repo)).not.toThrow();
+  });
+
+  it('finds an empty origin on a detached HEAD too, and nothing outside a repo', async () => {
+    const { emptyRemote } = await load();
+    const empty = join(tmp, 'empty.git');
+    g(['init', '-q', '--bare', empty], tmp);
+    g(['remote', 'set-url', 'origin', empty], w.repo);
+    g(['checkout', '-q', '--detach'], w.repo);
+    expect(emptyRemote(w.repo)).toBe('origin');
+    expect(emptyRemote(tmp)).toBeUndefined();
   });
 
   it('accepts an empty origin and a repo without a remote', async () => {

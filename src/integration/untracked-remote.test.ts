@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -100,5 +100,89 @@ describe.skipIf(!hasGitleaks())('a sync repo without a copy of the remote branch
     expect(push.stderr).toContain('git does not keep track of the remote branch');
     expect(w.inOrigin('shared/skills')).toEqual({ 'theirs/SKILL.md': 'theirs' });
     expect(gitOut(['status', '--porcelain'], w.repo)).toBe('');
+  });
+
+  it('stops when the branch follows one on this machine, as nothing would be sent', () => {
+    applyFiles(claudeHome, { 'skills/mine/SKILL.md': 'mine\n' });
+    g(['config', 'branch.main.remote', '.'], w.repo);
+    const before = gitOut(['rev-parse', 'HEAD'], w.repo);
+    for (const args of [['push'], ['push', '--dry-run'], ['pull'], ['sync'], ['diff']]) {
+      const run = nomad(...args);
+      expect(run.status, args.join(' ')).toBe(1);
+      expect(run.stderr).toContain('follows a branch on this machine');
+      expect(gitOut(['rev-parse', 'HEAD'], w.repo)).toBe(before);
+    }
+  });
+
+  describe('when git pushes to another branch than it pulls from', () => {
+    const WHY =
+      'your sync repo pulls from `older` of `origin`, but git pushes to `main` of `origin`';
+
+    beforeEach(() => {
+      applyFiles(claudeHome, { 'skills/mine/SKILL.md': 'mine\n' });
+      g(['branch', 'older', 'main'], w.origin);
+      w.upstream({ 'shared/skills/theirs/SKILL.md': 'theirs\n' });
+      w.rebase();
+      g(['fetch', '-q'], w.repo);
+      g(['branch', '-q', '--set-upstream-to=origin/older'], w.repo);
+      g(['config', 'push.default', 'current'], w.repo);
+    });
+
+    it('push and sync stop before they change anything, and pull and diff work', () => {
+      const before = gitOut(['rev-parse', 'HEAD'], w.repo);
+      for (const args of [['push'], ['push', '--dry-run'], ['sync'], ['sync', '--dry-run']]) {
+        const run = nomad(...args);
+        expect(run.status, args.join(' ')).toBe(1);
+        expect(run.stderr).toContain(WHY);
+        expect(run.stdout + run.stderr).not.toContain('Rebasing');
+        expect(gitOut(['rev-parse', 'HEAD', 'origin/main'], w.repo)).toBe(`${before}\n${before}`);
+        expect(gitOut(['status', '--porcelain'], w.repo)).toBe('');
+        expect(existsSync(join(claudeHome, 'skills/theirs'))).toBe(false);
+      }
+      expect(nomad('diff').status).toBe(0);
+      expect(nomad('pull').status).toBe(0);
+      expect(existsSync(join(claudeHome, 'skills/theirs'))).toBe(true);
+    });
+
+    it('push also stops when only its pull brings the copy of that branch', () => {
+      g(['update-ref', '-d', 'refs/remotes/origin/older'], w.repo);
+      const push = nomad('push');
+      expect(push.status).toBe(1);
+      expect(push.stderr).toContain(WHY);
+      expect(w.inOrigin('shared/skills')).toEqual({ 'theirs/SKILL.md': 'theirs' });
+    });
+
+    it('push stops when the remote answers the pull but not the question where it pushes', () => {
+      // Receiving fails, which only the push asks for.
+      g(['config', 'remote.origin.receivepack', 'no-such-command'], w.repo);
+      const push = nomad('push');
+      expect(push.status).toBe(1);
+      expect(push.stderr).toContain('could not ask git where it pushes');
+      expect(gitOut(['status', '--porcelain'], w.repo)).toBe('');
+      g(['config', '--unset', 'remote.origin.receivepack'], w.repo);
+
+      g(['remote', 'set-url', 'origin', join(tmp, 'gone.git')], w.repo);
+      const offline = nomad('push');
+      expect(offline.status).toBe(1);
+      expect(offline.stderr).toContain('rebase failed');
+    });
+
+    it('sync says how to get a stuck repo going, as pull does', () => {
+      const head = gitOut(['rev-parse', 'HEAD'], w.repo);
+      writeFileSync(join(w.repo, '.git', 'MERGE_HEAD'), `${head}\n`);
+      const sync = nomad('sync');
+      expect(sync.status).toBe(4);
+      expect(sync.stderr).toContain('mid-merge');
+      expect(sync.stderr).not.toContain(WHY);
+    });
+
+    it('sync asks the remote once, and sends when only this machine was there', () => {
+      g(['config', 'remote.origin.push', 'refs/heads/main:refs/heads/older'], w.repo);
+      const sync = nomad('sync');
+      expect(sync.status, sync.stderr).toBe(0);
+      expect(sync.stderr.match(/Checking where git pushes\.\.\./g)).toHaveLength(1);
+      const push = nomad('push');
+      expect(push.stderr).not.toContain('Checking where git pushes');
+    });
   });
 });
