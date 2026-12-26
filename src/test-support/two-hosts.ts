@@ -11,10 +11,10 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { afterEach, beforeEach, expect } from 'vitest';
+import { afterAll, afterEach, beforeEach, expect } from 'vitest';
 
 import { g, gitOut, pushUpstreamChange } from './git.ts';
-import { applyFiles } from './synced.ts';
+import { applyFiles, copyTree } from './synced.ts';
 import { type Host, makeWorld, runNomad } from './world.ts';
 
 /** Whether `bin` runs on this machine; push needs both git and gitleaks. */
@@ -102,22 +102,48 @@ export const useOrigin = (dir: string): void => {
   origin = dir;
 };
 
-/** Register the setup: two hosts with the same files, `a` pushed and `b` pulled. */
-export function useTwoHosts(): void {
+/** Build two hosts with the same files in `tmp`, `a` pushed and `b` pulled. */
+function buildHosts(): void {
+  const world = makeWorld(tmp);
+  origin = world.origin;
+  a = world.makeHost('host-a');
+  b = world.makeHost('host-b');
+  pushUpstreamChange(origin, tmp, 'shared/settings.base.json', '{}\n', 'base');
+  writeMap('p');
+  change(a, { 'edit.md': '1\n', 'gone.md': '1\n', 'same.md': '1\n' });
+  applyFiles(projOf(b), { 'README.md': 'x\n' });
+  mkdirSync(b.claudeHome);
+  nomad(a, ['push']);
+  nomad(b, ['pull']);
+}
+
+/**
+ * Register the setup, see `buildHosts`. It is built once per test file, as that takes many slow
+ * processes, and every test gets a fresh copy at the same path: the files in it hold full paths.
+ *
+ * @param prepare - What every test of the file needs on top, also done once.
+ */
+export function useTwoHosts(prepare: () => void = () => undefined): void {
+  let base: string | undefined;
+  let built: { tmp: string; origin: string; a: Host; b: Host } | undefined;
+
   beforeEach(() => {
-    tmp = mkdtempSync(join(tmpdir(), 'nomad-other-files-'));
-    const world = makeWorld(tmp);
-    origin = world.origin;
-    a = world.makeHost('host-a');
-    b = world.makeHost('host-b');
-    pushUpstreamChange(origin, tmp, 'shared/settings.base.json', '{}\n', 'base');
-    writeMap('p');
-    change(a, { 'edit.md': '1\n', 'gone.md': '1\n', 'same.md': '1\n' });
-    applyFiles(projOf(b), { 'README.md': 'x\n' });
-    mkdirSync(b.claudeHome);
-    nomad(a, ['push']);
-    nomad(b, ['pull']);
+    if (built === undefined || base === undefined) {
+      tmp = mkdtempSync(join(tmpdir(), 'nomad-other-files-'));
+      buildHosts();
+      prepare();
+      base = mkdtempSync(join(tmpdir(), 'nomad-two-hosts-'));
+      copyTree(tmp, base);
+      built = { tmp, origin, a, b };
+    } else copyTree(base, built.tmp);
+    // A test can change these.
+    ({ tmp, origin } = built);
+    a = { ...built.a, env: { ...built.a.env } };
+    b = { ...built.b, env: { ...built.b.env } };
   });
 
   afterEach(() => rmSync(tmp, { recursive: true, force: true }));
+  afterAll(() => {
+    if (base !== undefined) rmSync(base, { recursive: true, force: true });
+  });
 }

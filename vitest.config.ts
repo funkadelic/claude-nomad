@@ -42,7 +42,7 @@ const SHARED_EXCLUDE = ['**/node_modules/**', '**/dist/**', '.stryker-tmp/**'];
 
 export default defineConfig({
   test: {
-    // Used only with --shard.
+    // Splits --shard runs by time, and starts the slow files first in every run.
     sequence: { sequencer: ShardSequencer },
     exclude: SHARED_EXCLUDE,
     // Declared at the root (not per project) so the CLI is bundled exactly once
@@ -84,7 +84,8 @@ export default defineConfig({
           // not scale up with core count and reopen that starvation risk.
           // Groups run in `sequence.groupOrder`, so this bounded phase also
           // never contends with the unit group's parallel phase.
-          maxWorkers: 2,
+          // CI runners have four full cores and run nothing else, so three fit there.
+          maxWorkers: process.env.CI ? 3 : 2,
           // Node cold-start plus type-stripping, esbuild, real git, and
           // gitleaks legitimately need headroom beyond the default 5s. Windows
           // runners also stall: tests that take 4s have taken over 30s.

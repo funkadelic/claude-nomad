@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { g, gitOut, pushUpstreamChange } from '../test-support/git.ts';
 import { applyFiles } from '../test-support/synced.ts';
@@ -38,9 +38,7 @@ const named = (verb: string): string =>
 const isNaming = (said: string): boolean => said.includes("this machine's copy");
 
 describe.skipIf(!canPush)('another version of .planning files and CLAUDE.md', () => {
-  useTwoHosts();
-
-  beforeEach(() => {
+  useTwoHosts(() => {
     const projects = { p: { 'host-a': projOf(a), 'host-b': projOf(b) } };
     const map = JSON.stringify({ projects, extras: { p: ['.planning', 'CLAUDE.md'] } });
     pushUpstreamChange(origin, tmp, 'path-map.json', map, 'map');
