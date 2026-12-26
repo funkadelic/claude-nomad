@@ -2,6 +2,18 @@
 
 ## [0.71.0](https://github.com/funkadelic/claude-nomad/compare/v0.70.5...v0.71.0) (2026-12-26)
 
+### What's new
+
+This release keeps private files private in more cases. Run `nomad update` on every machine, because an older version can still send them.
+
+* If a `.gitignore` hides a file and another machine removes that rule, `nomad push` no longer sends the file, even if you made it after your last push. It names the file and says how to share it. The same goes when only the other machine ever had the rule.
+* If another machine shares a file with the same name as one of your private files but different content, `nomad push`, `nomad pull` and `nomad sync` now stop and change neither file. The message says how to keep the version you want. On macOS and native Windows, nomad doesn't notice names that differ only in upper and lower case yet.
+* `nomad push` and `nomad sync` now name a `.planning` file or project `CLAUDE.md` when your copy replaces a version another machine may have changed. Your copy still wins, even if it is older, so run `nomad pull` and compare before you push. The first push after this update can name a version you already had.
+* Broken or circular links in sessions and memory no longer crash a push or pull. Nomad names them and syncs the rest.
+* A project folder or `.planning` that is a link to its synced copy now syncs without losing your edits.
+* `nomad pull --force-remote` keeps your uncommitted changes in the sync repo when Git can't undo a stopped merge.
+* `nomad push --redact-all` no longer repeats its message for a session it has just changed. It also stops listing Git commit hashes, and Claude Code's beta flags in project files and skills, as secrets.
+* Most commands now start by printing the nomad version. The line goes to stderr, so scripts that read a command's output don't see it.
 
 ### Added
 
