@@ -7,12 +7,18 @@
 import { existsSync, lstatSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { ALWAYS_NEVER_SYNC, isDeniedName, type ValidatedSharedNames } from '../core/config.ts';
+import {
+  ALWAYS_NEVER_SYNC,
+  isDeniedName,
+  sharedBaselinePath,
+  type ValidatedSharedNames,
+} from '../core/config.ts';
 import { type KeptPaths } from './extras/collision.ts';
 import { copyExtrasFilteredPreservingBy } from './extras/core.ts';
 import { sharedNameRoot } from './links.mirror.ts';
 import { planPrivate, previewPrivate } from './synced-private.ts';
 import { recordApplied } from './synced-record.ts';
+import { startStep } from './synced-unfinished.ts';
 import { readForPull, type SyncedState } from './synced-state.ts';
 import { log, warn, NomadFatal } from '../core/utils.ts';
 import { backupBeforeWrite } from '../core/utils.fs.ts';
@@ -106,8 +112,11 @@ function applyOneSharedLinkWin32(
   ts: string,
   synced: SyncedState,
 ): void {
+  const root = sharedNameRoot(name);
   let snapshotted = false;
   try {
+    // First, so that the folder stays marked whatever fails below.
+    startStep(root, synced);
     const stat = lstatSync(linkPath, { throwIfNoEntry: false });
     if (stat !== undefined) {
       const snapshot = snapshotBeforeWin32Copy(linkPath, ts);
@@ -117,9 +126,12 @@ function applyOneSharedLinkWin32(
         rmSync(linkPath, { recursive: true, force: true });
       }
     }
-    const root = sharedNameRoot(name);
     const keep = planPrivate(root, synced);
-    recordApplied(root, synced, () => copySharedLinkPull(target, linkPath, keep));
+    recordApplied(root, synced, () => {
+      // If the copy is stopped, the next pull must not take a file it lost for one deleted here.
+      rmSync(sharedBaselinePath(), { force: true });
+      copySharedLinkPull(target, linkPath, keep);
+    });
   } catch (err) {
     if (err instanceof NomadFatal) throw err;
     warnWin32ApplyFailed(linkPath, ts, err, snapshotted);

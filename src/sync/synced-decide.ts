@@ -27,6 +27,16 @@ export type SyncedRow = {
   verdict: Verdict;
   /** Content the sync repo once had at this place in the skill. Set only where that decides something. */
   isOld?: boolean;
+  /** Whether the record is about the file as it was after the last pull stopped. */
+  isSettled?: boolean;
+  /** Whether a stopped pull may have removed this file, or cut it off. */
+  isLost?: boolean;
+  /** Whether its skill lacks a file that such a pull may not have brought. */
+  isPart?: boolean;
+  /** Whether it can be a file of this machine alone, which a pull must not remove. */
+  isMaybeOwn?: boolean;
+  /** Whether push would send or delete the file, but for a pull that was stopped here. */
+  isUndecided?: boolean;
 };
 
 /** `base` of a file that is known to be an old copy, with nothing known about the other side. */
@@ -43,6 +53,8 @@ export type SkillNotes = {
   spared?: string;
   /** The files of a skill that was never in sync here, and that the sync repo lacks. */
   added?: string[];
+  /** The changes in a skill deleted elsewhere, of which a stopped pull may have left only a part. */
+  dropped?: string[];
   /** Changes here that are not sent, as the other copy stays. */
   unsent: string[];
 };
@@ -118,12 +130,17 @@ function replaceWhole(rows: SyncedRow[]): void {
 
 const isSkillMd = (rel: string): boolean => looseKey(basename(rel)) === 'skill.md';
 
+/** Whether a stopped pull may have left the skill incomplete. Such a copy never goes out whole. */
+const isPartOnly = (rows: SyncedRow[]): boolean =>
+  rows.some((r) => r.isLost === true || r.isPart === true);
+
 /** Whether theirs is the one to keep of two copies that cannot be combined. */
 function isTheirsBetter(
   folder: string,
   rows: SyncedRow[],
   isNew: (r: SyncedRow) => boolean,
 ): boolean {
+  if (isPartOnly(rows)) return true;
   // A link or a file in place of the folder needs no SKILL.md.
   if (rows.some((r) => r.rel === folder && isHere(r))) return false;
   const mds = rows.filter((r) => isSkillMd(r.rel));
@@ -173,6 +190,12 @@ function sendAll(rows: SyncedRow[]): SkillNotes {
   return { unsent: [] };
 }
 
+/** `sendAll` for a skill only this machine changed. One that was never here counts as added. */
+const sendAgain = (rows: SyncedRow[], changed: SyncedRow[], wasHere: boolean): SkillNotes => ({
+  ...sendAll(rows),
+  ...(!wasHere && { added: changed.map((r) => r.rel) }),
+});
+
 /** Leave the other copy as it is, and say what that means for this one. */
 function theirsStays(
   rows: SyncedRow[],
@@ -215,9 +238,10 @@ function decideFiles(
   const real = rows.filter((r) => !isCache(r.rel));
   const isGoneThere = real.every((r) => r.theirs === undefined);
   const wasHere = rows.some((r) => r.mine !== undefined);
-  if (hasRecord && !counted.some(isChangedThere)) {
-    if (!isGoneThere) return { unsent: [] };
-    return { ...sendAll(differing), ...(wasHere ? {} : { added: changed.map((r) => r.rel) }) };
+  // Another machine deleted the skill, and a stopped pull may have left a part of it here.
+  const isPartOfGone = isGoneThere && isPartOnly(rows);
+  if (hasRecord && !isPartOfGone && !counted.some(isChangedThere)) {
+    return isGoneThere ? sendAgain(differing, changed, wasHere) : { unsent: [] };
   }
 
   // With a record, a file that neither it nor the other copy knows was put here on purpose.
@@ -229,6 +253,10 @@ function decideFiles(
   const known = changed.filter((r) => r.mine !== undefined);
 
   const keepTheirs = (): SkillNotes => theirsStays(rows, counted, isNew);
+  if (isPartOfGone) {
+    const notes = keepTheirs();
+    return { ...notes, dropped: notes.unsent };
+  }
   if (fresh.length === 0) return keepTheirs();
   if (isGoneThere) {
     const isKnown = wasHere || changed.some((r) => r.isOld === true);
