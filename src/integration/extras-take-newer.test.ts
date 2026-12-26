@@ -84,6 +84,20 @@ describe.skipIf(!canPush)('files another machine changed and nobody edited here'
     expect([read(b, STATE), inOrigin(STATE)]).toEqual(['first\n', 'first\n']);
   });
 
+  it('are not called sent by a push that only finds the commit of a refused one', () => {
+    write(a, STATE, 'newer\n');
+    nomad(a, ['push']);
+    nomad(b, ['pull']);
+    write(a, STATE, 'first\n');
+    nomad(a, ['push']);
+    const allow = refusePushes();
+    nomad(b, ['push'], 1);
+    allow();
+    const again = nomad(b, ['push']);
+    expect(again).not.toContain('Push sent the version here');
+    expect(inOrigin(STATE)).toBe('first\n');
+  });
+
   it('go when the last shared one is deleted, and a private one stays', () => {
     const clone = join(tmp, 'clone');
     g(['clone', '-q', origin, clone], tmp);

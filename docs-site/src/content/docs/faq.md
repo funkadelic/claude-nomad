@@ -375,7 +375,7 @@ machine on a first run:
 3. Run `nomad push`.
 
 To get an older copy back, look in the backup folder. A project's extras are under `extras/`, in a
-folder named after its path with dashes instead of slashes:
+folder named after its path with dashes instead of slashes. Use Git Bash on native Windows:
 
 ```bash
 $ ls -t ~/.cache/claude-nomad/backup/ | head -1    # newest backup, named <timestamp>
@@ -383,8 +383,8 @@ $ cp ~/.cache/claude-nomad/backup/<timestamp>/extras/-home-you-code-myproject/.p
      ~/code/myproject/.planning/ROADMAP.md
 ```
 
-You can also take a version that was synced from the sync repo's history. Find its commit with the
-first command:
+You can also take a version that was synced from the sync repo's history, also in Git Bash on native
+Windows. Find its commit with the first command:
 
 ```bash
 $ git -C ~/claude-nomad log -p -- shared/extras/<logical>/.planning/ROADMAP.md
