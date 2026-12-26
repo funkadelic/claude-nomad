@@ -161,7 +161,10 @@ describe('assertPushTarget, with an older branch as upstream', () => {
     g(['remote', 'set-url', 'origin', join(tmp, 'gone.git')], w.repo);
     expect(await refusal()).toBe('');
     expect(stderr.mock.calls.join('')).not.toContain('gone.git');
-    expect(await refusal(true)).toContain('could not ask git where it pushes');
+    const message = await refusal(true);
+    expect(message).toContain('could not ask git where it pushes');
+    // The user's push hook must not run for a question.
+    expect(message).toMatch(/push --dry-run --no-verify$/);
     expect(stderr.mock.calls.join('')).toContain('gone.git');
   });
 

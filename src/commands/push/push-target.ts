@@ -172,7 +172,7 @@ export function assertPushTarget(repo: string, isPulled = false, isKnown = false
   if (targets === undefined) {
     if (!isPulled) return false;
     return die(
-      `could not ask git where it pushes, so nomad cannot tell whether that has files from your other machines. Nothing was pushed. See what this says, then try again:${gitLine(repo)} push --dry-run`,
+      `could not ask git where it pushes, so nomad cannot tell whether that has files from your other machines. Nothing was pushed. See what this says, then try again:${gitLine(repo)} push --dry-run --no-verify`,
     );
   }
   const target = targets.find((t) => isFromElsewhere(repo, t));

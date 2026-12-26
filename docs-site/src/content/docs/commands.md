@@ -402,8 +402,9 @@ before this version of nomad first ran here is not on the list, so it is sent li
   may not get what you push. Run the commands in the message, then try again.
 - **Git pushes to another branch or address than your sync repo pulls from:** push and sync stop if
   that place has files that no nomad push from this machine sent, as they could delete or undo them.
-  A fork that only this machine's nomad pushes to works. Files count as from elsewhere if you
-  committed them by hand, or if this machine had another host name then. For a changed name, set
+  A fork that only this machine's nomad pushes to works. nomad knows its own pushes by their commit
+  message, so files count as from elsewhere if you committed them by hand, or if this machine had
+  another host name then. For a changed name, set
   `NOMAD_HOST` back. Otherwise run the commands in the message. After those for another branch, this
   machine no longer gets what your other machines send to the old one.
 - **Git does not say where it pushes:** if your sync repo has files from elsewhere that are not in the
@@ -433,8 +434,9 @@ up. The same goes for a session that you and another machine both continued. In 
 `nomad push` first.
 
 - If GitHub says the sync repo is not private, sync stops before it changes anything.
-- If Git does not keep track of the remote branch, or your sync repo follows or pushes to the wrong
-  branch, sync stops the same way. See
+- If Git does not keep track of the remote branch, or your sync repo follows a branch on this machine,
+  sync stops the same way. It also does if Git pushes to another branch or address that has files from
+  elsewhere. See
   [When a push stops or is refused](#when-a-push-stops-or-is-refused).
 - If the pull half fails, nothing is pushed. For a stuck repo, run `nomad pull --force-remote`, then
   sync again.

@@ -194,7 +194,8 @@ function toPushCoreResult(
  *      of the remote branch) with `assertPushTarget` (refuse when git sends to
  *      another branch or address, with files nomad does not compare with)
  *   2. `rebaseBeforePush` (surface remote conflicts against committed state,
- *      not against in-flight `remapPush` copies), then both again
+ *      not against in-flight `remapPush` copies), then both again, the second
+ *      only if it did not ask the remote before
  *   3. `remapPush` (copy host-encoded session dirs into shared logical names)
  *   4. `remapExtrasPush` (copy whitelisted per-project extras under
  *      `shared/extras/<logical>/<dirname>/`, between `remapPush` and the

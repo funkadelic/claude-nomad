@@ -416,7 +416,9 @@ async function runSyncDryRun(targetChecked: boolean): Promise<void> {
  *   (`runPullCore`'s `git pull --rebase --autostash` and `runPushCore`'s
  *   `rebaseBeforePush`). That is the deliberate, documented
  *   `pull --dry-run` / `push --dry-run` contract: a preview computed against
- *   pre-fetch state would describe a sync nobody is about to run.
+ *   pre-fetch state would describe a sync nobody is about to run. Like the
+ *   real run, it stops before both previews when the push would go to a
+ *   wrong place (`assertPushTarget`).
  * @param opts.verbose - Wet-path only: render the full merged tree before
  *   the Sync summary (default renders the Sync summary alone).
  */
