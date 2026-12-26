@@ -400,6 +400,9 @@ before this version of nomad first ran here is not on the list, so it is sent li
   explains why this happens.
 - **Your sync repo follows a branch on this machine:** the same commands stop, as your other machines
   may not get what you push. Run the commands in the message, then try again.
+- **Git pushes to another branch than the one your sync repo pulls from:** push and sync stop if that
+  branch has files that no push from this machine sent, as they could delete or undo them. Run the
+  commands in the message, then try again. A fork that only this machine pushes to works.
 - **`path-map.json` is damaged:** run `nomad pull`, in case another machine pushed a repair. If that
   stops too, follow its message, or fix the file by hand.
 - **A file is over 100 MiB:** GitHub rejects those. Push leaves such a session out, warns you and
@@ -424,8 +427,8 @@ up. The same goes for a session that you and another machine both continued. In 
 `nomad push` first.
 
 - If GitHub says the sync repo is not private, sync stops before it changes anything.
-- If Git does not keep track of the remote branch, or your sync repo follows a branch
-  on this machine, sync stops the same way. See
+- If Git does not keep track of the remote branch, or your sync repo follows or pushes to the wrong
+  branch, sync stops the same way. See
   [When a push stops or is refused](#when-a-push-stops-or-is-refused).
 - If the pull half fails, nothing is pushed. For a stuck repo, run `nomad pull --force-remote`, then
   sync again.

@@ -36,6 +36,7 @@ export const MINUTES: Record<string, number> = {
   'src/commands/pull/win32-deletions.e2e.test.ts': 0.9,
   'src/commands/push/recovery/extras.test.ts': 0.8,
   'src/sync/synced-state.test.ts': 0.8,
+  'src/commands/push/push-target.test.ts': 0.8,
 };
 /** Average of all other files. */
 const OTHER = 0.068;

@@ -23,6 +23,7 @@ import { syncSharedLinksPush } from '../../sync/links.mirror.ts';
 import { syncSkillsPush } from '../../sync/skills-sync.ts';
 import { reportPush } from '../../sync/synced-report.ts';
 import { assertTracked, readSynced } from '../../sync/synced-state.ts';
+import { assertPushTarget } from './push-target.ts';
 import { dropHiddenCopies, dropUnmappedCopies } from '../../sync/synced-clean.ts';
 import { recordSynced } from '../../sync/synced-record.ts';
 import { assertNotWedged, probeGitleaks, rebaseBeforePush } from './checks.ts';
@@ -190,9 +191,10 @@ function toPushCoreResult(
  *   1. `probeGitleaks` (fail fast if the secret scanner isn't on PATH)
  *      then `assertPushPrivate` (refuse a repo GitHub says is not private),
  *      `assertNotWedged`, and `assertTracked` (refuse when git keeps no copy
- *      of the remote branch)
+ *      of the remote branch) with `assertPushTarget` (refuse when git sends to
+ *      another branch, with files nomad does not compare with)
  *   2. `rebaseBeforePush` (surface remote conflicts against committed state,
- *      not against in-flight `remapPush` copies), then `assertTracked` again
+ *      not against in-flight `remapPush` copies), then both again
  *   3. `remapPush` (copy host-encoded session dirs into shared logical names)
  *   4. `remapExtrasPush` (copy whitelisted per-project extras under
  *      `shared/extras/<logical>/<dirname>/`, between `remapPush` and the
@@ -345,6 +347,7 @@ async function pushSteps(
   // Before anything reads the map or a .gitignore: they may hold conflict markers.
   assertNotWedged(repo);
   assertTracked(repo);
+  assertPushTarget(repo);
   checkAtStart(repo, true);
   // Compute the config identity hash and read the prior manifest. A missing or
   // malformed manifest is treated as a cold start (full rescan). Load the
@@ -375,6 +378,7 @@ async function pushSteps(
   // What the other machines have, and what was last in sync here. After the rebase, so it is
   // current, and before any copy, so a git failure stops the push with nothing written.
   assertTracked(repo, true);
+  assertPushTarget(repo);
   const synced = readSynced(repo);
   synced.lostSessions = lost;
   synced.isPulledFirst = opts.isPulledFirst === true;

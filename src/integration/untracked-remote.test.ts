@@ -113,4 +113,43 @@ describe.skipIf(!hasGitleaks())('a sync repo without a copy of the remote branch
       expect(gitOut(['rev-parse', 'HEAD'], w.repo)).toBe(before);
     }
   });
+
+  describe('when git pushes to another branch than it pulls from', () => {
+    const WHY =
+      'your sync repo pulls from `older` of `origin`, but git pushes to `main` of `origin`';
+
+    beforeEach(() => {
+      applyFiles(claudeHome, { 'skills/mine/SKILL.md': 'mine\n' });
+      g(['branch', 'older', 'main'], w.origin);
+      w.upstream({ 'shared/skills/theirs/SKILL.md': 'theirs\n' });
+      w.rebase();
+      g(['fetch', '-q'], w.repo);
+      g(['branch', '-q', '--set-upstream-to=origin/older'], w.repo);
+      g(['config', 'push.default', 'current'], w.repo);
+    });
+
+    it('push and sync stop before they change anything, and pull and diff work', () => {
+      const before = gitOut(['rev-parse', 'HEAD'], w.repo);
+      for (const args of [['push'], ['push', '--dry-run'], ['sync'], ['sync', '--dry-run']]) {
+        const run = nomad(...args);
+        expect(run.status, args.join(' ')).toBe(1);
+        expect(run.stderr).toContain(WHY);
+        expect(run.stdout + run.stderr).not.toContain('Rebasing');
+        expect(gitOut(['rev-parse', 'HEAD', 'origin/main'], w.repo)).toBe(`${before}\n${before}`);
+        expect(gitOut(['status', '--porcelain'], w.repo)).toBe('');
+        expect(existsSync(join(claudeHome, 'skills/theirs'))).toBe(false);
+      }
+      expect(nomad('diff').status).toBe(0);
+      expect(nomad('pull').status).toBe(0);
+      expect(existsSync(join(claudeHome, 'skills/theirs'))).toBe(true);
+    });
+
+    it('push also stops when only its pull brings the copy of that branch', () => {
+      g(['update-ref', '-d', 'refs/remotes/origin/older'], w.repo);
+      const push = nomad('push');
+      expect(push.status).toBe(1);
+      expect(push.stderr).toContain(WHY);
+      expect(w.inOrigin('shared/skills')).toEqual({ 'theirs/SKILL.md': 'theirs' });
+    });
+  });
 });

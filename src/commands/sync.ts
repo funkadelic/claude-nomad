@@ -24,6 +24,7 @@ import { join } from 'node:path';
 
 import { PULL_SUMMARY_HEADER, runPullCore, type PullCoreResult } from './pull/pull.ts';
 import { assertPushPrivate } from './push/privacy-gate.ts';
+import { assertPushTarget } from './push/push-target.ts';
 import { runPushCore, type PushCoreResult } from './push/push.ts';
 import { HOST, repoHome } from '../core/config.ts';
 import { keyList } from '../sync/settings-classify.ts';
@@ -429,6 +430,7 @@ export async function cmdSync(opts: { dryRun?: boolean; verbose?: boolean } = {}
   try {
     // Before the pull half, so a refused sync changes nothing. A dry run carries on.
     assertPushPrivate(repo, dryRun);
+    assertPushTarget(repo);
     if (dryRun) {
       await runSyncDryRun();
     } else {
