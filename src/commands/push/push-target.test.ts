@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -26,10 +26,10 @@ afterEach(() => {
 const config = (...args: string[]): void => g(['config', ...args], w.repo);
 
 /** What the check says when it refuses, else an empty string. */
-async function refusal(): Promise<string> {
+async function refusal(isPulled = false): Promise<string> {
   const { assertPushTarget } = await import('./push-target.ts');
   try {
-    assertPushTarget(w.repo);
+    assertPushTarget(w.repo, isPulled);
   } catch (err) {
     return (err as Error).message;
   }
@@ -47,7 +47,7 @@ function commit(message: string, file = 'shared/skills/x.md'): void {
 function runFix(message: string): void {
   for (const [, command] of message.matchAll(/^ {2}git (.+)$/gm)) {
     if (command.includes('get-url')) continue;
-    const line = command.replace('<address your pushes go to>', w.origin);
+    const line = command.replace(/<address .+>/, () => w.origin);
     g(
       [...line.matchAll(/"([^"]*)"|\S+/g)].map(([word, quoted]) => quoted ?? word),
       w.repo,
@@ -155,18 +155,40 @@ describe('assertPushTarget, with an older branch as upstream', () => {
     expect(await refusal()).toBe('');
   });
 
-  it('leaves a remote that does not answer to the pull', async () => {
+  it('leaves a remote that does not answer to the pull, and stops after it', async () => {
+    const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
     config('push.default', 'current');
     g(['remote', 'set-url', 'origin', join(tmp, 'gone.git')], w.repo);
     expect(await refusal()).toBe('');
+    expect(stderr.mock.calls.join('')).not.toContain('gone.git');
+    expect(await refusal(true)).toContain('could not ask git where it pushes');
+    expect(stderr.mock.calls.join('')).toContain('gone.git');
+  });
+
+  it('says whether it asked the remote', async () => {
+    const { assertPushTarget } = await import('./push-target.ts');
+    expect(assertPushTarget(w.repo)).toBe(false);
+    config('push.default', 'upstream');
+    config('remote.origin.push', 'refs/heads/main:refs/heads/older');
+    expect(assertPushTarget(w.repo)).toBe(true);
+  });
+
+  it('runs no push hook', async () => {
+    config('push.default', 'current');
+    writeFileSync(join(w.repo, '.git', 'hooks', 'pre-push'), '#!/bin/sh\necho x > hook-ran\n', {
+      mode: 0o755,
+    });
+    expect(await refusal()).toContain('but git pushes to `main`');
+    expect(existsSync(join(w.repo, 'hook-ran'))).toBe(false);
   });
 });
 
 describe('assertPushTarget, elsewhere', () => {
   it('passes when only another branch has files from elsewhere', async () => {
+    useFork();
     g(['checkout', '-q', '-b', 'side'], w.repo);
     commit('by hand', 'shared/skills/side.md');
-    g(['push', '-q', 'origin', 'side'], w.repo);
+    g(['push', '-q', 'fork', 'side'], w.repo);
     g(['checkout', '-q', 'main'], w.repo);
     config('push.default', 'matching');
     commit('by hand');
@@ -180,12 +202,95 @@ describe('assertPushTarget, elsewhere', () => {
     expect(await refusal()).toBe('');
   });
 
-  it('passes for a push address of its own, as no other branch is involved', async () => {
+  it('asks no remote when git can only push to the branch it pulls from', async () => {
+    const { assertPushTarget } = await import('./push-target.ts');
+    commit('by hand');
+    expect(assertPushTarget(w.repo)).toBe(false);
+    g(['remote', 'set-url', 'origin', join(tmp, 'gone.git')], w.repo);
+    expect(assertPushTarget(w.repo, true)).toBe(false);
+  });
+
+  it('asks no remote without files from elsewhere', async () => {
+    useFork();
+    commit(OWN);
+    g(['remote', 'set-url', 'fork', join(tmp, 'gone.git')], w.repo);
+    expect(await refusal(true)).toBe('');
+  });
+
+  it('passes for another push address of the same repo', async () => {
+    config('remote.origin.pushurl', join(w.origin, '..', 'origin.git') + '/');
+    commit('by hand');
+    expect(await refusal()).toBe('');
+    g(['push', '-q'], w.repo);
+    expect(await refusal()).toBe('');
+    config('push.default', 'nothing');
+    expect(await refusal()).toBe('');
+  });
+
+  it.each([
+    ['pushurl', '`remote.origin.pushurl`'],
+    ['pushInsteadOf', 'a `pushInsteadOf` setting'],
+  ])('stops for a repo that only %s names, with commands that fix it', async (key, named) => {
     const fork = useFork();
     config('--unset', 'branch.main.pushRemote');
-    config('remote.origin.pushurl', fork);
+    if (key === 'pushurl') config('remote.origin.pushurl', fork);
+    else config(`url.${fork}.pushInsteadOf`, w.origin);
     commit('by hand');
+    expect(await refusal(), 'not sent yet').toBe('');
     g(['push', '-q', fork, 'main'], w.repo);
+    const message = await refusal();
+    expect(message).toContain(
+      `pulls from \`origin\`, but git pushes to another address (${named})`,
+    );
+    runFix(message);
+    expect(await refusal()).toBe('');
+    expect(gitOut(['remote', 'get-url', '--push', 'origin'], w.repo)).toBe(w.origin);
+  });
+
+  it('stops after the pull when one of two push addresses does not answer', async () => {
+    vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+    config('remote.origin.pushurl', w.origin);
+    config('--add', 'remote.origin.pushurl', join(tmp, 'gone.git'));
+    commit('by hand');
+    expect(await refusal()).toBe('');
+    expect(await refusal(true)).toContain('could not ask git where it pushes');
+  });
+
+  it('names the remote that is set, although another one is pulled from the same address', async () => {
+    const fork = useFork();
+    g(['remote', 'set-url', 'fork', w.origin], w.repo);
+    config('remote.fork.pushurl', fork);
+    commit('by hand');
+    g(['push', '-q'], w.repo);
+    expect(await refusal()).toContain('but git pushes to `main` of `fork`');
+  });
+
+  it('is silent before the pull when only the push fails, and stops after it', async () => {
+    const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+    useFork();
+    config('remote.fork.receivepack', 'no-such-command');
+    commit('by hand');
+    expect(await refusal()).toBe('');
+    expect(stderr.mock.calls.join('')).not.toContain('no-such-command');
+    expect(await refusal(true)).toContain('could not ask git where it pushes');
+    expect(stderr.mock.calls.join('')).toContain('no-such-command');
+  });
+
+  it('stops for a commit on the fork that this repo does not know', async () => {
+    const fork = useFork();
+    config('remote.fork.push', '+refs/heads/main');
+    g(['remote', 'set-url', '--push', 'origin', fork], w.other);
+    w.upstream({ 'shared/skills/theirs.md': 'theirs\n' });
+    commit('by hand');
+    expect(await refusal()).toContain('but git pushes to `main` of `fork`');
+  });
+
+  it('knows its own pushes by a host name that is not ASCII, whatever git prints', async () => {
+    vi.stubEnv('NOMAD_HOST', 'm\u00e4c');
+    config('i18n.logOutputEncoding', 'ISO-8859-1');
+    useFork();
+    commit('chore: sync from m\u00e4c');
+    g(['push', '-q'], w.repo);
     expect(await refusal()).toBe('');
   });
 
@@ -198,7 +303,11 @@ describe('assertPushTarget, elsewhere', () => {
     commit(OWN);
     g(['push', '-q'], w.repo);
     expect(await refusal()).toBe('');
-    // Not compared, as the file in ~/.claude is a link to this one.
+  });
+
+  it('does not count shared files where ~/.claude has links to them', async () => {
+    vi.spyOn(process, 'platform', 'get').mockReturnValue('linux');
+    useFork();
     commit('by hand', 'shared/CLAUDE.md');
     g(['push', '-q'], w.repo);
     expect(await refusal()).toBe('');
@@ -212,6 +321,8 @@ describe('assertPushTarget, elsewhere', () => {
       g(['push', '-q'], w.repo);
       const message = await refusal();
       expect(message).toContain('from `main` of `origin`, but git pushes to `main` of `fork`');
+      expect(message).toContain('set NOMAD_HOST back');
+      expect(message).toContain('no longer gets what the others send to `main` of `origin`');
       runFix(message);
       expect(await refusal()).toBe('');
     },

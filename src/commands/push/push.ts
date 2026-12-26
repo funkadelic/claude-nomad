@@ -192,7 +192,7 @@ function toPushCoreResult(
  *      then `assertPushPrivate` (refuse a repo GitHub says is not private),
  *      `assertNotWedged`, and `assertTracked` (refuse when git keeps no copy
  *      of the remote branch) with `assertPushTarget` (refuse when git sends to
- *      another branch, with files nomad does not compare with)
+ *      another branch or address, with files nomad does not compare with)
  *   2. `rebaseBeforePush` (surface remote conflicts against committed state,
  *      not against in-flight `remapPush` copies), then both again
  *   3. `remapPush` (copy host-encoded session dirs into shared logical names)
@@ -277,6 +277,7 @@ function toPushCoreResult(
  *   all mapped transcripts.
  * @param opts.compose - Composing-caller render mode; see above.
  * @param opts.privacyChecked - The caller already ran `assertPushPrivate`.
+ * @param opts.targetChecked - What the caller's `assertPushTarget` returned.
  * @param opts.isPulledFirst - A dry run for a sync, whose real run pulls before it pushes.
  * @returns A `PushCoreResult` tagged `nothing`, `dry`, or `pushed`.
  */
@@ -289,6 +290,7 @@ export async function runPushCore(
     fullScan?: boolean;
     compose?: boolean;
     privacyChecked?: boolean;
+    targetChecked?: boolean;
     isPulledFirst?: boolean;
   } = {},
 ): Promise<PushCoreResult> {
@@ -347,7 +349,7 @@ async function pushSteps(
   // Before anything reads the map or a .gitignore: they may hold conflict markers.
   assertNotWedged(repo);
   assertTracked(repo);
-  assertPushTarget(repo);
+  const isTargetKnown = assertPushTarget(repo, false, opts.targetChecked);
   checkAtStart(repo, true);
   // Compute the config identity hash and read the prior manifest. A missing or
   // malformed manifest is treated as a cold start (full rescan). Load the
@@ -378,7 +380,7 @@ async function pushSteps(
   // What the other machines have, and what was last in sync here. After the rebase, so it is
   // current, and before any copy, so a git failure stops the push with nothing written.
   assertTracked(repo, true);
-  assertPushTarget(repo);
+  assertPushTarget(repo, true, isTargetKnown);
   const synced = readSynced(repo);
   synced.lostSessions = lost;
   synced.isPulledFirst = opts.isPulledFirst === true;

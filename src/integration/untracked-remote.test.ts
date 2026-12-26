@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -150,6 +150,39 @@ describe.skipIf(!hasGitleaks())('a sync repo without a copy of the remote branch
       expect(push.status).toBe(1);
       expect(push.stderr).toContain(WHY);
       expect(w.inOrigin('shared/skills')).toEqual({ 'theirs/SKILL.md': 'theirs' });
+    });
+
+    it('push stops when the remote answers the pull but not the question where it pushes', () => {
+      // Receiving fails, which only the push asks for.
+      g(['config', 'remote.origin.receivepack', 'no-such-command'], w.repo);
+      const push = nomad('push');
+      expect(push.status).toBe(1);
+      expect(push.stderr).toContain('could not ask git where it pushes');
+      expect(gitOut(['status', '--porcelain'], w.repo)).toBe('');
+      g(['config', '--unset', 'remote.origin.receivepack'], w.repo);
+
+      g(['remote', 'set-url', 'origin', join(tmp, 'gone.git')], w.repo);
+      const offline = nomad('push');
+      expect(offline.status).toBe(1);
+      expect(offline.stderr).toContain('rebase failed');
+    });
+
+    it('sync says how to get a stuck repo going, as pull does', () => {
+      const head = gitOut(['rev-parse', 'HEAD'], w.repo);
+      writeFileSync(join(w.repo, '.git', 'MERGE_HEAD'), `${head}\n`);
+      const sync = nomad('sync');
+      expect(sync.status).toBe(4);
+      expect(sync.stderr).toContain('mid-merge');
+      expect(sync.stderr).not.toContain(WHY);
+    });
+
+    it('sync asks the remote once, and sends when only this machine was there', () => {
+      g(['config', 'remote.origin.push', 'refs/heads/main:refs/heads/older'], w.repo);
+      const sync = nomad('sync');
+      expect(sync.status, sync.stderr).toBe(0);
+      expect(sync.stderr.match(/Checking where git pushes\.\.\./g)).toHaveLength(1);
+      const push = nomad('push');
+      expect(push.stderr).not.toContain('Checking where git pushes');
     });
   });
 });
