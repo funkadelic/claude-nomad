@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { describe, expect, it, vi } from 'vitest';
@@ -89,6 +89,27 @@ describe.skipIf(!canPush)('a private file that only a .gitignore on this machine
       pushUpstreamChange(origin, tmp, 'path-map.json', map, 'map');
       expect(nomad(a, [cmd], 1)).toContain(stopped);
       expect(read('n.private')).toEqual(both('x\n'));
+      expect(inOrigin('n.private')).toEqual(both('theirs\n'));
+    },
+  );
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'stops before the rebase and names a .gitignore in either folder that cannot be read',
+    () => {
+      here({ '.gitignore': RULE, 'n.private': 'x\n' });
+      there({ 'n.private': 'theirs\n' });
+      const head = gitOut(['rev-parse', 'HEAD'], a.repo);
+      for (const folder of FOLDERS) {
+        const rules = join(dirOf(folder), '.gitignore');
+        chmodSync(rules, 0);
+        for (const args of [['push'], ['pull'], ['push', '--dry-run']]) {
+          const said = nomad(a, args, 1);
+          expect(said).toContain(rules);
+          expect(said).not.toContain('unexpected error');
+        }
+        chmodSync(rules, 0o644);
+      }
+      expect(gitOut(['rev-parse', 'HEAD'], a.repo)).toBe(head);
       expect(inOrigin('n.private')).toEqual(both('theirs\n'));
     },
   );

@@ -427,10 +427,11 @@ is.
 
 If you remove the rule on this machine yourself, nomad takes that as your wish to share the file,
 and the next push sends it. If another machine removes the rule before that push, or an earlier run
-failed or was stopped, nomad may still keep the file out and name it: delete its line in the list. The list goes by name, so a file you
-rename counts as a new one. It also covers only what nomad itself brings in: after a `git pull` by
-hand in the sync repo, check `git status` there before you push. A file whose rule was already gone
-before this version of nomad first ran here is not on the list, so it is sent like any other file.
+failed or was stopped, nomad may still keep the file out and name it: delete its line in the list.
+The list goes by name, so a file you rename counts as a new one. It also covers only what nomad
+itself brings in: after a `git pull` by hand in the sync repo, check `git status` there before you
+push. A file whose rule was already gone before this version of nomad first ran here is not on the
+list, so it is sent like any other file.
 
 ### When a push stops or is refused
 

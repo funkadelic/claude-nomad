@@ -375,12 +375,9 @@ async function pushSteps(
   const configHash = computeConfigHash();
   const old = readManifest(manifestPath());
   const mapPath = join(repo, 'path-map.json');
-  const { map, selection, deleted, lost, newManifest } = loadSelectionForPush(
-    mapPath,
-    old,
-    scannerVersion,
-    configHash,
-    fullScan,
+  // Nothing is copied yet, so the message for a dry run is right.
+  const { map, selection, deleted, lost, newManifest } = copyStep('sessions', true, () =>
+    loadSelectionForPush(mapPath, old, scannerVersion, configHash, fullScan),
   );
   // Collision-resistant ts for the snapshots of repo-side state below.
   const ts = freshBackupTs(backup);
