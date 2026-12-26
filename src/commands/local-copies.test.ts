@@ -708,7 +708,9 @@ it('drops the line of a file only in the sync repo that is shared in another cas
   const [own, other] = ['Cafe', 'cafe'].map((name) => `shared/rules/${name}.private`);
   applyFiles(w.repo, { '.git/info/nomad-private': `${own}\n` });
   asOneFile([join(w.repo, own), join(w.repo, other)]);
-  expect(await holdWhile({ '.gitignore': null, [other]: 'x\n' })).toEqual([]);
+  // Native Windows copies these folders, so the disk to ask is that of the file here, and there is none.
+  const left = process.platform === 'win32' ? [own, other] : [];
+  expect(await holdWhile({ '.gitignore': null, [other]: 'x\n' })).toEqual(left);
 });
 
 it('does not take a session file for deleted that is here in another spelling', async () => {

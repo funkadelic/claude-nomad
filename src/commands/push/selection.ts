@@ -126,7 +126,8 @@ function twinKeys(dirs: Map<string, string>): Set<string> {
  * @param fullScan - `true` when `--full-scan` was passed.
  * @returns `{ selection, deleted, newManifest }` ready for remapPush and
  *   writeManifest. `deleted` lists the paths `old` has and this machine no
- *   longer has, full rescan or not; `undefined` when there is no `old`. When none of the recorded
+ *   longer has, full rescan or not, but for a file that is only spelled in another case now;
+ *   `undefined` when there is no `old`. When none of the recorded
  *   files is left in any project, `deleted` is empty and `lost` counts them: something other than
  *   the user may have removed them.
  */
