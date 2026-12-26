@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.71.1](https://github.com/funkadelic/claude-nomad/compare/v0.71.0...v0.71.1) (2026-12-26)
+
+
+### Fixed
+
+* **push:** stop when a push would go to the wrong branch or repo ([#854](https://github.com/funkadelic/claude-nomad/issues/854)) ([83e7d4b](https://github.com/funkadelic/claude-nomad/commit/83e7d4be4472a6cacabbecdd789dcd5ee707d5bc))
+
 ## [0.71.0](https://github.com/funkadelic/claude-nomad/compare/v0.70.5...v0.71.0) (2026-12-26)
 
 ### What's new
