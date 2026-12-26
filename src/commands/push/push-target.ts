@@ -29,13 +29,11 @@ function hasOthers(repo: string, to: string): boolean {
   return lines.some((s) => s.startsWith(':') && s !== `:${pushSubject().trim()}`);
 }
 
-/** Lines git prints, none when it fails. */
-const linesOf = (repo: string, args: string[]): string[] =>
-  (gitProbe(args, repo) ?? '').split('\n').filter((line) => line !== '');
-
-/** Every address a push to the remote `name` goes to. */
+/** Every address a push to the remote `name` goes to, at least one. */
 const pushAddresses = (repo: string, name: string): string[] =>
-  linesOf(repo, ['remote', 'get-url', '--push', '--all', name]);
+  orStop(repo, () => gitCaptureRaw(['remote', 'get-url', '--push', '--all', name], repo))
+    .trimEnd()
+    .split('\n');
 
 /** The name of the remote `own`, which can be an address. Undefined for an address no remote has. */
 function pushRemote(repo: string, own: string): string | undefined {
@@ -49,8 +47,7 @@ function pushRemote(repo: string, own: string): string | undefined {
 function goesWhereItPulls(repo: string, to: string, push: string, upstream: string): boolean {
   if (push !== upstream || configValue(repo, `remote.${to}.push`) !== '') return false;
   const address = addressOf(repo, to);
-  const all = pushAddresses(repo, to);
-  return all.length > 0 && all.every((a) => a === address);
+  return pushAddresses(repo, to).every((a) => a === address);
 }
 
 /** Take in the other machines' commits, as the pull is about to. Whether that worked. */
@@ -163,7 +160,7 @@ export function assertPushTarget(repo: string, isPulled = false, isKnown = false
   const to = pushRemote(repo, own);
   if (to === remote && goesWhereItPulls(repo, to, push, upstream)) return false;
 
-  const addresses = to === undefined ? 1 : Math.max(1, pushAddresses(repo, to).length);
+  const addresses = to === undefined ? 1 : pushAddresses(repo, to).length;
   const quiet = isPulled
     ? undefined
     : { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: '' };

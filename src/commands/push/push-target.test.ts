@@ -171,6 +171,9 @@ describe('assertPushTarget, with an older branch as upstream', () => {
     config('push.default', 'upstream');
     config('remote.origin.push', 'refs/heads/main:refs/heads/older');
     expect(assertPushTarget(w.repo)).toBe(true);
+    // Asking again would stop, as the remote is gone.
+    g(['remote', 'set-url', 'origin', join(tmp, 'gone.git')], w.repo);
+    expect(assertPushTarget(w.repo, true, true)).toBe(true);
   });
 
   it('runs no push hook', async () => {
