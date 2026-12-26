@@ -1,5 +1,45 @@
 # Changelog
 
+## [0.71.0](https://github.com/funkadelic/claude-nomad/compare/v0.70.5...v0.71.0) (2026-12-26)
+
+### What's new
+
+This release keeps private files private in more cases. Run `nomad update` on every machine, because an older version can still send them.
+
+* If a `.gitignore` hides a file and another machine removes that rule, `nomad push` no longer sends the file, even if you made it after your last push. It names the file and says how to share it. The same goes when only the other machine ever had the rule.
+* If another machine shares a file with the same name as one of your private files but different content, `nomad push`, `nomad pull` and `nomad sync` now stop and change neither file. The message says how to keep the version you want. On macOS and native Windows, nomad doesn't notice names that differ only in upper and lower case yet.
+* `nomad push` and `nomad sync` now name a `.planning` file or project `CLAUDE.md` when your copy replaces a version another machine may have changed. Your copy still wins, even if it is older, so run `nomad pull` and compare before you push. The first push after this update can name a version you already had.
+* Broken or circular links in sessions and memory no longer crash a push or pull. Nomad names them and syncs the rest.
+* A project folder or `.planning` that is a link to its synced copy now syncs without losing your edits.
+* `nomad pull --force-remote` keeps your uncommitted changes in the sync repo when Git can't undo a stopped merge.
+* `nomad push --redact-all` no longer repeats its message for a session it has just changed. It also stops listing Git commit hashes, and Claude Code's beta flags in project files and skills, as secrets.
+* Most commands now start by printing the nomad version. The line goes to stderr, so scripts that read a command's output don't see it.
+
+### Added
+
+* **cli:** print the nomad version when a command runs ([#843](https://github.com/funkadelic/claude-nomad/issues/843)) ([0c9d098](https://github.com/funkadelic/claude-nomad/commit/0c9d09875dd7b309035d244fa1a20875e146f3a2))
+
+
+### Fixed
+
+* **extras:** keep edits in a project that links to its synced folder ([#847](https://github.com/funkadelic/claude-nomad/issues/847)) ([df41315](https://github.com/funkadelic/claude-nomad/commit/df41315cc1e57617dd40061c2b59c41a51fa357f))
+* **pull:** keep uncommitted changes when a forced pull cannot abort a merge ([#846](https://github.com/funkadelic/claude-nomad/issues/846)) ([50e6c4c](https://github.com/funkadelic/claude-nomad/commit/50e6c4c94ea5f5430eb9b034d61155236e4394c2))
+* **push:** keep a file private when only another machine had its ignore rule ([#850](https://github.com/funkadelic/claude-nomad/issues/850)) ([d42e3e5](https://github.com/funkadelic/claude-nomad/commit/d42e3e5193c1ef9c24224e93dc07acbb9bc093cf))
+* **push:** keep new private files out when another machine removes their ignore rule ([#849](https://github.com/funkadelic/claude-nomad/issues/849)) ([bfb78e1](https://github.com/funkadelic/claude-nomad/commit/bfb78e1c4111f2e60bb300596d05848051e15355))
+* **push:** name the .planning and CLAUDE.md versions it replaces ([#851](https://github.com/funkadelic/claude-nomad/issues/851)) ([ec7eff3](https://github.com/funkadelic/claude-nomad/commit/ec7eff32ba26719c5ffed92c71211e4596a05f7a))
+* **push:** stop repeated messages and false secrets after Redact ([#844](https://github.com/funkadelic/claude-nomad/issues/844)) ([f704fd2](https://github.com/funkadelic/claude-nomad/commit/f704fd20f733cea5d0bb0005e7a21e4ac6d0f677))
+* sync sessions and project files that are links without a crash ([#848](https://github.com/funkadelic/claude-nomad/issues/848)) ([9475b22](https://github.com/funkadelic/claude-nomad/commit/9475b22f2f6c69530d42b44b2aa09a8ef452db52))
+
+
+### Documentation
+
+* **contributing:** explain slow tests and CI shards ([#853](https://github.com/funkadelic/claude-nomad/issues/853)) ([ec7dce4](https://github.com/funkadelic/claude-nomad/commit/ec7dce4d5fc548294ffa5b985518b221ec8c5d39))
+
+
+### Testing
+
+* share the slow setups and start the slow files first ([#852](https://github.com/funkadelic/claude-nomad/issues/852)) ([d7b2f38](https://github.com/funkadelic/claude-nomad/commit/d7b2f38e8f4419ea1f5f43e75ee6c8204652ccae))
+
 ## [0.70.5](https://github.com/funkadelic/claude-nomad/compare/v0.70.4...v0.70.5) (2026-12-24)
 
 ### What's new
