@@ -25,7 +25,7 @@ import {
 import { escapeUnsafe } from '../sync/settings-classify.ts';
 import { nameList } from '../sync/synced-report.ts';
 import { heldFiles, inGitForm, trackedFiles } from './local-copies.ts';
-import { pathKey, twinsIn } from './path-key.ts';
+import { pathKey } from './path-key.ts';
 import { notingStaged } from './save-staged.ts';
 
 /** Run a git command that stages files, with `input` on its stdin. */
@@ -251,16 +251,6 @@ function heldHere(repo: string): string[] {
   const find = finder(repo, list);
   const paths = orStop(repo, () => heldFiles(repo, list)).map(({ path }) => path);
   return wouldHold(repo, paths).map((path) => find(path)!);
-}
-
-/** Name the files in git of which this disk can only have one version. */
-export function reportTwins(repo: string): void {
-  const twins = orStop(repo, () => twinsIn(repo));
-  if (twins.length === 0) return;
-  warn(
-    `the sync repo has ${twins.length} files whose names differ only in upper and lower case: ${nameList(twins)}. This disk has one file for them, so only one version is here, and a push from here can replace another version with it. ` +
-      'On a machine that has all of them, rename or delete all but one, then push there',
-  );
 }
 
 /** Name the held files and say how to share them. A dry run copies nothing, so it looks here too. */

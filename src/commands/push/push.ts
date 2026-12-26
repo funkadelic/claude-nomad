@@ -5,7 +5,7 @@ import { allSharedLinks, backupBase, HOST, manifestPath, repoHome } from '../../
 import { copyStep } from './copy-step.ts';
 import { updateHomeCopies } from './home-copy.ts';
 import { computeConfigHash, type Manifest, readManifest } from './manifest.ts';
-import { type PushStatus, readPushStatus, reportHeld, reportTwins } from '../held-files.ts';
+import { type PushStatus, readPushStatus, reportHeld } from '../held-files.ts';
 import { dropHeldCopies } from '../held-clash.ts';
 import { forgetHeld } from '../local-copies.ts';
 import { checkAtStart, rebaseHolding } from '../held-rebase.ts';
@@ -306,7 +306,6 @@ export async function runPushCore(
 /** Name the private files this push holds, and leave nothing that would send one later. */
 function settleHeld(repo: string, held: PushStatus, manifest: Manifest, dryRun: boolean): void {
   reportHeld(repo, held, dryRun);
-  reportTwins(repo);
   forgetHeld(repo, held.entries, manifest);
   if (!dryRun) dropHeldCopies(repo, held);
 }
