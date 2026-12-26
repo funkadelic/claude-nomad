@@ -1459,10 +1459,13 @@ describe('cmdRedact: subagent-only secret is redacted', () => {
       File: transcriptPath,
       Fingerprint: 'fp-main',
     };
+    // Longer each time, as a file system can give two quick writes the same time.
+    let text = 'main-secret, and more';
     const live = {
       ...mainFinding,
       get Match() {
-        writeFileSync(transcriptPath, 'main-secret, and more');
+        text += '.';
+        writeFileSync(transcriptPath, text);
         return 'main-secret';
       },
     };
@@ -1479,7 +1482,7 @@ describe('cmdRedact: subagent-only secret is redacted', () => {
       process.exitCode = prevExit;
     }
     const { readFileSync: realRead } = await import('node:fs');
-    expect(realRead(transcriptPath, 'utf8')).toBe('main-secret, and more');
+    expect(realRead(transcriptPath, 'utf8')).toBe(text);
     const said = errSpy.mock.calls.flat().join('\n');
     expect(said).toMatch(/changed while nomad was redacting it/);
     expect(said).toMatch(/1 file\(s\) in session sess-fail still hold a secret/);
