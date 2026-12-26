@@ -289,6 +289,21 @@ describe.each(TESTED)('a pull of $name', ({ name, repo, local, step }) => {
     expect(w.inOrigin(repo)).toEqual({ 'x/k.md': 'k' });
   });
 
+  it('does not write a leftover .gitignore that would show a hidden file', async () => {
+    mine({ 'x/.gitignore': 'a.json\n', 'x/d/.gitignore': 'b\n', 'x/d/k.md': 'k\n' });
+    await send();
+    mine({ 'x/d/a.json': 'mine\n' });
+    theirs({ 'x/d/.gitignore': null });
+    w.rebase();
+    applyFiles(join(w.repo, repo), { 'x/d/.gitignore': '!a.json\n', 'x/d/n.md': 'n\n' });
+    await pull();
+    expect(here('x/d/n.md')).toBe('n\n');
+    expect(here('x/d/a.json')).toBe('mine\n');
+    expect(here('x/d/.gitignore')).not.toBe('!a.json\n');
+    await send();
+    expect(w.inOrigin(repo)).not.toHaveProperty(['x/d/a.json']);
+  });
+
   it('leaves private files out of the way of incoming files and folders', async () => {
     mine({ 'x/.gitignore': 'p\nq/\n', 'x/p': 'mine\n', 'x/q/r.json': 'mine\n', 'x/q2': 'k\n' });
     await send();
@@ -374,6 +389,18 @@ describe.each(TESTED)('a pull of $name', ({ name, repo, local, step }) => {
     expect([here('x/a.json'), here('x/.gitignore')]).toEqual(['1\n', 'a.json\n']);
   });
 
+  it('still takes a new .gitignore when the sync repo cannot be read', async () => {
+    mine({ 'x/S.md': 's\n' });
+    await send();
+    theirs({ 'x/.gitignore': 'b.json\n' });
+    w.rebase();
+    g(['branch', '--unset-upstream'], w.repo);
+    const { readForPull } = await import('./synced-state.ts');
+    const head = gitOut(['rev-parse', 'HEAD'], w.repo);
+    await step('pull-x', readForPull(w.repo), head, head);
+    expect(here('x/.gitignore')).toBe('b.json\n');
+  });
+
   it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
     'stops with a clear message when a .gitignore in the sync repo cannot be read',
     async () => {
@@ -444,6 +471,27 @@ describe.each(TESTED)('a pull of $name', ({ name, repo, local, step }) => {
         const keep = keepPrivate(syncedRoot(local(), repo, new Set()), readForPull(w.repo));
         expect([...keep.files].sort()).toEqual(['X/.gitignore', 'X/p', 'x/.gitignore', 'x/p']);
         expect(keep.dirs).toContain('x');
+      } finally {
+        vi.doUnmock('node:fs');
+      }
+    },
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'sees an incoming .gitignore that shows a file under another spelling of its folder',
+    async () => {
+      mine({ '.gitignore': 'p\n', 'X/.gitignore': 'o\n', 'X/p': 'private\n' });
+      theirs({ '.gitignore': 'p\n', 'x/.gitignore': '!p\n' });
+      w.rebase();
+      vi.resetModules();
+      // The disk of the sync repo ignores case too.
+      vi.doMock('node:fs', asOneFolder(join(w.repo, repo, 'X'), join(w.repo, repo, 'x')));
+      try {
+        const { keepPrivate } = await import('./synced-private.ts');
+        const { readForPull } = await import('./synced-state.ts');
+        const { syncedRoot } = await import('./synced-roots.ts');
+        const keep = keepPrivate(syncedRoot(local(), repo, new Set()), readForPull(w.repo));
+        expect([...keep.files].sort()).toEqual(['X/.gitignore', 'X/p']);
       } finally {
         vi.doUnmock('node:fs');
       }
