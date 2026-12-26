@@ -14,6 +14,7 @@ import { encodePath, readPathMap } from '../core/utils.json.ts';
 import { die, gitCaptureBuffer, gitCaptureRaw } from '../core/utils.ts';
 import { eachExtrasTarget, extrasDenySet, loadValidatedExtras } from '../sync/extras/core.ts';
 import type { Manifest, ManifestEntry } from '../sync/manifest.ts';
+import { isOneFile, looseKey } from '../sync/remap.head.ts';
 import { parentsOf } from '../sync/remap.mirror.ts';
 import { isAtOrAbove, isDeadLink, listFiles } from '../sync/remap.size.ts';
 import { escapeUnsafe } from '../sync/settings-classify.ts';
@@ -115,7 +116,12 @@ function sessionFiles(local: string, from = ''): string[] {
 }
 
 /** A file push copies: its repo path, and where it is here. */
-export type LocalFile = { path: string; abs: string };
+export type LocalFile = {
+  path: string;
+  abs: string;
+  /** The repo path as spelled here, where git spells it differently and the disk has one file for both. */
+  own?: string;
+};
 
 /** Everything push copies from this machine. */
 export type LocalFiles = {
@@ -218,28 +224,49 @@ export function forgetHeld(repo: string, entries: string[], { files }: Manifest)
   }
 }
 
+/**
+ * `files` under the names git has for them and their folders, where the disk has one file for both
+ * spellings, as one that ignores case does.
+ */
+export function asInGit(files: LocalFile[], tracked: Iterable<string>): LocalFile[] {
+  const names = new Set([...tracked].flatMap((path) => [path, ...foldersOf(path)]));
+  const known = new Map([...names].map((name) => [looseKey(name), name]));
+  const listed = new Set(files.map(({ path }) => path));
+  return files.map((file) => {
+    if (names.has(file.path)) return file;
+    const near = [file.path, ...foldersOf(file.path).reverse()].find((at) =>
+      known.has(looseKey(at)),
+    );
+    if (near === undefined || names.has(near)) return file;
+    const path = known.get(looseKey(near))! + file.path.slice(near.length);
+    // Two names of one file that are both in the listing are hard links.
+    if (listed.has(path)) return file;
+    const [here, theirs] = [file.path, path].map((one) => one.split('/'));
+    // Each folder too, as a link to a folder also leads to one file.
+    const isSame = here.every((name, i) => {
+      if (name === theirs[i]) return true;
+      const above = join(file.abs, ...here.slice(i).fill('..'));
+      return isOneFile(join(above, name), join(above, theirs[i]));
+    });
+    return isSame ? { ...file, path, own: file.path } : file;
+  });
+}
+
 /** The files push would copy from this machine, under the names git has for them. */
 export function localFiles(repo: string, tracked: ReadonlySet<string>): LocalFiles {
   const { roots, sessions, ...rest } = copiedRoots(repo);
-  const theirs = new Map([...tracked].map((path) => [path, '']));
   const listed = [
     ...roots.map((root) => ({ root, rels: orStop(() => listFiles(root.local, root.isExcluded)) })),
     ...sessions.map((root) => ({ root, rels: orStop(() => sessionFiles(root.local)) })),
   ];
-  const files = listed.flatMap(({ root, rels }) => {
-    // A disk that ignores case has one folder where git and this machine spell it differently.
-    const respelled = respelledFolders(root, rels, treeFiles(root, { theirs }));
-    const names = new Map([...respelled].map(([there, here]) => [here, there]));
-    return rels.map((rel) => {
-      const path = repoPathOf(root, rename(rel, names));
-      const composed = inGitForm(path);
-      return {
-        path: !tracked.has(path) && tracked.has(composed) ? composed : path,
-        abs: join(root.local, rel),
-      };
-    });
+  const files = listed.flatMap(({ root, rels }) =>
+    rels.map((rel) => ({ path: repoPathOf(root, rel), abs: join(root.local, rel) })),
+  );
+  const named = asInGit(files, tracked).map((file) => {
+    const composed = inGitForm(file.path);
+    return !tracked.has(file.path) && tracked.has(composed) ? { ...file, path: composed } : file;
   });
-  return { files, ...rest };
+  return { files: named, ...rest };
 }
 
 /** Text of `.gitignore` files, by repo path. */

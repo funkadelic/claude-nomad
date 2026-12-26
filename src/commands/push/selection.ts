@@ -16,9 +16,12 @@ import {
 } from './manifest.ts';
 import { encodePath, readPathMap } from '../../core/utils.json.ts';
 import { warn } from '../../core/utils.ts';
+import { isOneFile, looseKey } from '../../sync/remap.head.ts';
 import { linkToSend } from '../../sync/remap.selective.ts';
 import { isDeadLink } from '../../sync/remap.size.ts';
 import { nameList } from '../../sync/synced-report.ts';
+import { orStop } from '../held-files.ts';
+import { trackedFiles } from '../local-copies.ts';
 
 /**
  * Whether to name the link `src` of the project folder `localDir`, which push does not follow: not
@@ -54,16 +57,16 @@ function reportDead(links: string[]): void {
  * skipped.
  *
  * @param map - Parsed path-map, or `null` when `path-map.json` is absent.
- * @returns Map from absolute path to `{size, mtime}`, the project folders found, and the links
- *   push cannot follow.
+ * @returns Map from absolute path to `{size, mtime}`, the project folders found with the name of each
+ *   project, and the links push cannot follow.
  */
 function buildCurrentMap(map: PathMap | null): {
   current: Record<string, { size: number; mtime: number }>;
-  dirs: string[];
+  dirs: Map<string, string>;
   dead: string[];
 } {
   const current: Record<string, { size: number; mtime: number }> = {};
-  const dirs: string[] = [];
+  const dirs = new Map<string, string>();
   const dead: string[] = [];
   const unsent: string[] = [];
   if (map === null) return { current, dirs, dead };
@@ -75,7 +78,7 @@ function buildCurrentMap(map: PathMap | null): {
     // not at localPath itself. Mirror the same join that remapPush uses.
     const localDir = join(claude, 'projects', encodePath(localPath));
     if (!existsSync(localDir)) continue;
-    dirs.push(localDir);
+    dirs.set(localDir, logical);
     const deadHere: string[] = [];
     for (const f of enumerateSourceFiles(localDir, deadHere)) {
       const st = statSync(f);
@@ -86,6 +89,23 @@ function buildCurrentMap(map: PathMap | null): {
   }
   reportDead(unsent);
   return { current, dirs, dead };
+}
+
+/** Loose keys of the session files here for which git has two names, by local path. */
+function twinKeys(dirs: Map<string, string>): Set<string> {
+  const [seen, twins] = [new Set<string>(), new Set<string>()];
+  const repo = repoHome();
+  const tracked = orStop(repo, () => trackedFiles(repo));
+  for (const [dir, logical] of dirs) {
+    const above = `shared/projects/${logical}/`;
+    for (const path of tracked) {
+      if (!path.startsWith(above)) continue;
+      const key = looseKey(join(dir, path.slice(above.length)));
+      if (seen.has(key)) twins.add(key);
+      seen.add(key);
+    }
+  }
+  return twins;
 }
 
 /**
@@ -106,7 +126,8 @@ function buildCurrentMap(map: PathMap | null): {
  * @param fullScan - `true` when `--full-scan` was passed.
  * @returns `{ selection, deleted, newManifest }` ready for remapPush and
  *   writeManifest. `deleted` lists the paths `old` has and this machine no
- *   longer has, full rescan or not; `undefined` when there is no `old`. When none of the recorded
+ *   longer has, full rescan or not, but for a file that is only spelled in another case now;
+ *   `undefined` when there is no `old`. When none of the recorded
  *   files is left in any project, `deleted` is empty and `lost` counts them: something other than
  *   the user may have removed them.
  */
@@ -126,6 +147,16 @@ function computePushSelection(
   /** Whether a dead link hides the file, so nobody can tell if it was deleted. */
   const isHidden = (key: string): boolean =>
     !(key in current) && dead.some((link) => key === link || key.startsWith(`${link}${sep}`));
+  let twins: Set<string> | undefined;
+  const loose = new Map(Object.keys(current).map((key) => [looseKey(key), key]));
+  /** Whether the file is still here with another spelling, as a pull leaves it on a disk that ignores case. */
+  const isRespelled = (key: string): boolean => {
+    const other = loose.get(looseKey(key));
+    if (other === undefined || !isOneFile(key, other)) return false;
+    // With both names in git, the content here would replace that of the other file.
+    twins ??= twinKeys(dirs);
+    return !twins.has(looseKey(key));
+  };
   const known = knownFiles(old);
   const fullRescan = shouldFullRescan(old, scannerVersion, configHash, fullScan);
   const hashCache = new Map<string, string>();
@@ -144,13 +175,14 @@ function computePushSelection(
   // Not `diffManifest`: it reads each entry, and a full rescan must survive a corrupt one.
   // Without a scanner version, only pulls wrote it.
   const gone = old?.scannerVersion
-    ? Object.keys(old.files).filter((k) => !(k in current) && !isHidden(k))
+    ? Object.keys(old.files).filter((k) => !(k in current) && !isHidden(k) && !isRespelled(k))
     : undefined;
   const isAnyLeft = Object.keys(known).some((k) => k in current);
   const deleted = isAnyLeft ? gone : gone && [];
   const lost = isAnyLeft
     ? 0
-    : (gone ?? []).filter((k) => dirs.some((dir) => k.startsWith(`${dir}${sep}`))).length;
+    : (gone ?? []).filter((k) => [...dirs.keys()].some((dir) => k.startsWith(`${dir}${sep}`)))
+        .length;
   const files: Record<string, ManifestEntry> = {};
   for (const [key, meta] of Object.entries(current)) {
     const hash = delta.changed.has(key) ? cachedHash(key) : known[key].hash;

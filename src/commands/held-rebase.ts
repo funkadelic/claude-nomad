@@ -10,11 +10,13 @@ import { backupBase } from '../core/config.ts';
 import { lexists } from '../core/fs-presence.ts';
 import { renameAtomicRetry } from '../core/utils.fs.ts';
 import { die, gitCaptureRaw, gitStatusPorcelainZ, warn } from '../core/utils.ts';
+import { isOneFile } from '../sync/remap.head.ts';
 import { escapeUnsafe } from '../sync/settings-classify.ts';
 import { fileCount, nameList } from '../sync/synced-report.ts';
 import { compareHeld, stopAtClash } from './held-clash.ts';
 import { bare, finder, listPath, orStop, readList, writeList } from './held-files.ts';
 import {
+  asInGit,
   commitOf,
   heldFiles,
   hiddenHere,
@@ -31,6 +33,7 @@ import {
   treeOf,
   wereHiddenHere,
 } from './local-copies.ts';
+import { pathKey } from './path-key.ts';
 import { classifyWedge } from './pull/wedge.ts';
 
 /** What a rebase can change, as it was before. */
@@ -112,7 +115,7 @@ export function noteHidden(repo: string, left: string[] = []): Before {
  * entries stay, as the sync repo folder can still have copies under them.
  */
 function followMap(repo: string, before: Before, files: LocalFile[]): string[] {
-  const find = finder(readList(repo));
+  const find = finder(repo, readList(repo));
   const oldPaths = new Map<string, string[]>();
   for (const { abs, path } of before.local.files) {
     oldPaths.set(abs, [...(oldPaths.get(abs) ?? []), path]);
@@ -136,9 +139,43 @@ function followMap(repo: string, before: Before, files: LocalFile[]): string[] {
 /** Whether push copies a repo path from elsewhere. Other shared folders are links, but on native Windows. */
 const isCopied = (path: string): boolean => process.platform === 'win32' || isAlwaysCopied(path);
 
-/** The files here that list entries stand for and that are the same in a commit. */
-const sameIn = (repo: string, entries: string[], tree: Tree): Set<string> =>
-  new Set(compareHeld(repo, heldFiles(repo, entries), tree).same.map(({ path }) => path));
+/**
+ * The files here that list entries stand for and that are the same in a commit, in every spelling.
+ * Git can have two names for the one file here, which can only match one of them.
+ */
+const sameIn = (repo: string, entries: string[], tree: Tree): Set<string> => {
+  const files = asInGit(heldFiles(repo, entries), tree.keys());
+  const { same } = compareHeld(repo, files, tree);
+  const key = pathKey(repo);
+  const byKey = new Map(same.map((file) => [key(file.path), file.abs]));
+  const twins = files.filter(({ path, abs }) => {
+    const other = byKey.get(key(path));
+    return other !== undefined && isOneFile(other, abs);
+  });
+  return new Set([...same, ...twins].flatMap(({ path, own = path }) => [path, own]));
+};
+
+/**
+ * The list with the spelling git has of each name, or the one here if git has none. A line only
+ * changes where the disk of the file has one file for the old and the new spelling.
+ */
+function respelled(repo: string, tracked: Set<string>, files: LocalFile[]): string[] {
+  const lines = readList(repo);
+  const inRepo = asInGit(
+    // Files copied from elsewhere are compared there: that disk can keep the two names apart.
+    lines.filter((path) => !isCopied(path)).map((path) => ({ path, abs: join(repo, path) })),
+    tracked,
+  );
+  const inGit = files.filter(({ path }) => tracked.has(path));
+  // Without `own`, which is about git's spelling and not that of a line.
+  const unsent = files.flatMap(({ path, abs }) => (tracked.has(path) ? [] : [{ path, abs }]));
+  const byOwn = [...inGit, ...inRepo].map(({ path, own = path }) => [own, path] as const);
+  const byLine = asInGit(unsent, lines.map(bare)).map(
+    ({ path, own = path }) => [path, own] as const,
+  );
+  const names = new Map([...byLine, ...byOwn.filter(([own, path]) => own !== path)]);
+  return lines.map((line) => names.get(line) ?? line);
+}
 
 /** Update the list after a rebase: what is still hidden goes, and what became exposed comes. */
 function settle(repo: string, before: Before, isPush: boolean): void {
@@ -152,10 +189,10 @@ function settle(repo: string, before: Before, isPush: boolean): void {
       `${escapeUnsafe(problem)}. Without it nomad cannot tell which files of your projects are private. Nothing was sent. Repair path-map.json in ${escapeUnsafe(repo)}, or run \`nomad pull\` once another machine has pushed a repaired one, then push again.`,
     );
   }
-  const listed = readList(repo);
+  const listed = respelled(repo, tracked, files);
   const added = followMap(repo, before, files);
   const entries = [...new Set([...listed, ...added])];
-  const [find, findAdded] = [finder(entries), finder(added)];
+  const [find, findAdded] = [finder(repo, entries), finder(repo, added)];
   const own = new Set(entries);
   // Another machine's file of that name gets a line of its own, also while there is none here. One
   // that was in git before and has no line was shared, and may have been changed here since.
