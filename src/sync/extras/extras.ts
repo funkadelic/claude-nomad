@@ -16,14 +16,16 @@ import {
   planningRoot,
   type ExtrasCounts,
   type ExtrasTarget,
+  type ValidatedExtras,
 } from './core.ts';
 import { warn } from '../../core/utils.ts';
 import { escapeUnsafe } from '../settings-classify.ts';
 import { previewPrivate } from '../synced-private.ts';
+import { fileCount, reportFromOthers, reportOlder } from '../synced-report.ts';
 import { pullRoot } from '../synced-roots.ts';
-import { fileCount } from '../synced-report.ts';
 import { readForPull, type SyncedState } from '../synced-state.ts';
 import { cutFiles } from '../synced-unfinished.ts';
+import { isGone, pullable, reportUntouched, untouchedFiles, type Untouched } from './untouched.ts';
 import { encodePath } from '../../core/utils.json.ts';
 
 // Re-export `copyExtras` so import sites that pull it from this module's public
@@ -35,7 +37,7 @@ export { copyExtras } from './core.ts';
 export { remapExtrasPull, remapExtrasPush } from './remap.ts';
 import { keptDeletePreview } from './remap.ts';
 
-/** Diverged-file counts by what the pull does with them. */
+/** File counts by what the pull does: keeps its diverged copy, or replaces or removes it. */
 export type DivergenceCounts = { keptLocal: number; replaced: number };
 
 /**
@@ -76,6 +78,31 @@ function divergingFor(
     );
   }
   return [];
+}
+
+/**
+ * What a pull does with the files of one extra: it takes the `coming` ones and replaces the `cut` ones,
+ * and `modified` differ too.
+ */
+function compareExtra(
+  t: ExtrasTarget,
+  map: PathMap,
+  synced: SyncedState,
+  dryRun: boolean,
+): { coming: Untouched[]; cut: string[]; modified: string[] } {
+  const local = join(t.localRoot, t.dirname);
+  const repoEntry = join(repoHome(), 'shared', 'extras', t.logical, t.dirname);
+  if (!existsSync(local)) return { coming: [], cut: [], modified: [] };
+  const differing = existsSync(repoEntry)
+    ? divergingFor(local, repoEntry, t.logical, t.dirname, dryRun)
+    : [];
+  const untouched = pullable(synced, untouchedFiles(synced, t));
+  const coming = untouched.filter((p) => isGone(p) || differing.includes(p.rel));
+  const taken = new Set(coming.map((p) => p.rel));
+  const isKept = keptHere(t, map, synced);
+  const others = differing.filter((file) => !isKept(file) && !taken.has(file));
+  const cut = cutAmong(t, others, synced);
+  return { coming, cut, modified: others.filter((file) => !cut.includes(file)) };
 }
 
 /**
@@ -131,6 +158,18 @@ function warnCut(logical: string, cut: string[], backup: string, dryRun: boolean
   for (const file of cut) warn(`  ${escapeUnsafe(file)}`);
 }
 
+/** Say which other `.planning` files deleted upstream than the `named` ones a pull removes or keeps. */
+function previewDeletes(
+  v: ValidatedExtras,
+  prePostHeads: { pre: string; post: string },
+  dryRun: boolean,
+  named: ReadonlySet<string>,
+): void {
+  const { kept, removed } = keptDeletePreview(v, prePostHeads, repoHome(), dryRun, named);
+  reportFromOthers([], removed);
+  for (const line of kept) warn(line);
+}
+
 /**
  * Read-only pre-pull check: compare local `<localRoot>/<dirname>/` against
  * the just-pulled `shared/extras/<logical>/<dirname>/` and emit a WARN per
@@ -159,9 +198,8 @@ function warnCut(logical: string, cut: string[], backup: string, dryRun: boolean
  *   backup, so the WARN does not name a backup path.
  * @param synced - State to share with the other pull steps; read here when absent.
  * @returns Both-sides-modified (M) file counts across every diverging extra,
- *   split into files the pull keeps local and those it replaces with the repo
- *   copy: `.claude` files and cut-off `.planning` files. Callers that only need
- *   the WARN output may ignore it.
+ *   split into files the pull keeps local and files it replaces with the repo copy
+ *   or, in `.planning`, removes. Callers that only need the WARN output may ignore it.
  */
 export function divergenceCheckExtras(
   ts: string,
@@ -175,24 +213,20 @@ export function divergenceCheckExtras(
 
   const counts: ExtrasCounts = { unmapped: 0, skipped: 0 };
   const backupRoot = join(backupBase(), ts, 'extras');
-  const repo = repoHome();
-  for (const { logical, localRoot, dirname } of eachExtrasTarget(v, counts)) {
-    const local = join(localRoot, dirname);
-    const repoEntry = join(repo, 'shared', 'extras', logical, dirname);
-    if (!existsSync(local) || !existsSync(repoEntry)) continue;
+  const named = new Set<string>();
+  for (const target of eachExtrasTarget(v, counts)) {
+    const { logical, localRoot, dirname } = target;
     // Only both-sides-modified (M) files are kept-local-on-conflict by the pull.
     // Repo-only (A) files are added by the pull and local-only (D) files survive
     // regardless, so neither is a conflict; counting them would over-state the
     // keep-local reassurance (the honest-count goal).
-    const isKept = keptHere({ logical, localRoot, dirname }, v.map, synced);
-    const differing = divergingFor(local, repoEntry, logical, dirname, dryRun).filter(
-      (file) => !isKept(file),
-    );
+    const { coming, cut, modified } = compareExtra(target, v.map, synced, dryRun);
+    total.replaced += coming.length + cut.length;
+    // The real pull names them once it has them.
+    if (dryRun) reportUntouched(coming);
+    for (const p of coming) named.add(p.abs);
     const projectBackupRoot = join(backupRoot, encodePath(localRoot));
-    const cut = cutAmong({ logical, localRoot, dirname }, differing, synced);
     warnCut(logical, cut, projectBackupRoot, dryRun);
-    total.replaced += cut.length;
-    const modified = differing.filter((file) => !cut.includes(file));
     if (modified.length === 0) continue;
     if (isClaudeExtraName(dirname)) total.replaced += modified.length;
     else total.keptLocal += modified.length;
@@ -200,7 +234,7 @@ export function divergenceCheckExtras(
       divergenceWarnLine({
         dirname,
         logical,
-        isDir: statSync(local).isDirectory(),
+        isDir: statSync(join(localRoot, dirname)).isDirectory(),
         count: modified.length,
         projectBackupRoot,
         dryRun,
@@ -209,9 +243,11 @@ export function divergenceCheckExtras(
     for (const f of modified) warn(`  ${escapeUnsafe(f)}`);
   }
 
+  reportOlder(synced);
+
   // Delete-vs-edit keep-local preview (dry-run only; see the JSDoc note above).
   if (prePostHeads !== undefined) {
-    for (const line of keptDeletePreview(v, prePostHeads, repo, dryRun)) warn(line);
+    previewDeletes(v, prePostHeads, dryRun, named);
   }
   return total;
 }

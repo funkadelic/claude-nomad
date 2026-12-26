@@ -5,25 +5,40 @@
  */
 
 import { lstatSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, relative, sep } from 'node:path';
 
 import { lexists } from '../../core/fs-presence.ts';
 import { eachExtrasTarget, extrasDenySet, loadValidatedExtras, type ExtrasTarget } from './core.ts';
 import type { ManifestEntry } from '../manifest.ts';
+import { looseKey } from '../remap.head.ts';
 import { parentsOf } from '../remap.mirror.ts';
 import { contentOf } from '../synced-decide.ts';
 import { blobsEver, sentFromHere } from '../synced-history.ts';
-import { recordKey, repoPathOf, syncedRoot, treeFiles } from '../synced-roots.ts';
+import {
+  isIn,
+  recordKey,
+  repoPathOf,
+  syncedRoot,
+  treeFiles,
+  type SyncedRoot,
+} from '../synced-roots.ts';
 import { idsOnDisk, type SyncedState } from '../synced-state.ts';
 
-/** One upstream file of an extra, and the local path that goes with it. */
-type Pair = { rel: string; repoPath: string; abs: string; theirs: string; isBelowLink: boolean };
+/** One synced file of an extra, and the local path that goes with it. */
+export type Pair = {
+  rel: string;
+  repoPath: string;
+  abs: string;
+  /** Its id in the upstream commit, or `''` when that no longer has it. */
+  theirs: string;
+  isBelowLink: boolean;
+};
 
 /** What is here: the upstream content, another file or link, one that cannot be read, or none. */
 type Here = 'same' | 'other' | 'unread' | 'none';
 
 /** `read`, or `fallback` when it fails. */
-function attempt<T>(read: () => T, fallback: T): T {
+export function attempt<T>(read: () => T, fallback: T): T {
   try {
     return read();
   } catch {
@@ -31,40 +46,86 @@ function attempt<T>(read: () => T, fallback: T): T {
   }
 }
 
+/** Whether a regular file is at `path`. One that cannot be looked up is none. */
+export const isFile = (path: string): boolean => attempt(() => lstatSync(path).isFile(), false);
+
 /** Whether a link is at `path`. One that cannot be looked up is none. */
 const isLink = (path: string): boolean => attempt(() => lstatSync(path).isSymbolicLink(), false);
 
-/** The upstream files of one extra, without names that never sync. */
-function pairsOf(state: SyncedState, { logical, localRoot, dirname }: ExtrasTarget): Pair[] {
-  const repo = `shared/extras/${logical}/${dirname}`;
-  const root = syncedRoot(join(localRoot, dirname), repo, extrasDenySet(dirname));
+/** One extra as a synced folder. */
+const rootOf = ({ logical, localRoot, dirname }: ExtrasTarget): SyncedRoot =>
+  syncedRoot(
+    join(localRoot, dirname),
+    `shared/extras/${logical}/${dirname}`,
+    extrasDenySet(dirname),
+  );
+
+/** Pairs for `rels` in one extra, without names that never sync. */
+function toPairs(state: SyncedState, root: SyncedRoot, rels: string[]): Pair[] {
   const links = new Map<string, boolean>();
   const isLinkedDir = (dir: string): boolean => {
     const known = links.get(dir) ?? isLink(join(root.local, dir));
     links.set(dir, known);
     return known;
   };
-  return treeFiles(root, state)
+  return rels
     .filter((rel) => !root.isExcluded(rel))
     .map((rel) => {
       const repoPath = repoPathOf(root, rel);
       const abs = join(root.local, rel);
       const isBelowLink = parentsOf(rel).some(isLinkedDir);
-      return { rel, repoPath, abs, theirs: state.theirs.get(repoPath)!, isBelowLink };
+      return { rel, repoPath, abs, theirs: state.theirs.get(repoPath) ?? '', isBelowLink };
     });
 }
 
+/** The upstream files of one extra, without names that never sync. */
+export function pairsOf(state: SyncedState, target: ExtrasTarget): Pair[] {
+  const root = rootOf(target);
+  return toPairs(state, root, treeFiles(root, state));
+}
+
+/**
+ * The files of one extra that the record has and the upstream commit does not. One that is there in
+ * another case or accent form was only renamed.
+ */
+export function gonePairs(state: SyncedState, target: ExtrasTarget): Pair[] {
+  const root = rootOf(target);
+  const upstream = new Set(treeFiles(root, state).map(looseKey));
+  const keys = Object.keys(state.record ?? {}).filter((key) => isIn(root, key));
+  const rels = keys.flatMap((key) => {
+    const rel = key
+      .split('\0')[0]
+      .slice(root.repo.length + 1)
+      .replaceAll('/', sep);
+    const abs = join(root.local, rel);
+    // Anybody can edit the record, so its path counts only as nomad writes it, without `..`.
+    const isPlain =
+      (rel !== '' || target.dirname !== '.planning') && relative(root.local, abs) === rel;
+    const isOwn = isPlain && key === recordKey({ repoPath: repoPathOf(root, rel), abs });
+    return isOwn && !upstream.has(looseKey(rel)) ? [rel] : [];
+  });
+  return toPairs(state, root, rels);
+}
+
 /** Whether the record says that this machine had the upstream version. */
-const isKnown = (state: SyncedState, p: Pair): boolean =>
+export const isKnown = (state: SyncedState, p: Pair): boolean =>
   // `String`, as the record is a file that can be damaged.
   contentOf(String(state.record?.[recordKey(p)]?.hash)) === contentOf(p.theirs);
 
-/** Compare what is here with the upstream versions. Nothing below a link is looked at. */
-function compare(state: SyncedState, pairs: Pair[]): Map<Pair, Here> {
-  const isSame = (p: Pair, ids: string[] = []): boolean =>
-    ids.some((id) => contentOf(id) === contentOf(p.theirs));
+/**
+ * Compare what is here with the upstream versions. Nothing below a link is looked at.
+ *
+ * @param idOf - The version to compare with instead.
+ */
+export function compare<T extends Pair>(
+  state: SyncedState,
+  pairs: T[],
+  idOf: (p: T) => string = (p) => p.theirs,
+): Map<T, Here> {
+  const isSame = (p: T, ids: string[] = []): boolean =>
+    ids.some((id) => contentOf(id) === contentOf(idOf(p)));
   /** One file on its own, so that a failure costs only that one. Asks git nothing. */
-  const look = (p: Pair): Here => {
+  const look = (p: T): Here => {
     if (p.isBelowLink) return 'none';
     const ids = attempt(() => idsOnDisk(state, [{ ...p, wanted: [] }])[0], undefined);
     if (ids === undefined) return lexists(p.abs) ? 'unread' : 'none';
@@ -74,7 +135,7 @@ function compare(state: SyncedState, pairs: Pair[]): Map<Pair, Here> {
   const here = new Map(pairs.map((p) => [p, look(p)]));
   // Git may store a file with other line endings than it has here.
   const others = pairs.filter((p) => here.get(p) === 'other');
-  const wanted = others.map((p) => ({ ...p, wanted: [p.theirs] }));
+  const wanted = others.map((p) => ({ ...p, wanted: [idOf(p)] }));
   const ids = attempt(() => idsOnDisk(state, wanted), []);
   for (const [i, p] of others.entries()) if (isSame(p, ids[i])) here.set(p, 'same');
   return here;
@@ -117,10 +178,16 @@ function takenByPull(state: SyncedState, pairs: Pair[], isRootFile: boolean): Se
  * Repo paths whose upstream version the copy of `target` replaces although this machine never had
  * it. Call it before the copy, for an extra that is here and not a link to its own synced copy.
  * Without a record of a file, any version this machine did not send counts.
+ *
+ * @param left - Repo paths that the copy leaves out.
  */
-export function replacedExtras(state: SyncedState, target: ExtrasTarget): string[] {
+export function replacedExtras(
+  state: SyncedState,
+  target: ExtrasTarget,
+  left: ReadonlySet<string> = new Set(),
+): string[] {
   const isRootFile = target.dirname !== '.planning';
-  const unknown = pairsOf(state, target).filter((p) => !isKnown(state, p));
+  const unknown = pairsOf(state, target).filter((p) => !isKnown(state, p) && !left.has(p.repoPath));
   const here = compare(state, unknown);
   // `.planning` is laid over what is there, but not over a file or link in place of the folder.
   const isGoing = (p: Pair): boolean => {
@@ -138,23 +205,28 @@ export function replacedExtras(state: SyncedState, target: ExtrasTarget): string
   return paths.filter((path) => !sent.has(path));
 }
 
+/** The extras of this machine whose record entries are kept here: all but `.claude`. */
+function recordedTargets(): ExtrasTarget[] {
+  const extras = loadValidatedExtras({});
+  const targets = extras === null ? [] : [...eachExtrasTarget(extras, { unmapped: 0, skipped: 0 })];
+  return targets.filter(({ dirname }) => dirname !== '.claude');
+}
+
 /**
  * Record entries for the `.planning` and root files: the upstream version where the file here is the
  * same, otherwise the one it was the same as before. So a version that a pull did not take is not
- * recorded.
+ * recorded. A file that only the upstream commit lost keeps its entry too.
  */
 export function extrasEntries(state: SyncedState): Record<string, ManifestEntry> {
-  const extras = loadValidatedExtras({});
-  const targets = extras === null ? [] : [...eachExtrasTarget(extras, { unmapped: 0, skipped: 0 })];
-  const pairs = targets
-    .filter(({ dirname }) => dirname !== '.claude')
-    .flatMap((t) => pairsOf(state, t));
+  const files = recordedTargets();
+  const pairs = files.flatMap((t) => pairsOf(state, t));
+  const gone = files.flatMap((t) => gonePairs(state, t)).filter((p) => isFile(p.abs));
   const here = compare(
     state,
     pairs.filter((p) => !isKnown(state, p)),
   );
   return Object.fromEntries(
-    pairs.flatMap((p): [string, ManifestEntry][] => {
+    [...pairs, ...gone].flatMap((p): [string, ManifestEntry][] => {
       const key = recordKey(p);
       const isSame = here.get(p) === 'same';
       const entry = isSame ? { size: 0, mtime: 0, hash: p.theirs } : state.record?.[key];

@@ -23,7 +23,13 @@ import {
 import { extrasEntries } from './extras/replaced.ts';
 import { leadsTo } from './extras/root-file.ts';
 import { sharedNameRoot } from './links.mirror.ts';
-import { buildManifest, writeManifest, type Manifest, type ManifestEntry } from './manifest.ts';
+import {
+  buildManifest,
+  readManifest,
+  writeManifest,
+  type Manifest,
+  type ManifestEntry,
+} from './manifest.ts';
 import { pruneEmptyDirs } from './remap.mirror.ts';
 import { escapeUnsafe } from './settings-classify.ts';
 import { skillsRoot } from './skills-sync.ts';
@@ -334,6 +340,27 @@ export function recordSynced(
     warn(
       `could not update the record of synced files (${escapeUnsafe(errorText(err))}). Check the free disk space and the permissions of ${escapeUnsafe(syncedRecordPath())}, then run \`nomad pull\` before you push again. Otherwise the next push can replace newer files in the sync repo with older ones, or delete files there`,
     );
+  }
+}
+
+/**
+ * Change these entries of the record at once and leave the rest. Returns `false` when it cannot be
+ * written.
+ *
+ * @param entries - By `recordKey`. `undefined` takes one out.
+ */
+export function patchRecord(entries: Record<string, ManifestEntry | undefined>): boolean {
+  try {
+    const record = readManifest(syncedRecordPath());
+    // Then there is no entry either.
+    if (record === null) return true;
+    const files = Object.entries({ ...record.files, ...entries }).filter(
+      (e): e is [string, ManifestEntry] => e[1] !== undefined,
+    );
+    writeManifest(syncedRecordPath(), { ...record, files: Object.fromEntries(files) });
+    return true;
+  } catch {
+    return false;
   }
 }
 

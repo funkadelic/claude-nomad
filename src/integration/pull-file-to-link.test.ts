@@ -94,6 +94,7 @@ describe.skipIf(!canPush || process.platform === 'win32')(
           symlinkSync('y.md', join(planning, 'link'));
         });
         nomad(b, ['pull']);
+        applyFiles(projOf(b), { '.planning/dir/own.md': 'own\n' });
         there((planning) => applyFiles(planning, { [name]: 'new\n' }));
 
         nomad(b, ['push'], status);

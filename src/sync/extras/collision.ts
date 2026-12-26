@@ -16,6 +16,14 @@ import { escapeUnsafe } from '../../core/escape-unsafe.ts';
 import { statIfReachable } from '../../core/fs-presence.ts';
 import { renameAtomicRetry } from '../../core/utils.fs.ts';
 import { NomadFatal, warn } from '../../core/utils.ts';
+import { TMP_SUFFIX } from '../remap.mirror.ts';
+
+/** Start of the name a link has before it takes the place of a file. */
+const LINK_TMP = '.nomad-link.';
+
+/** Whether a path in `.planning` is one a pull works on, which stays there if nomad is killed. */
+export const isTemporary = (path: string): boolean =>
+  path.endsWith(TMP_SUFFIX) || basename(path).startsWith(LINK_TMP);
 
 /**
  * Wrap a path in double quotes for a user-facing message, WITHOUT
@@ -172,7 +180,7 @@ function leadsToFolder(path: string): boolean {
 
 /** Put the link `src` in place of the file `dst`. If that fails, the file stays, with a warning. */
 function replaceWithLink(src: string, dst: string): void {
-  const tmp = join(dirname(dst), `.nomad-link.${randomUUID()}`);
+  const tmp = join(dirname(dst), `${LINK_TMP}${randomUUID()}`);
   try {
     // Windows needs the kind, and could only guess it before the folder is copied here.
     symlinkSync(readlinkSync(src), tmp, leadsToFolder(src) ? 'dir' : undefined);

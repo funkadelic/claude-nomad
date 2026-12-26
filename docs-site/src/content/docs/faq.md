@@ -335,8 +335,8 @@ it stops before changing anything; run `nomad pull` to restore it, then try agai
 
 ## I have local changes to push and remote changes to pull. What order do I run them in?
 
-Run `nomad sync`. It pulls first, keeps your local sessions, `.planning/` files and root
-`CLAUDE.md`, and then pushes them.
+Run `nomad sync`. It pulls first, keeps your local sessions and the `.planning/` files and root
+`CLAUDE.md` you edited, and then pushes them.
 
 **Run `nomad push` first if you edited a skill, a project's `.claude` or a project memory file, or
 continued a session that another machine continued too.** The pull half of `sync` replaces those
@@ -348,10 +348,14 @@ that saves the other version. For `.planning/` files and a root `CLAUDE.md`, it 
 prints a command that shows the earlier versions. Skills are decided as a whole; see
 [push](/claude-nomad/commands/#skills-project-claude-and-shared-config).
 
-**Watch out for older copies.** For `.planning/` files and a root `CLAUDE.md`, nomad cannot tell
-your edit from an old copy you never touched. If another machine updated one, `nomad sync` and
-`nomad push` send your older version over the newer one, and name the file. The first push after an
-install or upgrade can do the same to `.claude` files. If you expect such an update:
+**Watch out for older copies on the first run.** Nomad keeps a record of the version of each file
+this machine last had in sync. For `.planning/` files and a root `CLAUDE.md`, that is how it tells
+your edit from an old copy you never touched: a pull replaces the old copy with the newer version, a
+push leaves the newer version alone, and both tell you. Without a record of a file, as on the first
+run after an install or upgrade, nomad keeps your copy, and `nomad sync` and `nomad push` send it
+over the newer one and name the file. A machine that has the newer version keeps it and sends it
+again on its next push, so both can take turns until someone edits the file. The first push can do the
+same to `.claude` files. If you expect an update from another machine on a first run:
 
 1. Run `nomad pull` on its own. It backs up your copy and warns about each file that differs.
 2. For a file you did not edit, copy the new version from `~/claude-nomad/shared/extras/<logical>/`

@@ -50,7 +50,7 @@ What `~/claude-nomad/` looks like on a configured host:
 | **Synced (filtered copy)** | `skills/` | Copied to/from `shared/skills/`; your own skills travel, `gsd-*` skills are excluded (they are installed per-host by the `@opengsd/gsd-core` tool via npm). Push sends only what you changed or deleted on this machine and keeps what other machines synced. A skill that changed on two machines is [handled as a whole](/claude-nomad/commands/#push). |
 | **Generated** | `settings.json` | Deep-merge of `settings.base.json` with `hosts/<hostname>.json`; rewritten every pull. |
 | **Remapped** | `projects/` session transcripts | Copied with path translation per `path-map.json`. |
-| **Per-project extras** | Whitelisted dirs like `.planning/` or a project's own `<repo>/.claude/`, or a root file like `CLAUDE.md` | Opt-in via the `extras` field in `path-map.json`; copied to/from `shared/extras/<logical>/`. `.planning` syncs as an additive overlay (repo-only and local-only files survive); `.claude` keeps host-local files on pull, and push sends only what you changed or deleted on this machine; a root file like `CLAUDE.md` is replaced in the repo on push, and on pull an existing local copy that differs is kept (with a warning). |
+| **Per-project extras** | Whitelisted dirs like `.planning/` or a project's own `<repo>/.claude/`, or a root file like `CLAUDE.md` | Opt-in via the `extras` field in `path-map.json`; copied to/from `shared/extras/<logical>/`. `.planning` syncs as an additive overlay (repo-only and local-only files survive); `.claude` keeps host-local files on pull, and push sends only what you changed or deleted on this machine; a root file like `CLAUDE.md` is replaced in the repo on push, and on pull a local copy you edited is kept (with a warning). |
 | **Shared support dirs** | Opt-in global `~/.claude/` dirs that another tool installs (e.g. `my-tool/`) | Opt-in via the `sharedDirs` field in `path-map.json`; symlinked into `~/.claude/` from `shared/`. |
 | **gsd-owned (not synced)** | `hooks/`, `agents/` | Installed per-host by `@opengsd/gsd-core` via npm. Not synced; syncing them caused cross-host churn when two machines ran different gsd versions. |
 | **Never synced** | OAuth and MCP state, shell history, per-host overrides, caches, scratch dirs | Per-host ephemeral state; left untouched in both directions. |
@@ -172,22 +172,27 @@ What happens to files that exist on only one side depends on the extra:
   side has. Deleting a file in your project does not delete it from the sync repo, and the next pull
   brings it back. To delete it everywhere, also delete it under `shared/extras/<logical>/.planning/`
   in the sync repo and push. Other machines then delete it on their next pull, unless they edited
-  it. Deletions are skipped with `--dry-run`, on a fresh clone, and when `.planning` is a symlink to
-  another folder. If you replace a synced file or folder inside `.planning` with a link, push names the link and keeps the
+  it, and their pushes do not send it again. Nothing is deleted with `--dry-run`, on a fresh clone,
+  or when `.planning` is a symlink to another folder. If you replace a synced file or folder inside `.planning` with a link, push names the link and keeps the
   synced version, and the next pull puts that back.
 - **`.claude`** takes the synced version on pull but keeps per-host and git-ignored files, as
   described above. Push sends only what you changed or deleted here. The first push without a record
   of that sends every file that differs, and deletes nothing unless one copy of a skill replaces
   another. If another machine changed the same file, yours replaces it, except in `.claude/skills`,
   where push decides for a skill as a whole. See [`push`](/claude-nomad/commands/#push).
-- **A root `CLAUDE.md`** is replaced in the repo on push. On pull, a local copy that differs is
+- **A root `CLAUDE.md`** is replaced in the repo on push. On pull, a local copy that you edited is
   kept, with a warning.
 
-For `.planning` files and a root `CLAUDE.md`, nomad cannot tell your edit from an older copy you
-never touched. So an update from another machine does not replace a file you already have, and
-**your next push overwrites the newer version** in the repo. If the warning names a file you did not
-edit, copy the new version from `~/claude-nomad/shared/extras/<logical>/` into your project before
-you push.
+For `.planning` files and a root `CLAUDE.md`, nomad records the version this machine last had in
+sync. A file that is still that version was not edited here, so a pull takes the newer version from
+another machine, and a push leaves that version alone. If both machines changed a file, your copy
+wins, and push names it. If the sync repo has a version again that is older than the one here, the
+one here stays and the next push sends it again.
+
+Without a record of a file, as on the first run after an install or upgrade, nomad cannot tell your
+edit from an older copy. It then keeps your copy, and **your next push overwrites the newer version**
+in the repo. If the warning names a file you did not edit, copy the new version from
+`~/claude-nomad/shared/extras/<logical>/` into your project before you push.
 
 Pull backs up your local content under `~/.cache/claude-nomad/backup/<ts>/extras/` first.
 

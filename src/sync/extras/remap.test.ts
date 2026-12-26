@@ -4,19 +4,7 @@ import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-/**
- * Unit tests for `remapExtrasPush` and `remapExtrasPull` focusing on the two
- * behavioral survivors from the Phase-46 Stryker sweep:
- *
- * - L85 BooleanLiteral: `if (!dryRun) mkdirSync(repoExtras, { recursive: true })`
- *   A `true` mutation would only call `mkdirSync` on the dryRun path, so the
- *   wet push would fail if `shared/extras/` did not already exist.
- *
- * - L121 BooleanLiteral: `requireRepoExtras: true` in `remapExtrasPull`'s
- *   `loadValidatedExtras` call. A `false` mutation means pull would skip the
- *   `shared/extras/` existence check and proceed even when the directory is
- *   absent; it would then copy from non-existent source paths silently.
- */
+/** Unit tests for `remapExtrasPush` and `remapExtrasPull`. */
 
 /**
  * Minimal path-map.json with an extras opt-in for the test project.
@@ -29,7 +17,7 @@ function makePathMap(localRoot: string): string {
   });
 }
 
-describe('remapExtrasPush: wet push creates shared/extras/ when absent (L85 BooleanLiteral)', () => {
+describe('remapExtrasPush: wet push creates shared/extras/ when absent', () => {
   let originalHome: string | undefined;
   let originalNomadRepo: string | undefined;
   let originalNomadHost: string | undefined;
@@ -114,7 +102,7 @@ describe('remapExtrasPush: wet push creates shared/extras/ when absent (L85 Bool
   });
 });
 
-describe('remapExtrasPull: returns empty when shared/extras/ is absent (L121 BooleanLiteral)', () => {
+describe('remapExtrasPull: returns empty when shared/extras/ is absent', () => {
   let originalHome: string | undefined;
   let originalNomadRepo: string | undefined;
   let originalNomadHost: string | undefined;
@@ -150,7 +138,6 @@ describe('remapExtrasPull: returns empty when shared/extras/ is absent (L121 Boo
   });
 
   it('returns empty arrays and zero counts when shared/extras/ is absent', async () => {
-    // shared/extras/ does not exist; requireRepoExtras:true must cause early exit.
     const repoExtras = join(repoHome, 'shared', 'extras');
     expect(existsSync(repoExtras)).toBe(false);
 
@@ -161,7 +148,7 @@ describe('remapExtrasPull: returns empty when shared/extras/ is absent (L121 Boo
     expect(result.wouldPull).toHaveLength(0);
     expect(result.unmapped).toBe(0);
     expect(result.skipped).toBe(0);
-    // shared/extras/ must remain absent (no side-effects on missing-prereq exit).
+    // shared/extras/ must remain absent (no side effects without it).
     expect(existsSync(repoExtras)).toBe(false);
   });
 

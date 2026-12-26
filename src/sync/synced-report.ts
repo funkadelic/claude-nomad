@@ -95,6 +95,7 @@ export function reportPush(state: SyncedState, dryRun = false): void {
     );
   }
   reportUndecided(state, dryRun);
+  reportOlder(state, dryRun ? 'would send' : 'sent');
   reportEmptied(state, dryRun);
   reportNotSent(state, dryRun);
   reportSkills(state, dryRun);
@@ -123,6 +124,42 @@ export function reportRemovals(found: string[][], ts: string): void {
   warn(
     `removed ${files.length} ${files.length === 1 ? 'skill' : 'skills'} the sync repo does not have, with changes here that were never sent: ${nameList(files)}. ` +
       `Copies are in ${escapeUnsafe(join(backupBase(), ts))}. To keep such a skill, push before you pull`,
+  );
+}
+
+/**
+ * Tell the user which `.planning` and root files a pull updated or removed here.
+ *
+ * @param ts - The pull's backup timestamp. Absent for a dry run.
+ */
+export function reportFromOthers(updated: string[], removed: string[], ts?: string): void {
+  const copies =
+    ts === undefined ? '' : `. Copies are in ${escapeUnsafe(join(backupBase(), ts, 'extras'))}`;
+  const say = (verb: string, paths: string[], what: string): void => {
+    if (paths.length === 0) return;
+    const did = ts === undefined ? `would ${verb}` : `${verb}d`;
+    log(
+      `${did} ${fileCount(paths.length)} ${what} and you did not edit: ${nameList(paths)}${copies}`,
+    );
+  };
+  say('update', updated, 'another machine changed');
+  say('remove', removed, 'that was deleted from the sync repo');
+}
+
+/**
+ * Tell the user which `.planning` and root files have an older version in the sync repo again, and
+ * that the newer one here stays.
+ *
+ * @param verb - What push does with the newer one. Absent for a pull.
+ */
+export function reportOlder({ older }: SyncedState, verb?: string): void {
+  if (older.size === 0) return;
+  const next =
+    verb === undefined
+      ? 'What you have here stays, and your next push sends it'
+      : `Push ${verb} yours`;
+  warn(
+    `the sync repo has an older version of ${fileCount(older.size)} again, maybe from a machine that had no record of the newer one: ${nameList([...older])}. ${next} again. If you want the older text back, save it with a small change, so that your other machines take it`,
   );
 }
 
