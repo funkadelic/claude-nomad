@@ -364,8 +364,16 @@ replace.
   old copy, as on its first run after an install or upgrade. Nomad cannot tell that from someone who
   goes back to an older text on purpose, so that is undone too. To go back for good, save the older
   text with a small change.
-- After that, the machine with the older version and the one with the newer version can replace each
-  other's copy in the sync repo on every push, until someone edits the file.
+- After that, the two machines can replace each other's version in the sync repo on every push, and
+  each says that the sync repo went back to an earlier version. To end this, upgrade nomad on all
+  machines, make a small change to the file on the machine whose text you want to keep, and push
+  there.
+- If two machines edited the same file, the last push wins on both. The machine that pushed first
+  takes the other version on its next pull, unless you touched the file there again. The same happens
+  when a machine sends an old copy that was edited or never synced: a machine with newer text takes
+  that copy if you did not touch the file there since its last sync. The text it had is then in its
+  backup folder and in the sync repo's history. See
+  [how to get it back](/claude-nomad/faq/#i-have-local-changes-to-push-and-remote-changes-to-pull-what-order-do-i-run-them-in).
 - To stop syncing a `.planning/` file but keep it here, copy it to a place outside the project first.
   Add a rule for it to `.planning/.gitignore`, push, then delete the file from the sync repo with Git
   and push that too. Copy the file back after the next pull.

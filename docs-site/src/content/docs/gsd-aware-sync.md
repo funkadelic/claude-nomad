@@ -38,7 +38,9 @@ deleted from the sync repo.
 So plans you have not pushed yet survive a pull. On the first run after an install or upgrade, nomad
 cannot tell an edit from an older copy yet: see
 [the FAQ](/claude-nomad/faq/#i-have-local-changes-to-push-and-remote-changes-to-pull-what-order-do-i-run-them-in)
-if another machine updated a file you already have. This works for any project, with or without GSD.
+if another machine updated a file you already have. If two machines edited the same file, the last
+push wins on both; the same FAQ answer says how to get the other text back. This works for any
+project, with or without GSD.
 
 ## gsd-owned hooks and agents are not synced
 
