@@ -10,6 +10,7 @@ import { backupBase } from '../core/config.ts';
 import { lexists } from '../core/fs-presence.ts';
 import { renameAtomicRetry } from '../core/utils.fs.ts';
 import { die, gitCaptureRaw, gitStatusPorcelainZ, warn } from '../core/utils.ts';
+import { isOneFile } from '../sync/remap.head.ts';
 import { escapeUnsafe } from '../sync/settings-classify.ts';
 import { fileCount, nameList } from '../sync/synced-report.ts';
 import { compareHeld, stopAtClash } from './held-clash.ts';
@@ -32,6 +33,7 @@ import {
   treeOf,
   wereHiddenHere,
 } from './local-copies.ts';
+import { pathKey } from './path-key.ts';
 import { classifyWedge } from './pull/wedge.ts';
 
 /** What a rebase can change, as it was before. */
@@ -137,11 +139,20 @@ function followMap(repo: string, before: Before, files: LocalFile[]): string[] {
 /** Whether push copies a repo path from elsewhere. Other shared folders are links, but on native Windows. */
 const isCopied = (path: string): boolean => process.platform === 'win32' || isAlwaysCopied(path);
 
-/** The files here that list entries stand for and that are the same in a commit, in both spellings. */
+/**
+ * The files here that list entries stand for and that are the same in a commit, in every spelling.
+ * Git can have two names for the one file here, which can only match one of them.
+ */
 const sameIn = (repo: string, entries: string[], tree: Tree): Set<string> => {
   const files = asInGit(heldFiles(repo, entries), tree.keys());
   const { same } = compareHeld(repo, files, tree);
-  return new Set(same.flatMap(({ path, own = path }) => [path, own]));
+  const key = pathKey(repo);
+  const byKey = new Map(same.map((file) => [key(file.path), file.abs]));
+  const twins = files.filter(({ path, abs }) => {
+    const other = byKey.get(key(path));
+    return other !== undefined && isOneFile(other, abs);
+  });
+  return new Set([...same, ...twins].flatMap(({ path, own = path }) => [path, own]));
 };
 
 /**

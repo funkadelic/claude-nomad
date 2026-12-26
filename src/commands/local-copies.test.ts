@@ -652,21 +652,51 @@ it('does not hold a shared file in a private folder that is spelled in another c
   expect(wouldHold(w.repo, [shared, own])).toEqual([own]);
 });
 
-it.skipIf(tmpIgnoresCase)('names files in git that the disk has one file for', async () => {
-  const paths = ['Notes/a.md', 'notes/A.md'].map((rel) => `${PROJECT}/memory/${rel}`);
-  setUp('', Object.fromEntries(paths.map((path) => [path, `${path}\n`])));
-  const { reportTwins } = await import('./held-files.ts');
-  reportTwins(w.repo);
-  expect(said).toEqual([]);
-  asOneFile();
-  (await import('./held-files.ts')).reportTwins(w.repo);
-  expect(said.join()).toContain(
-    `2 files whose names differ only in upper and lower case: ${paths.join(', ')}`,
-  );
+it.skipIf(tmpIgnoresCase)(
+  'ends the stop where git has two names for the one file here',
+  async () => {
+    setUp(RULES);
+    const [own, other] = ['cafe', 'Cafe'].map((name) => `.planning/${name}.private`);
+    const lines = [own, other].map((rel) => `${EXTRAS}/${rel}`);
+    applyFiles(w.proj, { [own]: 'mine\n' });
+    asOneFile([join(w.proj, other), join(w.proj, own)]);
+    const share = { [lines[0]]: 'one\n', [lines[1]]: 'two\n' };
+    await expect(holdWhile({ '.gitignore': null, ...share })).rejects.toThrow(
+      '2 private files here',
+    );
+    expect((await held()).sort()).toEqual([...lines].sort());
+
+    // The user moves it away and pulls, which leaves one of the two versions here.
+    applyFiles(w.proj, { [own]: 'two\n' });
+    (await import('./held-rebase.ts')).finishPull(w.repo, [], 'ts');
+    expect(await held()).toEqual([]);
+    expect(await holdWhile({ 'shared/a.md': 'x\n' })).toEqual([]);
+  },
+);
+
+it.skipIf(tmpIgnoresCase)('keeps the line of a private file beside a shared one', async () => {
+  const [shared, own, linked] = ['cafe', 'Cafe', 'linked'].map((n) => `.planning/${n}.private`);
+  const lines = [shared, own, linked].map((rel) => `${EXTRAS}/${rel}`);
+  setUp('', { [lines[0]]: 'one\n', [lines[1]]: 'two\n' });
+  // Only the disk of the sync repo ignores case.
+  asOneFile([join(w.repo, lines[1]), join(w.repo, lines[0])]);
+  applyFiles(w.proj, { [shared]: 'one\n', [own]: 'mine\n' });
+  linkSync(join(w.proj, shared), join(w.proj, linked));
+  applyFiles(w.repo, { '.git/info/nomad-private': `${lines.join('\n')}\n` });
+  (await import('./held-rebase.ts')).finishPull(w.repo, [], 'ts');
+  expect((await held()).sort()).toEqual([lines[1], lines[2]].sort());
+});
+
+it('drops the line of a file only in the sync repo that is shared in another case', async () => {
+  setUp(RULES);
+  const [own, other] = ['Cafe', 'cafe'].map((name) => `shared/rules/${name}.private`);
+  applyFiles(w.repo, { '.git/info/nomad-private': `${own}\n` });
+  asOneFile([join(w.repo, own), join(w.repo, other)]);
+  expect(await holdWhile({ '.gitignore': null, [other]: 'x\n' })).toEqual([]);
 });
 
 it('does not take a session file for deleted that is here in another spelling', async () => {
-  setUp('');
+  setUp('', { [`${PROJECT}/memory/cafe.md`]: 'x\n' });
   applyFiles(sessions, { 'memory/Cafe.md': 'x\n', 'memory/keep.md': 'x\n' });
   const [own, other, keep, gone] = ['Cafe', 'cafe', 'keep', 'gone'].map((name) =>
     join(sessions, 'memory', `${name}.md`),
@@ -679,6 +709,23 @@ it('does not take a session file for deleted that is here in another spelling', 
   const { deleted } = loadSelectionForPush(join(w.repo, 'path-map.json'), old, 'v', 'c', false);
   expect(deleted).toEqual([gone]);
 });
+
+it.skipIf(tmpIgnoresCase)(
+  'takes a session file for deleted where git also has the other spelling',
+  async () => {
+    const names = ['cafe', 'Cafe'].map((name) => `memory/${name}.md`);
+    setUp('', Object.fromEntries(names.map((name) => [`${PROJECT}/${name}`, `${name}\n`])));
+    applyFiles(sessions, { [names[1]]: 'x\n', 'memory/keep.md': 'x\n' });
+    const [other, own, keep] = [...names, 'memory/keep.md'].map((rel) => join(sessions, rel));
+    asOneFile([other, own]);
+    const { loadSelectionForPush } = await import('./push/selection.ts');
+    const { buildManifest } = await import('../sync/manifest.ts');
+    const entry = { size: 1, mtime: 0, hash: '' };
+    const old = buildManifest({ [other]: entry, [keep]: entry }, 'v', 'c');
+    const { deleted } = loadSelectionForPush(join(w.repo, 'path-map.json'), old, 'v', 'c', false);
+    expect(deleted).toEqual([other]);
+  },
+);
 
 it.skipIf(tmpIgnoresCase)(
   'takes a renamed session file for deleted where names differ in case',
