@@ -1,7 +1,7 @@
 import { chmodSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { encodePath } from '../core/utils.json.ts';
 import { gitOut, pushUpstreamChange } from '../test-support/git.ts';
@@ -48,8 +48,7 @@ const damageSettings = (text: string): void =>
   pushUpstreamChange(origin, tmp, 'hosts/host-a.json', text, 'host');
 
 describe.skipIf(!canPush)('push does not take lost files for deleted ones', () => {
-  useTwoHosts();
-  beforeEach(() => {
+  useTwoHosts(() => {
     applyFiles(sessionsOf(a), { 'one.jsonl': '{"n":1}\n', 'two.jsonl': '{"n":2}\n' });
     nomad(a, ['push']);
   });

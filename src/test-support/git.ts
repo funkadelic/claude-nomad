@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 import { encodePath } from '../core/utils.json.ts';
@@ -46,6 +46,9 @@ const TEST_GIT_EMAIL = 'test@example.invalid';
 /** Canonical author name used by every harness git repo. */
 const TEST_GIT_NAME = 'test';
 
+/** Git config that stops git from starting its upkeep, one more process, after most commands. */
+const NO_UPKEEP = '[maintenance]\n\tauto = false\n[gc]\n\tauto = 0\n[receive]\n\tautogc = false\n';
+
 /**
  * Set the canonical test git identity (`test@example.invalid` / `test`) on the
  * repo at `cwd`. Centralizes the identity so a cloned repo (which does not pass
@@ -54,8 +57,9 @@ const TEST_GIT_NAME = 'test';
  * @param cwd - An existing git repository (init'd or cloned).
  */
 export function setTestIdentity(cwd: string): void {
-  g(['config', 'user.email', TEST_GIT_EMAIL], cwd);
-  g(['config', 'user.name', TEST_GIT_NAME], cwd);
+  // Written by hand, as two processes for every repo add up to minutes on native Windows.
+  const identity = `[user]\n\temail = ${TEST_GIT_EMAIL}\n\tname = ${TEST_GIT_NAME}\n`;
+  appendFileSync(join(cwd, '.git', 'config'), identity + NO_UPKEEP);
 }
 
 /**
@@ -81,6 +85,7 @@ export function makeBareOrigin(parent: string): string {
   const origin = join(parent, 'origin.git');
   mkdirSync(origin, { recursive: true });
   g(['init', '-q', '-b', 'main', '--bare'], origin);
+  appendFileSync(join(origin, 'config'), NO_UPKEEP);
   return origin;
 }
 
@@ -279,12 +284,24 @@ export function pushUpstreamChange(
   content: string,
   message: string,
 ): void {
+  pushUpstreamChanges(origin, tmp, { [relPath]: content }, message);
+}
+
+/** `pushUpstreamChange` for several files in one commit: each one takes many processes. */
+export function pushUpstreamChanges(
+  origin: string,
+  tmp: string,
+  files: Record<string, string>,
+  message: string,
+): void {
   const scratch = mkdtempSync(join(tmp, 'upstream-'));
   g(['clone', '-q', origin, scratch], tmp);
   setTestIdentity(scratch);
-  mkdirSync(dirname(join(scratch, relPath)), { recursive: true });
-  writeFileSync(join(scratch, relPath), content);
-  g(['add', relPath], scratch);
+  for (const [relPath, content] of Object.entries(files)) {
+    mkdirSync(dirname(join(scratch, relPath)), { recursive: true });
+    writeFileSync(join(scratch, relPath), content);
+  }
+  g(['add', ...Object.keys(files)], scratch);
   g(['commit', '-q', '-m', message], scratch);
   g(['push', '-q', 'origin', 'main'], scratch);
   rmSync(scratch, { recursive: true, force: true });

@@ -9,8 +9,9 @@ import ShardSequencer from './src/test-support/shard-sequencer.ts';
 // parallel "unit" project, so a new subprocess-spawning test auto-isolates
 // without a config edit. A file matching only inside a comment still lands
 // here (harmless, just less parallelism); err toward isolation.
+// The imports are the shared helpers that run git and nomad for a test.
 const SUBPROCESS_TOKEN_RE =
-  /execFileSync|spawnSync|execSync|fork\(|spawn\(|experimental-strip-types|esbuild/;
+  /execFileSync|spawnSync|execSync|fork\(|spawn\(|experimental-strip-types|esbuild|test-support\/(?:empty-origin|git|synced|synced-files|two-hosts|world)\.ts/;
 
 function findTestFiles(dir: string): string[] {
   const entries = readdirSync(dir, { withFileTypes: true });
@@ -42,7 +43,7 @@ const SHARED_EXCLUDE = ['**/node_modules/**', '**/dist/**', '.stryker-tmp/**'];
 
 export default defineConfig({
   test: {
-    // Used only with --shard.
+    // Splits --shard runs by time, and starts the slow files first in every run.
     sequence: { sequencer: ShardSequencer },
     exclude: SHARED_EXCLUDE,
     // Declared at the root (not per project) so the CLI is bundled exactly once
@@ -84,7 +85,8 @@ export default defineConfig({
           // not scale up with core count and reopen that starvation risk.
           // Groups run in `sequence.groupOrder`, so this bounded phase also
           // never contends with the unit group's parallel phase.
-          maxWorkers: 2,
+          // CI runners have four full cores and run nothing else, so three fit there.
+          maxWorkers: process.env.CI ? 3 : 2,
           // Node cold-start plus type-stripping, esbuild, real git, and
           // gitleaks legitimately need headroom beyond the default 5s. Windows
           // runners also stall: tests that take 4s have taken over 30s.

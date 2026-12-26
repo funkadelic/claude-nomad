@@ -4,39 +4,41 @@ import { BaseSequencer, type TestSpecification } from 'vitest/node';
 
 /** Estimated minutes per file on the Windows CI runners; only the slow ones. */
 export const MINUTES: Record<string, number> = {
-  'src/integration/push-keeps-private-after-foreign-rule.test.ts': 18,
-  'src/integration/push-keeps-new-private-files.test.ts': 11,
-  'src/integration/push-allow-entries.test.ts': 9.9,
-  'src/sync/remap.theirs.test.ts': 8.6,
-  'src/integration/push-keeps-other-files.skills.test.ts': 7.5,
-  'src/integration/push-before-pull.test.ts': 6.7,
-  'src/integration/push-keeps-other-files.test.ts': 6.7,
-  'src/integration/push-redact-stops.test.ts': 6.6,
-  'src/integration/keeps-staged-versions.test.ts': 5.3,
-  'src/sync/synced-files.test.ts': 5,
-  'src/sync/home-claude.test.ts': 4.3,
-  'src/commands/pull/recovery.edits.test.ts': 4.2,
-  'src/sync/synced-record.test.ts': 4.2,
-  'src/sync/synced-files.skills.test.ts': 3.6,
+  'src/sync/remap.theirs.test.ts': 10.4,
+  'src/integration/push-before-pull.test.ts': 8,
+  'src/integration/push-keeps-private-after-foreign-rule.test.ts': 7.9,
+  'src/integration/push-keeps-new-private-files.test.ts': 7.5,
+  'src/integration/push-allow-entries.test.ts': 7.2,
+  'src/integration/push-redact-stops.test.ts': 5.9,
+  'src/integration/push-keeps-other-files.test.ts': 5.6,
+  'src/sync/synced-record.test.ts': 4.7,
+  'src/sync/synced-files.test.ts': 4.6,
+  'src/integration/push-keeps-other-files.skills.test.ts': 4.4,
+  'src/sync/synced-files.skills.test.ts': 4.3,
+  'src/sync/home-claude.test.ts': 4,
+  'src/commands/pull/recovery.edits.test.ts': 3.7,
   'src/commands/local-copies.test.ts': 3.3,
-  'src/integration/push-names-replaced-extras.test.ts': 3.8,
-  'src/integration/push-keeps-lost-files.test.ts': 2.8,
-  'src/sync/links.mirror.stale.test.ts': 2.2,
-  'src/sync/synced-private.test.ts': 2,
-  'src/sync/extras/linked.test.ts': 1.9,
-  'src/integration/flows.test.ts': 1.8,
-  'src/integration/push-drop-session.test.ts': 1.5,
-  'src/integration/home-claude.test.ts': 1.4,
-  'src/commands/save-replaced.test.ts': 1.3,
-  'src/commands/pull/pull.test.ts': 1.2,
-  'src/commands/held-files.test.ts': 1.1,
-  'src/integration/push-saves-hand-edits.test.ts': 1.1,
-  'src/commands/push/gitleaks-beta-header.test.ts': 1,
-  'src/sync/extras/replaced.test.ts': 1,
-  'src/integration/first-push.test.ts': 1,
+  'src/integration/keeps-staged-versions.test.ts': 2.6,
+  'src/integration/push-keeps-lost-files.test.ts': 2.5,
+  'src/sync/synced-private.test.ts': 2.5,
+  'src/integration/flows.test.ts': 2.2,
+  'src/sync/extras/replaced.test.ts': 2,
+  'src/integration/home-claude.test.ts': 1.9,
+  'src/sync/links.mirror.stale.test.ts': 1.9,
+  'src/sync/extras/linked.test.ts': 1.6,
+  'src/commands/pull/pull.test.ts': 1.5,
+  'src/integration/push-names-replaced-extras.test.ts': 1.4,
+  'src/integration/push-drop-session.test.ts': 1.3,
+  'src/commands/push/gitleaks-beta-header.test.ts': 1.2,
+  'src/commands/save-replaced.test.ts': 1.2,
+  'src/integration/first-push.test.ts': 1.1,
+  'src/commands/held-files.test.ts': 1,
+  'src/commands/pull/win32-deletions.e2e.test.ts': 0.9,
+  'src/commands/push/recovery/extras.test.ts': 0.8,
+  'src/sync/synced-state.test.ts': 0.8,
 };
 /** Average of all other files. */
-const OTHER = 0.074;
+const OTHER = 0.068;
 
 /**
  * Split `paths` into `count` shards: longest file first, each onto the shard with
@@ -56,14 +58,42 @@ export function assignShards(paths: readonly string[], count: number): string[][
   return shards.map((shard) => shard.paths);
 }
 
-/** Balances `--shard` runs by time instead of by file count. */
+/**
+ * Order `files` longest first within each project, so that no worker is left with a long file at the
+ * end. Vitest knows no times on CI and goes by file size. Projects keep their order.
+ */
+export function longestFirst<T>(
+  files: readonly T[],
+  pathOf: (file: T) => string,
+  projectOf: (file: T) => string,
+): T[] {
+  const projects = [...new Set(files.map(projectOf))];
+  const minutes = (file: T): number => MINUTES[pathOf(file)] ?? 0;
+  return projects.flatMap((project) =>
+    files.filter((file) => projectOf(file) === project).sort((a, b) => minutes(b) - minutes(a)),
+  );
+}
+
+/** Balances `--shard` runs by time instead of by file count, and starts the slow files first. */
 export default class ShardSequencer extends BaseSequencer {
+  /** Path of a test file from the repo root, with `/`. */
+  private pathOf(spec: TestSpecification): string {
+    return relative(this.ctx.config.root, spec.moduleId).replaceAll('\\', '/');
+  }
+
+  override async sort(files: TestSpecification[]): Promise<TestSpecification[]> {
+    const sorted = await super.sort(files);
+    return longestFirst(
+      sorted,
+      (spec) => this.pathOf(spec),
+      (spec) => spec.project.name,
+    );
+  }
+
   override shard(files: TestSpecification[]): Promise<TestSpecification[]> {
-    const { root, shard } = this.ctx.config;
-    const { index, count } = shard!;
-    const pathOf = (spec: TestSpecification): string =>
-      relative(root, spec.moduleId).replaceAll('\\', '/');
-    const mine = new Set(assignShards(files.map(pathOf), count)[index - 1]);
-    return Promise.resolve(files.filter((spec) => mine.has(pathOf(spec))));
+    const { index, count } = this.ctx.config.shard!;
+    const paths = files.map((spec) => this.pathOf(spec));
+    const mine = new Set(assignShards(paths, count)[index - 1]);
+    return Promise.resolve(files.filter((spec) => mine.has(this.pathOf(spec))));
   }
 }

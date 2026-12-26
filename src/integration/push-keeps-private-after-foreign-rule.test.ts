@@ -1,9 +1,9 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
-import { g, gitOut, pushUpstreamChange } from '../test-support/git.ts';
+import { g, gitOut, pushUpstreamChange, pushUpstreamChanges } from '../test-support/git.ts';
 import { applyFiles } from '../test-support/synced.ts';
 import {
   a,
@@ -23,8 +23,6 @@ import {
 vi.setConfig({ testTimeout: 120_000, hookTimeout: 90_000 });
 
 describe.skipIf(!canPush)('a private file that only a rule of another machine hid', () => {
-  useTwoHosts();
-
   // As on native Windows, where the shared folders are copies too.
   const FOLDERS = ['shared/commands', `${CLAUDE}/commands`, `${SKILLS}/tool`];
   const FILES = FOLDERS.map((folder) => `${folder}/n.private`);
@@ -42,16 +40,15 @@ describe.skipIf(!canPush)('a private file that only a rule of another machine hi
   };
   /** Push a file in all three folders from another machine. */
   const there = (file: string, text: string): void => {
-    for (const folder of FOLDERS) {
-      pushUpstreamChange(origin, tmp, `${folder}/${file}`, text, 'change');
-    }
+    const files = Object.fromEntries(FOLDERS.map((folder) => [`${folder}/${file}`, text]));
+    pushUpstreamChanges(origin, tmp, files, 'change');
   };
   const privateInOrigin = (): string[] =>
     gitOut(['ls-tree', '-r', '--name-only', 'main'], origin)
       .split('\n')
       .filter((path) => path.endsWith('.private'));
 
-  beforeEach(() => {
+  useTwoHosts(() => {
     here('open.md', 'x\n');
     run(['push']);
   });

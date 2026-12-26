@@ -277,15 +277,15 @@ jobs:
   windows:
     name: test (${{ matrix.os }}, node ${{ matrix.node-version }}, shard ${{ matrix.shard }})
     runs-on: ${{ matrix.os }}
-    # Windows runners are slower, and a cancelled job does not say which test was running. One file
-    # alone can take 18 minutes.
+    # Windows runners are slower, and a cancelled job does not say which test was running. A shard
+    # should take 10 to 15 minutes.
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         os: [windows-latest]
         node-version: ['24']
-        shard: ['1/5', '2/5', '3/5', '4/5', '5/5']
+        shard: ['1/4', '2/4', '3/4', '4/4']
     steps:
       - *checkout
       - *gate

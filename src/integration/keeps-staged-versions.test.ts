@@ -13,7 +13,7 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { g, gitOut, pushUpstreamChange } from '../test-support/git.ts';
 import { applyFiles } from '../test-support/synced.ts';
@@ -55,9 +55,7 @@ const DROPPED = 'git dropped what was staged for';
 const times = (text: string): number => text.split(DROPPED).length - 1;
 
 describe.skipIf(!canPush)('a staged version that is not on disk', () => {
-  useTwoHosts();
-
-  beforeEach(() => {
+  useTwoHosts(() => {
     for (const name of ['a.json', 'c.json']) theirs(name, 'old\n');
     g(['pull', '-q', '--rebase'], a.repo);
   });

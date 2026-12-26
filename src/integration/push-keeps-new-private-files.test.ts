@@ -1,10 +1,10 @@
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { encodePath } from '../core/utils.json.ts';
-import { g, gitOut, pushUpstreamChange } from '../test-support/git.ts';
+import { g, gitOut, pushUpstreamChange, pushUpstreamChanges } from '../test-support/git.ts';
 import { applyFiles } from '../test-support/synced.ts';
 import {
   a,
@@ -23,8 +23,6 @@ import {
 vi.setConfig({ testTimeout: 90_000, hookTimeout: 90_000 });
 
 describe.skipIf(!canPush)('a private file made after the last push', () => {
-  useTwoHosts();
-
   const FILES = [
     'shared/extras/p/.claude/n.private',
     'shared/extras/p/.planning/n.private',
@@ -38,6 +36,11 @@ describe.skipIf(!canPush)('a private file made after the last push', () => {
       .filter((path) => path.endsWith('.private'));
   const upstream = (path: string, text: string): void =>
     pushUpstreamChange(origin, tmp, path, text, 'change');
+  /** Another machine shares its own version of these files. */
+  const theirs = (paths: string[]): void => {
+    const files = Object.fromEntries(paths.map((path) => [path, 'theirs\n']));
+    pushUpstreamChanges(origin, tmp, files, 'change');
+  };
   const write = (): void => {
     const sessions = join(a.claudeHome, 'projects', encodePath(projOf(a)));
     applyFiles(projOf(a), { '.claude/n.private': 'x\n', '.planning/n.private': 'x\n' });
@@ -45,7 +48,7 @@ describe.skipIf(!canPush)('a private file made after the last push', () => {
     applyFiles(join(skillsOf(a), 'tool'), { 'n.private': 'x\n' });
   };
 
-  beforeEach(() => {
+  useTwoHosts(() => {
     const projects = { p: { 'host-a': projOf(a), 'host-b': projOf(b) } };
     const extras = { p: ['.claude', '.planning'] };
     upstream('path-map.json', JSON.stringify({ projects, extras }));
@@ -103,7 +106,7 @@ describe.skipIf(!canPush)('a private file made after the last push', () => {
   it.each([['push'], ['pull'], ['sync'], ['push', '--dry-run'], ['pull', '--dry-run']])(
     'stops %s %s and changes nothing when another machine shares files of that name',
     (...args) => {
-      for (const path of FILES) upstream(path, 'theirs\n');
+      theirs(FILES);
       // Also when the clash is there from the start.
       for (const said of [nomad(a, args, 1), nomad(a, args, 1)]) {
         expect(said).toContain('shared something with the same name as 4 private files here');
@@ -119,7 +122,7 @@ describe.skipIf(!canPush)('a private file made after the last push', () => {
   );
 
   it('finds a clash that is there already before it brings or copies anything', () => {
-    for (const path of FILES) upstream(path, 'theirs\n');
+    theirs(FILES);
     const shared = 'shared/commands/n.private';
     upstream(shared, 'theirs\n');
     applyFiles(a.claudeHome, { 'commands/n.private': 'x\n' });
@@ -135,7 +138,7 @@ describe.skipIf(!canPush)('a private file made after the last push', () => {
 
   it.each([false, true])('goes on once the files are moved away (pushed before: %s)', (isLater) => {
     if (isLater) nomad(a, ['push']);
-    for (const path of FILES) upstream(path, 'theirs\n');
+    theirs(FILES);
     nomad(a, ['push'], 1);
     for (const path of FILES) renameSync(here(path), join(tmp, encodePath(path)));
     nomad(a, ['pull']);
@@ -147,7 +150,7 @@ describe.skipIf(!canPush)('a private file made after the last push', () => {
   });
 
   it('replaces the other version once the lines are deleted', () => {
-    for (const path of FILES) upstream(path, 'theirs\n');
+    theirs(FILES);
     nomad(a, ['push'], 1);
     writeFileSync(listOf(), '');
     nomad(a, ['push']);
@@ -159,7 +162,7 @@ describe.skipIf(!canPush)('a private file made after the last push', () => {
     applyFiles(projOf(a), { '.planning/open.md': 'x\n' });
     applyFiles(join(a.claudeHome, 'projects', encodePath(projOf(a))), { 'memory/open.md': 'x\n' });
     nomad(a, ['push']);
-    for (const path of FILES) upstream(path, 'theirs\n');
+    theirs(FILES);
     nomad(a, ['push'], 1);
     writeFileSync(listOf(), '');
     nomad(a, ['push']);
@@ -188,7 +191,7 @@ describe.skipIf(!canPush)('a private file made after the last push', () => {
     (cmd) => {
       nomad(a, ['push']);
       for (const path of FILES) writeFileSync(here(path), 'edited\n');
-      for (const path of FILES) upstream(path, 'theirs\n');
+      theirs(FILES);
       const said = nomad(a, [cmd], 1);
       for (const path of FILES) expect(said).toContain(here(path));
       expect(said).not.toContain(join(a.repo, 'shared'));
@@ -201,7 +204,7 @@ describe.skipIf(!canPush)('a private file made after the last push', () => {
   it('sends the edited file, not its older copy, once the lines are deleted', () => {
     nomad(a, ['push']);
     for (const path of FILES) writeFileSync(here(path), 'edited\n');
-    for (const path of FILES) upstream(path, 'theirs\n');
+    theirs(FILES);
     nomad(a, ['push'], 1);
     writeFileSync(listOf(), '');
     nomad(a, ['push']);
@@ -248,7 +251,7 @@ describe.skipIf(!canPush)('a private file made after the last push', () => {
     applyFiles(a.repo, { 'shared/settings.base.json': '{"a":1}\n' });
     g(['commit', '-q', '-am', 'mine'], a.repo);
     upstream('shared/settings.base.json', '{"b":1}\n');
-    for (const path of FILES) upstream(path, 'theirs\n');
+    theirs(FILES);
     // Made between the two runs, so on no list yet.
     for (const path of FILES) rmSync(here(path));
     nomad(a, ['push'], 1);
