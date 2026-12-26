@@ -16,6 +16,7 @@ import {
 } from './manifest.ts';
 import { encodePath, readPathMap } from '../../core/utils.json.ts';
 import { warn } from '../../core/utils.ts';
+import { isOneFile, looseKey } from '../../sync/remap.head.ts';
 import { linkToSend } from '../../sync/remap.selective.ts';
 import { isDeadLink } from '../../sync/remap.size.ts';
 import { nameList } from '../../sync/synced-report.ts';
@@ -126,6 +127,12 @@ function computePushSelection(
   /** Whether a dead link hides the file, so nobody can tell if it was deleted. */
   const isHidden = (key: string): boolean =>
     !(key in current) && dead.some((link) => key === link || key.startsWith(`${link}${sep}`));
+  const loose = new Map(Object.keys(current).map((key) => [looseKey(key), key]));
+  /** Whether the file is still here with another spelling, as a pull leaves it on a disk that ignores case. */
+  const isRespelled = (key: string): boolean => {
+    const other = loose.get(looseKey(key));
+    return other !== undefined && isOneFile(key, other);
+  };
   const known = knownFiles(old);
   const fullRescan = shouldFullRescan(old, scannerVersion, configHash, fullScan);
   const hashCache = new Map<string, string>();
@@ -144,7 +151,7 @@ function computePushSelection(
   // Not `diffManifest`: it reads each entry, and a full rescan must survive a corrupt one.
   // Without a scanner version, only pulls wrote it.
   const gone = old?.scannerVersion
-    ? Object.keys(old.files).filter((k) => !(k in current) && !isHidden(k))
+    ? Object.keys(old.files).filter((k) => !(k in current) && !isHidden(k) && !isRespelled(k))
     : undefined;
   const isAnyLeft = Object.keys(known).some((k) => k in current);
   const deleted = isAnyLeft ? gone : gone && [];

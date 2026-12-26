@@ -530,6 +530,21 @@ it('keeps names apart that differ in case where the disk does', async () => {
   expect(list).toEqual([`${EXTRAS}/.planning/Cafe.private`]);
 });
 
+it('does not take a session file for deleted that is here in another spelling', async () => {
+  setUp('');
+  applyFiles(sessions, { 'memory/Cafe.md': 'x\n', 'memory/keep.md': 'x\n' });
+  const [own, other, keep, gone] = ['Cafe', 'cafe', 'keep', 'gone'].map((name) =>
+    join(sessions, 'memory', `${name}.md`),
+  );
+  asOneFile([other, own]);
+  const { loadSelectionForPush } = await import('./push/selection.ts');
+  const { buildManifest } = await import('../sync/manifest.ts');
+  const entry = { size: 1, mtime: 0, hash: '' };
+  const old = buildManifest({ [other]: entry, [keep]: entry, [gone]: entry }, 'v', 'c');
+  const { deleted } = loadSelectionForPush(join(w.repo, 'path-map.json'), old, 'v', 'c', false);
+  expect(deleted).toEqual([gone]);
+});
+
 const COPIES = ['a.private', 'b.private', 'priv/mine', 'priv/open'].map(
   (rel) => `${EXTRAS}/.claude/${rel}`,
 );
