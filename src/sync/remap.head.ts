@@ -29,8 +29,18 @@ type Head = {
 /** Most paths given to one git command, since Windows limits a command line to 32K characters. */
 const BATCH = 50;
 
+/** `path` without case. One character at a time, as a disk does: some have two lower case forms. */
+export const foldCase = (path: string): string =>
+  // eslint-disable-next-line no-control-regex
+  /^[\x00-\x7f]*$/.test(path)
+    ? path.toLowerCase()
+    : Array.from(path, (char) => {
+        const upper = char.toUpperCase();
+        return (upper.length === char.length ? upper : char).toLowerCase();
+      }).join('');
+
 /** Key that ignores case and accent form, so a name git spells differently is never a leftover. */
-export const looseKey = (path: string): string => path.normalize('NFC').toLowerCase();
+export const looseKey = (path: string): string => foldCase(path.normalize('NFC'));
 
 /** Run a git listing of `shared/projects` in `ref`; `undefined` when git fails. */
 function listSessions(repo: string, args: string[], ref = 'HEAD'): string[] | undefined {
