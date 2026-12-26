@@ -260,7 +260,8 @@ function keepsUnsent(synced: SyncedState, repoFile: string, file: string): boole
  * `.planning` extras use an overlay-then-delete-propagation model:
  * `copyExtrasOverlaySkipDiverged` (no upfront rmSync; deny-set filtered) keeps
  * local-only files alive and skips any file whose local copy diverges from the
- * repo copy (content hash differs) so a local hand-edit wins on conflict, and
+ * repo copy (content hash differs) so a local hand-edit wins on conflict, but
+ * for one an earlier pull left cut off, which gets the repo copy, and
  * the optional `prePostHeads` pair drives a targeted delete pass based on
  * `git diff --name-status -z <pre> <post>`. The delete pass is symmetric with
  * the modify path: a file deleted upstream but edited locally since the last
@@ -308,7 +309,8 @@ export function remapExtrasPull(
     //   `.planning`: copyExtrasOverlaySkipDiverged (no rmSync; deny-set filtered)
     //     keeps local-only files AND skips any file whose local copy diverges
     //     from the repo copy (content hash differs), so a local hand-edit wins
-    //     on conflict; the delete pass below still propagates
+    //     on conflict (but not a file an earlier pull cut off); the delete pass
+    //     below still propagates
     //     upstream removals via the git-diff D set. The filter is defense-in-
     //     depth against a repo poisoned out-of-band.
     //   All others (a single root-level file, e.g. CLAUDE.md):

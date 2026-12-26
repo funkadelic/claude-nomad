@@ -342,6 +342,18 @@ describe('a push after a pull that was stopped halfway', () => {
     expect(inOrigin()['c.md']).toBe('two two');
   });
 
+  it('does not name a file it deletes or replaces with a folder', async () => {
+    await stop({ 'a.md': null });
+    dotClaude.mine({ 'a.md/new.md': 'new\n' });
+    expect((await dotClaude.send()).undecided).toEqual([]);
+    expect(inOrigin()).toMatchObject({ 'a.md/new.md': 'new' });
+    // All gone here, and one gone from the sync repo's folder as well: that one was deleted.
+    await stop({ 'a.md': null, 'b.md': null, 'c.md': null });
+    rmSync(dotClaude.inRepo('b.md'));
+    expect((await dotClaude.send()).undecided).not.toContain(`${CLAUDE.repo}/b.md`);
+    expect(Object.keys(inOrigin())).toEqual(['a.md/new.md', 'c.md']);
+  });
+
   it('says what it would not send in a dry run, unless a sync pulls first', async () => {
     await stop({ 'c.md': 'two' });
     const before = readFileSync(recordPath(), 'utf8');
@@ -579,6 +591,18 @@ describe('a skill in which a pull was stopped', () => {
       expect(w.inOrigin(SKILLS.repo)).toEqual({ 'x/SKILL.md': '1', 'x/b.md': '1', 'x/c.md': '1' });
     },
   );
+
+  it('names a cut-off cache file that goes out with the whole skill as replaced only', async () => {
+    const cache = 'x/__pycache__/a.pyc';
+    skills.theirs({ [cache]: 'two two\n' });
+    await stopSkills({ [cache]: 'two' });
+    expect((await skills.send()).undecided).toEqual([`${SKILLS.repo}/${cache}`]);
+    skills.theirs({ 'x/a.md': '3\n' });
+    skills.mine({ 'x/SKILL.md': 'mine\n', 'x/b.md': null });
+    const { replaced, undecided } = await skills.send();
+    expect(replaced).toContain(`${SKILLS.repo}/${cache}`);
+    expect(undecided).toEqual([]);
+  });
 
   it('goes out whole when it only lacks a file that never syncs', async () => {
     skills.theirs({ 'x/a.md': null, 'x/settings.local.json': '1\n' });
@@ -907,7 +931,8 @@ describe('the mark of a folder a pull copies into', () => {
     const step = vi.fn();
     for (let i = 0; i < 2; i++) {
       const state = await readState();
-      expect(() => recordApplied(root, state, step)).toThrow(/^the pull stopped .* again$/);
+      // Also with the note, as that does not cover old .planning files.
+      expect(() => recordApplied(root, state, step)).toThrow(/^the pull stopped .* Do not push/);
     }
     expect(step).not.toHaveBeenCalled();
     rmSync(recordPath(), { recursive: true });
@@ -1298,6 +1323,14 @@ describe('a .planning file that a stopped pull cut off', () => {
     expect(readFileSync(file(), 'utf8')).toBe('two');
   });
 
+  it('is named with a safe path to its backup', async () => {
+    const { divergenceCheckExtras } = await import('./extras/extras.ts');
+    divergenceCheckExtras('ts\x1b[31m', undefined, false, await readState());
+    expect(said()).toContain('is cut off');
+    expect(said()).not.toContain('\x1b[31m');
+  });
+
+  let rows: string[] = [];
   /** The files a dry-run push scans for leaks. */
   const scan = async (): Promise<string[]> => {
     const scanned: string[] = [];
@@ -1309,7 +1342,8 @@ describe('a .planning file that a stopped pull cut off', () => {
     }));
     vi.resetModules();
     const { previewPushLeaks } = await import('../commands/push/preview.ts');
-    previewPushLeaks(JSON.parse(readFileSync(join(w.repo, 'path-map.json'), 'utf8')) as PathMap);
+    const map = JSON.parse(readFileSync(join(w.repo, 'path-map.json'), 'utf8')) as PathMap;
+    rows = [previewPushLeaks(map).verdictRow];
     return scanned.sort();
   };
 
@@ -1317,6 +1351,12 @@ describe('a .planning file that a stopped pull cut off', () => {
     alsoSync('CLAUDE.md');
     writeFileSync(join(w.proj, 'CLAUDE.md'), 'mine\n');
     expect(await scan()).toEqual(['extras/p/.planning/same.md', 'extras/p/CLAUDE.md']);
+  });
+
+  it('leaves nothing to scan when it is the only file', async () => {
+    applyFiles(w.proj, { '.planning/same.md': null });
+    expect(await scan()).toEqual([]);
+    expect(rows).toEqual([expect.stringContaining('nothing to scan')]);
   });
 
   it.skipIf(process.platform === 'win32')(

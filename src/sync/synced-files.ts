@@ -61,7 +61,7 @@ export type SyncedPlan = {
   unsent: string[];
   /** New files that another machine's `.gitignore` hides, so git will not commit them. */
   hidden: string[];
-  /** Files a stopped pull may have changed, which are neither sent nor deleted. */
+  /** Files a stopped pull may have changed, and that this push neither sends nor deletes. */
   undecided: string[];
   /** How many files stay in the sync repo because this folder has nothing left (`isEmptied`). */
   emptied: number;
@@ -347,6 +347,7 @@ function planOnce(
   const isInTheWay = (rel: string): boolean =>
     copyDirs.has(rel) || parentsOf(rel).some((dir) => copy.has(dir));
   const inTheWay = pick('keep').filter(isInTheWay);
+  const unclear = new Set(rows.filter((r) => r.isUndecided).map((r) => r.rel));
   const plan = {
     rows,
     copy: [...copy],
@@ -368,7 +369,7 @@ function planOnce(
     held: pick('hold'),
     emptied: kept.some((r) => r.mine !== undefined || r.linked) ? kept.length : 0,
     unchecked,
-    undecided: rows.filter((r) => r.isUndecided && r.verdict !== 'hold').map((r) => r.rel),
+    undecided: pick('leave', 'keep').filter((rel) => unclear.has(rel) && !isInTheWay(rel)),
     ...notes,
     unsent: [...notes.unsent, ...keptRules, ...blocked.map((r) => r.rel)],
     hidden: notSent.map((r) => r.rel),

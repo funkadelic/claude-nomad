@@ -88,7 +88,7 @@ export type Candidate = { abs: string; repoPath: string; wanted: readonly (strin
 /** What the record keeps about a folder while no pull finished it. */
 export type Mark = NonNullable<Manifest['unfinished']>[string];
 
-/** File in the sync repo's git folder that says a pull could not save its marks. */
+/** File in the sync repo's git folder that says the marks of a pull may be missing. */
 export const UNSAVED_PULL = 'nomad-unsaved-pull';
 
 /** Read from git, stopping the command on failure: "git failed" must not read as "git has nothing". */
@@ -325,7 +325,7 @@ export const isRecordDamaged = (): boolean =>
   lexists(syncedRecordPath()) && readManifest(syncedRecordPath()) === null;
 
 /** Whether a pull left its note (`synced-note.ts`). */
-export const hasNote = (repo: string): boolean =>
+const hasNote = (repo: string): boolean =>
   lexists(orStop(repo, () => gitInfoPath(repo, UNSAVED_PULL)));
 
 /** The part of the state that comes from this machine's record. */
@@ -405,7 +405,7 @@ export function readSynced(repo: string): SyncedState {
 /** `readSynced` for a pull, which warns and goes on when git fails, keeping what may be private. */
 export function readForPull(repo: string): SyncedState {
   try {
-    // Only push has to be told: this pull has left the note itself.
+    // Only push has to be told: this pull left the note itself, and replaces a damaged record.
     return { ...readSynced(repo), isUnsaved: false };
   } catch (err) {
     warn(

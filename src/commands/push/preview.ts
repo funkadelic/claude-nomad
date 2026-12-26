@@ -246,8 +246,9 @@ function stageAll(tmpRoot: string, map: PathMap, opts: Partial<PreviewOpts>): nu
   const files = listFiles(tmpRoot).map((rel) => rel.split(sep).join('/'));
   const held = wouldHold(repoHome(), files);
   for (const path of held) rmSync(join(tmpRoot, path));
-  const isAllHeld = held.length > 0 && held.length === files.length;
-  const total = (isAllHeld ? 0 : staged) + stageHomeCopies(map, synced, tmpRoot);
+  // Also when no file is there, as in an empty folder or one with only cut-off files.
+  const hasNone = held.length === files.length;
+  const total = (hasNone ? 0 : staged) + stageHomeCopies(map, synced, tmpRoot);
   const ignoreFile = join(repoHome(), '.gitleaksignore');
   if (total > 0 && existsSync(ignoreFile)) {
     copyFileSync(ignoreFile, join(tmpRoot, '.gitleaksignore'));

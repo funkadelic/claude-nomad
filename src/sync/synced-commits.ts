@@ -1,10 +1,12 @@
 /** The commits that the mark of a stopped pull names, and what the history says of older ones. */
 
+import { join } from 'node:path';
+
 import { gitProbe } from '../core/git-probe.ts';
-import { looseKey } from './remap.head.ts';
+import { isOneFile, looseKey } from './remap.head.ts';
 import { contentOf, type SyncedRow } from './synced-decide.ts';
 import { pastBlobs } from './synced-history.ts';
-import type { SyncedRoot } from './synced-roots.ts';
+import { relOf, type SyncedRoot } from './synced-roots.ts';
 import { idsOnDisk, type Mark, type SyncedState } from './synced-state.ts';
 
 /** Most commits a mark names. */
@@ -37,26 +39,37 @@ export function hasOlder(state: SyncedState, { commits }: Mark, found: number): 
   );
 }
 
+/** A lookup for those of `known` that the disk has as the same file or folder, however spelled. */
+export function spellingsIn(root: SyncedRoot, known: Iterable<string>): (rel: string) => string[] {
+  const byKey = new Map<string, string[]>();
+  for (const rel of new Set(known)) {
+    byKey.set(looseKey(rel), [...(byKey.get(looseKey(rel)) ?? []), rel]);
+  }
+  return (rel) =>
+    (byKey.get(looseKey(rel)) ?? []).filter(
+      (other) => other === rel || isOneFile(join(root.local, other), join(root.local, rel)),
+    );
+}
+
 /**
- * Those of `rows` with content the sync repo never had in this folder. Leaves out names it has had in
- * other upper or lower case: on a disk that ignores case, the file can be from the other name.
+ * Those of `rows` with content the sync repo never had in this folder. Leaves out files it has had
+ * under another spelling, as they can be from that name.
  */
 export function neverShared(root: SyncedRoot, state: SyncedState, rows: SyncedRow[]): SyncedRow[] {
   const past = pastBlobs(state, root.repo);
   const blobs = new Set([...past.values()].flatMap((own) => [...own]));
-  const spellings = new Map<string, string>();
-  for (const path of past.keys()) {
-    const key = looseKey(path);
-    spellings.set(key, spellings.has(key) ? '' : path);
-  }
+  const spellingsOf = spellingsIn(
+    root,
+    [...past.keys()].map((path) => relOf(root, path)),
+  );
   const wanted = [...blobs].flatMap((blob) => [`100644 ${blob}`, `100755 ${blob}`]);
   const ids = idsOnDisk(
     state,
     rows.map((row) => ({ ...row, wanted })),
   );
   return rows.filter(
-    ({ repoPath }, i) =>
-      (spellings.get(looseKey(repoPath)) ?? repoPath) === repoPath &&
+    ({ rel }, i) =>
+      spellingsOf(rel).every((other) => other === rel) &&
       !ids[i].some((id) => blobs.has(contentOf(id)!)),
   );
 }

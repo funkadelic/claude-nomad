@@ -12,17 +12,15 @@ import { gitProbe } from '../core/git-probe.ts';
 import { renameAtomicRetry } from '../core/utils.fs.ts';
 import { die, warn } from '../core/utils.ts';
 import { buildManifest, readManifest, writeManifest, type Manifest } from './manifest.ts';
-import { looseKey } from './remap.head.ts';
 import { listFiles } from './remap.size.ts';
 import { escapeUnsafe } from './settings-classify.ts';
-import { hasOlder, neverShared, withCommit } from './synced-commits.ts';
+import { hasOlder, neverShared, spellingsIn, withCommit } from './synced-commits.ts';
 import { cutOffs } from './synced-cut.ts';
 import { contentOf, decide, isCache, type SyncedRow, type Verdict } from './synced-decide.ts';
 import { historyOf, pastBlobs } from './synced-history.ts';
 import { dropNote } from './synced-note.ts';
-import { folderKey, repoPathOf, skillOf, type SyncedRoot } from './synced-roots.ts';
+import { folderKey, relOf, repoPathOf, skillOf, type SyncedRoot } from './synced-roots.ts';
 import {
-  hasNote,
   idsOnDisk,
   isRecordDamaged,
   lsTree,
@@ -85,10 +83,9 @@ function saveMarks(roots: SyncedRoot[], state: SyncedState): void {
 }
 
 /** Stop a pull that could not save its marks. */
-const stopUnsaved = (state: SyncedState, why: string): never =>
+const stopUnsaved = (why: string): never =>
   die(
-    `the pull stopped before it copied all of your synced files, because it could not save its record in ${escapeUnsafe(syncedRecordPath())} (${why}). Check the free disk space and the permissions there, then run \`nomad pull\` again` +
-      (hasNote(state.repo) ? '' : '. Do not push before that: it could send old files'),
+    `the pull stopped before it copied all of your synced files, because it could not save its record in ${escapeUnsafe(syncedRecordPath())} (${why}). Check the free disk space and the permissions there, then run \`nomad pull\` again. Do not push before that: it could send old files`,
   );
 
 /**
@@ -99,7 +96,7 @@ const stopUnsaved = (state: SyncedState, why: string): never =>
 export function markUnfinished(
   roots: SyncedRoot[],
   state: SyncedState,
-  onUnsaved: (why: string) => void = (why) => stopUnsaved(state, why),
+  onUnsaved: (why: string) => void = stopUnsaved,
 ): void {
   const fresh = roots.filter((root) => !state.steps.has(folderKey(root)));
   if (fresh.length === 0) return;
@@ -306,23 +303,25 @@ export function settleRows(
   brought: Brought,
 ): SyncedRow[] {
   const skillAt = (rel: string): string | undefined => skillOf(root, rel, false);
-  const relOf = (path: string): string => path.slice(root.repo.length + 1).replaceAll('/', sep);
   // Files on neither side have no row, but a skill that lacks one of them is not whole.
   const paths = new Set(rows.map((r) => r.repoPath));
   const parts = new Set(
     brought.trees
       .flatMap((tree) => [...tree.keys()])
       .filter((path) => !paths.has(path))
-      .map(relOf)
+      .map((path) => relOf(root, path))
       .filter((rel) => !root.isExcluded(rel))
       .map(skillAt),
   );
   // Nor can it be told of any skill when only some of the commits are known, but for one that the
   // history shows was never synced.
   const isPartKnown = !brought.isComplete && brought.trees.length > 0;
-  const nameOf = (rel: string): string => looseKey(skillAt(rel) ?? '');
-  const past = brought.hasOlder
-    ? new Set([...pastBlobs(state, root.repo).keys()].map((path) => nameOf(relOf(path))))
+  const nameOf = (rel: string): string => skillAt(rel) ?? '';
+  const spellingsOf = brought.hasOlder
+    ? spellingsIn(
+        root,
+        [...pastBlobs(state, root.repo).keys()].map((path) => nameOf(relOf(root, path))),
+      )
     : undefined;
   const asked = rows.filter((row) => isSent(row.verdict));
   const cuts = cutsAmong(root, state, brought, asked);
@@ -332,7 +331,8 @@ export function settleRows(
     edits.has(row) ? { ...brought, isComplete: true } : brought;
   return rows.map((row) => ({
     ...settle(root, state, row, knownFor(row), cutOf.get(row)),
-    isPart: (isPartKnown && past?.has(nameOf(row.rel)) !== false) || parts.has(skillAt(row.rel)),
+    isPart:
+      (isPartKnown && spellingsOf?.(nameOf(row.rel)).length !== 0) || parts.has(skillAt(row.rel)),
   }));
 }
 

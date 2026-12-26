@@ -46,6 +46,13 @@ describe('cutOffs', () => {
     expect(isCut('one\ntw', store('one\r\ntwo\r\n'))).toBe(true);
   });
 
+  it('knows a file that only lost a carriage return at its end', () => {
+    expect(isCut('one', store('one\r'))).toBe(true);
+    expect(isCut('one\r', store('one\r'))).toBe(false);
+    // Another line ending, not a part.
+    expect(isCut('one\r', store('one'))).toBe(false);
+  });
+
   it('cannot tell without all versions, unless the file is the start of another', () => {
     const [id, gone] = [store('one two\n'), `100644 ${'1'.repeat(40)}`];
     expect(isCut('other\n', undefined, id)).toBe(false);

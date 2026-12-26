@@ -1,12 +1,12 @@
 import { appendFileSync, chmodSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { SyncedRoot } from './synced-roots.ts';
 import type { Mark, SyncedState } from './synced-state.ts';
 import { g, gitOut } from '../test-support/git.ts';
-import { applyFiles } from '../test-support/synced.ts';
+import { applyFiles, asOneFolder } from '../test-support/synced.ts';
 import {
   FOLDERS,
   recordPath,
@@ -58,8 +58,18 @@ const squash = (ref: string): void => {
   g(['reset', '-q', '--hard', 'origin/main'], w.repo);
 };
 
+/** Make `alias` a second name of `real`, as on a disk that ignores case. */
+const oneDisk = (alias: string, real: string): void => {
+  vi.resetModules();
+  vi.doMock('node:fs', asOneFolder(alias, real));
+};
+
 beforeEach(setUpSynced);
-afterEach(tearDownSynced);
+afterEach(() => {
+  vi.doUnmock('node:fs');
+  vi.resetModules();
+  tearDownSynced();
+});
 
 describe('a push after more stopped pulls than a mark names', () => {
   const NEWER = { 'a.md': '3\n', 'b.md': '3\n', 'c.md': '1\n' };
@@ -96,7 +106,8 @@ describe('a push after more stopped pulls than a mark names', () => {
     expect(w.inOrigin(CLAUDE.repo)).toMatchObject({ ...IN_ORIGIN, 'c.md': 'mine' });
   });
 
-  it('holds back a file whose name was once spelled in another case', async () => {
+  /** A file with a new edit, whose name in the sync repo was once spelled in another case. */
+  const editRespelled = async (): Promise<void> => {
     dotClaude.theirs({ 'D.md': '1\n' });
     await stopAll('\n', () =>
       w.upstreamEdit((clone) => {
@@ -104,8 +115,19 @@ describe('a push after more stopped pulls than a mark names', () => {
       }),
     );
     dotClaude.mine({ 'd.md': 'mine\n' });
+  };
+
+  it('holds back a file whose name was once spelled in another case', async () => {
+    await editRespelled();
+    oneDisk(join(CLAUDE.local(), 'D.md'), join(CLAUDE.local(), 'd.md'));
     const held = [...OLD, `${CLAUDE.repo}/d.md`];
     expect([...(await dotClaude.send()).undecided].sort()).toEqual(held);
+  });
+
+  it.runIf(process.platform === 'linux')('sends it where the disk keeps both apart', async () => {
+    await editRespelled();
+    expect([...(await dotClaude.send()).undecided].sort()).toEqual(OLD);
+    expect(w.inOrigin(CLAUDE.repo)['d.md']).toBe('mine');
   });
 
   it.each(['before', 'after'])(
@@ -126,15 +148,27 @@ describe('a push after more stopped pulls than a mark names', () => {
 });
 
 describe('a skill in a push after more stopped pulls than a mark names', () => {
-  it('goes out when it is new, but not when the sync repo had one of that name', async () => {
+  /** The sync repo had a skill `y` once, and here are a new skill and `Y`. */
+  const makeSkills = async (): Promise<void> => {
     skills.theirs({ 'x/SKILL.md': '1\n', 'y/SKILL.md': '1\n', 'y/a.md': '1\n' });
     await stopIn(await skillsRoot(), { 'y/SKILL.md': '1\n' });
     skills.theirs({ y: null });
     await stopTen(await skillsRoot());
     rmSync(join(SKILLS.local(), 'y'), { recursive: true });
     skills.mine({ 'Y/SKILL.md': 'mine\n', 'new/SKILL.md': 'new\n' });
+  };
+
+  it('goes out when it is new, but not when the sync repo had one of that name', async () => {
+    await makeSkills();
+    oneDisk(join(SKILLS.local(), 'y'), join(SKILLS.local(), 'Y'));
     expect((await skills.send()).unsent).toEqual([`${SKILLS.repo}/Y/SKILL.md`]);
     expect(w.inOrigin(SKILLS.repo)).toEqual({ 'new/SKILL.md': 'new', 'x/SKILL.md': 'v9' });
+  });
+
+  it.runIf(process.platform === 'linux')('goes out next to one the disk keeps apart', async () => {
+    await makeSkills();
+    expect((await skills.send()).unsent).toEqual([]);
+    expect(w.inOrigin(SKILLS.repo)['Y/SKILL.md']).toBe('mine');
   });
 
   it('stays here while the history cannot tell whether the sync repo had one', async () => {

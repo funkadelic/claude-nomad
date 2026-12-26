@@ -122,9 +122,11 @@ function cutAmong(t: ExtrasTarget, modified: string[], synced: SyncedState): str
 function warnCut(logical: string, cut: string[], backup: string, dryRun: boolean): void {
   if (cut.length === 0) return;
   const [are, them] = cut.length === 1 ? ['is', 'it'] : ['are', 'them'];
-  const saved = dryRun ? 'the pull saves a copy first' : `your version is backed up to ${backup}/`;
+  const saved = dryRun
+    ? 'the pull saves a copy first'
+    : `your version is backed up to ${escapeUnsafe(backup)}/`;
   warn(
-    `${fileCount(cut.length)} in .planning/ of repo ${logical} ${are} cut off, probably by an earlier pull that did not finish; the next pull step will replace ${them} with the synced copy (${saved})`,
+    `${fileCount(cut.length)} in .planning/ of repo ${escapeUnsafe(logical)} ${are} cut off, probably by an earlier pull that did not finish; the next pull step will replace ${them} with the synced copy (${saved})`,
   );
   for (const file of cut) warn(`  ${escapeUnsafe(file)}`);
 }

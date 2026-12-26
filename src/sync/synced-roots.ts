@@ -63,6 +63,10 @@ export const hasRealFolder = (root: SyncedRoot): boolean =>
 export const repoPathOf = (root: SyncedRoot, rel: string): string =>
   rel === '' ? root.repo : `${root.repo}/${rel.split(sep).join('/')}`;
 
+/** Path in `root` of a repo path, with the platform's separator. */
+export const relOf = (root: SyncedRoot, repoPath: string): string =>
+  repoPath.slice(root.repo.length + 1).replaceAll('/', sep);
+
 /** Record key. Both sides are in it, so a moved or renamed project has no record. */
 export const recordKey = (row: Pick<SyncedRow, 'repoPath' | 'abs'>): string =>
   `${row.repoPath}\0${row.abs}`;
@@ -142,7 +146,7 @@ export function skillOf(root: SyncedRoot, rel: string, isOne: boolean): string |
 export function treeFiles(root: SyncedRoot, state: Pick<SyncedState, 'theirs'>): string[] {
   return [...state.theirs.keys()]
     .filter((path) => path === root.repo || path.startsWith(`${root.repo}/`))
-    .map((path) => path.slice(root.repo.length + 1).replaceAll('/', sep));
+    .map((path) => relOf(root, path));
 }
 
 /** `treeFiles`, after refusing a link or a file above the repo folder. */
