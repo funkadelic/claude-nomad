@@ -126,7 +126,8 @@ function applyOneSharedLinkWin32(
         rmSync(linkPath, { recursive: true, force: true });
       }
     }
-    const keep = planPrivate(root, synced);
+    // Right before the pull, the mirror copied the new files here into the sync repo folder.
+    const keep = planPrivate(root, synced, (rel) => !existsSync(join(synced.repo, root.repo, rel)));
     recordApplied(root, synced, () => {
       // If the copy is stopped, the next pull must not take a file it lost for one deleted here.
       rmSync(sharedBaselinePath(), { force: true });

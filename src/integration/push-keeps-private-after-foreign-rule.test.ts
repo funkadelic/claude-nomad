@@ -113,6 +113,15 @@ describe.skipIf(!canPush)('a private file that only a rule of another machine hi
     }
   });
 
+  it('is no reason to name a new rule here that the other machines do not have yet', () => {
+    there('b.md', 'x\n');
+    run(['pull']);
+    applyFiles(join(a.claudeHome, 'commands'), { '.gitignore': RULE, 'n.private': 'x\n' });
+    expect(run(['pull'])).not.toContain('kept this .gitignore');
+    run(['push']);
+    expect(privateInOrigin()).toEqual([]);
+  });
+
   it('stops when the other machine also shares files of that name', () => {
     here('n.private', 'x\n');
     there('.gitignore', RULE);

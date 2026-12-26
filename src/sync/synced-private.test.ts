@@ -277,6 +277,18 @@ describe.each(TESTED)('a pull of $name', ({ name, repo, local, step }) => {
     expect(here('x/a.json')).toBe('mine\n');
   });
 
+  it('does not take a .gitignore that a stopped push left for an incoming one', async () => {
+    mine({ 'x/.gitignore': 'a.json\n', 'x/a.json': 'mine\n', 'x/k.md': 'k\n' });
+    await send();
+    theirs({ 'x/.gitignore': null });
+    w.rebase();
+    applyFiles(join(w.repo, repo), { 'x/.gitignore': 'a.json\n' });
+    expect(kept(await pull())).toEqual({ 'x/.gitignore': 1 });
+    expect([here('x/a.json'), here('x/.gitignore')]).toEqual(['mine\n', 'a.json\n']);
+    await send();
+    expect(w.inOrigin(repo)).toEqual({ 'x/k.md': 'k' });
+  });
+
   it('leaves private files out of the way of incoming files and folders', async () => {
     mine({ 'x/.gitignore': 'p\nq/\n', 'x/p': 'mine\n', 'x/q/r.json': 'mine\n', 'x/q2': 'k\n' });
     await send();

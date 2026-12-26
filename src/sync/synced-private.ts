@@ -107,7 +107,9 @@ function rulesAbove(
   const next = new Map<string, string | undefined>();
   for (const dir of new Set(files.flatMap(parentsOf))) {
     const rel = ignoreIn(dir);
-    const incoming = rulesAt(join(state.repo, root.repo), rel);
+    // Without an upstream version, the one in the sync repo folder is what a stopped push left.
+    const isIncoming = state.theirs.has(repoPathOf(root, rel));
+    const incoming = isIncoming ? rulesAt(join(state.repo, root.repo), rel) : undefined;
     now.set(rel, rulesAt(root.local, rel));
     next.set(rel, stays(rel, incoming) ? now.get(rel) : incoming);
   }
