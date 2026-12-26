@@ -1084,6 +1084,26 @@ describe('the mark of a folder a pull copies into', () => {
     },
   );
 
+  // Root can read any file, and native Windows has no such permissions.
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'can be read again after a pull when its permissions were the problem',
+    async () => {
+      chmodSync(recordPath(), 0o000);
+      await wholePull();
+      expect(saved().unfinished).toBeUndefined();
+      dotClaude.mine({ 'a.md': 'mine\n' });
+      expect((await dotClaude.send()).undecided).toEqual([]);
+      expect(inOrigin()['a.md']).toBe('mine');
+    },
+  );
+
+  it('leaves a record that cannot be read in place until the new one is written', async () => {
+    writeFileSync(recordPath(), '{');
+    block(`${recordPath()}.new`);
+    await expect(wholePull()).rejects.toThrow('the pull stopped');
+    expect(readFileSync(recordPath(), 'utf8')).toBe('{');
+  });
+
   it('names the newest commits only, and any other then counts as not known', async () => {
     dotClaude.theirs({ 'a.md': 'cut off here\n', 'b.md': 'whole\n', 'c.md': 'c\n' });
     await stop({ 'a.md': 'cut off', 'b.md': 'whole\n' });
@@ -1093,7 +1113,7 @@ describe('the mark of a folder a pull copies into', () => {
     }
     const [mark] = Object.values(saved().unfinished!) as { commits: string[] }[];
     expect(mark.commits).toHaveLength(11);
-    expect(mark.commits[0]).toBe('');
+    expect(mark.commits[0]).toBe('..');
     expect(mark.commits.at(-1)).toBe(gitOut(['rev-parse', '@{u}'], w.repo));
     dotClaude.mine({ 'new.md': 'new\n' });
     const { undecided } = await dotClaude.send();
@@ -1324,6 +1344,41 @@ describe('a .planning file that a stopped pull cut off', () => {
   });
 });
 
+describe('a .planning folder whose mark cannot be saved', () => {
+  const PLANNING = 'shared/extras/p/.planning';
+  const map = { projects: { p: { 'test-host': '' } }, extras: { p: ['.planning'] } };
+
+  it('is copied anyway, so that no file deleted elsewhere comes back', async () => {
+    map.projects.p['test-host'] = w.proj;
+    const files = { [`${PLANNING}/k.md`]: 'k\n', [`${PLANNING}/n.md`]: 'n\n' };
+    w.upstream({ 'path-map.json': JSON.stringify(map), ...files });
+    await wholePull();
+    w.upstream({ [`${PLANNING}/k.md`]: null, [`${PLANNING}/o.md`]: 'o\n' });
+    const pre = gitOut(['rev-parse', 'HEAD'], w.repo);
+    w.rebase();
+    const state = await readState();
+    (await import('./synced-record.ts')).markAll(null, state);
+    const record = readFileSync(recordPath(), 'utf8');
+    rmSync(recordPath());
+    mkdirSync(join(recordPath(), 'x'), { recursive: true });
+    const note = join(w.repo, '.git', 'info', 'nomad-unsaved-pull');
+    writeFileSync(note, '');
+    const { remapExtrasPull } = await import('./extras/extras.ts');
+    const heads = { pre, post: gitOut(['rev-parse', 'HEAD'], w.repo) };
+    remapExtrasPull('ts', { synced: state, prePostHeads: heads });
+    expect(said()).toMatch(/could not save the record .* The pull goes on and copies into/);
+    // Only saved marks make up for the note.
+    expect(isThere(note)).toBe(true);
+    expect(listFiles(join(w.proj, '.planning'), () => false).sort()).toEqual(['n.md', 'o.md']);
+    rmSync(recordPath(), { recursive: true });
+    writeFileSync(recordPath(), record);
+    // What the message for a stopped pull says to do.
+    await wholePull();
+    await dotClaude.send();
+    expect(Object.keys(w.inOrigin(PLANNING))).toEqual(['n.md', 'o.md']);
+  });
+});
+
 describe('a .planning file shortened here after a pull that stopped before it', () => {
   const PLANNING = 'shared/extras/p/.planning';
   const local = (): string => readFileSync(join(w.proj, '.planning', 'n.md'), 'utf8');
@@ -1346,6 +1401,13 @@ describe('a .planning file shortened here after a pull that stopped before it', 
     expect(local()).toBe('two');
     await dotClaude.send();
     expect(w.inOrigin(PLANNING)).toEqual({ 'n.md': 'two' });
+  });
+
+  it('is kept by the first pull of a machine, whose note is for push only', async () => {
+    dotClaude.dropRecord();
+    applyFiles(w.proj, { '.planning/n.md': 'two' });
+    await wholePull();
+    expect(local()).toBe('two');
   });
 
   it('is sent when the pull stopped in its rebase', async () => {

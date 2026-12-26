@@ -304,7 +304,7 @@ not named either.
 Run `nomad pull` to end this. It saves a copy of your files before it replaces them, and names the
 cut-off `.planning` files it replaces. If push named a change of yours, make it again after that pull
 and push. If nomad cannot save its record, for example because the disk is full, pull stops before it
-copies the next of these folders.
+copies the next of these folders. Before a project's `.planning` it warns and goes on instead.
 
 A machine with an older nomad replaces these folders in the sync repo with its own copy on every
 push, so upgrade all of your machines.

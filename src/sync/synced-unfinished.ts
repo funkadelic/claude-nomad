@@ -9,10 +9,13 @@ import { join, sep } from 'node:path';
 import { syncedRecordPath } from '../core/config.ts';
 import { errorText } from '../core/error-text.ts';
 import { gitProbe } from '../core/git-probe.ts';
-import { die } from '../core/utils.ts';
+import { renameAtomicRetry } from '../core/utils.fs.ts';
+import { die, warn } from '../core/utils.ts';
 import { buildManifest, readManifest, writeManifest, type Manifest } from './manifest.ts';
+import { looseKey } from './remap.head.ts';
 import { listFiles } from './remap.size.ts';
 import { escapeUnsafe } from './settings-classify.ts';
+import { hasOlder, neverShared, withCommit } from './synced-commits.ts';
 import { cutOffs } from './synced-cut.ts';
 import { contentOf, decide, isCache, type SyncedRow, type Verdict } from './synced-decide.ts';
 import { historyOf, pastBlobs } from './synced-history.ts';
@@ -21,6 +24,7 @@ import { folderKey, repoPathOf, skillOf, type SyncedRoot } from './synced-roots.
 import {
   hasNote,
   idsOnDisk,
+  isRecordDamaged,
   lsTree,
   marksIn,
   SYNCED_RECORD_KIND,
@@ -46,13 +50,16 @@ const unsettled = (files: Manifest['files']): Manifest['files'] =>
     Object.entries(files).map(([key, entry]) => [key, { ...entry, settled: undefined }]),
   );
 
-/** Most commits a mark names. */
-const MAX_COMMITS = 10;
-
-/** `commits` and the one a pull brings now. An empty name stands for those that are not known. */
-function withCommit(commits: string[], commit: string): string[] {
-  const all = [...commits.filter((c) => c !== commit), commit];
-  return all.length > MAX_COMMITS ? ['', ...all.slice(-MAX_COMMITS)] : all;
+/**
+ * Write the record. One that is damaged is replaced, as writing to it keeps its permissions, and those
+ * can be why nomad cannot read it. It stays until the new one is complete, since it may be good.
+ */
+function writeRecord(record: Manifest): void {
+  const path = syncedRecordPath();
+  if (!isRecordDamaged()) return writeManifest(path, record);
+  const fresh = `${path}.new`;
+  writeManifest(fresh, record);
+  renameAtomicRetry(fresh, path);
 }
 
 /** Save the marks of `roots`, all in one write. */
@@ -69,28 +76,38 @@ function saveMarks(roots: SyncedRoot[], state: SyncedState): void {
     const before = marks.get(key);
     marks.set(key, {
       // An earlier pull that was stopped here can have left files of its own commit.
-      commits: withCommit(before?.commits ?? [], state.commit),
+      commits: withCommit(state.repo, before?.commits ?? [], state.commit),
       isFirst: before?.isFirst ?? record.files[key] === undefined,
     });
   }
   const files = unsettled(record.files);
-  writeManifest(syncedRecordPath(), { ...record, files, unfinished: Object.fromEntries(marks) });
+  writeRecord({ ...record, files, unfinished: Object.fromEntries(marks) });
 }
 
+/** Stop a pull that could not save its marks. */
+const stopUnsaved = (state: SyncedState, why: string): never =>
+  die(
+    `the pull stopped before it copied all of your synced files, because it could not save its record in ${escapeUnsafe(syncedRecordPath())} (${why}). Check the free disk space and the permissions there, then run \`nomad pull\` again` +
+      (hasNote(state.repo) ? '' : '. Do not push before that: it could send old files'),
+  );
+
 /**
- * Mark folders before a pull copies into them; those this pull already marked are skipped. Stops the
- * pull when the marks cannot be saved.
+ * Mark folders before a pull copies into them; those this pull already marked are skipped.
+ *
+ * @param onUnsaved - What to do when the marks cannot be saved. Stops the pull when absent.
  */
-export function markUnfinished(roots: SyncedRoot[], state: SyncedState): void {
+export function markUnfinished(
+  roots: SyncedRoot[],
+  state: SyncedState,
+  onUnsaved: (why: string) => void = (why) => stopUnsaved(state, why),
+): void {
   const fresh = roots.filter((root) => !state.steps.has(folderKey(root)));
   if (fresh.length === 0) return;
   try {
     saveMarks(fresh, state);
   } catch (err) {
-    die(
-      `the pull stopped before it copied all of your synced files, because it could not save its record in ${escapeUnsafe(syncedRecordPath())} (${escapeUnsafe(errorText(err))}). Check the free disk space and the permissions there, then run \`nomad pull\` again` +
-        (hasNote(state.repo) ? '' : '. Do not push before that: it could send old files'),
-    );
+    onUnsaved(escapeUnsafe(errorText(err)));
+    return;
   }
   for (const root of fresh) state.steps.set(folderKey(root), 'marked');
   // A pull that could not read the sync repo may have saved none.
@@ -98,9 +115,25 @@ export function markUnfinished(roots: SyncedRoot[], state: SyncedState): void {
 }
 
 /** Begin the pull step that fills one folder. Until it is `done`, the folder keeps its mark. */
-export function startStep(root: SyncedRoot, state: SyncedState): void {
-  markUnfinished([root], state);
+export function startStep(
+  root: SyncedRoot,
+  state: SyncedState,
+  onUnsaved?: (why: string) => void,
+): void {
+  markUnfinished([root], state, onUnsaved);
   state.steps.set(folderKey(root), 'started');
+}
+
+/**
+ * `startStep` for a project's `.planning`, which goes on when the mark cannot be saved. The folders
+ * before it are done, and the next pull no longer sees which files another machine deleted.
+ */
+export function startPlanning(root: SyncedRoot, state: SyncedState): void {
+  startStep(root, state, (why) =>
+    warn(
+      `could not save the record of synced files in ${escapeUnsafe(syncedRecordPath())} (${why}). The pull goes on and copies into ${escapeUnsafe(root.local)}. Check the free disk space and the permissions of the record. If this pull stops before it is done, your next push can send old or cut-off files from that folder, or bring back files another machine deleted`,
+    ),
+  );
 }
 
 /** A local file, with the ids the sync repo has for it and those that stopped pulls brought. */
@@ -112,6 +145,8 @@ type Brought = {
   trees: Map<string, string>[];
   /** Whether git still has every commit those pulls brought. */
   isComplete: boolean;
+  /** Whether the upstream history has every commit the mark left out (`hasOlder`). */
+  hasOlder: boolean;
   /** Whether no pull ever finished this folder. */
   isFirst: boolean;
   /** Whether the pull that runs now has finished it. */
@@ -137,6 +172,7 @@ export function broughtInto(root: SyncedRoot, state: SyncedState): Brought | und
   return {
     trees,
     isComplete: trees.length === mark.commits.length,
+    hasOlder: hasOlder(state, mark, trees.length),
     isFirst: mark.isFirst,
     isDone: state.steps.get(folderKey(root)) === 'done',
   };
@@ -269,24 +305,34 @@ export function settleRows(
   rows: SyncedRow[],
   brought: Brought,
 ): SyncedRow[] {
+  const skillAt = (rel: string): string | undefined => skillOf(root, rel, false);
+  const relOf = (path: string): string => path.slice(root.repo.length + 1).replaceAll('/', sep);
   // Files on neither side have no row, but a skill that lacks one of them is not whole.
   const paths = new Set(rows.map((r) => r.repoPath));
   const parts = new Set(
     brought.trees
       .flatMap((tree) => [...tree.keys()])
       .filter((path) => !paths.has(path))
-      .map((path) => path.slice(root.repo.length + 1).replaceAll('/', sep))
+      .map(relOf)
       .filter((rel) => !root.isExcluded(rel))
-      .map((rel) => skillOf(root, rel, false)),
+      .map(skillAt),
   );
-  // Nor can it be told of any skill when only some of the commits are known.
+  // Nor can it be told of any skill when only some of the commits are known, but for one that the
+  // history shows was never synced.
   const isPartKnown = !brought.isComplete && brought.trees.length > 0;
+  const nameOf = (rel: string): string => looseKey(skillAt(rel) ?? '');
+  const past = brought.hasOlder
+    ? new Set([...pastBlobs(state, root.repo).keys()].map((path) => nameOf(relOf(path))))
+    : undefined;
   const asked = rows.filter((row) => isSent(row.verdict));
   const cuts = cutsAmong(root, state, brought, asked);
   const cutOf = new Map(asked.map((row, i) => [row, cuts[i]]));
+  const edits = new Set(brought.hasOlder ? neverShared(root, state, asked) : []);
+  const knownFor = (row: SyncedRow): Brought =>
+    edits.has(row) ? { ...brought, isComplete: true } : brought;
   return rows.map((row) => ({
-    ...settle(root, state, row, brought, cutOf.get(row)),
-    isPart: isPartKnown || parts.has(skillOf(root, row.rel, false)),
+    ...settle(root, state, row, knownFor(row), cutOf.get(row)),
+    isPart: (isPartKnown && past?.has(nameOf(row.rel)) !== false) || parts.has(skillAt(row.rel)),
   }));
 }
 

@@ -42,7 +42,7 @@ import {
 } from '../synced-roots.ts';
 import { keepPrivate } from '../synced-private.ts';
 import { readForPull, readSynced, type SyncedState } from '../synced-state.ts';
-import { cutFiles, startStep } from '../synced-unfinished.ts';
+import { cutFiles, startPlanning } from '../synced-unfinished.ts';
 
 export { keptDeletePreview } from './planning-deletes.ts';
 
@@ -338,7 +338,7 @@ export function remapExtrasPull(
       }
       if (dirname === '.planning') {
         const planning = planningRoot(logical, localRoot);
-        startStep(planning, synced);
+        startPlanning(planning, synced);
         // divergedSet is the both-sides-modified set (local dst vs repo src);
         // those files are preserved local rather than overwritten.
         const diverged = existsSync(dst) ? listDivergingModified(dst, src) : [];
