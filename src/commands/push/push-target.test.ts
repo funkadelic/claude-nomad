@@ -230,24 +230,56 @@ describe('assertPushTarget, elsewhere', () => {
     expect(await refusal()).toBe('');
   });
 
-  it.each([
-    ['pushurl', '`remote.origin.pushurl`'],
-    ['pushInsteadOf', 'a `pushInsteadOf` setting'],
-  ])('stops for a repo that only %s names, with commands that fix it', async (key, named) => {
+  it('stops for a repo that only pushurl names, with a command that fixes it', async () => {
     const fork = useFork();
     config('--unset', 'branch.main.pushRemote');
-    if (key === 'pushurl') config('remote.origin.pushurl', fork);
-    else config(`url.${fork}.pushInsteadOf`, w.origin);
+    config('remote.origin.pushurl', fork);
+    config('--add', 'remote.origin.pushurl', w.origin);
     commit('by hand');
     expect(await refusal(), 'not sent yet').toBe('');
     g(['push', '-q', fork, 'main'], w.repo);
     const message = await refusal();
-    expect(message).toContain(
-      `pulls from \`origin\`, but git pushes to another address (${named})`,
-    );
+    expect(message).toContain('pulls from `origin`, but git pushes to another address');
+    expect(message).toContain('can replace changes here that you did not send');
     runFix(message);
     expect(await refusal()).toBe('');
     expect(gitOut(['remote', 'get-url', '--push', 'origin'], w.repo)).toBe(w.origin);
+  });
+
+  it.each([
+    ['pushurl', (): string => 'remote.origin.pushurl', (fork: string): string => fork],
+    [
+      'pushInsteadOf',
+      (fork: string): string => `url.${fork}.pushInsteadOf`,
+      (): string => w.origin,
+    ],
+  ])(
+    'stops for a repo that %s names outside the sync repo, and says how to find it',
+    async (_what, key, value) => {
+      const fork = useFork();
+      config('--unset', 'branch.main.pushRemote');
+      commit('by hand');
+      g(['push', '-q', fork, 'main'], w.repo);
+      const extra = join(tmp, 'extra.cfg');
+      config('-f', extra, key(fork), value(fork));
+      config('include.path', extra);
+      const message = await refusal();
+      expect(message).toContain('remove it from the place it names');
+      expect(message).not.toMatch(/--unset|--replace-all/);
+      const args = ['config', '--show-origin', '--get-regexp', 'pushurl|pushinsteadof'];
+      expect(message).toContain('config --show-origin --get-regexp "pushurl|pushinsteadof"');
+      expect(gitOut(args, w.repo)).toContain('extra.cfg');
+      config('-f', extra, '--unset', key(fork));
+      expect(await refusal()).toBe('');
+    },
+  );
+
+  it('passes for a remote whose name looks like an option', async () => {
+    g(['remote', 'add', '--', '-x', w.origin], w.repo);
+    config('branch.main.remote', '-x');
+    g(['fetch', '-q', '--', '-x'], w.repo);
+    commit('by hand');
+    expect(await refusal()).toBe('');
   });
 
   it('stops after the pull when one of two push addresses does not answer', async () => {

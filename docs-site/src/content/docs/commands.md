@@ -407,8 +407,8 @@ before this version of nomad first ran here is not on the list, so it is sent li
   `NOMAD_HOST` back. Otherwise run the commands in the message. After those for another branch, this
   machine no longer gets what your other machines send to the old one.
 - **Git does not say where it pushes:** if your sync repo has files from elsewhere that are not in the
-  branch it pulls from, push asks Git first. When the remote does not answer, push stops and sends
-  nothing. Try again later, or run the command in the message to see why.
+  branch it pulls from, push asks Git first. When the remote does not answer, or your `push.default`
+  setting makes Git refuse, push stops and sends nothing. Run the command in the message to see why.
 - **`path-map.json` is damaged:** run `nomad pull`, in case another machine pushed a repair. If that
   stops too, follow its message, or fix the file by hand.
 - **A file is over 100 MiB:** GitHub rejects those. Push leaves such a session out, warns you and

@@ -114,7 +114,7 @@ export function upstreamRef(repo: string): string | undefined {
 export const namedRemotes = (repo: string): string[] =>
   ask(repo, ['remote'])
     .split('\n')
-    .filter((n) => /^[\w./-]+$/.test(n) && configValue(repo, `remote.${n}.url`) !== '');
+    .filter((n) => /^\w[\w./-]*$/.test(n) && configValue(repo, `remote.${n}.url`) !== '');
 
 /** The address git uses for a remote or an address. It can hold a password: do not print it. */
 export const addressOf = (repo: string, remote: string): string | undefined =>

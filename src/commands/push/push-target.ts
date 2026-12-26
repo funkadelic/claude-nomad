@@ -99,14 +99,14 @@ const WHY =
 /** Stop for a target at another address than the one the same remote is pulled from. */
 function dieForAddress(repo: string, name: string): never {
   const git = gitLine(repo);
-  const key = `"remote.${name}.pushurl"`;
-  const isSet = gitProbe(['config', '--local', '--get', `remote.${name}.pushurl`], repo) !== null;
-  const commands = isSet
-    ? `${git} config --unset-all ${key}`
-    : `${git} remote get-url ${name}${git} config --replace-all ${key} <address the first command shows>`;
-  const setting = isSet ? `\`remote.${name}.pushurl\`` : 'a `pushInsteadOf` setting';
+  const key = `remote.${name}.pushurl`;
+  // Only a setting of the sync repo itself can go with a fixed command.
+  const isSet = gitProbe(['config', '--local', '--get-all', key], repo) !== null;
+  const fix = isSet
+    ? `run this:${git} config --unset-all "${key}"`
+    : `find the \`pushurl\` or \`pushInsteadOf\` setting with this, and remove it from the place it names:${git} config --show-origin --get-regexp "pushurl|pushinsteadof"`;
   return die(
-    `your sync repo pulls from \`${name}\`, but git pushes to another address (${setting}), which ${WHY}. To push to where it pulls from, run this, then \`nomad pull\` before you push again, which keeps those files:${commands}`,
+    `your sync repo pulls from \`${name}\`, but git pushes to another address, which ${WHY}. To push to where it pulls from, ${fix}\nThen run \`nomad pull\` before you push again, which keeps those files. That pull can replace changes here that you did not send. It keeps a copy in the backup folder.`,
   );
 }
 
