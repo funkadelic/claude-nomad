@@ -8,7 +8,8 @@ import { computeConfigHash, type Manifest, readManifest } from './manifest.ts';
 import { type PushStatus, readPushStatus, reportHeld } from '../held-files.ts';
 import { dropHeldCopies } from '../held-clash.ts';
 import { forgetHeld, type LocalFile } from '../local-copies.ts';
-import { checkAtStart, rebaseHolding, releaseOwn } from '../held-rebase.ts';
+import { releaseOwn } from '../held-own.ts';
+import { checkAtStart, rebaseHolding } from '../held-rebase.ts';
 import { assertPushPrivate } from './privacy-gate.ts';
 import { loadSelectionForPush } from './selection.ts';
 import { enforceAllowList } from './allowlist.ts';
@@ -326,7 +327,9 @@ function settleHeld(
 }
 
 /**
- * The push itself. Split out so that {@link runPushCore} can do what `atEnd` gets at the end.
+ * The steps of {@link runPushCore}.
+ *
+ * @param atEnd - What to do once they are over.
  */
 async function pushSteps(
   opts: NonNullable<Parameters<typeof runPushCore>[0]>,

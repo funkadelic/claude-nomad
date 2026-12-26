@@ -17,7 +17,8 @@ import {
 } from './win32.ts';
 import { heldFiles, type LocalFile } from '../local-copies.ts';
 import { readList } from '../held-files.ts';
-import { checkAtStart, finishPull, rebaseHolding, releaseOwn } from '../held-rebase.ts';
+import { releaseOwn } from '../held-own.ts';
+import { checkAtStart, finishPull, rebaseHolding } from '../held-rebase.ts';
 import { isSystemError } from '../push/copy-step.ts';
 import { pullWithCollisionRunbook } from './collision.ts';
 import { buildWetPullSections } from './wet-sections.ts';
@@ -275,16 +276,16 @@ export function runPullCore(
   // pulls in the same wall-clock second would share `ts` and the second's
   // backupBeforeWrite calls (cpSync force:false) would silently no-op.
   const ts = freshBackupTs(backup);
-  const own: LocalFile[] = [];
+  const atEnd: { own: LocalFile[] } = { own: [] };
   try {
-    return runPullWithBackupTs(ts, opts, own);
+    return runPullWithBackupTs(ts, opts, atEnd);
   } catch (err) {
     if (!isSystemError(err)) throw err;
     return die(
       `could not finish the pull: ${escapeUnsafe(errorText(err))}. Fix the cause, such as the permissions of that file or folder, then run \`nomad pull\` again.`,
     );
   } finally {
-    releaseOwn(repoHome(), own);
+    releaseOwn(repoHome(), atEnd.own);
     // In a `finally` because the throwing pull is the case that actually
     // strands one: the dir is created before the first destructive step, so a
     // failure between there and the first snapshot leaves it behind empty.
@@ -299,13 +300,13 @@ export function runPullCore(
  *
  * @param ts - This run's backup timestamp namespace.
  * @param opts - See {@link runPullCore}.
- * @param own - Gets the files for `releaseOwn`.
+ * @param atEnd - Gets the files for `releaseOwn`.
  * @returns A `PullCoreResult` tagged `dry` or `wet`.
  */
 function runPullWithBackupTs(
   ts: string,
   opts: { dryRun?: boolean; forceRemote?: boolean; compose?: boolean },
-  own: LocalFile[],
+  atEnd: { own: LocalFile[] },
 ): PullCoreResult {
   const dryRun = opts.dryRun === true;
   const forceRemote = opts.forceRemote === true;
@@ -398,7 +399,7 @@ function runPullWithBackupTs(
   // When pre === post (already up to date) the diff is empty and nothing
   // is deleted (benign no-op).
   const rebase = (): void => {
-    const held = rebaseHolding(repo, left, () => {
+    atEnd.own = rebaseHolding(repo, left, () => {
       pullWithCollisionRunbook(repo, mirrored, ts);
       // Re-probe immediately after the pull returns: git pull --rebase
       // --autostash exits 0 even when the autostash POP itself conflicts, so a
@@ -410,7 +411,6 @@ function runPullWithBackupTs(
       // --force-remote recovery dispatch must not run at this seam.
       assertNoAutostashConflict(repo, 'nomad pull');
     });
-    own.push(...held);
   };
   const prePostHeads = capturePrePostHeads(repo, () => notingPull(repo, dryRun, rebase));
   dropUnmappedCopies(repo, left, ts);

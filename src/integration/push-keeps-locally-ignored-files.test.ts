@@ -77,6 +77,22 @@ describe.skipIf(!canPush)('a private file that only a .gitignore on this machine
     },
   );
 
+  it.each([['push'], ['pull'], ['sync']])(
+    'stops %s when the change that brings the project here also has files of that name',
+    (cmd) => {
+      const map = gitOut(['show', 'main:path-map.json'], origin);
+      const other = JSON.stringify({ projects: { p: { other: '/x' } } });
+      pushUpstreamChange(origin, tmp, 'path-map.json', other, 'map');
+      nomad(a, ['pull']);
+      here({ '.gitignore': RULE, 'n.private': 'x\n' });
+      there({ 'n.private': 'theirs\n' });
+      pushUpstreamChange(origin, tmp, 'path-map.json', map, 'map');
+      expect(nomad(a, [cmd], 1)).toContain(stopped);
+      expect(read('n.private')).toEqual(both('x\n'));
+      expect(inOrigin('n.private')).toEqual(both('theirs\n'));
+    },
+  );
+
   it('gives the other version once the files are moved away, and shares them from then on', () => {
     here({ '.gitignore': RULE, 'n.private': 'x\n' });
     there({ 'n.private': 'theirs\n' });

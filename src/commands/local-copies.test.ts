@@ -1,4 +1,5 @@
 import {
+  chmodSync,
   existsSync,
   linkSync,
   mkdirSync,
@@ -948,7 +949,7 @@ it('leaves only the line of the clash when a push stops', async () => {
   expect(await held()).toEqual([OWN[1]]);
 });
 
-it('holds by a rule here only what nobody has shared, and leaves older lines alone', async () => {
+it('holds by a rule here only what nobody has shared, and frees an older line for it', async () => {
   const planning = `${EXTRAS}/.planning`;
   setUp('', { [`${planning}/m.own/f`]: 'theirs\n', [`${planning}/d`]: 'theirs\n' });
   hideHere();
@@ -961,28 +962,103 @@ it('holds by a rule here only what nobody has shared, and leaves older lines alo
     '.claude/c.own': 'x\n',
   });
   applyFiles(w.repo, { '.git/info/nomad-private': `${planning}/old.own\n` });
-  const { rebaseHolding, releaseOwn } = await import('./held-rebase.ts');
+  const { rebaseHolding } = await import('./held-rebase.ts');
+  const { releaseOwn } = await import('./held-own.ts');
   const own = rebaseHolding(w.repo, [], w.rebase);
-  expect(own.map(({ path }) => path)).toEqual([OWN[1]]);
+  expect(own.map(({ path }) => path)).toEqual([OWN[1], `${planning}/old.own`]);
   releaseOwn(w.repo, own);
-  expect(await held()).toEqual([`${planning}/old.own`]);
+  expect(await held()).toEqual([]);
 });
 
 it('takes a file a rule here still hides off the list, also in a renamed project', async () => {
   setUp('');
   hideHere();
-  const { rebaseHolding, releaseOwn } = await import('./held-rebase.ts');
+  const { rebaseHolding } = await import('./held-rebase.ts');
+  const { releaseOwn } = await import('./held-own.ts');
   w.upstream({ 'path-map.json': mapOf('q', ['.planning']) });
   const own = rebaseHolding(w.repo, [], w.rebase);
   expect(await held()).toContain('shared/extras/q/.planning/n.own');
+  const { readPushStatus, reportHeld } = await import('./held-files.ts');
+  reportHeld(w.repo, readPushStatus(w.repo), true, own);
+  expect(said).toEqual([]);
   releaseOwn(w.repo, own);
   expect(await held()).toEqual([]);
+});
+
+it('holds by a rule here in a project or a .planning folder that the same change adds', async () => {
+  const unknown = JSON.stringify({
+    projects: { p: { other: '/x' } },
+    extras: { p: ['.planning'] },
+  });
+  for (const before of [unknown, mapOf('p', [])]) {
+    setUp('', { 'path-map.json': before });
+    hideHere();
+    const list = await holdWhile({ 'path-map.json': mapOf('p', ['.planning']) });
+    expect(list).toEqual(OWN);
+    applyFiles(w.repo, { '.git/info/nomad-private': null });
+  }
+  setUp('', { 'path-map.json': unknown });
+  const clash = { 'path-map.json': mapOf('p', ['.planning']), [OWN[1]]: 'theirs\n' };
+  await expect(holdWhile(clash)).rejects.toThrow('a private file here');
+});
+
+it('takes the files off the list in the run after a damaged path-map.json was repaired', async () => {
+  setUp('');
+  hideHere();
+  const { rebaseHolding } = await import('./held-rebase.ts');
+  const { releaseOwn } = await import('./held-own.ts');
+  const run = (map: string): void => {
+    w.upstream({ 'path-map.json': map });
+    releaseOwn(w.repo, rebaseHolding(w.repo, [], w.rebase));
+  };
+  run('{');
+  expect(await held()).toEqual(OWN);
+  run(mapOf('p', ['.planning']));
+  expect(await held()).toEqual([]);
+});
+
+it('keeps the line of a copy in the sync repo until a rule there hides it', async () => {
+  setUp('');
+  hideHere();
+  const { rebaseHolding } = await import('./held-rebase.ts');
+  const { releaseOwn } = await import('./held-own.ts');
+  const own = rebaseHolding(w.repo, [], w.rebase);
+  // As a push leaves it that fails before it copies the rule.
+  applyFiles(w.repo, { [OWN[1]]: 'x\n' });
+  releaseOwn(w.repo, own);
+  expect(await held()).toEqual([OWN[1]]);
+  applyFiles(w.repo, { [`${EXTRAS}/.planning/.gitignore`]: '*.own\n' });
+  releaseOwn(w.repo, own);
+  expect(await held()).toEqual([]);
+});
+
+it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+  'stops before the rebase when a .gitignore here cannot be read',
+  async () => {
+    setUp('');
+    hideHere();
+    const rules = join(w.proj, '.planning', '.gitignore');
+    chmodSync(rules, 0);
+    const head = gitOut(['rev-parse', 'HEAD'], w.repo);
+    await expect(holdWhile({ [OWN[1]]: 'theirs\n' })).rejects.toThrow(`could not read ${rules}`);
+    expect(gitOut(['rev-parse', 'HEAD'], w.repo)).toBe(head);
+  },
+);
+
+it('reads no rules from a .gitignore here that is a link, as git does', async () => {
+  setUp('');
+  hideHere();
+  const rules = join(w.proj, '.planning', '.gitignore');
+  renameSync(rules, join(w.proj, '.planning', 'rules'));
+  symlinkSync('rules', rules);
+  expect(await holdWhile({ 'shared/a.md': 'x\n' })).toEqual([]);
 });
 
 it('leaves the list as it is when it cannot tell what a rule here hides', async () => {
   setUp('');
   hideHere();
-  const { rebaseHolding, releaseOwn } = await import('./held-rebase.ts');
+  const { rebaseHolding } = await import('./held-rebase.ts');
+  const { releaseOwn } = await import('./held-own.ts');
   const own = rebaseHolding(w.repo, [], w.rebase);
   expect(await held()).toEqual(OWN);
   writeFileSync(join(w.repo, '.git', 'HEAD'), 'broken\n');

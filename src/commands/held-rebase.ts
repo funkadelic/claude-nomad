@@ -15,12 +15,11 @@ import { escapeUnsafe } from '../sync/settings-classify.ts';
 import { fileCount, nameList } from '../sync/synced-report.ts';
 import { compareHeld, stopAtClash } from './held-clash.ts';
 import { bare, finder, listPath, orStop, readList, writeList } from './held-files.ts';
+import { holdOwn, ownPrivate, releaseOwn } from './held-own.ts';
 import {
   asInGit,
   commitOf,
   heldFiles,
-  foldersOf,
-  hiddenByOwnRule,
   hiddenHere,
   hiddenPaths,
   isAlwaysCopied,
@@ -45,7 +44,7 @@ type Before = {
   /** The rules on disk, and those of an earlier run that could not finish its check. */
   rules: Rules[];
   isUnfinished: boolean;
-  /** Files only a rule on this machine hides. They are on the list during this run, see `releaseOwn`. */
+  /** Files only a rule on this machine hides, see `held-own.ts`. After the rebase, by any new name too. */
   own: LocalFile[];
 };
 
@@ -77,43 +76,6 @@ const markedCommit = (repo: string, mark: string): string =>
     `${escapeUnsafe(mark)} names no commit, so nomad cannot tell which files were private before an earlier run stopped. Nothing was sent. Add any private file that is missing from ${escapeUnsafe(listPath(repo))}, one path in the sync repo per line. Then delete ${escapeUnsafe(mark)} and try again.`,
   );
 
-/** Those of `files` that git has nothing for: not the file, nor a folder or file in its place. */
-function newFiles(files: LocalFile[], tracked: ReadonlySet<string>): LocalFile[] {
-  const folders = new Set([...tracked].flatMap(foldersOf));
-  return files.filter(
-    ({ path }) => ![path, ...foldersOf(path)].some((at) => tracked.has(at)) && !folders.has(path),
-  );
-}
-
-/** Put the files that only a rule on this machine hides on the list, for this run. */
-const holdOwn = (repo: string, { own }: Before): void => {
-  if (own.length > 0) writeList(repo, [...readList(repo), ...own.map(({ path }) => path)]);
-};
-
-/**
- * Take the files of `holdOwn` off the list again. Those stay on it that no rule here hides now, as a
- * pull can replace the `.gitignore`, and those another machine shared something in the place of.
- * Safe to call at any point: the next run finds what a rule still hides again.
- */
-export function releaseOwn(repo: string, own: LocalFile[]): void {
-  if (own.length === 0) return;
-  try {
-    const tree = treeOf(repo);
-    const { files } = localFiles(repo, new Set(tree.keys()));
-    // By where they are here, as the project can have got another name in the sync repo.
-    const places = new Set(own.map(({ abs }) => abs));
-    const hidden = hiddenByOwnRule(repo, files).filter(({ abs }) => places.has(abs));
-    const safe = new Set(newFiles(hidden, new Set(tree.keys())).map(({ abs }) => abs));
-    const free = new Set([...own, ...hidden].filter((f) => safe.has(f.abs)).map((f) => f.path));
-    writeList(
-      repo,
-      readList(repo).filter((entry) => !free.has(entry)),
-    );
-  } catch {
-    // What stays on the list is only kept private longer.
-  }
-}
-
 /**
  * Add everything git ignores now to the list, also the files here that the next push would copy into
  * the sync repo for the first time. Call it before anything that can bring another
@@ -139,8 +101,7 @@ export function noteHidden(repo: string, left: string[] = []): Before {
     const unsent = local.files.map(({ path }) => path).filter((path) => !tracked.has(path));
     const all = new Set([...readList(repo), ...hidden, ...entriesBy(repo, unsent, rules)]);
     for (const path of shared) all.delete(path);
-    const find = finder([...all]);
-    const own = newFiles(hiddenByOwnRule(repo, local.files), tracked);
+    const own = ownPrivate(repo, local.files, tracked);
     writeList(repo, [...all]);
     const head = commitOf(repo, 'HEAD');
     if (!isUnfinished && head !== undefined) {
@@ -148,13 +109,7 @@ export function noteHidden(repo: string, left: string[] = []): Before {
       writeFileSync(`${mark}.tmp`, head);
       renameAtomicRetry(`${mark}.tmp`, mark);
     }
-    return {
-      local,
-      tracked,
-      rules,
-      isUnfinished,
-      own: own.filter(({ path }) => find(path) === undefined),
-    };
+    return { local, tracked, rules, isUnfinished, own };
   });
 }
 
@@ -183,6 +138,24 @@ function followMap(repo: string, before: Before, files: LocalFile[]): string[] {
   });
   const paths = added.map(({ path }) => path);
   return [...moved, ...entriesBy(repo, paths, before.rules)];
+}
+
+/**
+ * Add to `before.own` what a changed path-map.json brings: files of a project or `.planning` folder
+ * that is new here, and the new names of the others.
+ *
+ * @returns Repo paths of the new files, for the list.
+ */
+function followOwn(repo: string, before: Before, files: LocalFile[]): string[] {
+  const known = new Set(before.local.files.map(({ abs }) => abs));
+  // Only these, as asking git about every file again is slow.
+  const joined = files.filter(({ abs }) => !known.has(abs));
+  const fresh = ownPrivate(repo, joined, before.tracked);
+  const places = new Set([...before.own, ...fresh].map(({ abs }) => abs));
+  const paths = new Set(before.own.map(({ path }) => path));
+  const added = files.filter(({ abs, path }) => places.has(abs) && !paths.has(path));
+  before.own = [...before.own, ...added];
+  return fresh.map(({ path }) => path);
 }
 
 /** Whether push copies a repo path from elsewhere. Other shared folders are links, but on native Windows. */
@@ -238,7 +211,7 @@ function settle(repo: string, before: Before, isPush: boolean): void {
       `${escapeUnsafe(problem)}. Without it nomad cannot tell which files of your projects are private. Nothing was sent. Repair path-map.json in ${escapeUnsafe(repo)}, or run \`nomad pull\` once another machine has pushed a repaired one, then push again.`,
     );
   }
-  const listed = respelled(repo, tracked, files);
+  const listed = [...respelled(repo, tracked, files), ...followOwn(repo, before, files)];
   const added = followMap(repo, before, files);
   const entries = [...new Set([...listed, ...added])];
   const [find, findAdded] = [finder(repo, entries), finder(repo, added)];
@@ -280,7 +253,7 @@ export function checkAtStart(repo: string, isPush: boolean): void {
   if (isUnfinished) {
     const before = noteHidden(repo);
     orStop(repo, () => {
-      holdOwn(repo, before);
+      holdOwn(repo, before.own);
       settle(repo, before, isPush);
     });
     releaseOwn(repo, before.own);
@@ -308,7 +281,7 @@ export function rebaseHolding(
   const before = noteHidden(repo, left);
   let isDone = false;
   try {
-    orStop(repo, () => holdOwn(repo, before));
+    orStop(repo, () => holdOwn(repo, before.own));
     try {
       rebase();
     } finally {

@@ -271,6 +271,6 @@ export function reportHeld(
       : `${entries.length} private files or folders`;
   warn(
     `${dryRun ? 'would not send' : 'did not send'} ${what} that a .gitignore no longer hides: ${nameList(entries)}. ` +
-      `Another machine changed the rule, so nomad keeps them out of every push. To share one, delete its line in ${escapeUnsafe(listPath(repo))}, then push again`,
+      `Another machine changed the rule, or an earlier run did not finish, so nomad keeps them out of every push. To share one, delete its line in ${escapeUnsafe(listPath(repo))}, then push again`,
   );
 }
