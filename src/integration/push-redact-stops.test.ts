@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 import { describe, expect, it, vi } from 'vitest';
@@ -232,10 +232,47 @@ describe.skipIf(!canPush)('a push that stops after Redact', () => {
       expect(gitOut(['show', 'main:shared/projects/p/s2.jsonl'], origin)).toBe('{"s":"out"}');
     });
 
+    it('nomad redact finds the one a stopped push left in the sync repo', () => {
+      put('s0.jsonl', '{}\n');
+      nomad(b, ['push']);
+      const s1 = putTwo(plain);
+      nomad(b, ['push', '--redact-all'], EXIT.LEAK_BLOCKED);
+      rmSync(join(dirname(s1), 's2.jsonl'));
+      const left = join(b.repo, 'shared', 'projects', 'p', 's2.jsonl');
+      expectRefused(['redact', 's1'], EXIT.GENERIC_FAILURE, s1, `${left}  line 1`);
+      rmSync(left);
+      nomad(b, ['redact', 's1']);
+      nomad(b, ['push']);
+      expect(inOriginNow()).toBe('{"t":"[REDACTED:github-pat]"}');
+    });
+
+    it('stops on one in a commit that was not sent, until that is taken back', () => {
+      put('s2.jsonl', hidden);
+      const allow = refusePushes();
+      nomad(b, ['push'], EXIT.GENERIC_FAILURE);
+      allow();
+      const s2 = put('s2.jsonl', `${hidden}{"x":1}\n`);
+      const s1 = put('s1.jsonl', plain);
+      const both = nomad(b, ['push', '--redact-all'], EXIT.LEAK_BLOCKED);
+      expect(both.split(`${s2}  line 1 [github-pat] in base64`)).toHaveLength(3);
+      put('s2.jsonl', '{"s":"out"}\n');
+      const where = 's2.jsonl  line 1 [github-pat] in base64, in a commit that was not sent yet';
+      expectRefused(['redact', 's1'], EXIT.GENERIC_FAILURE, s1, where);
+      expectRefused(['push', '--redact-all'], EXIT.LEAK_BLOCKED, s1, `${s2}  line 1`);
+      const said = nomad(b, ['push', '--redact-all'], EXIT.LEAK_BLOCKED);
+      const [, sent] = /\n {2}git -C .* reset --soft (\w+)\n/.exec(said)!;
+      g(['reset', '--soft', sent], b.repo);
+      nomad(b, ['push', '--redact-all']);
+      expect(inOriginNow()).toBe('{"t":"[REDACTED:github-pat]"}');
+      expect(gitOut(['log', '-p', 'main'], origin)).not.toContain(base64.slice(4, 40));
+    });
+
     it('goes on when the secret is allowed', () => {
       putTwo(plain);
-      nomad(b, ['push', '--redact-all'], EXIT.LEAK_BLOCKED);
-      nomad(b, ['push', '--allow', 'github-pat']);
+      const said = nomad(b, ['push', '--redact-all'], EXIT.LEAK_BLOCKED);
+      const [, seen] = /allow it instead: nomad allow "(.*)"/.exec(said)!;
+      nomad(b, ['allow', seen]);
+      nomad(b, ['push']);
       expect(inOriginNow()).toBe(plain.trim());
     });
 

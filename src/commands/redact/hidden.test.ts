@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -6,6 +7,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Finding, ScanFn } from '../push/gitleaks.scan.ts';
+import { allowCommand, listHidden, undoUnsent } from './hidden-note.ts';
 import { hiddenCopies, type Place, scanOnce } from './hidden.ts';
 
 const VALUE = 'SECRET-value-one';
@@ -77,6 +79,185 @@ describe('hiddenCopies', () => {
       other: [found(1, inBase64), found(2, inBase64)],
     };
     expect(look([own, other], reports)).toEqual(['other:2', 'other:2']);
+  });
+
+  it('knows it too when the same rule reports the encoded text and the secret in it', () => {
+    const encoded = b64(VALUE);
+    const key = found(1, { Match: `key=${encoded}`, Secret: encoded });
+    const reports = { own: [found(1)], other: [key, found(1, inBase64)] };
+    expect(look([put('own', VALUE), put('other', `key=${encoded}`)], reports)).toEqual([]);
+  });
+
+  it('does not take a plain secret that is reported twice for the copy right after it', () => {
+    const inHex = { Tags: ['decoded:hex', 'decode-depth:1'] };
+    const own = put('own', `key=${VALUE} ${Buffer.from(VALUE).toString('hex')}`);
+    expect(look([own], { own: [found(1), found(1, inHex)] })).toEqual(['own:1']);
+    // One in another place of the line, or of another rule, is the copy itself.
+    for (const over of [{ StartColumn: 22 }, { RuleID: 'other' }]) {
+      expect(look([own], { own: [found(1), found(1, { ...inHex, ...over })] })).toEqual([]);
+    }
+    const below = put('own', `${VALUE}\n${Buffer.from(VALUE).toString('hex')}`);
+    expect(look([below], { own: [found(1), found(2, inHex)] })).toEqual([]);
+  });
+
+  describe('with a secret on the line after its key', () => {
+    const key = { Match: `key =\n${VALUE}`, EndLine: 2 };
+
+    it('knows the copy that is reported there', () => {
+      const own = put('own', VALUE);
+      const other = put('other', `key =\n${VALUE}\n`);
+      const reports = { own: [found(1)], other: [found(1, key)] };
+      expect(look([own, other], reports)).toEqual([]);
+      put('other', `key ${VALUE} =\n${VALUE}\n${VALUE}\n`);
+      expect(look([own, other], reports)).toEqual(['other:1', 'other:3']);
+    });
+
+    it('knows an encoded one', () => {
+      const own = put('own', VALUE);
+      const other = put('other', `key =\n${b64(VALUE)}\n${b64(VALUE)}`);
+      const reports = { own: [found(1)], other: [found(1, { ...key, ...inBase64 })] };
+      expect(look([own, other], reports)).toEqual(['other:3']);
+      put('other', `${b64(VALUE)}\n${b64(VALUE)}`);
+      expect(look([own, other], { ...reports, other: [found(2, inBase64)] })).toEqual(['other:1']);
+    });
+
+    it.each([
+      ['the value ends', 2, true, []],
+      ['the line after it ends', 3, true, []],
+      ['some other text ends', 4, true, ['other:2']],
+      ['the value ends, without a hash', 2, false, ['other:2']],
+    ])('knows an allow entry for the lines up to where %s', (_name, end, hasHash, expected) => {
+      const lines = ['key =', VALUE, 'more', 'text'];
+      const entry = 'other:r:1';
+      const text = `other\0r\0${lines.slice(0, end).join('\n')}\n`;
+      const hash = createHash('sha256').update(text).digest('hex');
+      const rows = [...(hasHash ? [`# nomad-allow ${hash} ${entry}`] : []), entry, 'other:r:3'];
+      writeFileSync(join(root, '.gitleaksignore'), rows.join('\n'));
+      const places = [put('own', VALUE), put('other', lines.join('\n'))];
+      expect(look(places, { own: [found(1)], other: [] })).toEqual(expected);
+    });
+  });
+
+  it('knows an allow entry only for its own lines', () => {
+    const lines = ['key =', VALUE, '', '', VALUE];
+    const hash = createHash('sha256').update(`other\0r\0key =\n${VALUE}\n`).digest('hex');
+    writeFileSync(join(root, '.gitleaksignore'), `# nomad-allow ${hash} other:r:1\nother:r:1\n`);
+    const places = [put('own', VALUE), put('other', lines.join('\n'))];
+    expect(look(places, { own: [found(1)], other: [] })).toEqual(['other:5']);
+  });
+
+  it('gives the findings that have a hidden copy, for the command to allow them', () => {
+    const second = { Match: 'SECRET-value-two', Secret: 'SECRET-value-two' };
+    const own = put('own', `${VALUE}\n${second.Match}\n`.repeat(12));
+    const reports = Array.from({ length: 12 }, (_, i) => [
+      found(2 * i + 1, { Fingerprint: `one ${i}` }),
+      found(2 * i + 2, { ...second, Fingerprint: `two ${i}` }),
+    ]).flat();
+    const other = put('other', VALUE);
+    const hidden = hiddenCopies([own, other], (path) => (path === own.path ? reports : []));
+    expect(hidden.map((e) => e.seenAs.length)).toEqual([12]);
+    const command = allowCommand(hidden);
+    expect(command).toContain('nomad allow "one 0" "one 1"');
+    expect(command).toMatch(/"one 9"$/);
+  });
+
+  it('does not take a scan that failed for a file without secrets', () => {
+    const own = put('own', `${VALUE}\n`);
+    const second = 'SECRET-value-two';
+    const both = put('both', `${VALUE} ${second}\n`, { isRedacted: true });
+    const mine = [found(1), found(1, { Match: second, Secret: second })];
+    let isFirst = true;
+    const { look: check, scan } = scanOnce((path) => {
+      if (path === own.path) return [found(1)];
+      const answer = isFirst ? null : mine;
+      isFirst = false;
+      return answer;
+    });
+    hiddenCopies([own, both], check);
+    // So Redact does not change it without the check either.
+    expect(scan(both.path, { stagedRel: both.stagedRel })).toBeNull();
+  });
+
+  describe('in commits that were not sent yet', () => {
+    const git = (...args: string[]): string =>
+      execFileSync('git', ['-c', 'user.name=x', '-c', 'user.email=x@x', ...args], {
+        cwd: root,
+        stdio: ['ignore', 'pipe', 'ignore'],
+      }).toString();
+    /** Commit `text` as the file `name`. */
+    const commit = (name: string, text: string): void => {
+      put(name, text);
+      git('add', '--', name);
+      git('commit', '-qm', name);
+    };
+    const follow = (): void => {
+      git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+      git('config', 'remote.origin.url', 'x');
+      git('config', 'remote.origin.fetch', '+refs/heads/*:refs/remotes/origin/*');
+      const branch = git('symbolic-ref', '--short', 'HEAD').trim();
+      git('config', `branch.${branch}.remote`, 'origin');
+      git('config', `branch.${branch}.merge`, 'refs/heads/main');
+    };
+    const lookHere = (): string[] => look([put('own', VALUE)], { own: [found(1)] });
+
+    it('finds one in each of them, also when the file was changed or deleted later', () => {
+      commit('first', VALUE);
+      commit('first', 'clean');
+      expect(lookHere()).toEqual(['first:1']);
+      follow();
+      expect(lookHere()).toEqual([]);
+      commit('second', `a\n${b64(VALUE)}`);
+      git('rm', '-q', 'second');
+      git('commit', '-qm', 'gone');
+      expect(lookHere()).toEqual(['second:2']);
+    });
+
+    it('says which ones they are, and how to take back the commits', () => {
+      const hiddenHere = () => hiddenCopies([put('own', VALUE)], () => [found(1)]);
+      commit('first', VALUE);
+      expect(listHidden(hiddenHere())).toMatch(/line 1 \[r\], in a commit that was not sent yet$/);
+      expect(undoUnsent(hiddenHere())).toMatch(/\n {2}git -C ".*" update-ref -d HEAD\n$/);
+      follow();
+      const sent = git('rev-parse', 'HEAD').trim();
+      commit('second', `${VALUE} again`);
+      const [, base] = / reset --soft (\w+)\n$/.exec(undoUnsent(hiddenHere()))!;
+      expect(sent.startsWith(base)).toBe(true);
+      expect(undoUnsent([])).toBe('');
+    });
+
+    it('does not trust an entry without a hash for more than one line', () => {
+      commit('other', `key =\n${VALUE}`);
+      follow();
+      writeFileSync(join(root, '.gitleaksignore'), 'other:r:1\n');
+      const other = { path: join(root, 'other'), stagedRel: 'other', isRedacted: false };
+      expect(look([put('own', VALUE), other], { own: [found(1)], other: [] })).toEqual(['other:2']);
+    });
+
+    it('leaves out what a merge brought from the other machines', () => {
+      commit('first', 'x');
+      const branch = git('symbolic-ref', '--short', 'HEAD').trim();
+      git('checkout', '-qb', 'theirs');
+      commit('theirs', VALUE);
+      git('update-ref', 'refs/heads/sent', 'HEAD');
+      git('checkout', '-q', branch);
+      commit('ours', 'y');
+      git('merge', '-q', '-m', 'm', 'theirs');
+      expect(lookHere()).toEqual(['theirs:1']);
+      const head = git('rev-parse', 'HEAD').trim();
+      git('reset', '-q', '--hard', 'sent');
+      follow();
+      git('reset', '-q', '--hard', head);
+      expect(lookHere()).toEqual([]);
+    });
+
+    it('fails when git cannot read one', () => {
+      commit('first', VALUE);
+      const id = git('rev-parse', 'HEAD:first').trim();
+      const object = join(root, '.git', 'objects', id.slice(0, 2), id.slice(2));
+      rmSync(object, { force: true });
+      writeFileSync(object, 'damaged');
+      expect(lookHere).toThrow('could not read the commits that were not sent yet');
+    });
   });
 
   it('does not take a finding in one encoding for a copy in another', () => {

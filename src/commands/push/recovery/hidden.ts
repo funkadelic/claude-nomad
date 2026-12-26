@@ -6,7 +6,7 @@ import { dirname, join, relative } from 'node:path';
 import { claudeHome, type PathMap, repoHome } from '../../../core/config.ts';
 import { EXIT } from '../../../core/exit-codes.ts';
 import { NomadFatal } from '../../../core/utils.ts';
-import { listPlaces } from '../../redact/copies.ts';
+import { allowCommand, listHidden, undoUnsent } from '../../redact/hidden-note.ts';
 import { hiddenCopies, type Place } from '../../redact/hidden.ts';
 import { resolveLiveTranscript } from '../../redact/redact.ts';
 import { listSubtreeFiles } from '../../redact/subtree.ts';
@@ -84,15 +84,14 @@ export function assertNoHiddenCopies(
   }
   if (found.length === 0) return;
   // Push copies the version here again, so where both have a copy, that is the one to edit.
-  const rows = found
-    .filter((e, i) => found[i + 1]?.stagedRel !== e.stagedRel)
-    .map((e) => listPlaces(e.path, e.findings))
-    .join('\n');
+  const toEdit = found
+    .filter((e, i) => found[i + 1]?.stagedRel !== e.stagedRel || found[i + 1].isUnsent)
+    .map((e) => (e.isUnsent ? { ...e, path: fileToEdit({ File: e.stagedRel }, map).path } : e));
   const session = found.find(({ stagedRel }) => /^shared[/\\]projects[/\\]/.test(stagedRel));
   throw refuse(
-    `a secret that was to be redacted has copies that gitleaks does not see:\n${rows}\n` +
-      `Remove them there yourself${thenPush((session ?? found[0]).stagedRel)}. ` +
+    `a secret that was to be redacted has copies that gitleaks does not see:\n${listHidden(toEdit)}\n` +
+      `${undoUnsent(found)}Remove them there yourself${thenPush((session ?? found[0]).stagedRel)}. ` +
       (session === undefined ? '' : 'Redact works 5 minutes after the last change to a session. ') +
-      'Until then nomad does not redact the secret. If it is not a real one, choose Allow for it instead',
+      `Until then nomad does not redact the secret. If it is not a real one, ${allowCommand(found)}`,
   );
 }

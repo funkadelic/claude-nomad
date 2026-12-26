@@ -8,7 +8,13 @@ import { dirname, join, relative } from 'node:path';
 
 import { repoHome } from '../../core/config.ts';
 import { escapeUnsafe } from '../../core/escape-unsafe.ts';
-import { textsFrom, textsInGit, withoutAllowed } from '../push/allow-entries.ts';
+import {
+  readRows,
+  textsFrom,
+  textsInGit,
+  type TextsOf,
+  withoutAllowed,
+} from '../push/allow-entries.ts';
 import type { Finding, ScanFn } from '../push/gitleaks.scan.ts';
 import { isMaybeCommit, type RedactFinding, secretOf } from './core.ts';
 import { type DirtyFile, findLeft } from './subtree.ts';
@@ -61,9 +67,8 @@ function base64Of(value: string): string[] {
 type Encoding = 'base64' | 'hex' | undefined;
 
 /**
- * A value as it can stand in a file: plain, or in base64 or hex. None when it is too short, not
- * counting escapes. The base64 part of the shortest value has 10 characters, too many to match other
- * text by chance.
+ * A value as it can stand in a file: plain, or in base64 or hex. None when it is too short, as even
+ * the 10 fixed base64 characters of the shortest one must not match other text by chance.
  */
 function formsOf(value: string): Map<string, Encoding> {
   const forms = [...plainForms(value)];
@@ -137,28 +142,40 @@ export function copiesIn(text: string, targets: readonly RedactFinding[]): Redac
   );
 }
 
-/** `found` without the lines where an allow entry covers the same rule. */
+/** `found` without those that an allow entry for the same rule covers. */
 export function notAllowed<T extends RedactFinding>(
   found: readonly T[],
   bytes: Buffer,
   stagedRel: string,
 ): T[] {
   const file = stagedRel.replaceAll('\\', '/');
-  const asFindings = found.map((f): Finding & T => ({
-    ...f,
-    File: file,
-    EndLine: f.StartLine,
-    StartColumn: 1,
-    EndColumn: 1,
-    Fingerprint: `${file}:${f.RuleID}:${f.StartLine}`,
-  }));
+  const at = (of: T, StartLine: number, EndLine: number): Finding & { of: T } => ({
+    ...{ ...of, of, File: file, StartLine, EndLine, StartColumn: 1, EndColumn: 1 },
+    Fingerprint: `${file}:${of.RuleID}:${StartLine}`,
+  });
   const repo = repoHome();
-  return withoutAllowed(
-    asFindings,
-    repo,
-    textsFrom(() => bytes),
-    textsInGit(repo, 'HEAD'),
-  ) as (Finding & T)[];
+  const texts = textsFrom(() => bytes);
+  const open = (findings: Finding[], head: TextsOf): Finding[] =>
+    withoutAllowed(findings, repo, texts, head);
+  const byLine = found.map((f) => at(f, f.StartLine, f.StartLine));
+  const left = (open(byLine, textsInGit(repo, 'HEAD')) as typeof byLine).map(({ of }) => of);
+  // The entry of a match of several lines is for its first line, which can be that of the key. The
+  // match ends with the value, or one character later.
+  const rows = left.length === 0 ? [] : readRows(join(repo, '.gitleaksignore'));
+  const spans = left.flatMap((f) => {
+    const prefix = `${file}:${f.RuleID}:`;
+    const last = f.StartLine + secretOf(f).split('\n').length - 1;
+    return rows
+      .filter((row) => row.startsWith(prefix) && Number(row.slice(prefix.length)) <= f.StartLine)
+      .flatMap((row) =>
+        [last, last + 1].map((end) => at(f, Number(row.slice(prefix.length)), end)),
+      );
+  });
+  // An entry without a hash does not say how many lines it is for.
+  const keyOf = (s: Finding): string => `${s.Fingerprint}\0${s.EndLine}`;
+  const stillOpen = new Set(open(spans, () => undefined).map(keyOf));
+  const isCovered = (f: T): boolean => spans.some((s) => s.of === f && !stillOpen.has(keyOf(s)));
+  return left.filter((f) => !isCovered(f));
 }
 
 /**

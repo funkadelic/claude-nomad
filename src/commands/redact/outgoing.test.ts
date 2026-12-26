@@ -1,5 +1,7 @@
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import {
+  chmodSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -27,7 +29,7 @@ const scan: ScanFn = (path) =>
     ? [
         {
           ...{ RuleID: 'r', File: path, StartLine: 1, StartColumn: 1, EndColumn: 1 },
-          ...{ Match: `key=${VALUE}`, Secret: VALUE, Fingerprint: '' },
+          ...{ Match: `key=${VALUE}`, Secret: VALUE, Fingerprint: 'fp-1' },
         },
       ]
     : [];
@@ -62,7 +64,7 @@ describe('hiddenNote', () => {
     execFileSync('git', ['init', '-q', repo]);
     const map = {
       projects: { p: { h: proj }, gone: { h: join(root, 'gone') }, other: { x: '/x' } },
-      extras: { p: ['.planning', '.claude'] },
+      extras: { p: ['.planning', '.claude', 'CLAUDE.md'] },
     };
     put(join(repo, 'path-map.json'), JSON.stringify(map));
   });
@@ -94,12 +96,99 @@ describe('hiddenNote', () => {
 
   it.each([
     ['a session of a project that is not synced', () => join(sessions, '..', '-x', 's2.jsonl')],
-    ['a private project file', () => join(proj, '.claude', 'settings.local.json')],
-    ['an old copy in the sync repo', () => join(repo, 'shared', 'projects', 'p', 's2.jsonl')],
+    ['a private file in .claude', () => join(proj, '.claude', 'settings.local.json')],
+    ['a private file in .planning', () => join(proj, '.planning', '.env')],
+    ['settings of this machine', () => join(proj, '.planning', 'settings.local.json')],
+    ['a private file of a skill', () => join(root, '.claude', 'skills', 'k', '.env')],
+    ['a skill of gsd', () => join(root, '.claude', 'skills', 'gsd-x', 'SKILL.md')],
     ['a file of gsd', () => join(repo, 'shared', 'agents', 'gsd-x.md')],
   ])('leaves out %s', async (_name, pathOf) => {
     put(pathOf());
     expect(await note()).toBe('');
+  });
+
+  const inRepo = (...parts: string[]): string => join(repo, 'shared', ...parts);
+
+  it.each([
+    ['a session', () => inRepo('projects', 'p', 's2.jsonl')],
+    ['a session of a project that is not here', () => inRepo('projects', 'other', 's.jsonl')],
+    ['a file of .planning', () => inRepo('extras', 'p', '.planning', 'n.md')],
+    ['a root file', () => inRepo('extras', 'p', 'CLAUDE.md')],
+    ['a file of a project that is not listed', () => inRepo('extras', 'x', '.planning', 'n.md')],
+    ['a file of .claude, without that folder here', () => inRepo('extras', 'p', '.claude', 'r.md')],
+    ['a skill, without that folder here', () => inRepo('skills', 'k', 'SKILL.md')],
+  ])('names %s that a stopped push left in the sync repo', async (_name, pathOf) => {
+    const path = put(pathOf());
+    expect(await note()).toContain(`${path}  line 1 [r]`);
+  });
+
+  it('leaves out what the next push replaces or removes in the sync repo', async () => {
+    put(inRepo('projects', 'p', 's1.jsonl'), `${VALUE}\nkey=${VALUE}`);
+    put(join(sessions, 's2.jsonl'), 'clean');
+    put(inRepo('projects', 'p', 's2.jsonl'));
+    put(join(proj, '.planning', 'n.md'), 'clean');
+    put(inRepo('extras', 'p', '.planning', 'n.md'));
+    put(join(proj, '.claude', 'r.md'), 'clean');
+    put(inRepo('extras', 'p', '.claude', 'old.md'));
+    put(join(root, '.claude', 'skills', 'k', 'SKILL.md'), 'clean');
+    put(inRepo('skills', 'old', 'SKILL.md'));
+    expect(await note()).toBe('');
+  });
+
+  it('leaves out a file that is gone from the sync repo', async () => {
+    const path = put(inRepo('rules', 'r.md'), 'clean');
+    const git = (...args: string[]): void =>
+      void execFileSync('git', ['-c', 'user.name=x', '-c', 'user.email=x@x', ...args], {
+        cwd: repo,
+      });
+    git('add', '-A');
+    git('commit', '-qm', 'x');
+    rmSync(path);
+    expect(await note()).toBe('');
+  });
+
+  it('looks at its own session only as it is after Redact', async () => {
+    put(main, `key=${VALUE} key=${VALUE}\n`);
+    expect(await note()).toBe('');
+  });
+
+  it.skipIf(process.platform === 'win32').each(['.planning', '.claude', 'CLAUDE.md'])(
+    'looks in the sync repo when %s is a link to its copy there',
+    async (name) => {
+      const own = inRepo('extras', 'p', name);
+      const path = put(name === 'CLAUDE.md' ? own : join(own, 'n.md'));
+      mkdirSync(proj, { recursive: true });
+      symlinkSync(own, join(proj, name));
+      expect(await note()).toContain(`${path}  line 1 [r]`);
+    },
+  );
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'says which file it cannot open',
+    async () => {
+      const path = put(join(proj, '.planning', 'n.md'));
+      chmodSync(path, 0);
+      const said = await note();
+      expect(said).toMatch(/^nomad could not look for copies/);
+      expect(said).toContain(`'${path}'. Make sure that you can open the file`);
+    },
+  );
+
+  it('passes on why the scan cannot run', async () => {
+    const { hiddenNote } = await import('./outgoing.ts');
+    const stop = (): never => {
+      throw new Error('bad overlay');
+    };
+    expect(() => hiddenNote('s1', [main], 'x', stop, undefined)).toThrow('bad overlay');
+  });
+
+  it('says how to allow the secret, with each place where gitleaks sees it', async () => {
+    put(join(sessions, 's2.jsonl'));
+    const said = await note();
+    expect(said).toContain(
+      'run nomad push, and when it stops, allow it instead: nomad allow "fp-1"',
+    );
+    expect(said).not.toContain('git -C');
   });
 
   it.skipIf(process.platform === 'win32')(
@@ -138,6 +227,12 @@ describe('hiddenNote', () => {
     expect(await note()).toContain(path);
     write({ size: size + 1, mtime, hash: '' });
     expect(await note()).toContain(path);
+    // Push then keeps what it has in the sync repo.
+    const old = put(inRepo('projects', 'p', 's2.jsonl'));
+    write({ size, mtime: mtime - 1, hash: createHash('sha256').update(VALUE).digest('hex') });
+    const said = await note();
+    expect(said).toContain(old);
+    expect(said).not.toContain(path);
   });
 
   it.each([

@@ -9,6 +9,8 @@ import { readFileSync } from 'node:fs';
 import { hitsIn, type Hit, notAllowed, plainForms } from './copies.ts';
 import { applyRedactions, type RedactFinding, secretOf } from './core.ts';
 import type { DirtyFile } from './subtree.ts';
+import { unsentFiles } from './unsent.ts';
+import { repoHome } from '../../core/config.ts';
 import type { Finding, ScanFn } from '../push/gitleaks.scan.ts';
 
 /** A file that a push can send. */
@@ -21,6 +23,15 @@ export type Place = {
   /** Whether push asks about a finding in it (default: about all). */
   isAsked?: (f: Finding) => boolean;
 };
+
+/** A file with hidden copies. */
+export type Hidden = Pick<Place, 'path' | 'stagedRel'> &
+  DirtyFile & {
+    /** Whether the copies are in a commit that was not sent yet, not in the file. */
+    isUnsent: boolean;
+    /** Fingerprints of the findings that have the same secrets. */
+    seenAs: string[];
+  };
 
 /**
  * Split a scan in two, so that a file is not scanned again when it is redacted right after the check:
@@ -61,6 +72,28 @@ function encodingOf({ Tags = [] }: Finding): string | undefined {
   return isOnce ? kinds[0].slice('decoded:'.length) : 'other';
 }
 
+/** Whether `f` is about text on `line`. Its first line can be the one with the name of the key. */
+function isOnLine(f: Finding, line: number): boolean {
+  if (encodingOf(f) !== undefined) return f.StartLine <= line && line <= (f.EndLine ?? f.StartLine);
+  const before = f.Match.slice(0, Math.max(0, f.Match.indexOf(secretOf(f))));
+  return line === f.StartLine + before.split('\n').length - 1;
+}
+
+/**
+ * Whether `f` is a plain secret reported once more as decoded, which gitleaks does when encoded text
+ * comes right after it.
+ */
+const isRepeat = (f: Finding, seen: readonly Finding[]): boolean =>
+  encodingOf(f) !== undefined &&
+  seen.some(
+    (p) =>
+      encodingOf(p) === undefined &&
+      p.RuleID === f.RuleID &&
+      p.StartLine === f.StartLine &&
+      p.StartColumn === f.StartColumn &&
+      secretOf(p) === secretOf(f),
+  );
+
 /**
  * How many copies like `hit` gitleaks reports on its line. A second rule reports the same ones. A
  * copy of an encoded text counts as reported when gitleaks finds a secret by decoding it.
@@ -75,7 +108,7 @@ function timesSeen(hit: Hit, seen: readonly Finding[]): number {
   };
   const times = new Map<string, number>();
   for (const f of seen) {
-    if (f.StartLine !== hit.StartLine || !isSame(f)) continue;
+    if (!isOnLine(f, hit.StartLine) || !isSame(f) || isRepeat(f, seen)) continue;
     times.set(f.RuleID, (times.get(f.RuleID) ?? 0) + 1);
   }
   return Math.max(0, ...times.values());
@@ -102,29 +135,42 @@ function targetsIn(own: readonly Finding[], after: string, rule: string | undefi
  * @param scan Scan function that reports real values.
  * @param opts.rule The only rule to redact, if there is one.
  * @param opts.others More files that can hold a copy, listed only when there is something to redact.
- * @returns The files with such copies.
- * @throws When a file cannot be read.
+ * @returns The files with such copies, those in commits that were not sent yet last.
+ * @throws When a file or commit cannot be read.
  */
 export function hiddenCopies(
   places: readonly Place[],
   scan: ScanFn,
   { rule, others = () => [] }: { rule?: string; others?: () => readonly Place[] } = {},
-): (Place & DirtyFile)[] {
+): Hidden[] {
   const read = (path: string): string => readFileSync(path, 'utf8');
-  const targets: RedactFinding[] = [];
+  const targets: Finding[] = [];
   const known = new Map<Place, { own: Finding[]; after: string }>();
   for (const place of places.filter((p) => p.isRedacted)) {
     const { path, stagedRel } = place;
-    // When this scan fails, Redact changes nothing in the file either.
-    const own = scan(path, { stagedRel }) ?? [];
-    if (own.length === 0) continue;
+    const own = scan(path, { stagedRel });
+    // Not scanned again below: with `scanOnce`, Redact then sees that it failed and leaves the file.
+    if (own === null) known.set(place, { own: [], after: read(path) });
+    if (own === null || own.length === 0) continue;
     const mine = own.filter((f) => rule === undefined || f.RuleID === rule);
     const after = applyRedactions(read(path), mine, path.endsWith('.jsonl'));
     targets.push(...targetsIn(own, after, rule));
     known.set(place, { own, after });
   }
   if (targets.length === 0) return [];
-  return [...places, ...others()].flatMap((place) => {
+  const hiddenIn = (
+    { path, stagedRel }: Pick<Place, 'path' | 'stagedRel'>,
+    hidden: readonly RedactFinding[],
+    bytes: Buffer,
+    isUnsent: boolean,
+  ): Hidden[] => {
+    const findings = hidden.length === 0 ? [] : notAllowed(hidden, bytes, stagedRel);
+    if (findings.length === 0) return [];
+    const values = new Set(findings.map(secretOf));
+    const seenAs = targets.filter((t) => values.has(secretOf(t))).map((t) => t.Fingerprint);
+    return [{ path, stagedRel, findings, isUnsent, seenAs: [...new Set(seenAs)] }];
+  };
+  const inFiles = [...places, ...others()].flatMap((place) => {
     const text = read(place.path);
     const before = hitsIn(text, targets);
     if (before.length === 0) return [];
@@ -143,8 +189,12 @@ export function hiddenCopies(
       );
       return all === undefined || all.times > timesSeen(hit, seen);
     });
-    if (hidden.length === 0) return [];
-    const findings = notAllowed(hidden, Buffer.from(after), stagedRel);
-    return findings.length > 0 ? [{ ...place, findings }] : [];
+    return hiddenIn(place, hidden, Buffer.from(after), false);
   });
+  // Nothing scans these commits again, so in them every copy counts.
+  const inCommits: Hidden[] = [];
+  unsentFiles(repoHome(), (file, bytes) =>
+    inCommits.push(...hiddenIn(file, hitsIn(bytes.toString(), targets), bytes, true)),
+  );
+  return [...inFiles, ...inCommits];
 }

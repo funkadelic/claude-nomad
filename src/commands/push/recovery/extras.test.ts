@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import {
   chmodSync,
   existsSync,
@@ -516,7 +517,11 @@ describe('Redact for files outside a session', () => {
     const keyedVerdict = (): LeakVerdict => {
       git('add', '-A');
       const all = scanVerdict();
-      const findings = onlyKeyed(all.findings, (f) => readFileSync(join(repo, f.File), 'utf8'));
+      const read = (f: Finding): string => readFileSync(join(repo, f.File), 'utf8');
+      const findings = onlyKeyed(all.findings, read).map((f) => {
+        const line = `${f.File}\0${f.RuleID}\0${read(f).split('\n')[f.StartLine - 1]}\n`;
+        return { ...f, TextHash: createHash('sha256').update(line).digest('hex') };
+      });
       return { ...all, leak: findings.length > 0, findings };
     };
 
@@ -615,6 +620,23 @@ describe('Redact for files outside a session', () => {
       const [skill] = putKind('skill', 'key=SECRET-two\n');
       expect(await stopAfterRedact(['a', 'r'])).toMatchObject({ leak: false });
       expect(readFileSync(session, 'utf8')).toBe(`key=${SECRET}\nwas ${SECRET}\n`);
+      expect(readFileSync(skill, 'utf8')).toBe('key=[REDACTED:fake-rule]\n');
+    });
+
+    it('names one in a commit that was not sent by the file on this machine', async () => {
+      const [skill, staged] = putKind('skill', `was ${SECRET}\n`);
+      git('add', '-A');
+      git('-c', 'user.name=x', '-c', 'user.email=x@x', 'commit', '-qm', 'x');
+      for (const path of [skill, staged]) writeFileSync(path, 'clean\n');
+      putKind('session', `key=${SECRET}\n`);
+      await expectHeld('r', `${skill}  line 1 [fake-rule], in a commit that was not sent yet`);
+    });
+
+    it('can redact a secret in one file and allow it where it is seen in another', async () => {
+      const [session] = putKind('session', `key=${SECRET}\n`);
+      const [skill] = putKind('skill', `key=${SECRET}\n`);
+      expect(await stopAfterRedact(['a', 'r'])).toMatchObject({ leak: false });
+      expect(readFileSync(session, 'utf8')).toBe(`key=${SECRET}\n`);
       expect(readFileSync(skill, 'utf8')).toBe('key=[REDACTED:fake-rule]\n');
     });
 

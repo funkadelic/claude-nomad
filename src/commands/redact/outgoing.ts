@@ -12,20 +12,21 @@ import {
   repoHome,
 } from '../../core/config.ts';
 import { encodePath, readPathMap } from '../../core/utils.json.ts';
-import { claudeExtraRoot, eachExtrasTarget } from '../../sync/extras/core.ts';
+import { errorText } from '../../core/error-text.ts';
+import { escapeUnsafe } from '../../core/escape-unsafe.ts';
+import { claudeExtraRoot, eachExtrasTarget, extrasDenySet } from '../../sync/extras/core.ts';
 import { sharedNameRoot } from '../../sync/links.mirror.ts';
-import { knownFiles } from '../../sync/manifest.ts';
+import { hashFile, isChanged, knownFiles } from '../../sync/manifest.ts';
 import { isOversize, listFiles } from '../../sync/remap.size.ts';
 import { skillsRoot } from '../../sync/skills-sync.ts';
+import { hasRealFolder, type SyncedRoot, syncedRoot } from '../../sync/synced-roots.ts';
 import { readPushStatus } from '../held-files.ts';
 import { isGsdDropped, parsePorcelainZ } from '../push/allowlist.ts';
+import { isSystemError } from '../push/copy-step.ts';
 import { enumerateSourceFiles, readManifest } from '../push/manifest.ts';
 import type { ScanFn } from '../push/gitleaks.scan.ts';
-import { listPlaces } from './copies.ts';
-import { hiddenCopies, type Place } from './hidden.ts';
-
-/** A folder that push copies, and where to. */
-type Source = Pick<Place, 'path' | 'stagedRel'> & { skip?: (rel: string) => boolean };
+import { allowCommand, listHidden, undoUnsent } from './hidden-note.ts';
+import { type Hidden, hiddenCopies, type Place } from './hidden.ts';
 
 /** The session files that changed since the last push. */
 function sessionPlaces(map: PathMap): Omit<Place, 'isRedacted'>[] {
@@ -36,8 +37,9 @@ function sessionPlaces(map: PathMap): Omit<Place, 'isRedacted'>[] {
     if (!project || !lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()) return [];
     return enumerateSourceFiles(dir)
       .filter((path) => {
-        const { size, mtimeMs } = lstatSync(path);
-        return sent[path]?.size !== size || sent[path].mtime !== mtimeMs;
+        const st = lstatSync(path);
+        const now = { size: st.size, mtime: st.mtimeMs };
+        return isChanged(sent[path], now, () => hashFile(path));
       })
       .map((path) => ({
         path,
@@ -46,40 +48,65 @@ function sessionPlaces(map: PathMap): Omit<Place, 'isRedacted'>[] {
   });
 }
 
-/** The other folders and files push copies: skills, project files, and shared names if they are copies. */
-function sources(map: PathMap): Source[] {
+/**
+ * The other folders and files push copies: skills, project files, and shared names if they are
+ * copies. `mirrored` are those where push removes from the sync repo what this machine does not have
+ * and was not sent yet. It only adds to the `others`.
+ */
+function sources(map: PathMap): { mirrored: SyncedRoot[]; others: SyncedRoot[] } {
   const extras = eachExtrasTarget(
     { map, extrasMap: map.extras ?? {} },
     { unmapped: 0, skipped: 0 },
   );
   const shared = process.platform === 'win32' ? allSharedLinks(map, { quiet: true }) : [];
-  const roots = [skillsRoot(), ...shared.map(sharedNameRoot)];
-  return [
-    ...roots.map((r) => ({ path: r.local, stagedRel: r.repo, skip: r.isExcluded })),
-    ...[...extras].map(({ logical, localRoot, dirname }) => ({
-      path: join(localRoot, dirname),
-      stagedRel: join('shared', 'extras', logical, dirname),
-      skip: dirname === '.claude' ? claudeExtraRoot(logical, localRoot, map).isExcluded : undefined,
-    })),
-  ];
+  const mirrored = [skillsRoot(), ...shared.map(sharedNameRoot)];
+  const others: SyncedRoot[] = [];
+  for (const { logical, localRoot, dirname } of extras) {
+    const repo = `shared/extras/${logical}/${dirname}`;
+    if (dirname === '.claude') mirrored.push(claudeExtraRoot(logical, localRoot, map));
+    else others.push(syncedRoot(join(localRoot, dirname), repo, extrasDenySet(dirname)));
+  }
+  return { mirrored, others };
 }
 
-/** Every file here that the next push can send, except those it leaves out for their size. */
-function outgoingFiles(): Omit<Place, 'isRedacted'>[] {
+/** Every file that the next push can send besides `own`, except those it leaves out for their size. */
+function outgoingFiles(own: readonly Omit<Place, 'isRedacted'>[]): Omit<Place, 'isRedacted'>[] {
   const repo = repoHome();
   const map = readPathMap(join(repo, 'path-map.json'));
-  const copied = sources(map).flatMap(({ path, stagedRel, skip }) =>
-    listFiles(path, skip).map((rel) => ({
-      path: join(path, rel),
-      stagedRel: join(stagedRel, rel),
+  const { mirrored, others } = sources(map);
+  const isSendable = ({ path }: { path: string }): boolean =>
+    lstatSync(path, { throwIfNoEntry: false })?.isFile() === true && !isOversize(path);
+  const copied = [...mirrored, ...others].flatMap((root) =>
+    listFiles(root.local, root.isExcluded).map((rel) => ({
+      path: join(root.local, rel),
+      stagedRel: join(root.repo, rel),
     })),
   );
-  // What push copies is looked at where it comes from; a copy of it in the repo can be an old one.
-  const own = parsePorcelainZ(readPushStatus(repo).status)
-    .filter((name) => !/^shared\/(projects|extras|skills)\//.test(name) && !isGsdDropped(name))
+  const nameOf = (place: { stagedRel: string }): string => place.stagedRel.replaceAll('\\', '/');
+  const ownNames = new Set(own.map(nameOf));
+  const here = [...sessionPlaces(map), ...copied].filter(
+    (place) => isSendable(place) && !ownNames.has(nameOf(place)),
+  );
+  // Push replaces these with the version here. Others that a stopped push left can still go out.
+  const replaced = new Set([...ownNames, ...here.map(nameOf)]);
+  const cleared = mirrored.filter(hasRealFolder).map((root) => `${root.repo}/`);
+  const inRepo = parsePorcelainZ(readPushStatus(repo).status)
+    .filter(
+      (name) =>
+        !replaced.has(name) && !isGsdDropped(name) && !cleared.some((dir) => name.startsWith(dir)),
+    )
     .map((name) => ({ path: join(repo, name), stagedRel: name }));
-  return [...sessionPlaces(map), ...copied, ...own].filter(
-    ({ path }) => lstatSync(path, { throwIfNoEntry: false })?.isFile() && !isOversize(path),
+  const ownPaths = new Set(own.map(({ path }) => path));
+  return [...here, ...inRepo.filter((p) => isSendable(p) && !ownPaths.has(p.path))];
+}
+
+/** What to do about hidden copies in a session or in what goes out with it. */
+function describe(id: string, hidden: readonly Hidden[]): string {
+  return (
+    `there are copies of its secrets that gitleaks does not see:\n${listHidden(hidden)}\n` +
+    '  With the secret gone, nothing would stop a push from sending them. ' +
+    `${undoUnsent(hidden)}Remove them yourself, wait 5 minutes, then run nomad redact ${id} again. ` +
+    `If the secret is not a real one, run nomad push, and when it stops, ${allowCommand(hidden)}`
   );
 }
 
@@ -106,15 +133,15 @@ export function hiddenNote(
     isRedacted: true,
   }));
   const others = (): Place[] =>
-    outgoingFiles()
-      .filter(({ path }) => !files.includes(path))
-      .map((place) => ({ ...place, isRedacted: false }));
-  const hidden = hiddenCopies(own, scan, { rule, others });
-  if (hidden.length === 0) return '';
-  return (
-    'there are copies of its secrets that gitleaks does not see:\n' +
-    `${hidden.map((e) => listPlaces(e.path, e.findings)).join('\n')}\n` +
-    '  With the secret gone, nothing would stop a push from sending them. Remove them yourself, ' +
-    `wait 5 minutes, then run nomad redact ${id} again`
-  );
+    outgoingFiles(own).map((place) => ({ ...place, isRedacted: false }));
+  try {
+    const hidden = hiddenCopies(own, scan, { rule, others });
+    return hidden.length === 0 ? '' : describe(id, hidden);
+  } catch (err) {
+    if (!isSystemError(err)) throw err;
+    return (
+      `nomad could not look for copies of its secrets in every file that the next push can send: ${escapeUnsafe(errorText(err))}. ` +
+      'Make sure that you can open the file, then try again'
+    );
+  }
 }

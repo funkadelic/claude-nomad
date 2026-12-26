@@ -238,8 +238,10 @@ function reportError(id: string, err: unknown, saved: string | undefined): void 
  * `<id>.jsonl` and every file under `<id>/` (subagents/, tool-results/, etc.)
  * after backing each up. Refuses live sessions (mtime guard evaluated across
  * the whole subtree). Subtree files are always scanned; `opts.findings` drives
- * only the main file (push-time recovery path). Exits with an error unless a
- * new scan shows that every secret that was to go is gone.
+ * only the main file (push-time recovery path). Refuses, and changes nothing,
+ * while the session or the next push has a copy that gitleaks does not see.
+ * Exits with an error unless a new scan shows that every secret that was to go
+ * is gone.
  *
  * @param opts Session id, optional rule filter, optional dry-run, optional pre-supplied findings.
  * @param nowMs Injectable clock (default: `Date.now`).
