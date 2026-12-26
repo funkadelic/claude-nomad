@@ -56,6 +56,43 @@ documenting it. If a change genuinely needs no docs, add the `docs-not-needed`
 label to the PR to bypass the gate (locally, run the command with
 `DOCS_CHECK_BYPASS=1`).
 
+## Slow tests and CI shards
+
+Starting a process is slow on native Windows, so tests that run git, gitleaks or nomad itself take
+most of the CI time there. CI splits the suite over several native Windows jobs, called shards. On
+Linux, each Node version runs the whole suite in one job.
+
+- `vitest.config.ts` finds the test files that start processes, directly or through a shared helper,
+  and runs only a few of them at once. You don't need to list your file there.
+- `src/test-support/shard-sequencer.ts` spreads the files over the shards by the minutes in its
+  `MINUTES` table, and starts the slowest files first.
+- `.github/workflows/tests.yml` sets the number of shards and the time limit.
+
+When you add or extend a slow test:
+
+- **Add the file to `MINUTES`** if it takes about a minute or more on native Windows. CI does not
+  warn you if you forget. A file that is not in the table counts as a few seconds, and can push its
+  shard over the time limit. As a rough start, enter ten times what the file takes on your machine.
+  Then replace it with the real time from the job log, which has a line for each file.
+- **Use the shared setups** in `src/test-support/`. `useTwoHosts` is for running nomad on two
+  machines. It builds everything once per test file, including any extra steps you pass to it, and
+  gives each test a copy. `makeSyncedWorld` is for calling the code directly. It reuses only the
+  empty Git repos and does the rest for each test.
+- **Run the whole CLI in one or two tests for each behavior,** and test the variations by calling
+  the code directly. A test that runs the CLI often takes 15 to 40 seconds on native Windows.
+
+If a shard gets close to the time limit:
+
+1. Correct the table where the times in the job logs differ. Runners differ in speed, so shards with
+   the same amount of work can still finish minutes apart.
+2. Split the longest test file if it takes most of the shard's time. The tests in one file run one
+   after another, so more shards do not make it faster.
+3. Add a shard in `.github/workflows/tests.yml`. Each entry in the list names the total, so change
+   them all: `1/4` becomes `1/5`, and so on.
+
+If slow tests time out at random, lower `maxWorkers` for the `subprocess` project in
+`vitest.config.ts`.
+
 ## Dependency management
 
 The policy below is already encoded in the configs; this section records the reasoning so it does
@@ -85,10 +122,10 @@ not have to be reverse-engineered from them.
   their own tree and adds upgrade-PR churn that the committed lockfile already makes unnecessary.
   Pin in the lockfile (automatic), not in the manifest ranges.
 
-One grouping choice is deliberate: Dependabot groups dev-dependency `minor` and
-`patch` updates and production `patch` updates into single PRs, but a production `minor` update
-arrives as its own PR. Production minors are the likeliest to carry behavior change, so they get
-individual review while the lower-risk batches stay consolidated.
+One grouping choice is deliberate: Dependabot puts dev-dependency `patch` updates in one PR and
+`minor` updates in another, because a PR that holds only patches merges itself once the required
+checks pass. A production update arrives as its own PR. Production minors are the likeliest to carry
+behavior change, so they get individual review while the lower-risk batches stay consolidated.
 
 ## Mutation testing
 
