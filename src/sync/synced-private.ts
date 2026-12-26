@@ -99,8 +99,9 @@ function hiddenBy(
 }
 
 /**
- * Tells whether a `.gitignore` is in the sync repo folder but not in the upstream commit: a stopped
- * push left it, or the native Windows mirror copied it there. Never so when that commit was not read.
+ * Tells whether a `.gitignore` in the sync repo folder is no incoming one: a stopped push left it, or
+ * the native Windows mirror copied it there. That is so if the upstream commit has none, or another
+ * one that is here already. Never so when that commit was not read.
  */
 function leftoverIn(root: SyncedRoot, state: SyncedState): (rel: string) => boolean {
   const base = join(state.repo, root.repo);
@@ -108,7 +109,17 @@ function leftoverIn(root: SyncedRoot, state: SyncedState): (rel: string) => bool
   return (rel) => {
     if (state.isFailed || !lexists(join(base, rel))) return false;
     // A disk that ignores case has one file for two spellings.
-    return !theirs.some((there) => isOneFile(join(base, there), join(base, rel)));
+    const there = theirs.find((name) => isOneFile(join(base, name), join(base, rel)));
+    if (there === undefined) return true;
+    if (rulesAt(root.local, rel) === undefined) return false;
+    const repoPath = repoPathOf(root, there);
+    const wanted = [state.theirs.get(repoPath)!];
+    const places = [join(root.local, rel), join(base, rel)];
+    const [here, inFolder] = idsOnDisk(
+      state,
+      places.map((abs) => ({ abs, repoPath, wanted })),
+    );
+    return here.includes(wanted[0]) && !inFolder.includes(wanted[0]);
   };
 }
 

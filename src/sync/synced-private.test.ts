@@ -289,6 +289,40 @@ describe.each(TESTED)('a pull of $name', ({ name, repo, local, step }) => {
     expect(w.inOrigin(repo)).toEqual({ 'x/k.md': 'k' });
   });
 
+  it('does not take the edit of a .gitignore that a stopped push left for an incoming one', async () => {
+    mine({ 'x/.gitignore': 'a.json\n', 'x/k.md': 'k\n' });
+    await send();
+    applyFiles(join(w.repo, repo), { 'x/.gitignore': 'none\n' });
+    await pull();
+    expect(here('x/.gitignore')).toBe('a.json\n');
+    mine({ 'x/a.json': 'mine\n' });
+    await send();
+    expect(w.inOrigin(repo)).toEqual({ 'x/.gitignore': 'a.json', 'x/k.md': 'k' });
+    // Another machine's edit still comes in.
+    theirs({ 'x/.gitignore': 'a.json\nb\n' });
+    await pull();
+    expect(here('x/.gitignore')).toBe('a.json\nb\n');
+  });
+
+  it('takes what git merged into the edit of a .gitignore that a stopped push left', async () => {
+    mine({ 'x/.gitignore': 'a\nb\nc\nd\ne\n', 'x/k.md': 'k\n' });
+    await send();
+    mine({ 'x/.gitignore': '1\nb\nc\nd\ne\n' });
+    applyFiles(join(w.repo, repo), { 'x/.gitignore': '1\nb\nc\nd\ne\n' });
+    theirs({ 'x/.gitignore': 'a\nb\nc\nd\n2\n' });
+    await pull();
+    expect(here('x/.gitignore')).toBe('1\nb\nc\nd\n2\n');
+  });
+
+  it('takes a new folder with a .gitignore where a file of that name is here', async () => {
+    mine({ 'x/k.md': 'k\n' });
+    await send();
+    mine({ 'x/d': 'mine\n' });
+    theirs({ 'x/d/.gitignore': 'a.json\n' });
+    await pull();
+    expect(here('x/d/.gitignore')).toBe('a.json\n');
+  });
+
   it('does not write a leftover .gitignore that would show a hidden file', async () => {
     mine({ 'x/.gitignore': 'a.json\n', 'x/d/.gitignore': 'b\n', 'x/d/k.md': 'k\n' });
     await send();
