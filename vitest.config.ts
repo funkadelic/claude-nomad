@@ -9,8 +9,9 @@ import ShardSequencer from './src/test-support/shard-sequencer.ts';
 // parallel "unit" project, so a new subprocess-spawning test auto-isolates
 // without a config edit. A file matching only inside a comment still lands
 // here (harmless, just less parallelism); err toward isolation.
+// The imports are the shared helpers that run git and nomad for a test.
 const SUBPROCESS_TOKEN_RE =
-  /execFileSync|spawnSync|execSync|fork\(|spawn\(|experimental-strip-types|esbuild/;
+  /execFileSync|spawnSync|execSync|fork\(|spawn\(|experimental-strip-types|esbuild|test-support\/(?:empty-origin|git|synced|synced-files|two-hosts|world)\.ts/;
 
 function findTestFiles(dir: string): string[] {
   const entries = readdirSync(dir, { withFileTypes: true });
