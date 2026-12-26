@@ -82,9 +82,10 @@ When you add or extend a slow test:
   shard over the time limit. Start with ten times what the file takes on your machine, which is only
   a rough guess. Then use the real time from the job log, which has a line for each file.
 - **Use the shared setups** in [`src/test-support/`](src/test-support/). `useTwoHosts` is for
-  running nomad on two machines, and `makeSyncedWorld` for calling the code directly. Both prepare
-  the slow part once per test file and give each test a copy. If every test in a file needs the same
-  extra steps, pass them to `useTwoHosts`.
+  running nomad on two machines, and `makeSyncedWorld` for calling the code directly. `useTwoHosts`
+  builds everything once per test file and gives each test a copy. If every test in a file needs the
+  same extra steps, pass them to it. `makeSyncedWorld` reuses only the empty Git repos and does the
+  rest for each test.
 - **Run the whole CLI only where it matters.** One such test often takes 15 to 40 seconds on native
   Windows. Keep one or two for each behavior, and test the variations by calling the code directly.
 
@@ -94,7 +95,8 @@ If a shard gets close to the time limit:
    so shards with the same amount of work can still finish minutes apart.
 2. Split the longest test file if it takes most of the shard's time. The tests in one file run one
    after another, so more shards do not make it faster.
-3. Add a shard to the list in [`.github/workflows/tests.yml`](.github/workflows/tests.yml).
+3. Add a shard in [`.github/workflows/tests.yml`](.github/workflows/tests.yml). Each entry in the
+   list names the total, so change them all: `1/4` becomes `1/5`, and so on.
 
 If slow tests time out at random, lower `maxWorkers` for the `subprocess` project in
 [`vitest.config.ts`](vitest.config.ts).
