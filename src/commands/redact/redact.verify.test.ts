@@ -188,6 +188,16 @@ describe('nomad redact checks the files again', () => {
     expect(readFileSync(main, 'utf8')).toContain('OTHER-one');
   });
 
+  it('is not stopped with --rule by a hidden copy of a secret that stays', async () => {
+    put('', `SECRET-one\nOTHER-one\nx${Buffer.from('OTHER-one').toString('hex')}\n`);
+    await redact({ rule: 'fake-rule' });
+    expect(process.exitCode).toBeUndefined();
+    expect(readFileSync(main, 'utf8')).toContain('[REDACTED:fake-rule]\nOTHER-one\n');
+    await redact();
+    expect(process.exitCode).toBe(EXIT.GENERIC_FAILURE);
+    expect(readFileSync(main, 'utf8')).toContain('OTHER-one\n');
+  });
+
   it('fails with --rule when a secret of that rule is left', async () => {
     put('', `OTHER-one ${encoded('SECRET-one')}\n`);
     const said = await redact({ rule: 'fake-rule' });

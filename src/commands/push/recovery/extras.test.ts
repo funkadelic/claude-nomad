@@ -602,6 +602,22 @@ describe('Redact for files outside a session', () => {
       },
     );
 
+    it('looks in a file of the session that this push leaves out', async () => {
+      const [output, staged] = putOutput(`key=SECRET-two\nwas SECRET-two\n`);
+      rmSync(staged);
+      const [session] = putKind('session', `key=${SECRET}\n`);
+      await expectHeld('r', `${output}  line 2 [fake-rule]`);
+      expect(readFileSync(session, 'utf8')).toBe(`key=${SECRET}\n`);
+    });
+
+    it('is not stopped by a copy of a secret that is allowed in the same round', async () => {
+      const [session] = putKind('session', `key=${SECRET}\nwas ${SECRET}\n`);
+      const [skill] = putKind('skill', 'key=SECRET-two\n');
+      expect(await stopAfterRedact(['a', 'r'])).toMatchObject({ leak: false });
+      expect(readFileSync(session, 'utf8')).toBe(`key=${SECRET}\nwas ${SECRET}\n`);
+      expect(readFileSync(skill, 'utf8')).toBe('key=[REDACTED:fake-rule]\n');
+    });
+
     it('changes nothing when it cannot read a file of the push', async () => {
       const [local] = putKind('skill', `key=${SECRET}\n`);
       const other = put(join(repo, 'hosts/h.json'), '{}');
@@ -613,6 +629,14 @@ describe('Redact for files outside a session', () => {
       const stopped = await stopAfterRedact(['r'], { scan });
       expect((stopped as Error).message).toMatch(/nomad could not check the files.*Try again$/);
       expect(readFileSync(local, 'utf8')).toBe(`key=${SECRET}\n`);
+    });
+
+    it('does not check anything when nothing is to be redacted', async () => {
+      const { assertNoHiddenCopies } = await import('./hidden.ts');
+      vi.stubEnv('NOMAD_REPO', join(root, 'none'));
+      expect(() => assertNoHiddenCopies([], [], map, keyedScan)).not.toThrow();
+      const found = scanText(SECRET, 'shared/skills/s/SKILL.md');
+      expect(() => assertNoHiddenCopies(found, found, map, keyedScan)).toThrow('could not check');
     });
 
     it('passes on why the scan cannot run', async () => {

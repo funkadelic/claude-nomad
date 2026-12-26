@@ -83,8 +83,10 @@ describe('hiddenCopies', () => {
     const own = put('own', `${VALUE} x${b64(VALUE)}`);
     const percent = { Tags: ['decoded:percent', 'decode-depth:1'] };
     const deep = { Tags: ['decoded:percent', 'decoded:base64', 'decode-depth:2'] };
-    const reports = { own: [found(1), found(1, percent), found(1, deep)] };
-    expect(look([own], reports)).toEqual(['own:1']);
+    const mixed = { Tags: ['decoded:base64', 'decoded:percent', 'decode-depth:1'] };
+    for (const tags of [percent, deep, mixed]) {
+      expect(look([own], { own: [found(1), found(1, tags)] })).toEqual(['own:1']);
+    }
   });
 
   it('counts each value and each encoding on a line by itself', () => {

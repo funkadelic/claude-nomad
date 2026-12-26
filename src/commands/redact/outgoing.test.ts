@@ -6,6 +6,7 @@ import {
   realpathSync,
   rmSync,
   statSync,
+  symlinkSync,
   truncateSync,
   writeFileSync,
 } from 'node:fs';
@@ -100,6 +101,16 @@ describe('hiddenNote', () => {
     put(pathOf());
     expect(await note()).toBe('');
   });
+
+  it.skipIf(process.platform === 'win32')(
+    'leaves out links, which push sends as links',
+    async () => {
+      mkdirSync(join(proj, '.planning'), { recursive: true });
+      symlinkSync(join(root, 'nowhere'), join(proj, '.planning', 'dead.md'));
+      symlinkSync(put(join(root, 'elsewhere.md')), join(proj, '.planning', 'live.md'));
+      expect(await note()).toBe('');
+    },
+  );
 
   it('leaves out a session file that is too large to push', async () => {
     const path = put(join(sessions, 's2.jsonl'));
