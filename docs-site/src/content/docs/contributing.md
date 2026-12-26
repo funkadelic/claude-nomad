@@ -62,8 +62,8 @@ Starting a process is slow on native Windows, so tests that run git, gitleaks or
 most of the CI time there. CI splits the suite over several native Windows jobs, called shards. On
 Linux, each Node version runs the whole suite in one job.
 
-- `vitest.config.ts` finds the test files that start processes, also through a shared helper, and
-  runs only a few of them at once. You don't need to list a file there.
+- `vitest.config.ts` finds the test files that start processes, directly or through a shared helper,
+  and runs only a few of them at once. You don't need to list your file there.
 - `src/test-support/shard-sequencer.ts` spreads the files over the shards by the minutes in its
   `MINUTES` table, and starts the slowest files first.
 - `.github/workflows/tests.yml` sets the number of shards and the time limit.
@@ -72,20 +72,19 @@ When you add or extend a slow test:
 
 - **Add the file to `MINUTES`** if it takes about a minute or more on native Windows. CI does not
   warn you if you forget. A file that is not in the table counts as a few seconds, and can push its
-  shard over the time limit. Start with ten times what the file takes on your machine, which is only
-  a rough guess. Then use the real time from the job log, which has a line for each file.
+  shard over the time limit. As a rough start, enter ten times what the file takes on your machine.
+  Then replace it with the real time from the job log, which has a line for each file.
 - **Use the shared setups** in `src/test-support/`. `useTwoHosts` is for running nomad on two
-  machines, and `makeSyncedWorld` for calling the code directly. `useTwoHosts` builds everything
-  once per test file and gives each test a copy. If every test in a file needs the same extra steps,
-  pass them to it. `makeSyncedWorld` reuses only the empty Git repos and does the rest for each
-  test.
-- **Run the whole CLI only where it matters.** One such test often takes 15 to 40 seconds on native
-  Windows. Keep one or two for each behavior, and test the variations by calling the code directly.
+  machines. It builds everything once per test file, including any extra steps you pass to it, and
+  gives each test a copy. `makeSyncedWorld` is for calling the code directly. It reuses only the
+  empty Git repos and does the rest for each test.
+- **Run the whole CLI in one or two tests for each behavior,** and test the variations by calling
+  the code directly. A test that runs the CLI often takes 15 to 40 seconds on native Windows.
 
 If a shard gets close to the time limit:
 
-1. Compare the times in the job logs with the table, and correct the table. Runners differ in speed,
-   so shards with the same amount of work can still finish minutes apart.
+1. Correct the table where the times in the job logs differ. Runners differ in speed, so shards with
+   the same amount of work can still finish minutes apart.
 2. Split the longest test file if it takes most of the shard's time. The tests in one file run one
    after another, so more shards do not make it faster.
 3. Add a shard in `.github/workflows/tests.yml`. Each entry in the list names the total, so change
