@@ -15,6 +15,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { g, gitInit, gitOut } from '../test-support/git.ts';
+import { tmpIgnoresCase } from '../test-support/ignores-case.ts';
 import {
   applyFiles,
   asOneFolder,
@@ -414,8 +415,9 @@ type Original = Parameters<ReturnType<typeof asOneFolder>>[0];
 /** Make both spellings of each pair one file, as on a disk that ignores case. A listing has the second. */
 const asOneFile = (...pairs: [there: string, here: string][]): void => {
   vi.resetModules();
+  const git = ['.GIT', '.git'].map((name) => join(w.repo, name)) as [string, string];
   vi.doMock('node:fs', (original: Original) =>
-    pairs.reduce<Original>(
+    [git, ...pairs].reduce<Original>(
       (inner, pair) => asOneFolder(...pair).bind(undefined, inner) as Original,
       original,
     )(),
@@ -436,7 +438,8 @@ it.each(
   async (_, dir, own, other, repoDir, rules) => {
     setUp('*.private\n');
     applyFiles(dir(), { [own]: 'mine\n' });
-    asOneFile([join(dir(), other), join(dir(), own)]);
+    const [here, there] = [own, other].map((rel) => join(dir(), rel.replace(/\/a\.private$/, '')));
+    asOneFile([there, here]);
     w.upstream({ '.gitignore': null, [`${repoDir}/${other}`]: 'theirs\n' });
     const names = [
       join(dir(), own),
@@ -519,15 +522,111 @@ it('takes a file off the list once it is the same there in another case', async 
   expect(await held()).toEqual([]);
 });
 
-it('keeps names apart that differ in case where the disk does', async () => {
+it.skipIf(tmpIgnoresCase)('keeps names apart that differ in case where the disk does', async () => {
   setUp(RULES);
   applyFiles(w.proj, { '.planning/Cafe.private': 'mine\n' });
-  asOneFile([join(tmp, 'x'), join(tmp, 'y')]);
   const list = await holdWhile({
     '.gitignore': null,
     [`${EXTRAS}/.planning/cafe.private`]: 'theirs\n',
   });
   expect(list).toEqual([`${EXTRAS}/.planning/Cafe.private`]);
+});
+
+it.skipIf(tmpIgnoresCase)(
+  'keeps a file apart from one that a link or a hard link leads to',
+  async () => {
+    setUp(RULES);
+    applyFiles(sessions, { 'sub/x.private': 'x\n', 'other/a.private': 'x\n' });
+    symlinkSync(join(sessions, 'sub'), join(sessions, 'Sub'), 'junction');
+    linkSync(join(sessions, 'other', 'a.private'), join(sessions, 'other', 'A.private'));
+    const theirs = ['sub/x.private', 'other/a.private'].map((rel) => [`${PROJECT}/${rel}`, 'x\n']);
+    const list = await holdWhile({ '.gitignore': null, ...(Object.fromEntries(theirs) as object) });
+    expect(list.sort()).toEqual([`${PROJECT}/Sub/x.private`, `${PROJECT}/other/A.private`]);
+  },
+);
+
+/** What can follow a clash, each with a run of nomad in between where there is one. */
+const AFTER: [
+  string,
+  (
+    gone: Record<string, null>,
+    away: (step: () => Promise<unknown>) => Promise<void>,
+  ) => Promise<unknown>,
+][] = [
+  ['the user moves theirs away and back', (gone, away) => away(() => holdWhile(gone))],
+  [
+    'someone runs git pull by hand',
+    (gone) => {
+      w.upstream(gone);
+      w.rebase();
+      return Promise.resolve();
+    },
+  ],
+  [
+    'the project does not sync the folder for a while',
+    async (gone) => {
+      await holdWhile({ ...gone, 'path-map.json': mapOf('p', []) });
+      await holdWhile({ 'path-map.json': mapOf('p', ['.planning']) });
+    },
+  ],
+];
+
+it.each(['cafe', 'Cafe'].flatMap((name) => AFTER.map((after) => [name, ...after] as const)))(
+  'still holds %s.private once another machine takes its cafe.private back and %s',
+  async (name, _, after) => {
+    setUp(RULES);
+    const [own, other] = [name, 'cafe'].map((one) => `.planning/${one}.private`);
+    const mine = join(w.proj, own);
+    applyFiles(w.proj, { [own]: 'mine\n' });
+    asOneFile([join(w.proj, other), mine]);
+    const share = { '.gitignore': null, [`${EXTRAS}/${other}`]: 'theirs\n' };
+    await expect(holdWhile(share)).rejects.toThrow('a private file here');
+    await after({ [`${EXTRAS}/${other}`]: null }, async (step) => {
+      renameSync(mine, join(tmp, 'away'));
+      await step();
+      renameSync(join(tmp, 'away'), mine);
+    });
+    await holdWhile({ 'shared/a.md': 'x\n' });
+    applyFiles(w.repo, { [`${EXTRAS}/${own}`]: 'mine\n' });
+    const { readPushStatus } = await import('./held-files.ts');
+    expect(readPushStatus(w.repo)).toMatchObject({ status: '', paths: [`${EXTRAS}/${own}`] });
+    expect(await held()).toEqual([`${EXTRAS}/${own}`]);
+  },
+);
+
+it('holds a file that the user renamed only in case, and names it as it is now', async () => {
+  setUp(RULES);
+  const names = ['Cafe', 'CAFE', 'cafe'].map((name) => `.planning/${name}.private`);
+  const [before, now, theirs] = names;
+  applyFiles(w.proj, { [before]: 'mine\n' });
+  await holdWhile({ '.gitignore': null });
+  renameSync(join(w.proj, before), join(w.proj, now));
+  asOneFile([join(w.proj, before), join(w.proj, now)], [join(w.proj, theirs), join(w.proj, now)]);
+  w.upstream({ [`${EXTRAS}/${theirs}`]: 'theirs\n' });
+  const stop = await clear(false).catch((err: unknown) => String(err));
+  expect(stop).toContain(join(w.proj, now));
+  expect(stop).toContain(`(${EXTRAS}/${theirs})`);
+
+  w.upstream({ [`${EXTRAS}/${theirs}`]: null });
+  expect(await holdWhile({ 'shared/a.md': 'x\n' })).toEqual([`${EXTRAS}/${now}`]);
+  // Also a copy with the old spelling, and a dry run, which has none.
+  applyFiles(w.repo, { [`${EXTRAS}/${before}`]: 'mine\n' });
+  const { readPushStatus, wouldHold } = await import('./held-files.ts');
+  expect(readPushStatus(w.repo).status).toBe('');
+  expect(wouldHold(w.repo, [`${EXTRAS}/${before}`])).toHaveLength(1);
+});
+
+it.skipIf(tmpIgnoresCase)('names files in git that the disk has one file for', async () => {
+  const paths = ['Notes/a.md', 'notes/A.md'].map((rel) => `${PROJECT}/memory/${rel}`);
+  setUp('', Object.fromEntries(paths.map((path) => [path, `${path}\n`])));
+  const { reportTwins } = await import('./held-files.ts');
+  reportTwins(w.repo);
+  expect(said).toEqual([]);
+  asOneFile();
+  (await import('./held-files.ts')).reportTwins(w.repo);
+  expect(said.join()).toContain(
+    `2 files whose names differ only in upper and lower case: ${paths.join(', ')}`,
+  );
 });
 
 it('does not take a session file for deleted that is here in another spelling', async () => {
@@ -543,6 +642,32 @@ it('does not take a session file for deleted that is here in another spelling', 
   const old = buildManifest({ [other]: entry, [keep]: entry, [gone]: entry }, 'v', 'c');
   const { deleted } = loadSelectionForPush(join(w.repo, 'path-map.json'), old, 'v', 'c', false);
   expect(deleted).toEqual([gone]);
+});
+
+it.skipIf(tmpIgnoresCase)(
+  'takes a renamed session file for deleted where names differ in case',
+  async () => {
+    setUp('');
+    applyFiles(sessions, { 'memory/Cafe.md': 'x\n', 'memory/keep.md': 'x\n' });
+    const [other, keep] = ['cafe', 'keep'].map((name) => join(sessions, 'memory', `${name}.md`));
+    const { loadSelectionForPush } = await import('./push/selection.ts');
+    const { buildManifest } = await import('../sync/manifest.ts');
+    const entry = { size: 1, mtime: 0, hash: '' };
+    const old = buildManifest({ [other]: entry, [keep]: entry }, 'v', 'c');
+    const { deleted } = loadSelectionForPush(join(w.repo, 'path-map.json'), old, 'v', 'c', false);
+    expect(deleted).toEqual([other]);
+  },
+);
+
+it('does not name two spellings that only differ in the form of an accent', async () => {
+  setUp(RULES);
+  const [own, other] = ['NFD', 'NFC'].map((form) => '.planning/\u00e9.private'.normalize(form));
+  applyFiles(w.proj, { [own]: 'mine\n' });
+  asOneFile([join(w.proj, other), join(w.proj, own)]);
+  const change = { '.gitignore': null, [`${EXTRAS}/${other}`]: 'theirs\n' };
+  const stop = await holdWhile(change).catch((err: unknown) => String(err));
+  expect(stop).toContain('a private file here');
+  expect(stop).not.toContain('spells the name');
 });
 
 const COPIES = ['a.private', 'b.private', 'priv/mine', 'priv/open'].map(

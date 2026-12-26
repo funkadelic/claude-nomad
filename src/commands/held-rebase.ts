@@ -17,7 +17,6 @@ import { bare, finder, listPath, orStop, readList, writeList } from './held-file
 import {
   asInGit,
   commitOf,
-  foldersOf,
   heldFiles,
   hiddenHere,
   hiddenPaths,
@@ -33,6 +32,7 @@ import {
   treeOf,
   wereHiddenHere,
 } from './local-copies.ts';
+import { pathKey } from './path-key.ts';
 import { classifyWedge } from './pull/wedge.ts';
 
 /** What a rebase can change, as it was before. */
@@ -114,7 +114,7 @@ export function noteHidden(repo: string, left: string[] = []): Before {
  * entries stay, as the sync repo folder can still have copies under them.
  */
 function followMap(repo: string, before: Before, files: LocalFile[]): string[] {
-  const find = finder(readList(repo));
+  const find = finder(repo, readList(repo));
   const oldPaths = new Map<string, string[]>();
   for (const { abs, path } of before.local.files) {
     oldPaths.set(abs, [...(oldPaths.get(abs) ?? []), path]);
@@ -157,15 +157,17 @@ function settle(repo: string, before: Before, isPush: boolean): void {
       `${escapeUnsafe(problem)}. Without it nomad cannot tell which files of your projects are private. Nothing was sent. Repair path-map.json in ${escapeUnsafe(repo)}, or run \`nomad pull\` once another machine has pushed a repaired one, then push again.`,
     );
   }
-  // Where git has another spelling of a file's name, the file gets the line of that name.
-  const inGit = new Set([...tracked].flatMap((path) => [path, ...foldersOf(path)]));
+  // Each line gets the spelling git has of the file, or the one here for a file that is not in git.
+  const key = pathKey(repo);
   const names = new Map(
-    files.flatMap(({ path, own }) => (own && inGit.has(path) ? [[own, path]] : [])),
+    [...files.map(({ path }) => path), ...tracked].map((path) => [key(path), path]),
   );
-  const listed = readList(repo).map((entry) => names.get(entry) ?? entry);
+  const listed = readList(repo).map((entry) =>
+    tracked.has(entry) ? entry : (names.get(key(entry)) ?? entry),
+  );
   const added = followMap(repo, before, files);
   const entries = [...new Set([...listed, ...added])];
-  const [find, findAdded] = [finder(entries), finder(added)];
+  const [find, findAdded] = [finder(repo, entries), finder(repo, added)];
   const own = new Set(entries);
   // Another machine's file of that name gets a line of its own, also while there is none here. One
   // that was in git before and has no line was shared, and may have been changed here since.

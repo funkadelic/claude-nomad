@@ -231,6 +231,7 @@ export function forgetHeld(repo: string, entries: string[], { files }: Manifest)
 export function asInGit(files: LocalFile[], tracked: Iterable<string>): LocalFile[] {
   const names = new Set([...tracked].flatMap((path) => [path, ...foldersOf(path)]));
   const known = new Map([...names].map((name) => [looseKey(name), name]));
+  const listed = new Set(files.map(({ path }) => path));
   return files.map((file) => {
     if (names.has(file.path)) return file;
     const near = [file.path, ...foldersOf(file.path).reverse()].find((at) =>
@@ -238,10 +239,16 @@ export function asInGit(files: LocalFile[], tracked: Iterable<string>): LocalFil
     );
     if (near === undefined || names.has(near)) return file;
     const path = known.get(looseKey(near))! + file.path.slice(near.length);
+    // Two names of one file that are both in the listing are hard links.
+    if (listed.has(path)) return file;
     const [here, theirs] = [file.path, path].map((one) => one.split('/'));
-    const first = here.findIndex((name, i) => name !== theirs[i]);
-    const there = join(file.abs, ...here.slice(first).fill('..'), ...theirs.slice(first));
-    return isOneFile(file.abs, there) ? { ...file, path, own: file.path } : file;
+    // Each folder too, as a link to a folder also leads to one file.
+    const isSame = here.every((name, i) => {
+      if (name === theirs[i]) return true;
+      const above = join(file.abs, ...here.slice(i).fill('..'));
+      return isOneFile(join(above, name), join(above, theirs[i]));
+    });
+    return isSame ? { ...file, path, own: file.path } : file;
   });
 }
 

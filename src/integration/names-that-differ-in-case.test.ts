@@ -1,10 +1,7 @@
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-
 import { describe, expect, it, vi } from 'vitest';
 
 import { pushUpstreamChange, pushUpstreamChanges } from '../test-support/git.ts';
+import { tmpIgnoresCase } from '../test-support/ignores-case.ts';
 import {
   a,
   both,
@@ -23,18 +20,7 @@ import {
 // Each case chains several real nomad, git and gitleaks subprocesses (as with execFileSync).
 vi.setConfig({ testTimeout: 180_000, hookTimeout: 90_000 });
 
-/** Whether the disk of the temp folder ignores case, as on native Windows and macOS. */
-const ignoresCase = ((): boolean => {
-  const dir = mkdtempSync(join(tmpdir(), 'nomad-case-'));
-  try {
-    writeFileSync(join(dir, 'a'), '');
-    return existsSync(join(dir, 'A'));
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-})();
-
-describe.skipIf(!canPush || !ignoresCase)('a private file on a disk that ignores case', () => {
+describe.skipIf(!canPush || !tmpIgnoresCase)('a private file on a disk that ignores case', () => {
   useTwoHosts(() => {
     pushUpstreamChange(origin, tmp, '.gitignore', '*.private\n', 'rule');
     nomad(a, ['pull']);

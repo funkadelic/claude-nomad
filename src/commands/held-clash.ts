@@ -74,6 +74,16 @@ function clashOf(repo: string, held: LocalFile[], tree: Tree): LocalFile[] {
   return clash.filter(({ path }) => !safe.has(path));
 }
 
+/** `found` as the disk spells the files now. The list can have git's spelling, or an earlier one. */
+function asSpelledHere(repo: string, found: LocalFile[], tree: Tree): LocalFile[] {
+  if (found.length === 0) return found;
+  const byPath = new Map(found.map((file) => [file.path, file]));
+  for (const file of localFiles(repo, new Set(tree.keys())).files) {
+    if (byPath.has(file.path)) byPath.set(file.path, file);
+  }
+  return [...byPath.values()];
+}
+
 /** Stop and name `files`. `next` says how to replace the other version. */
 function stop(files: LocalFile[], next: string): never {
   const what = files.length === 1 ? 'a private file here' : `${files.length} private files here`;
@@ -102,14 +112,7 @@ export function stopAtClash(repo: string): void {
     const tree = treeOf(repo);
     // In git, only a line of its own makes a file private: the rest of its folder can be shared.
     const held = heldFiles(repo, list).filter(({ path }) => !tree.has(path) || list.includes(path));
-    const found = clashOf(repo, held, tree);
-    if (found.length === 0) return found;
-    // The list has git's spelling of a name. The message needs the one the user sees, too.
-    const byPath = new Map(found.map((file) => [file.path, file]));
-    for (const file of localFiles(repo, new Set(tree.keys())).files) {
-      if (byPath.has(file.path)) byPath.set(file.path, file);
-    }
-    return [...byPath.values()];
+    return asSpelledHere(repo, clashOf(repo, held, tree), tree);
   });
   if (clash.length === 0) return;
   stop(clash, `delete its line in ${escapeUnsafe(listPath(repo))}, then push again.`);
@@ -156,7 +159,7 @@ export function clearTheWay(repo: string, isPush: boolean, ts: string): void {
       near.map(({ path }) => path),
     );
     const originals = new Map(found.map(({ path, abs }) => [path, abs]));
-    const find = finder(list);
+    const find = finder(repo, list);
     const isListed = ({ path, own = path }: LocalFile): boolean => find(own) !== undefined;
     const isSpare = (file: LocalFile): boolean => {
       const original = originals.get(file.path);
@@ -179,7 +182,7 @@ export function clearTheWay(repo: string, isPush: boolean, ts: string): void {
     );
     const only = [...clash.filter(isLeft), ...equal.filter(({ path }) => !hidden.has(path))];
     const held = isPush ? [] : heldFiles(repo, list).filter(({ path }) => !head.has(path));
-    return [...clashOf(repo, asInGit(held, tree.keys()), tree), ...only];
+    return asSpelledHere(repo, [...clashOf(repo, asInGit(held, tree.keys()), tree), ...only], tree);
   });
   if (stopAt.length === 0) return;
   // The list would get its line again, as the rule that hides the file can still be here.

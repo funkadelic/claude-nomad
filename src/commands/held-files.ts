@@ -24,7 +24,8 @@ import {
 } from '../core/utils.ts';
 import { escapeUnsafe } from '../sync/settings-classify.ts';
 import { nameList } from '../sync/synced-report.ts';
-import { heldFiles, inGitForm, trackedFiles } from './local-copies.ts';
+import { heldFiles, trackedFiles } from './local-copies.ts';
+import { pathKey, twinsIn } from './path-key.ts';
 import { notingStaged } from './save-staged.ts';
 
 /** Run a git command that stages files, with `input` on its stdin. */
@@ -77,10 +78,11 @@ const toLine = (path: string): string =>
 export const bare = (path: string): string => path.replace(/\/$/, '');
 
 /** A function that finds which of `entries` a repo path is, or is inside. The outermost one wins. */
-export function finder(entries: string[]): (path: string) => string | undefined {
-  const byPath = new Map(entries.map((entry) => [inGitForm(bare(entry)), entry]));
+export function finder(repo: string, entries: string[]): (path: string) => string | undefined {
+  const key = pathKey(repo);
+  const byPath = new Map(entries.map((entry) => [key(bare(entry)), entry]));
   return (path) => {
-    const parts = inGitForm(bare(path)).split('/');
+    const parts = key(bare(path)).split('/');
     const at = parts.findIndex((_, i) => byPath.has(parts.slice(0, i + 1).join('/')));
     return at < 0 ? undefined : byPath.get(parts.slice(0, at + 1).join('/'));
   };
@@ -121,7 +123,7 @@ export function writeList(repo: string, entries: string[]): void {
   if (entries.length === 0) return rmSync(path, { force: true });
   mkdirSync(dirname(path), { recursive: true });
   const tmp = `${path}.tmp.${process.pid}`;
-  const find = finder(entries);
+  const find = finder(repo, entries);
   const isInner = (entry: string): boolean => find(entry) !== entry;
   const tracked = entries.some(isInner) ? trackedFiles(repo) : new Set<string>();
   const outer = [...new Set(entries)].filter((entry) => !isInner(entry) || tracked.has(entry));
@@ -138,7 +140,7 @@ export function readPushStatus(repo: string, env?: Env): PushStatus {
       return { status, paths: [], entries: [] };
     }
     const status = gitStatusPorcelainZ(repo, { untrackedAll: true, noRenames: true, env });
-    const find = finder(list);
+    const find = finder(repo, list);
     const paths: string[] = [];
     const entries = new Set<string>();
     const others = status.split('\0').filter((record) => {
@@ -201,7 +203,9 @@ function addAll(repo: string, run: RunGit, env: Env): void {
   if (staged.length > 0) {
     run(['--literal-pathspecs', 'rm', '--cached', '-q', '-f', ...fromStdin], staged.join('\0'));
   }
-  const others = foldHeld(entries, held, tracked).map((path) => `:(top,exclude,literal)${path}`);
+  const others = foldHeld(finder(repo, entries), entries, held, tracked).map(
+    (path) => `:(top,exclude,literal)${path}`,
+  );
   run(['add', '-A', ...fromStdin], ['.', ...others].join('\0'));
 }
 
@@ -209,8 +213,12 @@ function addAll(repo: string, run: RunGit, env: Env): void {
  * What to leave out of `git add`: a list entry as a whole, as git is slow with thousands of paths,
  * or its held files one by one if it also has files in git, whose changes must go out.
  */
-function foldHeld(entries: string[], held: Set<string>, tracked: string[]): string[] {
-  const find = finder(entries);
+function foldHeld(
+  find: ReturnType<typeof finder>,
+  entries: string[],
+  held: Set<string>,
+  tracked: string[],
+): string[] {
   // Git would not find an entry with another form of an accent than its own.
   const isRespelled = (path: string): boolean => !`${path}/`.startsWith(`${bare(find(path)!)}/`);
   const mixed = new Set([
@@ -227,18 +235,28 @@ function foldHeld(entries: string[], held: Set<string>, tracked: string[]): stri
 export function wouldHold(repo: string, paths: string[]): string[] {
   const list = readList(repo);
   if (list.length === 0) return [];
-  const find = finder(list);
-  const tracked = orStop(repo, () => trackedFiles(repo));
-  return paths.filter((path) => find(path) !== undefined && !tracked.has(path));
+  const [find, key] = [finder(repo, list), pathKey(repo)];
+  const tracked = new Set([...orStop(repo, () => trackedFiles(repo))].map(key));
+  return paths.filter((path) => find(path) !== undefined && !tracked.has(key(path)));
 }
 
 /** The list entries that hold files here which push has not copied into the sync repo yet. */
 function heldHere(repo: string): string[] {
   const list = readList(repo);
   if (list.length === 0) return [];
-  const find = finder(list);
+  const find = finder(repo, list);
   const paths = orStop(repo, () => heldFiles(repo, list)).map(({ path }) => path);
   return wouldHold(repo, paths).map((path) => find(path)!);
+}
+
+/** Name the files in git of which this disk can only have one version. */
+export function reportTwins(repo: string): void {
+  const twins = orStop(repo, () => twinsIn(repo));
+  if (twins.length === 0) return;
+  warn(
+    `the sync repo has ${twins.length} files whose names differ only in upper and lower case: ${nameList(twins)}. This disk has one file for them, so only one version is here, and a push from here can replace another version with it. ` +
+      'On a machine that has all of them, rename or delete all but one, then push there',
+  );
 }
 
 /** Name the held files and say how to share them. A dry run copies nothing, so it looks here too. */
