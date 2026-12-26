@@ -82,15 +82,22 @@ Good to know:
   text. That can break the line's JSON. The backup has the original.
 - A secret of several lines, such as a private key, leaves empty lines behind. The lines after it
   keep their numbers, so your allow entries for them still work.
-- Afterwards nomad scans each file it redacted again, and searches the whole session for the values
-  it replaced. If one is still there, for example encoded, or an API key without its name next to
-  it, redact exits with an error and lists the file, line and rule. Remove those yourself, then run
-  `nomad push --full-scan`. **The next push sends any copy that gitleaks does not see, if it is
-  still there.** Values shorter than 8 characters are not searched for. Neither are values of 40
-  lowercase hex digits that only the `sourcegraph-access-token` rule found, because that rule also
-  reports Git commit hashes. Redact replaces such a value everywhere in the file it was found in. A
-  real key can look like that too, so if the value was a key, search the other files for it
-  yourself.
+- Before it changes anything, redact searches the session, and the other files your next push can
+  send, for copies of the secret that gitleaks does not see: an API key without its name next to it,
+  or the secret in base64 or hex with other text right before it. If there is one, redact changes
+  nothing, exits with an error and lists the file, line and rule, so that push keeps stopping on the
+  secret. Remove those copies yourself, wait 5 minutes, then redact again. If the secret is not a
+  real one, allow it instead.
+- **Copies in another encoding are not found**, such as percent encoding, base64 in base64, base64
+  broken over several lines, or a compressed file. So replace every real secret that nomad finds with
+  a new one at its provider.
+- Values shorter than 8 characters are not searched for. Neither are values of 40 lowercase hex
+  digits that only the `sourcegraph-access-token` rule found, because that rule also reports Git
+  commit hashes. Redact replaces such a value everywhere in the file it was found in. A real key can
+  look like that too, so if the value was a key, search the other files for it yourself.
+- Redact does not replace a secret that is encoded. Afterwards nomad scans each file it redacted
+  again. If a secret is still there, redact exits with an error and lists the file, line and rule.
+  Remove it yourself, then run `nomad push --full-scan`.
 - It also exits with an error if that second scan fails. To redact again, wait 5 minutes first.
 - Redact refuses a transcript that is a symbolic link, because the backup would hold only the link.
 - With `--rule`, only secrets of that rule count. Others stay in the file, and push still stops on
@@ -206,19 +213,23 @@ too. Anything it replaces is in `~/.cache/claude-nomad/backup/<timestamp>/`.
 Otherwise nomad scans again, and pushes when the scan is clean. If it finds something new, it asks
 again.
 
-After Redact, also with `--redact-all`, push searches the files it is about to send for the values
-it replaced, apart from those that [`nomad redact`](#nomad-redact) does not search for either. If a
-copy is left that gitleaks does not see, push stops with exit code 5 and names the file and line. If
-push stops for another reason, it adds this to the message. Remove the copies.
+Before Redact, also with `--redact-all`, push searches the files it is about to send for copies of the
+secrets that gitleaks does not see, in the same way as [`nomad redact`](#nomad-redact). If there is
+one, push carries out none of your choices, stops with exit code 5 and names the file and line. It
+does so every time until you remove the copy, or allow the secret because it is not a real one. Drop
+session is no way around this: when the copy is in another file, the push then sends it. **Copies
+in other encodings are not found, so replace every real secret that nomad finds with a new one.**
 
-**The next push does not know these values any more, and sends the copies that are still there.** So
-a script must not just run `nomad push --redact-all` again when it exits with 5.
+After Redact it searches the files once more for plain copies. That finds one only if a file changed
+in the meantime. The next push does not know these values any more, so remove such a copy before you
+push again.
 
 Without a terminal there is no menu, and the push stops. These flags work without one:
 
 - `nomad push --redact-all` redacts every finding, after a backup. If it cannot redact one of them
   (for example a secret in a settings file, or a session in use), it stops before changing
-  anything. If redacting fails later on, some files can already be redacted; their backups have the
+  anything. It also changes nothing when there is a copy that gitleaks does not see. If redacting
+  fails later on, some files can already be redacted; their backups have the
   originals.
 - `nomad push --allow <rule>` allows every finding of one gitleaks rule, such as `generic-api-key`.
 - `nomad push --allow-all` allows every current finding.

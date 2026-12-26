@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -826,6 +827,7 @@ describe('cmdRedact standalone (scan DI)', () => {
     originalHome = process.env.HOME;
     originalNomadHost = process.env.NOMAD_HOST;
     testHome = mkdtempSync(join(tmpdir(), 'nomad-redact-scan-'));
+    execFileSync('git', ['init', '-q', testHome]);
     process.env.NOMAD_REPO = testHome;
     process.env.HOME = testHome;
     process.env.NOMAD_HOST = 'test-host';
@@ -1313,6 +1315,7 @@ describe('cmdRedact: subagent-only secret is redacted', () => {
     originalHome = process.env.HOME;
     originalNomadHost = process.env.NOMAD_HOST;
     testHome = mkdtempSync(join(tmpdir(), 'nomad-redact-subagent-'));
+    execFileSync('git', ['init', '-q', testHome]);
     process.env.NOMAD_REPO = testHome;
     process.env.HOME = testHome;
     process.env.NOMAD_HOST = 'test-host';

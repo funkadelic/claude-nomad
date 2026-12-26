@@ -52,7 +52,7 @@ import { sessionIdFromFinding } from './seams.ts';
  * @param repo Resolved repo home path for this invocation.
  * @returns The staged project dir, or null when the path maps to no host.
  */
-function resolveStagedDir(
+export function resolveStagedDir(
   localPath: string,
   map: PathMap,
   claude: string,

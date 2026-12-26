@@ -1,0 +1,150 @@
+/**
+ * Looks for copies that a redaction would leave behind unseen, before it changes anything. Once the
+ * text that gitleaks does see is gone, nothing would stop a push from sending such a copy.
+ */
+
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+
+import { hitsIn, type Hit, notAllowed, plainForms } from './copies.ts';
+import { applyRedactions, type RedactFinding, secretOf } from './core.ts';
+import type { DirtyFile } from './subtree.ts';
+import type { Finding, ScanFn } from '../push/gitleaks.scan.ts';
+
+/** A file that a push can send. */
+export type Place = {
+  path: string;
+  /** Repo path push stages it at. */
+  stagedRel: string;
+  /** Whether Redact is to rewrite it. */
+  isRedacted: boolean;
+  /** Whether push asks about a finding in it (default: about all). */
+  isAsked?: (f: Finding) => boolean;
+};
+
+/**
+ * Split a scan in two, so that a file is not scanned again when it is redacted right after the check:
+ * `look` always scans, and `scan` uses up what `look` found for the same content.
+ */
+export function scanOnce(real: ScanFn): { look: ScanFn; scan: ScanFn } {
+  const kept = new Map<string, Finding[] | null>();
+  const keyOf = (path: string, stagedRel?: string): string | undefined => {
+    try {
+      const hash = createHash('sha256').update(readFileSync(path)).digest('hex');
+      return `${path}\0${stagedRel}\0${hash}`;
+    } catch {
+      return undefined;
+    }
+  };
+  return {
+    look: (path, opts) => {
+      const key = keyOf(path, opts?.stagedRel);
+      const found = real(path, opts);
+      if (key !== undefined) kept.set(key, found);
+      return found;
+    },
+    scan: (path, opts) => {
+      const key = kept.size === 0 ? undefined : keyOf(path, opts?.stagedRel);
+      const found = key === undefined ? undefined : kept.get(key);
+      if (key === undefined || found === undefined) return real(path, opts);
+      kept.delete(key);
+      return found;
+    },
+  };
+}
+
+/** How gitleaks read a secret; `other` for what cannot be matched to a copy found here. */
+function encodingOf({ Tags = [] }: Finding): string | undefined {
+  const kinds = Tags.filter((tag) => tag.startsWith('decoded:'));
+  if (kinds.length === 0) return undefined;
+  const isOnce = kinds.length === 1 && Tags.includes('decode-depth:1');
+  return isOnce ? kinds[0].slice('decoded:'.length) : 'other';
+}
+
+/**
+ * How many copies like `hit` gitleaks reports on its line. A second rule reports the same ones. A
+ * copy of an encoded text counts as reported when gitleaks finds a secret by decoding it.
+ */
+function timesSeen(hit: Hit, seen: readonly Finding[]): number {
+  const value = secretOf(hit);
+  const forms = plainForms(value);
+  const isSame = (f: Finding): boolean => {
+    const encoding = encodingOf(f);
+    if (encoding === hit.Encoding) return forms.has(secretOf(f));
+    return hit.Encoding === undefined && hitsIn(value, [f]).some((h) => h.Encoding === encoding);
+  };
+  const times = new Map<string, number>();
+  for (const f of seen) {
+    if (f.StartLine !== hit.StartLine || !isSame(f)) continue;
+    times.set(f.RuleID, (times.get(f.RuleID) ?? 0) + 1);
+  }
+  return Math.max(0, ...times.values());
+}
+
+/**
+ * What a redaction takes out of a file: the findings of `rule`, and those that go with them because
+ * they are the same text read in another way.
+ */
+function targetsIn(own: readonly Finding[], after: string, rule: string | undefined): Finding[] {
+  const lines = new Set(own.filter((f) => f.RuleID === rule).map((f) => f.StartLine));
+  return own.filter(
+    (f) =>
+      rule === undefined ||
+      f.RuleID === rule ||
+      (lines.has(f.StartLine) && !after.includes(f.Match)),
+  );
+}
+
+/**
+ * The copies of the secrets to redact that would stay, and that gitleaks does not see. Changes nothing.
+ *
+ * @param places The files to redact, and the others that can hold a copy.
+ * @param scan Scan function that reports real values.
+ * @param opts.rule The only rule to redact, if there is one.
+ * @param opts.others More files that can hold a copy, listed only when there is something to redact.
+ * @returns The files with such copies.
+ * @throws When a file cannot be read.
+ */
+export function hiddenCopies(
+  places: readonly Place[],
+  scan: ScanFn,
+  { rule, others = () => [] }: { rule?: string; others?: () => readonly Place[] } = {},
+): (Place & DirtyFile)[] {
+  const read = (path: string): string => readFileSync(path, 'utf8');
+  const targets: RedactFinding[] = [];
+  const known = new Map<Place, { own: Finding[]; after: string }>();
+  for (const place of places.filter((p) => p.isRedacted)) {
+    const { path, stagedRel } = place;
+    // When this scan fails, Redact changes nothing in the file either.
+    const own = scan(path, { stagedRel }) ?? [];
+    if (own.length === 0) continue;
+    const mine = own.filter((f) => rule === undefined || f.RuleID === rule);
+    const after = applyRedactions(read(path), mine, path.endsWith('.jsonl'));
+    targets.push(...targetsIn(own, after, rule));
+    known.set(place, { own, after });
+  }
+  if (targets.length === 0) return [];
+  return [...places, ...others()].flatMap((place) => {
+    const text = read(place.path);
+    const before = hitsIn(text, targets);
+    if (before.length === 0) return [];
+    const { path, stagedRel, isAsked = () => true } = place;
+    const { own, after } = known.get(place) ?? {
+      own: scan(path, { stagedRel }) ?? [],
+      after: text,
+    };
+    const seen = own.filter(isAsked);
+    const hidden = hitsIn(after, targets).filter((hit) => {
+      const all = before.find(
+        (b) =>
+          b.StartLine === hit.StartLine &&
+          b.Encoding === hit.Encoding &&
+          secretOf(b) === secretOf(hit),
+      );
+      return all === undefined || all.times > timesSeen(hit, seen);
+    });
+    if (hidden.length === 0) return [];
+    const findings = notAllowed(hidden, Buffer.from(after), stagedRel);
+    return findings.length > 0 ? [{ ...place, findings }] : [];
+  });
+}

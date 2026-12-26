@@ -4,6 +4,8 @@ import { dirname, join } from 'node:path';
 import { backupBase, claudeHome, HOST, repoHome, type PathMap } from '../../core/config.ts';
 import { copiesIn, listPlaces, NEXT_PUSH, recheckSession } from './copies.ts';
 import { applyRedactions, isEachLocated } from './core.ts';
+import { scanOnce } from './hidden.ts';
+import { hiddenNote } from './outgoing.ts';
 import {
   applySubtreeRedactions,
   type DirtyFile,
@@ -146,13 +148,25 @@ function resolveRedactFindings(
 const listFindings = (files: readonly DirtyFile[]): string =>
   files.map((e) => listPlaces(e.path, e.findings)).join('\n');
 
+/** Refuse to redact a session when a copy is in the way; see {@link hiddenNote}. */
+function assertNoneHidden(id: string, note: string): void {
+  if (note !== '') {
+    throw new NomadFatal(`did not redact session ${id}, so nothing was changed: ${note}`);
+  }
+}
+
 /** What a dry run would do, and the files where a secret can be left. */
 function reportDryRun(
   id: string,
   total: number,
   dirty: readonly DirtyFile[],
   files: readonly string[],
+  note: string,
 ): void {
+  if (note !== '') {
+    warn(`nomad would not redact session ${id}: ${note}`);
+    return;
+  }
   log(`dry-run: would redact ${total} finding(s) in session ${id}\n${listFindings(dirty)}`);
   const targets = dirty.flatMap((e) => e.findings);
   const unsure = files.filter((path) => {
@@ -229,14 +243,15 @@ function reportError(id: string, err: unknown, saved: string | undefined): void 
  *
  * @param opts Session id, optional rule filter, optional dry-run, optional pre-supplied findings.
  * @param nowMs Injectable clock (default: `Date.now`).
- * @param scan Injectable scan function (default: `scanFile`).
+ * @param scanReal Injectable scan function (default: `scanFile`).
  */
 export function cmdRedact(
   opts: RedactOpts,
   nowMs: () => number = Date.now,
-  scan: ScanFn = scanFile,
+  scanReal: ScanFn = scanFile,
 ): void {
   const { id, rule, dryRun = false, findings: rawFindings } = opts;
+  const { look, scan } = scanOnce(scanReal);
 
   if (id.length === 0 || id.length > 128 || !/^[A-Za-z0-9_-]+$/.test(id)) {
     fail(`invalid session id: ${id}`);
@@ -272,6 +287,10 @@ export function cmdRedact(
       process.exitCode = EXIT.GENERIC_FAILURE;
       return;
     }
+
+    const files = [localPath, ...subtreeFiles];
+    const note = hiddenNote(id, files, stagedDir, look, rule);
+    if (!dryRun) assertNoneHidden(id, note);
 
     const mainRel = join(stagedDir, `${id}.jsonl`);
     const mainFindings = resolveRedactFindings(localPath, rawFindings, rule, scan, mainRel);
@@ -312,7 +331,7 @@ export function cmdRedact(
     }
 
     if (dryRun) {
-      reportDryRun(id, totalCount, dirty, [localPath, ...subtreeFiles]);
+      reportDryRun(id, totalCount, dirty, files, note);
       return;
     }
 

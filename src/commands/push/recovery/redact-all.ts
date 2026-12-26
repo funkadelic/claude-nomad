@@ -101,6 +101,7 @@ function redactAllOne(
  * @param nowMs Injectable clock.
  * @param scan Injectable scan function for `applyRedact` (default: `scanFile`).
  * @param rewrites Collects the local session files that were rewritten.
+ * @param check Last check before any file is changed; throws to stop.
  */
 export function redactAllFindings(
   findings: Finding[],
@@ -109,6 +110,7 @@ export function redactAllFindings(
   nowMs: () => number,
   scan: ScanFn = scanFile,
   rewrites?: Rewrites,
+  check?: () => void,
 ): void {
   const refusals: string[] = [];
   const preflighted = new Set<string>();
@@ -128,6 +130,7 @@ export function redactAllFindings(
     );
   }
 
+  check?.();
   const tried = new Set<string>();
   for (const f of findings) {
     const dedupeKey = redactAllDedupeKey(f);

@@ -26,71 +26,125 @@ export const NEXT_PUSH =
 /** One line for each finding: its file, line and rule, never the secret. */
 export function listPlaces(path: string, findings: readonly RedactFinding[]): string {
   const name = escapeUnsafe(path);
-  const rows = findings
-    .slice(0, MAX_LISTED)
-    .map((f) => `  ${name}  line ${f.StartLine} [${escapeUnsafe(f.RuleID)}]`);
+  const rows = findings.slice(0, MAX_LISTED).map(({ StartLine, RuleID, Encoding }) => {
+    const as = Encoding === undefined ? '' : ` in ${Encoding}`;
+    return `  ${name}  line ${StartLine} [${escapeUnsafe(RuleID)}]${as}`;
+  });
   const more = findings.length - rows.length;
   return [...rows, ...(more > 0 ? [`  ${name}  and ${more} more`] : [])].join('\n');
 }
 
-/**
- * A value as it can stand in a file: as reported, and with one level of JSON escapes more or less.
- * None when it is too short, not counting escapes.
- */
-function formsOf(value: string): Set<string> {
+/** The plain forms of a value: as reported, and with one level of JSON escapes more or less. */
+export function plainForms(value: string): Set<string> {
   const forms = new Set([value, JSON.stringify(value).slice(1, -1)]);
   try {
     forms.add(String(JSON.parse(`"${value}"`)));
   } catch {
     // Not a value with JSON escapes.
   }
-  return [...forms].some((form) => form.length < MIN_LENGTH) ? new Set() : forms;
+  return forms;
 }
 
-/** The numbers of the lines on which `form` starts, each once. */
-function linesWith(text: string, form: string): Set<number> {
-  const lines = new Set<number>();
-  let line = 1;
-  let from = 0;
-  for (let at = text.indexOf(form); at !== -1; at = text.indexOf(form, at + 1)) {
-    line += text.slice(from, at).split('\n').length - 1;
-    from = at;
-    lines.add(line);
-  }
-  return lines;
+/**
+ * The part of the base64 text of `value` that is the same whatever stands around it, for each of the
+ * three places where it can start.
+ */
+function base64Of(value: string): string[] {
+  return [0, 1, 2].flatMap((shift) => {
+    const bytes = Buffer.concat([Buffer.alloc(shift), Buffer.from(value)]);
+    const text = bytes.toString('base64');
+    const part = text.slice(Math.ceil((shift * 8) / 6), Math.floor((bytes.length * 8) / 6));
+    return [part, part.replaceAll('+', '-').replaceAll('/', '_')];
+  });
 }
+
+type Encoding = 'base64' | 'hex' | undefined;
+
+/**
+ * A value as it can stand in a file: plain, or in base64 or hex. None when it is too short, not
+ * counting escapes. The base64 part of the shortest value has 10 characters, too many to match other
+ * text by chance.
+ */
+function formsOf(value: string): Map<string, Encoding> {
+  const forms = [...plainForms(value)];
+  if (forms.some((form) => form.length < MIN_LENGTH)) return new Map();
+  const hex = forms.map((form) => Buffer.from(form).toString('hex'));
+  return new Map<string, Encoding>([
+    ...forms.flatMap(base64Of).map((form) => [form, 'base64'] as const),
+    ...[...hex, ...hex.map((form) => form.toUpperCase())].map((form) => [form, 'hex'] as const),
+    ...forms.map((form) => [form, undefined] as const),
+  ]);
+}
+
+/** Copies of one value on one line in one encoding, and how many there are. */
+export type Hit = RedactFinding & { times: number };
 
 /**
  * Find the values of `targets` in a text, apart from what nomad put in place of a secret. Possible
  * Git commit hashes are not looked for.
  *
- * @param text Redacted text.
- * @param targets The findings that were to go.
- * @returns One finding for each value and line.
+ * @param text The text.
+ * @param targets The findings whose values to look for.
  */
-export function copiesIn(text: string, targets: readonly RedactFinding[]): RedactFinding[] {
-  const plain = text.replace(/\[REDACTED:[^\]\r\n]*\]/g, (token) => '\0'.repeat(token.length));
+export function hitsIn(text: string, targets: readonly RedactFinding[]): Hit[] {
+  const byForm = new Map<string, { f: RedactFinding; Encoding: Encoding }[]>();
   const byValue = new Map(targets.filter((f) => !isMaybeCommit(f)).map((f) => [secretOf(f), f]));
-  return [...byValue].flatMap(([value, f]) => {
-    const lines = new Set([...formsOf(value)].flatMap((form) => [...linesWith(plain, form)]));
-    return [...lines].sort((a, b) => a - b).map((StartLine) => ({ ...f, StartLine }));
-  });
+  for (const [value, f] of byValue) {
+    for (const [form, Encoding] of formsOf(value)) {
+      byForm.set(form, [...(byForm.get(form) ?? []), { f, Encoding }]);
+    }
+  }
+  if (byForm.size === 0) return [];
+  const plain = text.replace(/\[REDACTED:[^\]\r\n]*\]/g, (token) => '\0'.repeat(token.length));
+  // One pass for all forms, as there can be many. Their starts only: a pattern can get too large.
+  const starts = new Set([...byForm.keys()].map((form) => form.slice(0, 32)));
+  const code = (c: string): string => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`;
+  const anyStart = new RegExp(
+    [...starts].map((form) => form.replace(/[^A-Za-z0-9]/g, code)).join('|'),
+    'g',
+  );
+  const hits = new Map<string, Hit>();
+  let line = 1;
+  let from = 0;
+  for (let m = anyStart.exec(plain); m !== null; m = anyStart.exec(plain)) {
+    const at = m.index;
+    anyStart.lastIndex = at + 1;
+    line += plain.slice(from, at).split('\n').length - 1;
+    from = at;
+    for (const [form, uses] of byForm) {
+      if (!plain.startsWith(form, at)) continue;
+      for (const { f, Encoding } of uses) {
+        const key = `${line}\0${Encoding}\0${secretOf(f)}`;
+        const times = (hits.get(key)?.times ?? 0) + 1;
+        hits.set(key, { ...f, StartLine: line, Encoding, times });
+      }
+    }
+  }
+  return [...hits.values()];
 }
 
 /**
- * {@link copiesIn} for a file, without the lines where an allow entry covers the same rule.
+ * The plain {@link hitsIn}, one for each value and line, for a look at files that were redacted.
+ * Encoded copies are looked for before that, see `hidden.ts`.
  *
- * @param bytes The content of the redacted file.
- * @param stagedRel Repo path push stages it at.
+ * @param text Redacted text.
  * @param targets The findings that were to go.
  */
-export function copiesLeft(
+export function copiesIn(text: string, targets: readonly RedactFinding[]): RedactFinding[] {
+  const hits = hitsIn(text, targets).filter((hit) => hit.Encoding === undefined);
+  return [...new Set(targets.map(secretOf))].flatMap((value) =>
+    hits.filter((hit) => secretOf(hit) === value),
+  );
+}
+
+/** `found` without the lines where an allow entry covers the same rule. */
+export function notAllowed<T extends RedactFinding>(
+  found: readonly T[],
   bytes: Buffer,
   stagedRel: string,
-  targets: readonly RedactFinding[],
-): RedactFinding[] {
+): T[] {
   const file = stagedRel.replaceAll('\\', '/');
-  const found = copiesIn(bytes.toString(), targets).map((f): Finding => ({
+  const asFindings = found.map((f): Finding & T => ({
     ...f,
     File: file,
     EndLine: f.StartLine,
@@ -100,12 +154,25 @@ export function copiesLeft(
   }));
   const repo = repoHome();
   return withoutAllowed(
-    found,
+    asFindings,
     repo,
     textsFrom(() => bytes),
     textsInGit(repo, 'HEAD'),
-  );
+  ) as (Finding & T)[];
 }
+
+/**
+ * {@link copiesIn} for a file, without what is {@link notAllowed}.
+ *
+ * @param bytes The content of the redacted file.
+ * @param stagedRel Repo path push stages it at.
+ * @param targets The findings that were to go.
+ */
+export const copiesLeft = (
+  bytes: Buffer,
+  stagedRel: string,
+  targets: readonly RedactFinding[],
+): RedactFinding[] => notAllowed(copiesIn(bytes.toString(), targets), bytes, stagedRel);
 
 /**
  * Look for what was redacted in every file of a session: with a new scan of each redacted file, and

@@ -8,6 +8,8 @@ export type RedactFinding = {
   RuleID: string;
   /** Secret inside `Match`. Only a nonempty `Secret` found exactly once in `Match` narrows the replacement; otherwise the whole `Match` (key name and quotes included) is replaced. */
   Secret?: string;
+  /** For a copy that nomad found, how it is encoded. */
+  Encoding?: string;
 };
 
 /** The secret of a finding, or all of the matched text when the report has no secret. */

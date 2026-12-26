@@ -73,6 +73,8 @@ export type Finding = {
    * when `Secret`/`Match` are redacted. Absent on older gitleaks reports.
    */
   Entropy?: number;
+  /** Tags of the rule, and for an encoded secret `decoded:<encoding>` and `decode-depth:<n>`. */
+  Tags?: readonly string[];
   /** Hash of the lines the finding is on, added by nomad (`allow-entries.ts`). Absent when they could not be read. */
   TextHash?: string;
 };
@@ -115,6 +117,7 @@ export function toFinding(entry: unknown): Finding | null {
     Description: typeof e.Description === 'string' ? e.Description : undefined,
     Secret: typeof e.Secret === 'string' ? e.Secret : undefined,
     Entropy: Number.isFinite(e.Entropy) ? (e.Entropy as number) : undefined,
+    Tags: Array.isArray(e.Tags) ? e.Tags.map(str) : undefined,
   };
 }
 

@@ -37,7 +37,9 @@ import {
 import { noteScanned } from './allow-gate.ts';
 import { redactBlocker } from './by-hand.ts';
 import { assertNoCopies, notingScan, withCopies } from './copies-left.ts';
+import { assertNoHiddenCopies } from './hidden.ts';
 import { stageAll } from '../../held-files.ts';
+import { scanOnce } from '../../redact/hidden.ts';
 import { redactAllFindings } from './redact-all.ts';
 import { EXIT } from '../../../core/exit-codes.ts';
 import type { Finding, ScanFn } from '../gitleaks.scan.ts';
@@ -237,10 +239,11 @@ export async function resolveLeakFindings(
   deps: RecoveryDeps = {},
 ): Promise<LeakVerdict> {
   const redacted = new Map<string, Finding>();
-  const scan = notingScan(deps.scan ?? scanFile, redacted);
+  const once = scanOnce(deps.scan ?? scanFile);
+  const scan = notingScan(once.scan, redacted);
   let clean: LeakVerdict;
   try {
-    clean = await recoverFromLeak(verdict, ts, map, { ...deps, scan });
+    clean = await recoverFromLeak(verdict, ts, map, { ...deps, scan, look: once.look });
   } catch (err) {
     throw withCopies(err, repoHome(), map, [...redacted.values()]);
   }
@@ -264,14 +267,14 @@ export async function resolveLeakFindings(
  * @param verdict The current leak verdict from `scanPushVerdict`.
  * @param ts Backup timestamp created at the start of this push run.
  * @param map Parsed `path-map.json` for session path resolution.
- * @param deps The single-file scan, and optional dependency overrides for testing.
+ * @param deps The single-file scan, `look` for the check before Redact, and optional dependency overrides for testing.
  * @returns The final clean `LeakVerdict` after all findings are resolved.
  */
 async function recoverFromLeak(
   verdict: LeakVerdict,
   ts: string,
   map: PathMap,
-  deps: RecoveryDeps & { scan: ScanFn },
+  deps: RecoveryDeps & { scan: ScanFn; look: ScanFn },
 ): Promise<LeakVerdict> {
   const {
     isTTYCheck = isTTY,
@@ -281,6 +284,7 @@ async function recoverFromLeak(
     allowRule,
     makePrompt: makePromptFn = makeRealPrompt,
     scan,
+    look,
     rewrites,
     printLegend = printRecoveryLegend,
   } = deps;
@@ -294,7 +298,9 @@ async function recoverFromLeak(
   let current = verdict;
 
   if (redactAll) {
-    redactAllFindings(current.findings, ts, map, nowMs, scan, rewrites);
+    redactAllFindings(current.findings, ts, map, nowMs, scan, rewrites, () =>
+      assertNoHiddenCopies(current.findings, current.findings, map, look),
+    );
     return applyThenRescan(scanVerdict, repo);
   }
 
@@ -347,6 +353,9 @@ async function recoverFromLeak(
       });
     }
 
+    // Before any choice is carried out: a dropped session is not in the push any more.
+    const toRedact = current.findings.filter((f) => actions.get(findingKey(f)) === 'redact');
+    assertNoHiddenCopies(toRedact, current.findings, map, look);
     const opts = { ts, map, nowMs, repo, scan, rewrites, changedFiles };
     dispatchActions(current.findings, actions, opts);
     current = restageAndScan(scanVerdict, repo);
