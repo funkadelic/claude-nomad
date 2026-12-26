@@ -61,6 +61,48 @@ describe('prepareFirstPush / headResolves (real git)', () => {
     expect(() => prepareFirstPush(odd, false)).toThrow(String.raw`a\342\200\215b' log`);
   });
 
+  describe('with an empty origin and a branch that follows another remote', () => {
+    let backup: string;
+
+    beforeEach(() => {
+      backup = join(tmp, 'backup.git');
+      g(['init', '-q', '--bare', '-b', 'main', backup], tmp);
+      g(['remote', 'add', 'origin', origin], repo);
+      g(['remote', 'add', 'backup', backup], repo);
+      g(['config', 'branch.main.remote', 'backup'], repo);
+      g(['config', 'branch.main.merge', 'refs/heads/main'], repo);
+    });
+
+    it('stays on that remote when it is empty', () => {
+      g(['commit', '-q', '--allow-empty', '-m', 'chore: sync from host-a'], repo);
+      expect(prepareFirstPush(repo, false)).toBe(true);
+      expect(cfg('branch.main.remote')).toBe('backup');
+      expect(cfg('branch.main.merge')).toBe('refs/heads/main');
+    });
+
+    it('names that remote for commits nomad did not make', () => {
+      g(['commit', '-q', '--allow-empty', '-m', 'hand-made'], repo);
+      expect(() => prepareFirstPush(repo, false)).toThrow("push -u backup 'main'`");
+    });
+
+    it('leaves it to the pull when that remote has branches', () => {
+      g(['commit', '-q', '--allow-empty', '-m', 'chore: sync from host-a'], repo);
+      g(['push', '-q', backup, 'main'], repo);
+      expect(prepareFirstPush(repo, false)).toBe(false);
+      expect(cfg('branch.main.remote')).toBe('backup');
+      expect(headResolves(repo)).toBe(true);
+    });
+  });
+
+  it('uses origin for a branch that follows its address, or one on this machine', () => {
+    g(['remote', 'add', 'origin', origin], repo);
+    for (const remote of [origin, '.']) {
+      g(['config', 'branch.main.remote', remote], repo);
+      expect(prepareFirstPush(repo, false)).toBe(true);
+      expect(cfg('branch.main.remote')).toBe('origin');
+    }
+  });
+
   it("undoes nomad's own leftover commit so a retry rescans it, keeping the files", () => {
     g(['remote', 'add', 'origin', origin], repo);
     writeFileSync(join(repo, 'f'), 'x');

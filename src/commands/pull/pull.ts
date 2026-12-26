@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { assertNoAutostashConflict } from '../autostash-guard.ts';
 import { backupBase, HOST, repoHome, type PathMap } from '../../core/config.ts';
 import { dropHiddenCopies, dropUnmappedCopies } from '../../sync/synced-clean.ts';
-import { assertTracked, readForPull, remoteIsEmpty } from '../../sync/synced-state.ts';
+import { assertTracked, emptyRemote, readForPull } from '../../sync/synced-state.ts';
 import { divergenceCheckExtras } from '../../sync/extras/extras.ts';
 import {
   buildMirrorSection,
@@ -147,7 +147,7 @@ function handleWedge(repo: string, forceRemote: boolean, ts: string): boolean {
  * replace the user's own files with the empty scaffold.
  */
 function assertSomethingToPull(repo: string): void {
-  if (!remoteIsEmpty(repo)) return;
+  if (emptyRemote(repo) === undefined) return;
   die(
     'nothing has been pushed to your sync repo yet, so there is nothing to pull. Run `nomad push` first. Your files were not changed.',
   );

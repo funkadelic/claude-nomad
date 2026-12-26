@@ -101,4 +101,16 @@ describe.skipIf(!hasGitleaks())('a sync repo without a copy of the remote branch
     expect(w.inOrigin('shared/skills')).toEqual({ 'theirs/SKILL.md': 'theirs' });
     expect(gitOut(['status', '--porcelain'], w.repo)).toBe('');
   });
+
+  it('stops when the branch follows one on this machine, as nothing would be sent', () => {
+    applyFiles(claudeHome, { 'skills/mine/SKILL.md': 'mine\n' });
+    g(['config', 'branch.main.remote', '.'], w.repo);
+    const before = gitOut(['rev-parse', 'HEAD'], w.repo);
+    for (const args of [['push'], ['push', '--dry-run'], ['pull'], ['sync'], ['diff']]) {
+      const run = nomad(...args);
+      expect(run.status, args.join(' ')).toBe(1);
+      expect(run.stderr).toContain('follows a branch on this machine');
+      expect(gitOut(['rev-parse', 'HEAD'], w.repo)).toBe(before);
+    }
+  });
 });

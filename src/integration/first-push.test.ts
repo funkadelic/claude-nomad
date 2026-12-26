@@ -128,8 +128,8 @@ describe.skipIf(!hasBin('git', '--version') || !hasBin('gitleaks', 'version'))(
         expect(() => gitOut(['rev-parse', '--verify', '-q', 'HEAD'], a.repo)).toThrow();
         expect(readFileSync(join(a.repo, '.git', 'config'), 'utf8')).toBe(config);
 
-        // Another remote is configured, but the first push would switch to origin.
-        g(['config', 'branch.main.remote', join(tmp, 'elsewhere.git')], a.repo);
+        // The branch follows one on this machine, but the first push would switch to origin.
+        g(['config', 'branch.main.remote', '.'], a.repo);
         const elsewhere = readFileSync(join(a.repo, '.git', 'config'), 'utf8');
         for (const args of [['push'], ['push', '--dry-run']]) {
           const switched = runNomad(a, args);
