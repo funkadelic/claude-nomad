@@ -42,6 +42,8 @@ export type ManifestEntry = {
    * there later may never have had the file, so its absence is no deletion.
    */
   linked?: true;
+  /** Synced files only: a push wrote this entry after the pull that is still unfinished stopped. */
+  settled?: boolean;
   /** Session files only: git blob of the version that was last in sync here. */
   blob?: string;
   /** Session files only: git blob of the local file after Redact changed nothing but its secrets. */
@@ -69,6 +71,11 @@ export type Manifest = {
    * deleting one here must not delete it elsewhere.
    */
   pulled?: Record<string, ManifestEntry>;
+  /**
+   * Record of synced files only: folders a pull copies into, by `folderKey`, until one finishes. With
+   * the commits those pulls brought, and whether no pull ever finished there.
+   */
+  unfinished?: Record<string, { commits: string[]; isFirst: boolean }>;
 };
 
 /** Every file of the manifest, by absolute local path, without entries that are damaged. */

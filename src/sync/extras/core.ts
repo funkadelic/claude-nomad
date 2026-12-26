@@ -368,6 +368,14 @@ function ownedNames(map: PathMap): Set<string> {
   return new Set(['skills', 'settings.json', ...shared].map(looseKey));
 }
 
+/** A project's `.planning` as a synced folder. */
+export const planningRoot = (logical: string, localRoot: string): SyncedRoot =>
+  syncedRoot(
+    join(localRoot, '.planning'),
+    `shared/extras/${logical}/.planning`,
+    extrasDenySet('.planning'),
+  );
+
 /** A project's `.claude` as a synced folder. */
 export function claudeExtraRoot(logical: string, localRoot: string, map: PathMap): SyncedRoot {
   const repo = `shared/extras/${logical}/.claude`;

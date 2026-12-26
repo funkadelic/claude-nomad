@@ -16,6 +16,7 @@ import { reportRemovals } from './synced-report.ts';
 import { hasRealFolder, recordKey, syncedRoot, type SyncedRoot } from './synced-roots.ts';
 import { keepPrivate } from './synced-private.ts';
 import { readForPull, readSynced, type SyncedState } from './synced-state.ts';
+import { skillsBrought } from './synced-unfinished.ts';
 import { backupBeforeWrite } from '../core/utils.fs.ts';
 
 /**
@@ -192,9 +193,9 @@ export function syncSkillsPull(
 
 /**
  * Which local skills a pull removes when the sync repo lacks them: those the repo had before the
- * rebase and, with a usable record, that this machine once had in sync. Without the latter,
- * another machine's deletion is not about the local skill of that name. None when the sync repo could
- * not be read. Takes a path in the skills folder; only its top-level name counts.
+ * rebase and, with a usable record, that this machine once had in sync. Without the latter, another
+ * machine's deletion is not about the local skill of that name. Also those a stopped pull brought.
+ * None when the sync repo could not be read. Takes a path in the skills folder; only its top-level name counts.
  */
 export function removesSkill(
   synced: SyncedState,
@@ -204,13 +205,15 @@ export function removesSkill(
   const tracked = trackedRootSkillsAt(prePostHeads.pre, synced.repo);
   const { record } = synced;
   const keys = Object.keys(record ?? {});
+  // A stopped pull brought these and could not record them. A push may have taken in the deletion.
+  const brought = skillsBrought(skillsRoot(), synced);
   return (rel) => {
     const name = rel.split(sep)[0];
     const at = { repoPath: `shared/skills/${name}`, abs: join(claudeHome(), 'skills', name) };
     const isOf = (key: string): boolean =>
       key === recordKey(at) ||
       (key.startsWith(`${at.repoPath}/`) && key.includes(`\0${at.abs}${sep}`));
-    return tracked.has(name) && (record === undefined || keys.some(isOf));
+    return brought.has(name) || (tracked.has(name) && (record === undefined || keys.some(isOf)));
   };
 }
 

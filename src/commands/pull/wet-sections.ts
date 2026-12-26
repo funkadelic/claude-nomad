@@ -3,6 +3,9 @@
  * command entry file stays focused on lock/lifecycle orchestration.
  */
 
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+
 import {
   buildExtrasSection,
   buildSessionsSection,
@@ -15,7 +18,7 @@ import { applySharedLinks, regenerateSettings } from '../../sync/links.ts';
 import { writeSharedBaseline } from '../../sync/links.baseline.ts';
 import { skillsRoot, syncSkillsPull } from '../../sync/skills-sync.ts';
 import { reportPull } from '../../sync/synced-report.ts';
-import { recordApplied, recordSynced } from '../../sync/synced-record.ts';
+import { markAll, recordApplied, recordSynced } from '../../sync/synced-record.ts';
 import { readForPull, type SyncedState } from '../../sync/synced-state.ts';
 import { section, addItem, type DoctorSection } from '../../render/output-tree.ts';
 import { remapPull, scanLocalOnly } from '../../sync/remap.ts';
@@ -52,6 +55,7 @@ export function buildWetPullSections(
   unmapped: number;
   extrasSkipped: number;
 } {
+  markAll(map, synced);
   const missing = forgetMissing(map);
   applySharedLinks(ts, map, { quietNames: namesDerived, captured, synced });
   // Baseline write must follow a successful apply: it records what this host
@@ -63,7 +67,10 @@ export function buildWetPullSections(
   if (blocked.length > 0) {
     process.exitCode = EXIT.SETTINGS_BLOCKED;
   }
-  recordApplied(skillsRoot(), synced, () => syncSkillsPull(ts, prePostHeads, synced));
+  // Without skills in the sync repo the step copies nothing, so the folder is not finished by it.
+  if (existsSync(join(repoHome(), 'shared', 'skills'))) {
+    recordApplied(skillsRoot(), synced, () => syncSkillsPull(ts, prePostHeads, synced));
+  }
   const remapResult = withSpinner('Syncing sessions', () => remapPull(ts, { missing }));
   const extrasResult = remapExtrasPull(ts, { prePostHeads, synced });
   // Last, so it sees what this machine has after every other step.

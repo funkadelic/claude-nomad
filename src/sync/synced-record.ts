@@ -18,11 +18,12 @@ import {
   eachExtrasTarget,
   isSyncedCopy,
   loadValidatedExtras,
+  planningRoot,
 } from './extras/core.ts';
 import { extrasEntries } from './extras/replaced.ts';
 import { leadsTo } from './extras/root-file.ts';
 import { sharedNameRoot } from './links.mirror.ts';
-import { buildManifest, writeManifest, type ManifestEntry } from './manifest.ts';
+import { buildManifest, writeManifest, type Manifest, type ManifestEntry } from './manifest.ts';
 import { pruneEmptyDirs } from './remap.mirror.ts';
 import { escapeUnsafe } from './settings-classify.ts';
 import { skillsRoot } from './skills-sync.ts';
@@ -35,11 +36,20 @@ import {
   recordKey,
   relOnDisk,
   repoPathOf,
+  skillOf,
   treeFiles,
   type SyncedRoot,
 } from './synced-roots.ts';
 import { findPrivate, keptPaths, noteKept, planKept } from './synced-private.ts';
-import { readRecord, readSynced, SYNCED_RECORD_KIND, type SyncedState } from './synced-state.ts';
+import {
+  marksIn,
+  readRecord,
+  readSynced,
+  SYNCED_RECORD_KIND,
+  type Mark,
+  type SyncedState,
+} from './synced-state.ts';
+import { markOf, markUnfinished, startStep } from './synced-unfinished.ts';
 
 /** One synced folder, and how a pull removes files from it that another machine deleted. */
 type Recorded = {
@@ -106,12 +116,7 @@ function removeGone(
 function entryOf(
   row: SyncedRow,
   state: SyncedState,
-  {
-    sent,
-    isPull,
-    isPartial,
-    hasRecord,
-  }: { sent: ReadonlySet<string>; isPull: boolean; isPartial: boolean; hasRecord: boolean },
+  { sent, isPull, hasRecord }: { sent: ReadonlySet<string>; isPull: boolean; hasRecord: boolean },
 ): ManifestEntry | undefined {
   const { theirs, ids } = row;
   // Size and time are for the push manifest, which has the same format; nothing reads them here.
@@ -125,19 +130,14 @@ function entryOf(
   if (theirs !== undefined && (row.verdict === 'same' || sent.has(recordKey(row)))) {
     return entry(theirs);
   }
-  // The pull would have put this file here, so that it is missing is no deletion made here.
-  if (isPartial && ids.length === 0 && theirs !== undefined) return undefined;
   // A difference the pull left on purpose: its disk cannot store the exec bit, or private files
   // need the old .gitignore. One that was edited or added here is still to be sent.
   // Without a record of the folder that cannot be told, but for skills, where `isOld` says it.
   const isUnknown = !hasRecord && row.isOld === undefined && theirs !== undefined;
   const isSynced = row.mine === undefined ? isUnknown : ids.includes(row.mine);
   const isKeptRule = isSynced && state.keptIgnores.has(row.abs);
-  // Where a pull failed, a mode may also be changed here, but not on a file it brought new content for.
-  const isMode =
-    ids.some((id) => contentOf(id) === contentOf(theirs)) &&
-    (!isPartial || contentOf(theirs) !== contentOf(row.base));
-  if (isPull && ids.length > 0 && (isMode || isKeptRule)) {
+  const isMode = ids.some((id) => contentOf(id) === contentOf(theirs));
+  if (ids.length > 0 && ((isPull && isMode) || isKeptRule)) {
     return entry(theirs ?? ABSENT, ids[0]);
   }
   if (row.mine !== undefined) {
@@ -154,6 +154,8 @@ export type After = {
   synced?: SyncedState;
   /** Record only this folder, and keep the rest of the record as it is. */
   only?: SyncedRoot;
+  /** Whether the pull step for `only` failed, so that the folder keeps its mark. */
+  isStopped?: boolean;
 };
 
 /** Whether nothing, or a link, is where the folder should be. */
@@ -182,30 +184,61 @@ function linkedEntries(root: SyncedRoot, state: SyncedState): Record<string, Man
 }
 
 /**
- * Entries to keep: of folders that are away, or that are not recorded this time. Those of a link to
- * the sync repo's own copy are marked as `linked`.
+ * Entries to keep: of folders that are away or that this pull did not finish, and of those not
+ * recorded this time. Those of a link to the sync repo's own copy are marked as `linked`.
  *
- * @param only - The folders recorded this time, when others may have entries too.
+ * @param done - The folders recorded this time.
+ * @param isSome - Whether others may have entries too.
  */
 function oldEntries(
-  state: SyncedState,
+  old: Manifest | undefined,
   away: Recorded[],
-  only?: Recorded[],
+  done: Recorded[],
+  isSome: boolean,
 ): Record<string, ManifestEntry> {
-  const isKept = (key: string): boolean =>
-    away.some(({ root }) => isIn(root, key)) ||
-    (only !== undefined && !only.some(({ root }) => isIn(root, key)));
-  const live = away.filter(({ root }) => leadsTo(root.local, join(state.repo, root.repo)));
-  // Entries come from a file anybody can edit; `planFiles` skips those of the wrong type. Read anew,
-  // as a pull records one folder after the other with the same state.
+  const isAmong = (list: Recorded[], key: string): boolean =>
+    list.some(({ root }) => isIn(root, key));
+  const live = away.filter(({ root }) => leadsTo(root.local, join(repoHome(), root.repo)));
+  // Entries come from a file anybody can edit; `planFiles` skips those of the wrong type.
   return Object.fromEntries(
-    Object.entries(readRecord(state.firstCommit) ?? {})
-      .filter((e): e is [string, ManifestEntry] => Boolean(e[1]) && isKept(e[0]))
-      .map(([key, entry]) => [
-        key,
-        live.some(({ root }) => isIn(root, key)) ? { ...entry, linked: true } : entry,
-      ]),
+    Object.entries(old?.files ?? {})
+      .filter(([key]) => isAmong(away, key) || (isSome && !isAmong(done, key)))
+      .map(([key, entry]) => [key, isAmong(live, key) ? { ...entry, linked: true } : entry]),
   );
+}
+
+/**
+ * The marks to save. A finished pull step takes its own away, and a finished pull all but those of
+ * steps that failed and of folders it does not know. Anything else keeps every mark, also of folders
+ * the record did not have yet.
+ */
+function marksLeft(
+  old: Manifest | undefined,
+  state: SyncedState,
+  folders: Recorded[],
+  { ts, only, isStopped }: After,
+): Record<string, Mark> {
+  const marks = [...marksIn(old)];
+  if (only !== undefined && isStopped !== true) {
+    return Object.fromEntries(marks.filter(([key]) => key !== folderKey(only)));
+  }
+  if (ts !== undefined) {
+    const isLeft = ([key]: [string, Mark]): boolean => {
+      const step = state.steps.get(key);
+      return step !== 'marked' && step !== 'done';
+    };
+    // A project that is not mapped here just now loses its entries, but may be mapped again.
+    const forget = ([key, mark]: [string, Mark]): [string, Mark] => [
+      key,
+      state.steps.has(key) ? mark : { ...mark, isFirst: true },
+    ];
+    return Object.fromEntries(marks.filter(isLeft).map(forget));
+  }
+  const own = folders.flatMap(({ root }): [string, Mark][] => {
+    const mark = markOf(root, state);
+    return mark === undefined ? [] : [[folderKey(root), mark]];
+  });
+  return Object.fromEntries([...marks, ...own]);
 }
 
 /**
@@ -218,14 +251,19 @@ function oldEntries(
  *
  * @param map - Parsed `path-map.json`, for the shared names native Windows copies.
  */
-export function recordSynced(map: PathMap | null, { ts, synced, only }: After = {}): void {
+export function recordSynced(
+  map: PathMap | null,
+  { ts, synced, only, isStopped }: After = {},
+): void {
   try {
-    const isPull = ts !== undefined || only !== undefined;
+    const isPull = (ts !== undefined || only !== undefined) && isStopped !== true;
     const state = isPull && synced !== undefined ? synced : readSynced(repoHome());
     if (state.firstCommit === '') return;
+    // A step that failed can have kept some before it did.
+    for (const [path, count] of synced?.keptIgnores ?? []) state.keptIgnores.set(path, count);
     const [away, here] = [true, false].map((is) =>
       (only === undefined ? recordedRoots(map) : [{ root: only }]).filter(
-        ({ root }) => isAway(root) === is,
+        ({ root }) => (isAway(root) || state.steps.get(folderKey(root)) === 'started') === is,
       ),
     );
     const linked = here.filter(({ root }) => isSyncedCopy(root, state.repo));
@@ -241,60 +279,98 @@ export function recordSynced(map: PathMap | null, { ts, synced, only }: After = 
           .filter((r) => r.theirs !== undefined)
           .map((r) => r.abs),
       );
-      const isGone = (r: SyncedRow): boolean =>
+      // A stopped pull left these skills incomplete, and they have edits that are only here.
+      const edited = plans.map(
+        ({ dropped }, i) =>
+          new Set(dropped.flat().map((rel) => skillOf(folders[i].root, rel, false))),
+      );
+      const isGone = (r: SyncedRow, i: number): boolean =>
         r.verdict === 'leave' &&
         r.theirs === undefined &&
+        r.isMaybeOwn !== true &&
         (r.mine !== undefined || isCache(r.rel)) &&
+        (r.isLost === true || !edited[i].has(skillOf(folders[i].root, r.rel, false))) &&
         !held.has(r.abs);
-      folders.forEach((folder, i) => removeGone(folder, rows[i], isGone, ts, state));
+      folders.forEach((folder, i) =>
+        removeGone(folder, rows[i], (row) => isGone(row, i), ts, state),
+      );
       rows = rowsOf();
     }
     const after = { sent: synced?.sent ?? new Set<string>(), isPull };
     // Without a map the project folders are unknown, and their entries would be lost.
     const isSome = only !== undefined || !existsSync(join(state.repo, 'path-map.json'));
-    const files = oldEntries(state, away, isSome ? here : undefined);
+    // Read anew, as a pull records one folder after the other with the same state.
+    const old = readRecord(state.firstCommit);
+    const files = oldEntries(old, away, here, isSome);
     for (const { root } of linked) Object.assign(files, linkedEntries(root, state));
     // One folder of its own leaves the entries of the others as they are.
     if (only === undefined) Object.assign(files, extrasEntries(state));
     folders.forEach(({ root }, i) => {
-      const hasRecord = state.record?.[folderKey(root)] !== undefined;
-      const isPartial = state.partial.has(folderKey(root));
+      const mark = markOf(root, state);
+      // A push can have made a record of a folder no pull ever finished.
+      const hasRecord = state.record?.[folderKey(root)] !== undefined && mark?.isFirst !== true;
+      const isMarked = !isPull && mark !== undefined;
       files[folderKey(root)] = { size: 0, mtime: 0, hash: ABSENT };
       // Push has named the files of an emptied folder. Forgotten, they stay without a word.
       if (!isPull && plans[i].emptied > 0) return;
       for (const row of rows[i]) {
+        const key = recordKey(row);
         // One that is still missing after the link is gone was not in the folder itself since. What it
         // had before the link tells an old copy put back later from an edit.
-        const isUnseen = row.theirs !== undefined && row.linked !== undefined;
-        const entry = isUnseen
-          ? row.linked
-          : entryOf(row, state, { ...after, hasRecord, isPartial });
-        if (entry !== undefined) files[recordKey(row)] = entry;
+        const entry =
+          row.linked ??
+          (row.isUndecided ? old?.files[key] : entryOf(row, state, { ...after, hasRecord }));
+        if (entry === undefined) continue;
+        const isSettled = isMarked && row.isUndecided !== true;
+        files[key] = isSettled ? { ...entry, settled: true } : entry;
       }
     });
-    writeManifest(syncedRecordPath(), buildManifest(files, SYNCED_RECORD_KIND, state.firstCommit));
+    const record = buildManifest(files, SYNCED_RECORD_KIND, state.firstCommit);
+    const unfinished = marksLeft(old, state, folders, { ts, only, isStopped });
+    const isClear = Object.keys(unfinished).length === 0;
+    writeManifest(syncedRecordPath(), isClear ? record : { ...record, unfinished });
   } catch (err) {
     warn(
-      `could not update the record of synced files (${escapeUnsafe(errorText(err))}), so the next push may name or keep more files than it needs to`,
+      `could not update the record of synced files (${escapeUnsafe(errorText(err))}). Check the free disk space and the permissions of ${escapeUnsafe(syncedRecordPath())}, then run \`nomad pull\` before you push again. Otherwise the next push can replace newer files in the sync repo with older ones, or delete files there`,
     );
   }
 }
 
 /**
- * Run the pull step that fills one folder, and record right away what it applied, also when it fails
- * halfway. Otherwise the next push would take an applied file for one changed here.
+ * Mark every folder a pull can copy into, before it changes the first one. Otherwise a push after a
+ * first pull that was stopped takes old files in folders it did not reach for changes made here.
+ *
+ * @param map - Parsed `path-map.json`, for the shared names native Windows copies.
+ */
+export function markAll(map: PathMap | null, synced: SyncedState): void {
+  const extras = loadValidatedExtras({});
+  const planning =
+    extras === null
+      ? []
+      : [...eachExtrasTarget(extras, { unmapped: 0, skipped: 0 })]
+          .filter((t) => t.dirname === '.planning')
+          .map((t) => planningRoot(t.logical, t.localRoot));
+  markUnfinished([...recordedRoots(map).map(({ root }) => root), ...planning], synced);
+}
+
+/**
+ * Run the pull step that fills one folder, and record right away what it applied. The folder is
+ * marked first, and stays marked when the step fails or nomad is killed: the next push would
+ * otherwise take an applied file for one changed here, and a file not written again for a deletion.
  *
  * @param root - The folder `apply` copies into.
  * @param synced - The state the pull works with.
  * @param apply - The step. What it throws goes on to the caller.
  */
 export function recordApplied(root: SyncedRoot, synced: SyncedState, apply: () => void): void {
-  // Noted in the state, as on native Windows the pull goes on and records this folder again.
-  synced.partial.add(folderKey(root));
+  startStep(root, synced);
   try {
     apply();
-    synced.partial.delete(folderKey(root));
-  } finally {
-    recordSynced(null, { synced, only: root });
+  } catch (err) {
+    // What is here now is known, so a later change to it is one made here.
+    recordSynced(null, { synced, only: root, isStopped: true });
+    throw err;
   }
+  synced.steps.set(folderKey(root), 'done');
+  recordSynced(null, { synced, only: root });
 }

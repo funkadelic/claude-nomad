@@ -20,6 +20,7 @@ export function entriesOf(
   hash?: unknown;
   mine?: unknown;
   linked?: unknown;
+  settled?: unknown;
 } {
   const record = state.record ?? {};
   const known = new Map<string, { key: string; repoPath: string; abs: string }[]>();

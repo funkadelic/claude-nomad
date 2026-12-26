@@ -226,6 +226,46 @@ describe('a pull on native Windows', () => {
     },
   );
 
+  it('does not send old files after a first pull that failed halfway', async () => {
+    rmSync(join(w.home, '.cache'), { recursive: true });
+    w.upstream({ 'shared/commands/a.md': '2\n', 'shared/commands/b.md': '2\n' });
+    vi.resetModules();
+    vi.doMock('node:fs', async (importOriginal: <T>() => Promise<T>) => {
+      const actual = await importOriginal<typeof nodeFs>();
+      const cpSync: typeof actual.cpSync = (src, dst, opts) => {
+        if (dst !== join(claude(), 'commands')) return actual.cpSync(src, dst, opts);
+        actual.writeFileSync(join(dst, 'a.md'), '2\n');
+        throw new Error('locked');
+      };
+      return { ...actual, cpSync };
+    });
+    try {
+      const synced = await pull();
+      (await import('./synced-record.ts')).recordSynced(MAP, { ts: 'pull', synced });
+    } finally {
+      vi.doUnmock('node:fs');
+      vi.resetModules();
+    }
+    expect((await push()).undecided).toEqual(['shared/commands/b.md']);
+    expect(readFileSync(inRepo('commands/b.md'), 'utf8')).toBe('2\n');
+  });
+
+  it.each([false, true])(
+    'keeps a file of this machine that the sync repo does not have (first pull stopped: %s)',
+    async (isStopped) => {
+      rmSync(join(w.home, '.cache'), { recursive: true });
+      const { startStep } = await import('./synced-unfinished.ts');
+      const { sharedNameRoot } = await import('./links.mirror.ts');
+      if (isStopped) startStep(sharedNameRoot('commands'), await state());
+      w.upstream({ 'shared/commands/a.md': null });
+      w.rebase();
+      await mirror();
+      const synced = await pull();
+      (await import('./synced-record.ts')).recordSynced(MAP, { ts: 'pull', synced });
+      expect(readFileSync(join(claude(), 'commands/a.md'), 'utf8')).toBe('1\n');
+    },
+  );
+
   it('reads the sync repo itself when no state is passed', async () => {
     w.upstream({ 'shared/commands/.gitignore': null });
     w.rebase();

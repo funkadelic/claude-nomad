@@ -77,6 +77,14 @@ function reportEmptied({ emptied, lostSessions, repo }: SyncedState, dryRun: boo
   }
 }
 
+/** Tell the user about files push left alone because a pull was stopped, unless a pull comes first. */
+function reportUndecided({ undecided, isPulledFirst }: SyncedState, dryRun: boolean): void {
+  if (undecided.length === 0 || isPulledFirst === true) return;
+  warn(
+    `${dryRun ? 'would not send or delete' : 'did not send or delete'} ${fileCount(undecided.length)}, because the last pull on this machine did not finish, and nomad cannot tell your changes there from what is missing or old: ${nameList(undecided)}. Run \`nomad pull\` to get the synced versions and end this. It saves a copy of your files first. If one of these was your own change, make it again after that and push`,
+  );
+}
+
 /** Tell the user what push replaced, left alone, kept or held back, and what to do next. */
 export function reportPush(state: SyncedState, dryRun = false): void {
   if (state.replaced.length > 0) {
@@ -86,6 +94,7 @@ export function reportPush(state: SyncedState, dryRun = false): void {
         `To see earlier versions, run for example \`${git}\``,
     );
   }
+  reportUndecided(state, dryRun);
   reportEmptied(state, dryRun);
   reportNotSent(state, dryRun);
   reportSkills(state, dryRun);

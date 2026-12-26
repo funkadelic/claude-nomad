@@ -382,7 +382,7 @@ describe('recordSynced', () => {
     mkdirSync(recordPath(), { recursive: true });
     await record();
     expect(out.join('\n')).toContain('could not update the record of synced files');
-    expect(out.join('\n')).toContain('the next push may name or keep more files');
+    expect(out.join('\n')).toContain('run `nomad pull` before you push again');
   });
 
   it('works without extras in path-map.json', async () => {

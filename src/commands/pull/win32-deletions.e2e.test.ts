@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import type * as nodeFs from 'node:fs';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -145,6 +146,58 @@ describe('runPullCore: win32 shared-config deletion parity', () => {
     // The untouched sibling survives on both sides.
     expect(readFileSync(join(world.sharedDir, 'commands', 'keep.md'), 'utf8')).toBe('# keep\n');
     expect(readFileSync(join(world.claudeDir, 'commands', 'keep.md'), 'utf8')).toBe('# keep\n');
+  });
+
+  it('brings back a file that a stopped pull removed', async () => {
+    stubPlatform('win32');
+    await pull();
+    vi.resetModules();
+    let stopped = new Error('stopped');
+    vi.doMock('node:fs', async (importOriginal: <T>() => Promise<T>) => {
+      const actual = await importOriginal<typeof nodeFs>();
+      const commands = join(world.claudeDir, 'commands');
+      const cpSync: typeof actual.cpSync = (src, dst, opts) => {
+        if (dst !== commands) return actual.cpSync(src, dst, opts);
+        actual.rmSync(join(commands, 'doomed.md'));
+        // Ends the pull, as if nomad were killed here; it goes on after any other error.
+        throw stopped;
+      };
+      return { ...actual, cpSync };
+    });
+    try {
+      const { NomadFatal } = await import('../../core/utils.ts');
+      stopped = new NomadFatal('stopped');
+      await expect(pull()).rejects.toThrow('stopped');
+    } finally {
+      vi.doUnmock('node:fs');
+      vi.resetModules();
+    }
+    await pull();
+
+    expect(existsSync(join(world.sharedDir, 'commands', 'doomed.md'))).toBe(true);
+    expect(existsSync(join(world.claudeDir, 'commands', 'doomed.md'))).toBe(true);
+  });
+
+  it('keeps a folder marked as unfinished when it could not be saved before the copy', async () => {
+    stubPlatform('win32');
+    vi.doMock('node:fs', async (importOriginal: <T>() => Promise<T>) => {
+      const actual = await importOriginal<typeof nodeFs>();
+      const cpSync: typeof actual.cpSync = (src, dst, opts) => {
+        if (src === join(world.claudeDir, 'commands')) throw new Error('locked');
+        actual.cpSync(src, dst, opts);
+      };
+      return { ...actual, cpSync };
+    });
+    try {
+      await pull();
+    } finally {
+      vi.doUnmock('node:fs');
+      vi.resetModules();
+    }
+    // Otherwise the next push would take old files there for changes made here.
+    const { readSynced } = await import('../../sync/synced-state.ts');
+    const marked = [...readSynced(world.repo).unfinished.keys()];
+    expect(marked).toEqual([expect.stringMatching(/^shared\/commands\//)]);
   });
 
   it('leaves a repo file this host has never materialized alone', async () => {

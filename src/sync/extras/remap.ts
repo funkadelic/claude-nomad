@@ -15,6 +15,7 @@ import {
   extrasRootExcluder,
   isSyncedCopy,
   loadValidatedExtras,
+  planningRoot,
   type ExtrasCounts,
   type ExtrasTarget,
   type ValidatedExtras,
@@ -31,14 +32,17 @@ import { isLiveLink, keepUpstream, pushFiles, unsentRemovals } from '../synced-a
 import { reportRemovals } from '../synced-report.ts';
 import { recordApplied } from '../synced-record.ts';
 import {
+  folderKey,
   hasRealFolder,
   isOwnLink,
   pullRoot,
+  repoPathOf,
   upstreamFiles,
   type SyncedRoot,
 } from '../synced-roots.ts';
 import { keepPrivate } from '../synced-private.ts';
 import { readForPull, readSynced, type SyncedState } from '../synced-state.ts';
+import { cutFiles, startStep } from '../synced-unfinished.ts';
 
 export { keptDeletePreview } from './planning-deletes.ts';
 
@@ -100,6 +104,17 @@ function pushClaude(root: SyncedRoot, synced: SyncedState, ts: string, dryRun: b
   }
   keepUpstream(root, synced, ts, dryRun);
   return false;
+}
+
+/** Files of a project's `.planning` that a stopped pull left cut off. Push names them and leaves them out. */
+function cutIn({ dirname, logical, localRoot }: ExtrasTarget, synced: SyncedState): Set<string> {
+  if (dirname !== '.planning') return new Set();
+  const root = planningRoot(logical, localRoot);
+  const cut = cutFiles(root, synced);
+  synced.undecided = [
+    ...new Set([...synced.undecided, ...[...cut].map((rel) => repoPathOf(root, rel))]),
+  ];
+  return cut;
 }
 
 /**
@@ -177,19 +192,23 @@ export function remapExtrasPush(
       if (!existsSync(src)) return false;
       // An edit to the synced copy itself is already there.
       if (leadsTo(src, dst)) return true;
+      const cut = cutIn(target, synced);
+      const isSent = (path: string): boolean => !synced.undecided.includes(path);
       // The map can list an extra twice.
-      synced.replaced = [...new Set([...synced.replaced, ...replacedExtras(synced, target)])];
+      const replaced = replacedExtras(synced, target).filter(isSent);
+      synced.replaced = [...new Set([...synced.replaced, ...replaced])];
       const deny = extrasDenySet(dirname);
-      const isOwn = (rel: string): boolean => isOwnLink(join(src, rel), join(dst, rel));
+      const isSkipped = (rel: string): boolean =>
+        cut.has(rel) || isOwnLink(join(src, rel), join(dst, rel));
       if (dryRun) {
         const isLeft = (name: string, path: string): boolean =>
-          isDeniedName(deny, name) || isOwn(relative(src, path));
+          isDeniedName(deny, name) || isSkipped(relative(src, path));
         if (dirname === '.planning') blockedLinks(src, dst, isLeft);
         return true;
       }
       backupRepoWrite(dst, ts, repo);
       if (dirname === '.planning') {
-        copyExtrasOverlayFiltered(src, dst, deny, isOwn);
+        copyExtrasOverlayFiltered(src, dst, deny, isSkipped);
       } else replaceWhole(dst, (tmp) => copyExtrasFiltered(src, tmp, deny));
       return true;
     },
@@ -318,6 +337,8 @@ export function remapExtrasPull(
         return true;
       }
       if (dirname === '.planning') {
+        const planning = planningRoot(logical, localRoot);
+        startStep(planning, synced);
         // divergedSet is the both-sides-modified set (local dst vs repo src);
         // those files are preserved local rather than overwritten.
         const diverged = existsSync(dst) ? listDivergingModified(dst, src) : [];
@@ -330,7 +351,11 @@ export function remapExtrasPull(
         }
         const isKept = (repoFile: string, file: string): boolean =>
           keepsUnsent(synced, repoFile, file);
-        copyExtrasOverlaySkipDiverged(src, dst, extrasDenySet(dirname), new Set(diverged), isKept);
+        // What an earlier pull cut off is no edit.
+        const cut = cutFiles(planning, synced);
+        const edited = new Set(diverged.filter((rel) => !cut.has(rel)));
+        copyExtrasOverlaySkipDiverged(src, dst, extrasDenySet(dirname), edited, isKept);
+        synced.steps.set(folderKey(planning), 'done');
         return true;
       }
       copyExtrasFileSkipDiverged(src, dst);

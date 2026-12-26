@@ -6,9 +6,10 @@ import { join, sep } from 'node:path';
 
 import { syncedRecordPath } from '../core/config.ts';
 import { errorText } from '../core/error-text.ts';
+import { gitInfoPath } from '../core/git-info-path.ts';
 import { gitProbe } from '../core/git-probe.ts';
 import { die, gitCaptureRaw, warn } from '../core/utils.ts';
-import { readManifest, type ManifestEntry } from './manifest.ts';
+import { readManifest, type Manifest, type ManifestEntry } from './manifest.ts';
 import { quoteForWindows, shQuotePrintable } from './resume.ts';
 import { escapeUnsafe } from './settings-classify.ts';
 
@@ -25,6 +26,8 @@ export type SyncedState = {
   repo: string;
   /** First commit of the upstream branch, which tells one sync repo from another. Empty: no upstream. */
   firstCommit: string;
+  /** The upstream commit itself. Empty: no upstream. */
+  commit: string;
   /** Git ids of the upstream commit's files, by repo path. */
   theirs: Map<string, string>;
   /** Git blobs of the upstream commit's session files, by repo path. */
@@ -62,8 +65,14 @@ export type SyncedState = {
   keptIgnores: Map<string, number>;
   /** Local folders whose private files a pull could not tell, so it left all that may be. */
   unsure: Set<string>;
-  /** `folderKey` of each folder a pull failed in, so that it may not have applied every file. */
-  partial: Set<string>;
+  /** How far this pull is with each folder, by `folderKey`. A failed step stays `started`. */
+  steps: Map<string, 'marked' | 'started' | 'done'>;
+  /** Folders an earlier pull was stopped in, by `folderKey`. */
+  unfinished: Map<string, Mark>;
+  /** Set for a push after a pull that could not save its marks: the commit it knew. */
+  unsaved?: string[];
+  /** Files such a pull may have changed, which push neither sends nor deletes. */
+  undecided: string[];
   /** Whether this previews a sync, whose pull takes over unsent changes, so that its push sends them. */
   isPulledFirst?: boolean;
   /** Whether a pull could not read the sync repo; everything above is then empty. */
@@ -72,6 +81,12 @@ export type SyncedState = {
 
 /** A file to identify, with the ids the caller would compare it with. */
 export type Candidate = { abs: string; repoPath: string; wanted: readonly (string | undefined)[] };
+
+/** What the record keeps about a folder while no pull finished it. */
+export type Mark = NonNullable<Manifest['unfinished']>[string];
+
+/** File in the sync repo's git folder that says a pull could not save its marks. */
+export const UNSAVED_PULL = 'nomad-unsaved-pull';
 
 /** Read from git, stopping the command on failure: "git failed" must not read as "git has nothing". */
 export function orStop<T>(repo: string, read: () => T): T {
@@ -265,10 +280,14 @@ export function lsTree(
 }
 
 /** Ids of the upstream commit's files under `shared/`. */
-function readTheirs(repo: string, modes: boolean): Pick<SyncedState, 'theirs' | 'sessions'> {
+function readTheirs(
+  repo: string,
+  commit: string,
+  modes: boolean,
+): Pick<SyncedState, 'theirs' | 'sessions'> {
   const theirs = new Map<string, string>();
   const sessions = new Map<string, string>();
-  for (const { path, mode, blob } of lsTree(repo, '@{u}', 'shared/')) {
+  for (const { path, mode, blob } of lsTree(repo, commit, 'shared/')) {
     if (path.startsWith('shared/projects/')) sessions.set(path, blob);
     else theirs.set(path, `${modes ? mode : '100644'} ${blob}`);
   }
@@ -276,17 +295,56 @@ function readTheirs(repo: string, modes: boolean): Pick<SyncedState, 'theirs' | 
 }
 
 /** This machine's record, unless it is missing, damaged or about another sync repo. */
-export function readRecord(firstCommit: string): SyncedState['record'] {
+export function readRecord(firstCommit: string): Manifest | undefined {
   const record = readManifest(syncedRecordPath());
   return record?.scannerVersion === SYNCED_RECORD_KIND && record.configHash === firstCommit
-    ? record.files
+    ? record
     : undefined;
+}
+
+/** The marks in a record. One that somebody damaged still counts, with no commit known. */
+export function marksIn(record: Manifest | undefined): Map<string, Mark> {
+  const marks = Object.entries((record?.unfinished ?? {}) as Record<string, Partial<Mark> | null>);
+  return new Map(
+    marks.map(([key, mark]) => {
+      const commits: unknown = mark?.commits;
+      const isGood = Array.isArray(commits) && commits.length > 0;
+      return [
+        key,
+        { commits: isGood ? commits.map(String) : [''], isFirst: mark?.isFirst !== false },
+      ];
+    }),
+  );
+}
+
+/** The commits in the note `path`, if it is there. One that cannot be read counts, with none known. */
+function readUnsaved(path: string): string[] | undefined {
+  if (!existsSync(path)) return undefined;
+  try {
+    return readFileSync(path, 'utf8').split('\n');
+  } catch {
+    return [''];
+  }
+}
+
+/** The part of the state that comes from this machine's record. */
+function fromRecord(
+  repo: string,
+  firstCommit: string,
+): Pick<SyncedState, 'record' | 'unfinished' | 'unsaved'> {
+  const record = readRecord(firstCommit);
+  const unfinished = marksIn(record);
+  // A first pull that was stopped leaves only its marks, which say nothing about any file.
+  const isEmpty = unfinished.size > 0 && Object.keys(record!.files).length === 0;
+  const unsaved = readUnsaved(orStop(repo, () => gitInfoPath(repo, UNSAVED_PULL)));
+  return { record: isEmpty ? undefined : record?.files, unfinished, unsaved };
 }
 
 /** A state for a sync repo nothing was fetched from. */
 const emptyState = (repo: string): SyncedState => ({
   repo,
   firstCommit: '',
+  commit: '',
   theirs: new Map(),
   sessions: new Map(),
   record: undefined,
@@ -305,7 +363,9 @@ const emptyState = (repo: string): SyncedState => ({
   sent: new Set(),
   keptIgnores: new Map(),
   unsure: new Set(),
-  partial: new Set(),
+  steps: new Map(),
+  unfinished: new Map(),
+  undecided: [],
   isFailed: false,
 });
 
@@ -323,16 +383,19 @@ export function readSynced(repo: string): SyncedState {
   if (upstreamRef(repo) === undefined && isRemoteEmpty(repo)) return state;
   const config = (key: string, fallback: string, ...type: string[]): string =>
     ask(repo, ['config', ...type, '--default', fallback, '--get', key]).trim();
-  const roots = ask(repo, ['rev-list', '--max-parents=0', '@{u}']).trim().split('\n');
+  // Read once: an editor can fetch in between, and the mark must name the commit that was compared.
+  const commit = ask(repo, ['rev-parse', '@{u}']).trim();
+  const roots = ask(repo, ['rev-list', '--max-parents=0', commit]).trim().split('\n');
   roots.sort((a, b) => a.localeCompare(b));
   const firstCommit = roots.join(' ');
   const modes = state.modes && config('core.filemode', 'true', '--type=bool') === 'true';
   return {
     ...state,
     firstCommit,
+    commit,
     modes,
-    ...readTheirs(repo, modes),
-    record: readRecord(firstCommit),
+    ...readTheirs(repo, commit, modes),
+    ...fromRecord(repo, firstCommit),
     autocrlf: autocrlfOf(repo),
   };
 }
@@ -340,7 +403,8 @@ export function readSynced(repo: string): SyncedState {
 /** `readSynced` for a pull, which warns and goes on when git fails, keeping what may be private. */
 export function readForPull(repo: string): SyncedState {
   try {
-    return readSynced(repo);
+    // The note is for push: a pull that left one copied nothing. This pull can have written it itself.
+    return { ...readSynced(repo), unsaved: undefined };
   } catch (err) {
     warn(
       `${escapeUnsafe(errorText(err))} Until then a pull leaves files next to a .gitignore in your skills, project .claude folders and shared folders as they are`,
