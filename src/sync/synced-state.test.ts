@@ -197,6 +197,21 @@ describe('assertTracked', () => {
       () => g(['checkout', '-q', '-b', 'work', '--track', 'main'], w.repo),
     ],
     ['one that is gone', () => config('branch.main.merge', 'refs/heads/gone')],
+    [
+      'another one the remote has too',
+      () => {
+        g(['push', '-q', 'origin', 'base'], w.repo);
+        g(['branch', '-q', '--set-upstream-to=base'], w.repo);
+      },
+    ],
+    [
+      'the copy of a remote branch',
+      () => {
+        g(['checkout', '-q', '-b', 'work'], w.repo);
+        config('branch.work.remote', '.');
+        config('branch.work.merge', 'refs/remotes/origin/main');
+      },
+    ],
   ])('refuses a branch that follows one on this machine: %s', async (_what, breakIt) => {
     g(['branch', 'base'], w.repo);
     follow('.');
@@ -232,6 +247,12 @@ describe('assertTracked', () => {
     g(['push', '-q', 'origin', 'work'], w.repo);
     config('branch.work.remote', w.origin);
     expect(await refusal()).toContain('"branch.work.merge" "refs/heads/main"');
+  });
+
+  it('does not suggest a remote without an address', async () => {
+    config('remote.x.push', 'main');
+    follow('x');
+    expect(await refusal()).toContain('remote get-url origin\n');
   });
 
   it('names the only remote when it is not origin', async () => {
@@ -291,6 +312,16 @@ describe('assertTracked', () => {
     expect(() => assertTracked(w.repo)).not.toThrow();
     g(['checkout', '-q', '--detach'], w.repo);
     expect(() => assertTracked(w.repo)).not.toThrow();
+  });
+
+  it('finds an empty origin on a detached HEAD too, and nothing outside a repo', async () => {
+    const { emptyRemote } = await load();
+    const empty = join(tmp, 'empty.git');
+    g(['init', '-q', '--bare', empty], tmp);
+    g(['remote', 'set-url', 'origin', empty], w.repo);
+    g(['checkout', '-q', '--detach'], w.repo);
+    expect(emptyRemote(w.repo)).toBe('origin');
+    expect(emptyRemote(tmp)).toBeUndefined();
   });
 
   it('accepts an empty origin and a repo without a remote', async () => {

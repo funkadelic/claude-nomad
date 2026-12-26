@@ -94,6 +94,22 @@ describe('prepareFirstPush / headResolves (real git)', () => {
     });
   });
 
+  it('goes where main goes when it switches to main', () => {
+    const backup = join(tmp, 'backup.git');
+    g(['init', '-q', '--bare', '-b', 'main', backup], tmp);
+    g(['remote', 'add', 'origin', origin], repo);
+    g(['remote', 'add', 'backup', backup], repo);
+    g(['config', 'branch.main.remote', 'backup'], repo);
+    g(['symbolic-ref', 'HEAD', 'refs/heads/master'], repo);
+    expect(prepareFirstPush(repo, false)).toBe(true);
+    expect(cfg('branch.main.remote')).toBe('backup');
+    // With a main of its own, the push stays on master.
+    g(['commit', '-q', '--allow-empty', '-m', 'one'], repo);
+    g(['symbolic-ref', 'HEAD', 'refs/heads/master'], repo);
+    expect(prepareFirstPush(repo, false)).toBe(true);
+    expect(cfg('branch.master.remote')).toBe('origin');
+  });
+
   it('uses origin for a branch that follows its address, or one on this machine', () => {
     g(['remote', 'add', 'origin', origin], repo);
     for (const remote of [origin, '.']) {

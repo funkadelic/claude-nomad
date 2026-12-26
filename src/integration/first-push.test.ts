@@ -139,6 +139,21 @@ describe.skipIf(!hasBin('git', '--version') || !hasBin('gitleaks', 'version'))(
         }
         expect(() => gitOut(['rev-parse', '--verify', '-q', 'HEAD'], a.repo)).toThrow();
 
+        // Only the branch the first push switches to names the remote GitHub says is public.
+        g(['config', '--unset', pushUrl[0]], a.repo);
+        g(['config', '--unset', 'branch.main.remote'], a.repo);
+        g(['init', '-q', '--bare', join(tmp, 'hub.git')], tmp);
+        g(['remote', 'add', 'hub', join(tmp, 'hub.git')], a.repo);
+        g(['config', 'remote.hub.pushurl', pushUrl[1]], a.repo);
+        g(['config', 'branch.main.remote', 'hub'], a.repo);
+        g(['symbolic-ref', 'HEAD', 'refs/heads/master'], a.repo);
+        const hub = runNomad(a, ['push']);
+        expect(hub.status).toBe(1);
+        expect(hub.stderr).toContain('octo/config is not private');
+        g(['symbolic-ref', 'HEAD', 'refs/heads/main'], a.repo);
+        g(['remote', 'remove', 'hub'], a.repo);
+        g(['config', ...pushUrl], a.repo);
+
         // Once a push has landed. The local origin is not on GitHub, so it goes through silently.
         g(['config', '--unset', pushUrl[0]], a.repo);
         const ok = runNomad(a, ['push']);

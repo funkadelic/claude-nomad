@@ -121,17 +121,28 @@ export const addressOf = (repo: string, remote: string): string | undefined =>
   gitProbe(['ls-remote', '--get-url', '--', remote], repo)?.trim();
 
 /**
- * The remote a first push goes to: the one the branch names, or `origin` when it names none or a
- * branch on this machine. Undefined when it follows an address that is not `origin`'s.
+ * The remote a first push goes to: the one the branch names, or the one of `main`, to which that
+ * push switches when there is none here yet. `origin` when neither names one, or only a branch on
+ * this machine. Undefined when it is an address that is not `origin`'s, or git fails.
  */
 function firstPushRemote(repo: string): string | undefined {
   // Not `--short`, which answers `heads/main` when a tag is also named `main`.
-  const head = gitProbe(['symbolic-ref', '-q', 'HEAD'], repo) ?? '';
-  const key = `branch.${head.trim().replace('refs/heads/', '')}.remote`;
-  const own = gitProbe(['config', '--get', key], repo)?.trim() ?? '';
-  if (own === '' || own === '.') return 'origin';
+  let head: string;
+  try {
+    head = gitCaptureRaw(['symbolic-ref', '-q', 'HEAD'], repo).trim();
+  } catch (err) {
+    // 1 is a detached HEAD.
+    return (err as { status?: number }).status === 1 ? 'origin' : undefined;
+  }
+  const names = [head.replace('refs/heads/', '')];
+  if (ask(repo, ['for-each-ref', 'refs/heads/main']) === '') names.push('main');
+  const own = names
+    .map((name) => configValue(repo, `branch.${name}.remote`))
+    .find((remote) => remote !== '' && remote !== '.');
+  if (own === undefined) return 'origin';
   if (namedRemotes(repo).includes(own)) return own;
-  return addressOf(repo, own) === addressOf(repo, 'origin') ? 'origin' : undefined;
+  const address = addressOf(repo, own);
+  return address !== undefined && address === addressOf(repo, 'origin') ? 'origin' : undefined;
 }
 
 /**
@@ -171,7 +182,7 @@ export function followCommands(repo: string, branch: string, name: string, merge
 function insteadOfLocal(repo: string, name: string, branch: string, merge: string): string {
   const isFetched = (b: string): boolean =>
     gitProbe(['rev-parse', '--verify', '-q', `refs/remotes/${name}/${b}`], repo) !== null;
-  return [branch, merge].find(isFetched) ?? branch;
+  return [branch, merge.replace(`refs/remotes/${name}/`, '')].find(isFetched) ?? branch;
 }
 
 /**
@@ -187,7 +198,12 @@ export function assertTracked(repo: string, isPulled = false): void {
   // Without its own .git, git would answer for a repo further up.
   if (!existsSync(join(repo, '.git'))) return;
   const upstream = upstreamRef(repo);
-  if (upstream?.startsWith('refs/heads/') === false) return;
+  // A branch can follow `.` and still have a copy of a remote branch as its upstream.
+  const local = gitProbe(
+    ['config', '--get-regexp', String.raw`^branch\..*\.remote$`, '^[.]$'],
+    repo,
+  );
+  if (upstream?.startsWith('refs/heads/') === false && !local) return;
   const status = ask(repo, ['status', '--porcelain=v2', '--branch', '-uno']);
   const branch = /^# branch\.head (.+)$/m.exec(status)![1];
   const own = configValue(repo, `branch.${branch}.remote`);
