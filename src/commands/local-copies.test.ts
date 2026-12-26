@@ -539,9 +539,16 @@ it.skipIf(tmpIgnoresCase)(
     applyFiles(sessions, { 'sub/x.private': 'x\n', 'other/a.private': 'x\n' });
     symlinkSync(join(sessions, 'sub'), join(sessions, 'Sub'), 'junction');
     linkSync(join(sessions, 'other', 'a.private'), join(sessions, 'other', 'A.private'));
-    const theirs = ['sub/x.private', 'other/a.private'].map((rel) => [`${PROJECT}/${rel}`, 'x\n']);
-    const list = await holdWhile({ '.gitignore': null, ...(Object.fromEntries(theirs) as object) });
+    const theirs = ['sub/x.private', 'other/a.private'].map((rel) => `${PROJECT}/${rel}`);
+    const shared = Object.fromEntries(theirs.map((path) => [path, 'x\n']));
+    const list = await holdWhile({ '.gitignore': null, ...shared });
     expect(list.sort()).toEqual([`${PROJECT}/Sub/x.private`, `${PROJECT}/other/A.private`]);
+    const { asInGit, localFiles } = await import('./local-copies.ts');
+    const { files } = localFiles(w.repo, new Set());
+    expect(files).toHaveLength(4);
+    expect(asInGit(files, theirs)).toEqual(files);
+    const linked = files.filter(({ path }) => path.includes('/Sub/'));
+    expect(asInGit(linked, theirs)).toEqual(linked);
   },
 );
 
@@ -614,6 +621,35 @@ it('holds a file that the user renamed only in case, and names it as it is now',
   const { readPushStatus, wouldHold } = await import('./held-files.ts');
   expect(readPushStatus(w.repo).status).toBe('');
   expect(wouldHold(w.repo, [`${EXTRAS}/${before}`])).toHaveLength(1);
+});
+
+it.skipIf(tmpIgnoresCase)(
+  'holds a private file when the disk has another file for a name that differs in case',
+  async () => {
+    // Not every disk that ignores case does so for every letter.
+    setUp(RULES);
+    const [own, other] = ['CAF\u00c9', 'caf\u00e9'].map(
+      (name) => `${EXTRAS}/.planning/${name}.private`,
+    );
+    applyFiles(w.proj, { '.planning/CAF\u00c9.private': 'mine\n' });
+    asOneFile();
+    await holdWhile({ '.gitignore': null, [other]: 'x\n' });
+    // As a pull does.
+    applyFiles(w.proj, { '.planning/caf\u00e9.private': 'x\n' });
+    (await import('./held-rebase.ts')).finishPull(w.repo, [], 'ts');
+    applyFiles(w.repo, { [own]: 'mine\n' });
+    const { readPushStatus } = await import('./held-files.ts');
+    expect(readPushStatus(w.repo)).toMatchObject({ status: '', paths: [own] });
+  },
+);
+
+it('does not hold a shared file in a private folder that is spelled in another case', async () => {
+  setUp('', { [`${PROJECT}/memory/cafe.md`]: 'x\n' });
+  asOneFile();
+  applyFiles(w.repo, { '.git/info/nomad-private': `${PROJECT}/memory/\n` });
+  const { wouldHold } = await import('./held-files.ts');
+  const [shared, own] = ['Cafe.md', 'own.md'].map((name) => `${PROJECT}/memory/${name}`);
+  expect(wouldHold(w.repo, [shared, own])).toEqual([own]);
 });
 
 it.skipIf(tmpIgnoresCase)('names files in git that the disk has one file for', async () => {

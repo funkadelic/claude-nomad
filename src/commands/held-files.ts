@@ -24,7 +24,7 @@ import {
 } from '../core/utils.ts';
 import { escapeUnsafe } from '../sync/settings-classify.ts';
 import { nameList } from '../sync/synced-report.ts';
-import { heldFiles, trackedFiles } from './local-copies.ts';
+import { heldFiles, inGitForm, trackedFiles } from './local-copies.ts';
 import { pathKey, twinsIn } from './path-key.ts';
 import { notingStaged } from './save-staged.ts';
 
@@ -78,8 +78,11 @@ const toLine = (path: string): string =>
 export const bare = (path: string): string => path.replace(/\/$/, '');
 
 /** A function that finds which of `entries` a repo path is, or is inside. The outermost one wins. */
-export function finder(repo: string, entries: string[]): (path: string) => string | undefined {
-  const key = pathKey(repo);
+export function finder(
+  repo: string,
+  entries: string[],
+  key = pathKey(repo),
+): (path: string) => string | undefined {
   const byPath = new Map(entries.map((entry) => [key(bare(entry)), entry]));
   return (path) => {
     const parts = key(bare(path)).split('/');
@@ -123,7 +126,8 @@ export function writeList(repo: string, entries: string[]): void {
   if (entries.length === 0) return rmSync(path, { force: true });
   mkdirSync(dirname(path), { recursive: true });
   const tmp = `${path}.tmp.${process.pid}`;
-  const find = finder(repo, entries);
+  // Not by `pathKey`: a disk can keep names apart that differ in the case of a rare letter.
+  const find = finder(repo, entries, inGitForm);
   const isInner = (entry: string): boolean => find(entry) !== entry;
   const tracked = entries.some(isInner) ? trackedFiles(repo) : new Set<string>();
   const outer = [...new Set(entries)].filter((entry) => !isInner(entry) || tracked.has(entry));

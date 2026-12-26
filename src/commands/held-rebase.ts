@@ -32,7 +32,6 @@ import {
   treeOf,
   wereHiddenHere,
 } from './local-copies.ts';
-import { pathKey } from './path-key.ts';
 import { classifyWedge } from './pull/wedge.ts';
 
 /** What a rebase can change, as it was before. */
@@ -145,6 +144,27 @@ const sameIn = (repo: string, entries: string[], tree: Tree): Set<string> => {
   return new Set(same.flatMap(({ path, own = path }) => [path, own]));
 };
 
+/**
+ * The list with the spelling git has of each name, or the one here if git has none. Both only where
+ * the disk has one file for the old and the new spelling.
+ */
+function respelled(repo: string, tracked: Set<string>, files: LocalFile[]): string[] {
+  const lines = readList(repo);
+  const inRepo = asInGit(
+    lines.map((path) => ({ path, abs: join(repo, path) })),
+    tracked,
+  );
+  const inGit = files.filter(({ path }) => tracked.has(path));
+  // Without `own`, which is about git's spelling and not that of a line.
+  const unsent = files.flatMap(({ path, abs }) => (tracked.has(path) ? [] : [{ path, abs }]));
+  const byOwn = [...inGit, ...inRepo].map(({ path, own = path }) => [own, path] as const);
+  const byLine = asInGit(unsent, lines.map(bare)).map(
+    ({ path, own = path }) => [path, own] as const,
+  );
+  const names = new Map([...byLine, ...byOwn.filter(([own, path]) => own !== path)]);
+  return lines.map((line) => names.get(line) ?? line);
+}
+
 /** Update the list after a rebase: what is still hidden goes, and what became exposed comes. */
 function settle(repo: string, before: Before, isPush: boolean): void {
   const tree = treeOf(repo);
@@ -157,14 +177,7 @@ function settle(repo: string, before: Before, isPush: boolean): void {
       `${escapeUnsafe(problem)}. Without it nomad cannot tell which files of your projects are private. Nothing was sent. Repair path-map.json in ${escapeUnsafe(repo)}, or run \`nomad pull\` once another machine has pushed a repaired one, then push again.`,
     );
   }
-  // Each line gets the spelling git has of the file, or the one here for a file that is not in git.
-  const key = pathKey(repo);
-  const names = new Map(
-    [...files.map(({ path }) => path), ...tracked].map((path) => [key(path), path]),
-  );
-  const listed = readList(repo).map((entry) =>
-    tracked.has(entry) ? entry : (names.get(key(entry)) ?? entry),
-  );
+  const listed = respelled(repo, tracked, files);
   const added = followMap(repo, before, files);
   const entries = [...new Set([...listed, ...added])];
   const [find, findAdded] = [finder(repo, entries), finder(repo, added)];
