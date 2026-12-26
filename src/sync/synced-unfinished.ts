@@ -1,30 +1,29 @@
 /**
- * Marks the synced folders in the record while a pull copies into them. A mark that is still there
- * means that no pull finished since, so the files it may have changed are not taken for changes
- * made here. Pushes keep it.
+ * Marks synced folders in the record while a pull copies into them. A mark that is still there means
+ * that no pull finished since, so what it may have changed is no change made here. Pushes keep it.
  */
 
-import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join, sep } from 'node:path';
+import { lstatSync } from 'node:fs';
+import { join, sep } from 'node:path';
 
 import { syncedRecordPath } from '../core/config.ts';
 import { errorText } from '../core/error-text.ts';
-import { gitInfoPath } from '../core/git-info-path.ts';
 import { gitProbe } from '../core/git-probe.ts';
-import { die, gitCaptureBuffer } from '../core/utils.ts';
+import { die } from '../core/utils.ts';
 import { buildManifest, readManifest, writeManifest, type Manifest } from './manifest.ts';
 import { listFiles } from './remap.size.ts';
 import { escapeUnsafe } from './settings-classify.ts';
-import { contentOf, decide, isCache, type SyncedRow } from './synced-decide.ts';
-import { blobsEver, historyOf } from './synced-history.ts';
+import { cutOffs } from './synced-cut.ts';
+import { contentOf, decide, isCache, type SyncedRow, type Verdict } from './synced-decide.ts';
+import { historyOf, pastBlobs } from './synced-history.ts';
+import { dropNote } from './synced-note.ts';
 import { folderKey, repoPathOf, skillOf, type SyncedRoot } from './synced-roots.ts';
 import {
+  hasNote,
   idsOnDisk,
   lsTree,
   marksIn,
-  orStop,
   SYNCED_RECORD_KIND,
-  UNSAVED_PULL,
   type Candidate,
   type Mark,
   type SyncedState,
@@ -34,10 +33,11 @@ import {
 export function markOf(root: SyncedRoot, state: SyncedState): Mark | undefined {
   const key = folderKey(root);
   const own = state.unfinished.get(key);
-  if (own !== undefined || state.unsaved === undefined) return own;
-  // The first pull could not save a mark, so a folder without a record may hold old files.
-  const isKnown = state.record?.[key] !== undefined;
-  return isKnown ? undefined : { commits: state.unsaved, isFirst: true };
+  if (own !== undefined || !state.isUnsaved) return own;
+  // No mark was saved, so a folder without a record may hold old files. .planning never has entries.
+  const isPlanning = root.repo.endsWith('/.planning');
+  const isKnown = isPlanning ? state.record !== undefined : state.record?.[key] !== undefined;
+  return isKnown ? undefined : { commits: [''], isFirst: true };
 }
 
 /** Entries without what pushes said of the files, as the pull can change them again. */
@@ -45,6 +45,15 @@ const unsettled = (files: Manifest['files']): Manifest['files'] =>
   Object.fromEntries(
     Object.entries(files).map(([key, entry]) => [key, { ...entry, settled: undefined }]),
   );
+
+/** Most commits a mark names. */
+const MAX_COMMITS = 10;
+
+/** `commits` and the one a pull brings now. An empty name stands for those that are not known. */
+function withCommit(commits: string[], commit: string): string[] {
+  const all = [...commits.filter((c) => c !== commit), commit];
+  return all.length > MAX_COMMITS ? ['', ...all.slice(-MAX_COMMITS)] : all;
+}
 
 /** Save the marks of `roots`, all in one write. */
 function saveMarks(roots: SyncedRoot[], state: SyncedState): void {
@@ -60,52 +69,12 @@ function saveMarks(roots: SyncedRoot[], state: SyncedState): void {
     const before = marks.get(key);
     marks.set(key, {
       // An earlier pull that was stopped here can have left files of its own commit.
-      commits: [...new Set([...(before?.commits ?? []), state.commit])],
+      commits: withCommit(before?.commits ?? [], state.commit),
       isFirst: before?.isFirst ?? record.files[key] === undefined,
     });
   }
   const files = unsettled(record.files);
   writeManifest(syncedRecordPath(), { ...record, files, unfinished: Object.fromEntries(marks) });
-}
-
-/** Leave word in the sync repo's git folder that a pull could not save its marks. */
-function noteUnsaved({ repo, commit }: Pick<SyncedState, 'repo' | 'commit'>): boolean {
-  try {
-    const path = gitInfoPath(repo, UNSAVED_PULL);
-    mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(path, commit);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-/** Remove the note. One that stays only matters for folders without a record, until the next pull. */
-function dropNote(repo: string): void {
-  try {
-    rmSync(gitInfoPath(repo, UNSAVED_PULL));
-  } catch {
-    // Mostly there is none. Every pull that can save its marks tries again.
-  }
-}
-
-/**
- * Run the rebase of a pull. When this machine has no record, a note says so meanwhile and until the
- * pull saves its marks: nomad can be stopped in between. A rebase that fails takes its note away.
- */
-export function notingFirstPull(repo: string, dryRun: boolean, rebase: () => void): void {
-  const isNoted =
-    !dryRun &&
-    readManifest(syncedRecordPath()) === null &&
-    existsSync(join(repo, '.git')) &&
-    !existsSync(gitInfoPath(repo, UNSAVED_PULL)) &&
-    noteUnsaved({ repo, commit: '' });
-  try {
-    rebase();
-  } catch (err) {
-    if (isNoted) dropNote(repo);
-    throw err;
-  }
 }
 
 /**
@@ -118,15 +87,14 @@ export function markUnfinished(roots: SyncedRoot[], state: SyncedState): void {
   try {
     saveMarks(fresh, state);
   } catch (err) {
-    // With a record, push knows which files are old. Without one it has to be told.
-    const isSafe = noteUnsaved(state);
     die(
-      `the pull stopped before it copied your synced files, because it could not save its record in ${escapeUnsafe(syncedRecordPath())} (${escapeUnsafe(errorText(err))}). Check the free disk space and the permissions there, then run \`nomad pull\` again` +
-        (isSafe ? '' : '. Do not push before that: it could send old files'),
+      `the pull stopped before it copied all of your synced files, because it could not save its record in ${escapeUnsafe(syncedRecordPath())} (${escapeUnsafe(errorText(err))}). Check the free disk space and the permissions there, then run \`nomad pull\` again` +
+        (hasNote(state.repo) ? '' : '. Do not push before that: it could send old files'),
     );
   }
   for (const root of fresh) state.steps.set(folderKey(root), 'marked');
-  dropNote(state.repo);
+  // A pull that could not read the sync repo may have saved none.
+  if (!state.isFailed) dropNote(state.repo);
 }
 
 /** Begin the pull step that fills one folder. Until it is `done`, the folder keeps its mark. */
@@ -139,7 +107,7 @@ export function startStep(root: SyncedRoot, state: SyncedState): void {
 type Found = Candidate & { rel: string };
 
 /** What stopped pulls may have brought into a folder. */
-export type Brought = {
+type Brought = {
   /** Git ids by repo path, one map for each commit. */
   trees: Map<string, string>[];
   /** Whether git still has every commit those pulls brought. */
@@ -174,26 +142,6 @@ export function broughtInto(root: SyncedRoot, state: SyncedState): Brought | und
   };
 }
 
-/**
- * Whether the file is only the first part of one of the versions `ids`, as a copy that was stopped
- * leaves it. After a power failure it can also end in zero bytes.
- */
-function isCutOff(state: SyncedState, abs: string, ids: readonly (string | undefined)[]): boolean {
-  if (!lstatSync(abs).isFile()) return false;
-  const text = (bytes: Buffer): string => bytes.toString('latin1').replaceAll('\r', '');
-  const here = text(readFileSync(abs));
-  let end = here.length;
-  while (here[end - 1] === '\0') end--;
-  return ids.some((id) => {
-    const blob = contentOf(id);
-    if (blob === undefined) return false;
-    const whole = text(
-      orStop(state.repo, () => gitCaptureBuffer(['cat-file', 'blob', blob], state.repo)),
-    );
-    return whole !== here && whole.startsWith(here.slice(0, end));
-  });
-}
-
 /** `row` with other knowledge about it, and decided again. */
 const decideAgain = (row: SyncedRow, known: Partial<SyncedRow>): SyncedRow => {
   const next = { ...row, ...known };
@@ -222,23 +170,55 @@ function asBrought(row: SyncedRow, known: string[]): SyncedRow | undefined {
 }
 
 /** Whether the sync repo ever had this file with the content it has here. */
-function wasShared(state: SyncedState, { ids, repoPath }: SyncedRow): boolean {
-  const past = blobsEver(state.repo, state.commit, [repoPath], repoPath).map(([, blob]) => blob);
-  return ids.some((id) => past.includes(contentOf(id)!));
+function wasShared(
+  root: SyncedRoot,
+  state: SyncedState,
+  { ids, repoPath }: Pick<SyncedRow, 'ids' | 'repoPath'>,
+): boolean {
+  const past = pastBlobs(state, root.repo).get(repoPath);
+  return ids.some((id) => past?.has(contentOf(id)!));
 }
 
 /**
- * A file the sync repo does not have, in a folder no pull ever finished. It can be this machine's own
- * although its content was synced once, so push holds it back and a pull does not remove it.
+ * Whether each file is cut off, compared with every version a stopped pull may have brought. With a
+ * commit unknown, that is any the sync repo ever had, unless the file is the same as one of those.
+ */
+function cutsAmong(
+  root: SyncedRoot,
+  state: SyncedState,
+  brought: Brought,
+  files: Pick<SyncedRow, 'abs' | 'repoPath'>[],
+): (boolean | undefined)[] {
+  const known = files.map(({ abs, repoPath }) => {
+    const wanted = [state.theirs.get(repoPath), ...idsBrought(brought, repoPath)];
+    return { abs, repoPath, wanted };
+  });
+  if (brought.isComplete) return cutOffs(state.repo, known);
+  const past = pastBlobs(state, root.repo);
+  const all = known.map((file) => {
+    const blobs = [...(past.get(file.repoPath) ?? [])];
+    return { ...file, wanted: [...file.wanted, ...blobs.map((blob) => `100644 ${blob}`)] };
+  });
+  const ids = idsOnDisk(state, all);
+  const isWhole = (i: number): boolean => wasShared(root, state, { ...all[i], ids: ids[i] });
+  return cutOffs(
+    state.repo,
+    all.map((file, i) => (isWhole(i) ? known[i] : file)),
+  );
+}
+
+/**
+ * A file the sync repo does not have, in a folder no pull ever finished. Its content can be this
+ * machine's own although it was synced once: push holds it back and a pull does not remove it.
  */
 function settleOwn(
   root: SyncedRoot,
   state: SyncedState,
   row: SyncedRow,
-  known: string[],
+  isCut: boolean,
 ): SyncedRow {
-  const isOld = wasShared(state, row);
-  const isLost = !isOld && isCutOff(state, row.abs, known);
+  const isOld = wasShared(root, state, row);
+  const isLost = !isOld && isCut;
   const isSkill = skillOf(root, row.rel, false) !== undefined;
   // For skills, the history tells an old file from an edit.
   if (!isLost && (isSkill || !isOld)) return row;
@@ -246,26 +226,40 @@ function settleOwn(
   return decideAgain(row, { base: undefined, mine: row.ids[0], ...own });
 }
 
-/** `row` as far as a stopped pull leaves it known. */
-function settle(root: SyncedRoot, state: SyncedState, row: SyncedRow, brought: Brought): SyncedRow {
-  const { rel, abs, ids, theirs, mine, verdict } = row;
+/** Whether push would send a file with this verdict. */
+const isSent = (verdict: Verdict): boolean => verdict === 'copy' || verdict === 'replace';
+
+/**
+ * `row` as far as a stopped pull leaves it known.
+ *
+ * @param cut - Whether the file is cut off, `undefined` when nobody can tell.
+ */
+function settle(
+  root: SyncedRoot,
+  state: SyncedState,
+  row: SyncedRow,
+  brought: Brought,
+  cut: boolean | undefined,
+): SyncedRow {
+  const { rel, ids, theirs, mine, verdict } = row;
   if (row.isSettled) return row;
   const known = idsBrought(brought, row.repoPath);
   if (ids.length === 0) return settleMissing(row);
-  if (verdict !== 'copy' && verdict !== 'replace') return row;
+  if (!isSent(verdict)) return row;
   if (brought.isFirst && mine === undefined && theirs === undefined) {
-    return settleOwn(root, state, row, known);
+    return settleOwn(root, state, row, cut !== false);
   }
   const applied = asBrought(row, known);
   if (applied !== undefined || brought.isDone) return applied ?? row;
   const unknown = { base: undefined, mine: ids[0], isUndecided: true };
-  if (isCutOff(state, abs, [theirs, ...known]))
-    return decideAgain(row, { ...unknown, isLost: true });
+  if (cut !== false) {
+    return decideAgain(row, { ...unknown, isLost: true, isMaybeOwn: cut === undefined });
+  }
   // Without a record an old file looks like an edit. For skills, the history tells them apart.
   const canTell = brought.isComplete && !(brought.isFirst && mine === undefined);
   if (canTell || skillOf(root, rel, false) !== undefined) return row;
   const isTheirs = theirs !== undefined || known.length > 0;
-  return isTheirs || wasShared(state, row) ? decideAgain(row, unknown) : row;
+  return isTheirs || wasShared(root, state, row) ? decideAgain(row, unknown) : row;
 }
 
 /** `rows` of a folder in which a pull was stopped, without what that pull may have done. */
@@ -285,44 +279,65 @@ export function settleRows(
       .filter((rel) => !root.isExcluded(rel))
       .map((rel) => skillOf(root, rel, false)),
   );
+  // Nor can it be told of any skill when only some of the commits are known.
+  const isPartKnown = !brought.isComplete && brought.trees.length > 0;
+  const asked = rows.filter((row) => isSent(row.verdict));
+  const cuts = cutsAmong(root, state, brought, asked);
+  const cutOf = new Map(asked.map((row, i) => [row, cuts[i]]));
   return rows.map((row) => ({
-    ...settle(root, state, row, brought),
-    isPart: parts.has(skillOf(root, row.rel, false)),
+    ...settle(root, state, row, brought, cutOf.get(row)),
+    isPart: isPartKnown || parts.has(skillOf(root, row.rel, false)),
   }));
 }
 
-/** The local files of a marked folder that a stopped pull left cut off, and the others. */
-function splitCut(root: SyncedRoot, state: SyncedState): { cut: Found[]; rest: Found[] } {
+/**
+ * The local files of a marked folder that a stopped pull left cut off, those where nobody can tell,
+ * and all but the cut ones.
+ */
+function splitCut(
+  root: SyncedRoot,
+  state: SyncedState,
+): { cut: Found[]; unsure: Found[]; rest: Found[] } {
   const brought = broughtInto(root, state);
-  if (brought === undefined) return { cut: [], rest: [] };
+  if (brought === undefined) return { cut: [], unsure: [], rest: [] };
   const files = listFiles(root.local, root.isExcluded).map((rel): Found => {
     const repoPath = repoPathOf(root, rel);
     const wanted = [state.theirs.get(repoPath), ...idsBrought(brought, repoPath)];
     return { rel, repoPath, abs: join(root.local, rel), wanted };
   });
   const ids = idsOnDisk(state, files);
-  const isCut = ({ abs, wanted }: Found, i: number): boolean =>
-    !ids[i].some((id) => wanted.includes(id)) && isCutOff(state, abs, wanted);
-  const cut = files.filter(isCut);
-  return { cut, rest: files.filter((f) => !cut.includes(f)) };
+  const differing = files.filter((f, i) => !ids[i].some((id) => f.wanted.includes(id)));
+  const cuts = cutsAmong(root, state, brought, differing);
+  const cut = new Set(differing.filter((_, i) => cuts[i] === true));
+  return {
+    cut: [...cut],
+    unsure: differing.filter((_, i) => cuts[i] === undefined),
+    rest: files.filter((f) => !cut.has(f)),
+  };
 }
 
-/** Relative paths of the files a stopped pull left cut off. */
-export const cutFiles = (root: SyncedRoot, state: SyncedState): Set<string> =>
-  new Set(splitCut(root, state).cut.map(({ rel }) => rel));
+/**
+ * Relative paths of the files a stopped pull left cut off.
+ *
+ * @param isPush - Count files where nobody can tell: push does not send them, a pull keeps them.
+ */
+export function cutFiles(root: SyncedRoot, state: SyncedState, isPush = false): Set<string> {
+  const { cut, unsure } = splitCut(root, state);
+  return new Set([...cut, ...(isPush ? unsure : [])].map(({ rel }) => rel));
+}
 
 /**
- * Names of the skills here with a file that a stopped pull cut off, for a pull that finds them deleted
- * on another machine. One that also has files of the user's own only counts when the cut one is not
- * empty, and not in a folder no pull ever finished: such a file can be the same by chance, or older.
+ * Names of the skills here with a file that a stopped pull cut off, for a pull that finds them
+ * deleted. One that also has files of the user's own counts only when that is sure (`isSure`).
  */
 export function skillsBrought(root: SyncedRoot, state: SyncedState): Set<string> {
   const { cut, rest } = splitCut(root, state);
   const nameOf = ({ rel }: Found): string => rel.split(sep)[0];
-  // What the sync repo ever had is no edit, whatever its mode is now. Running a skill makes cache files.
+  // What the sync repo ever had is no edit, whatever its mode. Running a skill makes cache files.
   const wasSynced = historyOf(state);
   const own = new Set(rest.filter((f) => !isCache(f.rel) && !wasSynced(f)).map(nameOf));
   const isFirst = markOf(root, state)?.isFirst;
+  // An empty file can be the same by chance, and in a folder no pull ever finished it can be older.
   const isSure = (f: Found): boolean => isFirst === false && lstatSync(f.abs).size > 0;
   return new Set(cut.filter((f) => !own.has(nameOf(f)) || isSure(f)).map(nameOf));
 }

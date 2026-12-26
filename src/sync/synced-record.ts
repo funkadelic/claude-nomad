@@ -42,6 +42,7 @@ import {
 } from './synced-roots.ts';
 import { findPrivate, keptPaths, noteKept, planKept } from './synced-private.ts';
 import {
+  isRecordDamaged,
   marksIn,
   readRecord,
   readSynced,
@@ -208,9 +209,8 @@ function oldEntries(
 }
 
 /**
- * The marks to save. A finished pull step takes its own away, and a finished pull all but those of
- * steps that failed and of folders it does not know. Anything else keeps every mark, also of folders
- * the record did not have yet.
+ * The marks to save. A finished pull step drops its own, a finished pull all but those of steps that
+ * failed and of folders it does not know, and anything else none.
  */
 function marksLeft(
   old: Manifest | undefined,
@@ -299,6 +299,7 @@ export function recordSynced(
     const after = { sent: synced?.sent ?? new Set<string>(), isPull };
     // Without a map the project folders are unknown, and their entries would be lost.
     const isSome = only !== undefined || !existsSync(join(state.repo, 'path-map.json'));
+    if (isRecordDamaged()) throw new Error('nomad cannot read it');
     // Read anew, as a pull records one folder after the other with the same state.
     const old = readRecord(state.firstCommit);
     const files = oldEntries(old, away, here, isSome);
@@ -337,8 +338,8 @@ export function recordSynced(
 }
 
 /**
- * Mark every folder a pull can copy into, before it changes the first one. Otherwise a push after a
- * first pull that was stopped takes old files in folders it did not reach for changes made here.
+ * Mark the folders a pull can copy into, before it changes the first one: push must not take old
+ * files in those it did not reach for changes made here. A new `.planning` mark waits for its copy.
  *
  * @param map - Parsed `path-map.json`, for the shared names native Windows copies.
  */
@@ -349,14 +350,15 @@ export function markAll(map: PathMap | null, synced: SyncedState): void {
       ? []
       : [...eachExtrasTarget(extras, { unmapped: 0, skipped: 0 })]
           .filter((t) => t.dirname === '.planning')
-          .map((t) => planningRoot(t.logical, t.localRoot));
+          .map((t) => planningRoot(t.logical, t.localRoot))
+          // In a marked one, a pull undoes a file that was shortened here.
+          .filter((root) => synced.unfinished.has(folderKey(root)));
   markUnfinished([...recordedRoots(map).map(({ root }) => root), ...planning], synced);
 }
 
 /**
- * Run the pull step that fills one folder, and record right away what it applied. The folder is
- * marked first, and stays marked when the step fails or nomad is killed: the next push would
- * otherwise take an applied file for one changed here, and a file not written again for a deletion.
+ * Run the pull step that fills one folder, and record right away what it applied. The folder stays
+ * marked when the step fails or nomad is killed, so that push does not take its work for edits.
  *
  * @param root - The folder `apply` copies into.
  * @param synced - The state the pull works with.

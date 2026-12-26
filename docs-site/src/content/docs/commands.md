@@ -278,7 +278,8 @@ sync repo, or map a project to another folder:
 
 **After a pull that did not finish** (nomad was killed, a copy failed, or nomad could not save its
 record), your folders can hold a mix of old and new files. Until a pull finishes, push is careful
-with the folders that pull had not completed:
+with the folders that pull had not completed. It is as careful with all folders when nomad's record
+is damaged or cannot be read:
 
 - Files the pull updated, and files it did not get to, are not sent. The exception is a skill you
   changed that has to replace the synced copy as a whole (see above): it goes out with all of its
@@ -300,9 +301,10 @@ that differ on a machine where no pull ever finished. It only counts files the p
 file you deleted before that pull is not named and comes back. A folder that is missing as a whole is
 not named either.
 
-Run `nomad pull` to end this. It saves a copy of your files before it replaces them. If push named a
-change of yours, make it again after that pull and push. If nomad cannot save its record, for example
-because the disk is full, pull stops before it copies any of these files.
+Run `nomad pull` to end this. It saves a copy of your files before it replaces them, and names the
+cut-off `.planning` files it replaces. If push named a change of yours, make it again after that pull
+and push. If nomad cannot save its record, for example because the disk is full, pull stops before it
+copies the next of these folders.
 
 A machine with an older nomad replaces these folders in the sync repo with its own copy on every
 push, so upgrade all of your machines.

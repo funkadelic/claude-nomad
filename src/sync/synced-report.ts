@@ -81,7 +81,7 @@ function reportEmptied({ emptied, lostSessions, repo }: SyncedState, dryRun: boo
 function reportUndecided({ undecided, isPulledFirst }: SyncedState, dryRun: boolean): void {
   if (undecided.length === 0 || isPulledFirst === true) return;
   warn(
-    `${dryRun ? 'would not send or delete' : 'did not send or delete'} ${fileCount(undecided.length)}, because the last pull on this machine did not finish, and nomad cannot tell your changes there from what is missing or old: ${nameList(undecided)}. Run \`nomad pull\` to get the synced versions and end this. It saves a copy of your files first. If one of these was your own change, make it again after that and push`,
+    `${dryRun ? 'would not send or delete' : 'did not send or delete'} ${fileCount(undecided.length)}, because the last pull on this machine did not finish or its record is damaged, and nomad cannot tell your changes there from what is missing or old: ${nameList(undecided)}. Run \`nomad pull\` to get the synced versions and end this. It saves a copy of your files first. If one of these was your own change, make it again after that and push`,
   );
 }
 

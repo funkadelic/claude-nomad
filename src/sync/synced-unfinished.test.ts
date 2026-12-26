@@ -1,15 +1,18 @@
 import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import type * as childProcess from 'node:child_process';
+import { dirname, join, sep } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { PathMap } from '../core/config.ts';
+import { listFiles } from './remap.size.ts';
 import type { SyncedRoot } from './synced-roots.ts';
 import type { SyncedState } from './synced-state.ts';
 import { g, gitOut } from '../test-support/git.ts';
 import { applyFiles, isThere } from '../test-support/synced.ts';
 import {
   FOLDERS,
+  log,
   recordPath,
   said,
   setUpSynced,
@@ -69,15 +72,20 @@ const stopSkills = async (files: Record<string, string | null>): Promise<void> =
   await stopIn(await skillsRoot(), files);
 };
 
-/** Everything a pull does after its rebase. */
-const wholePull = async (): Promise<void> => {
+/** Everything a pull does after its rebase. `isReadable` false: git fails to read the sync repo. */
+const wholePull = async (isReadable = true): Promise<void> => {
   const pre = gitOut(['rev-parse', 'HEAD'], w.repo);
-  (await import('./synced-unfinished.ts')).notingFirstPull(w.repo, false, w.rebase);
+  (await import('./synced-note.ts')).notingPull(w.repo, false, w.rebase);
   const heads = { pre, post: gitOut(['rev-parse', 'HEAD'], w.repo) };
   mkdirSync(join(w.home, '.claude'), { recursive: true });
   const map = JSON.parse(readFileSync(join(w.repo, 'path-map.json'), 'utf8')) as PathMap;
   const { buildWetPullSections } = await import('../commands/pull/wet-sections.ts');
-  buildWetPullSections('pull', map, heads);
+  const { readForPull } = await import('./synced-state.ts');
+  if (!isReadable) g(['config', 'core.filemode', 'bogus'], w.repo);
+  const state = readForPull(w.repo);
+  g(['config', 'core.filemode', String(process.platform !== 'win32')], w.repo);
+  expect(state.isFailed).toBe(!isReadable);
+  buildWetPullSections('pull', map, heads, false, [], state);
 };
 
 /** The pull steps for skills, extras and the record. */
@@ -104,6 +112,8 @@ beforeEach(setUpSynced);
 afterEach(() => {
   vi.doUnmock('node:fs');
   vi.doUnmock('./extras/diff.ts');
+  vi.doUnmock('node:child_process');
+  vi.doUnmock('../commands/push/gitleaks.ts');
   tearDownSynced();
 });
 
@@ -164,6 +174,9 @@ describe('a push after a pull that was stopped halfway', () => {
   });
 
   it('sends a real edit and a new file', async () => {
+    // Not the start of a version the pull can have brought.
+    dotClaude.theirs({ 'c.md': 'mine\nold\n' });
+    dotClaude.theirs({ 'c.md': V2['c.md'] });
     await stop({ 'a.md': V2['a.md'] });
     dotClaude.mine({ 'a.md': 'mine\n', 'c.md': 'mine\n', 'new.md': 'new\n' });
     await dotClaude.send();
@@ -465,12 +478,25 @@ describe('files of this machine in a folder that is gone from the sync repo', ()
     expect(here()).toHaveLength(3);
   });
 
-  it('stay after a pull that could not save its marks', async () => {
+  it.each([false, true])(
+    'stay after a pull that could not save its marks (push in between: %s)',
+    async (isPushed) => {
+      w.rebase();
+      writeFileSync(join(w.repo, '.git', 'info', 'nomad-unsaved-pull'), '');
+      dropFolders();
+      if (isPushed) await dotClaude.send();
+      await wholePull();
+      expect(here()).toHaveLength(isPushed ? 3 : 4);
+    },
+  );
+
+  it('go out with an edited skill after such a pull', async () => {
     w.rebase();
-    writeFileSync(join(w.repo, '.git', 'info', 'nomad-unsaved-pull'), (await readState()).commit);
+    writeFileSync(join(w.repo, '.git', 'info', 'nomad-unsaved-pull'), '');
     dropFolders();
-    await wholePull();
-    expect(here()).toHaveLength(4);
+    skills.mine({ 'x/SKILL.md': 'mine\n' });
+    await skills.send();
+    expect(w.inOrigin(SKILLS.repo)).toEqual({ 'x/SKILL.md': 'mine', 'x/a.md': '1' });
   });
 
   it.each([false, true])(
@@ -876,7 +902,7 @@ describe('the mark of a folder a pull copies into', () => {
     rmSync(dirname(note()), { recursive: true });
     block(recordPath());
     const { recordApplied } = await import('./synced-record.ts');
-    w.rebase();
+    (await import('./synced-note.ts')).notingPull(w.repo, false, w.rebase);
     const root = await claudeRoot();
     const step = vi.fn();
     for (let i = 0; i < 2; i++) {
@@ -901,7 +927,17 @@ describe('the mark of a folder a pull copies into', () => {
     expect(Object.keys(inOrigin())).toEqual(['b.md', 'c.md']);
   });
 
-  it('counts when the note cannot be read, and saving marks does not need it gone', async () => {
+  it('holds back a folder that the record does not have', async () => {
+    writeFileSync(note(), '');
+    const { files, ...rest } = saved();
+    const others = Object.entries(files).filter(([key]) => !key.startsWith(CLAUDE.repo));
+    save({ ...rest, files: { ...Object.fromEntries(others), other: { hash: '1' } } });
+    dotClaude.theirs(V2);
+    expect((await dotClaude.send()).undecided).toHaveLength(3);
+    expect(inOrigin()['a.md']).toBe('two two');
+  });
+
+  it('counts when something else is in place of the note, which saving marks does not need gone', async () => {
     dotClaude.dropRecord();
     dotClaude.theirs(V2);
     block(note());
@@ -911,28 +947,27 @@ describe('the mark of a folder a pull copies into', () => {
     expect(saved().unfinished).toBeUndefined();
   });
 
-  it('is noted before the rebase of a first pull, until its marks are saved', async () => {
-    const { notingFirstPull } = await import('./synced-unfinished.ts');
+  it('is noted before the rebase of a pull, until its marks are saved', async () => {
+    const { notingPull } = await import('./synced-note.ts');
     const during = (dryRun = false): boolean => {
       let isNoted = false;
-      notingFirstPull(w.repo, dryRun, () => {
+      notingPull(w.repo, dryRun, () => {
         isNoted = isThere(note());
       });
       return isNoted;
     };
-    expect(during()).toBe(false);
     dotClaude.dropRecord();
-    notingFirstPull(tmp, false, vi.fn());
+    notingPull(tmp, false, vi.fn());
     expect(isThere(join(tmp, '.git'))).toBe(false);
     expect(during(true)).toBe(false);
     const fail = (): void => {
       throw new Error('offline');
     };
-    expect(() => notingFirstPull(w.repo, false, fail)).toThrow('offline');
+    expect(() => notingPull(w.repo, false, fail)).toThrow('offline');
     expect(isThere(note())).toBe(false);
     expect(during()).toBe(true);
     // One that was there before stays.
-    expect(() => notingFirstPull(w.repo, false, fail)).toThrow('offline');
+    expect(() => notingPull(w.repo, false, fail)).toThrow('offline');
     dotClaude.theirs(V2);
     expect((await dotClaude.send()).undecided).toHaveLength(3);
     dotClaude.dropRecord();
@@ -968,7 +1003,8 @@ describe('the mark of a folder a pull copies into', () => {
   it('says not to push when nothing at all can be saved', async () => {
     const state = await readState();
     block(recordPath());
-    block(note());
+    rmSync(dirname(note()), { recursive: true });
+    writeFileSync(dirname(note()), 'x');
     const { recordApplied } = await import('./synced-record.ts');
     const root = await claudeRoot();
     expect(() => recordApplied(root, state, vi.fn())).toThrow('Do not push before that');
@@ -998,10 +1034,158 @@ describe('the mark of a folder a pull copies into', () => {
 
   it('is left out when that pull has no record either, or nothing was pushed yet', async () => {
     dotClaude.dropRecord();
+    writeFileSync(note(), '');
     const state = { ...(await readState()), firstCommit: '', isFailed: true };
     expect(await marksDuring(state, await claudeRoot())).toEqual([]);
-    expect(await marksDuring({ ...state, isFailed: false }, await claudeRoot())).toEqual([]);
-    expect(isThere(recordPath())).toBe(false);
+    // Without a mark, the note is all that push has.
+    expect(isThere(note())).toBe(true);
+    const fresh = { ...state, steps: new Map(), isFailed: false };
+    expect(await marksDuring(fresh, await claudeRoot())).toEqual([]);
+    expect([note(), recordPath()].map(isThere)).toEqual([false, false]);
+  });
+
+  it('is not missed after a first pull that could not read the sync repo', async () => {
+    dotClaude.dropRecord();
+    dotClaude.theirs(V2);
+    await wholePull(false);
+    expect(readFileSync(join(CLAUDE.local(), 'a.md'), 'utf8')).toBe(V2['a.md']);
+    dotClaude.theirs({ 'a.md': '3\n' });
+    expect((await dotClaude.send()).undecided).toEqual([`${CLAUDE.repo}/a.md`]);
+    expect(inOrigin()['a.md']).toBe('3');
+    await wholePull();
+    expect(isThere(note())).toBe(false);
+  });
+
+  it('is not missed when the rebase brings the history of another sync repo', async () => {
+    save({ ...saved(), configHash: 'other' } as Saved);
+    dotClaude.theirs(V2);
+    (await import('./synced-note.ts')).notingPull(w.repo, false, w.rebase);
+    expect((await dotClaude.send()).undecided).toHaveLength(3);
+    expect(inOrigin()['a.md']).toBe('two two');
+  });
+
+  it.each(['{"schema":1', 'folder'])(
+    'may be in a record that cannot be read, so push sends no old file (%s)',
+    async (how) => {
+      dotClaude.theirs(V2);
+      await stop({ 'a.md': V2['a.md'] });
+      if (how === 'folder') block(recordPath());
+      else writeFileSync(recordPath(), how);
+      for (let i = 0; i < 2; i++) {
+        expect((await dotClaude.send()).undecided).toHaveLength(2);
+        expect(said()).toContain('could not update the record');
+        expect(inOrigin()['b.md']).toBe('two two');
+      }
+      if (how === 'folder') return;
+      await wholePull();
+      dotClaude.mine({ 'b.md': 'mine\n' });
+      expect((await dotClaude.send()).undecided).toEqual([]);
+      expect(inOrigin()['b.md']).toBe('mine');
+    },
+  );
+
+  it('names the newest commits only, and any other then counts as not known', async () => {
+    dotClaude.theirs({ 'a.md': 'cut off here\n', 'b.md': 'whole\n', 'c.md': 'c\n' });
+    await stop({ 'a.md': 'cut off', 'b.md': 'whole\n' });
+    for (let i = 0; i < 10; i++) {
+      dotClaude.theirs({ 'a.md': null, 'b.md': null, 'c.md': `${i}\n` });
+      await stop({});
+    }
+    const [mark] = Object.values(saved().unfinished!) as { commits: string[] }[];
+    expect(mark.commits).toHaveLength(11);
+    expect(mark.commits[0]).toBe('');
+    expect(mark.commits.at(-1)).toBe(gitOut(['rev-parse', '@{u}'], w.repo));
+    dotClaude.mine({ 'new.md': 'new\n' });
+    const { undecided } = await dotClaude.send();
+    expect([...undecided].sort()).toEqual([`${CLAUDE.repo}/a.md`, `${CLAUDE.repo}/b.md`]);
+    expect(inOrigin()).toEqual({ 'c.md': '9', 'new.md': 'new' });
+  });
+
+  it('never sends a skill whole when a commit that may have brought it is not known', async () => {
+    skills.theirs({ 'x/SKILL.md': '1\n', 'y/SKILL.md': '1\n', 'y/a.md': '1\n' });
+    await stopSkills({ 'y/SKILL.md': '1\n' });
+    skills.theirs({ y: null });
+    for (let i = 0; i < 10; i++) {
+      skills.theirs({ 'x/SKILL.md': `v${i}\n` });
+      await stopSkills({});
+    }
+    skills.mine({ 'y/SKILL.md': 'mine\n' });
+    expect((await skills.send()).unsent).toEqual([`${SKILLS.repo}/y/SKILL.md`]);
+    expect(Object.keys(w.inOrigin(SKILLS.repo))).toEqual(['x/SKILL.md']);
+  });
+
+  it('takes no old version for cut off, although a newer one starts with it', async () => {
+    for (const a of ['one\n', 'one\ntwo\n', '3\n']) {
+      skills.theirs({ 'x/SKILL.md': '1\n', 'x/a.md': a });
+    }
+    skills.mine({ 'x/SKILL.md': '1\n', 'x/a.md': 'one\n' });
+    writeFileSync(note(), '');
+    expect((await skills.send()).undecided).toEqual([]);
+    expect(w.inOrigin(SKILLS.repo)).toEqual({ 'x/SKILL.md': '1', 'x/a.md': '3' });
+  });
+
+  it('names ten commits without one that is not known', async () => {
+    for (let i = 0; i < 10; i++) {
+      dotClaude.theirs({ 'c.md': `${i}\n` });
+      await stop({});
+      // The same commit again does not count twice.
+      await stop({});
+    }
+    const [mark] = Object.values(saved().unfinished!) as { commits: string[] }[];
+    expect(mark.commits).toHaveLength(10);
+    expect(mark.commits).not.toContain('');
+  });
+
+  /** Remove the content of `file` from the sync repo's own git objects. */
+  const loseBlob = (file: string): void => {
+    const id = gitOut(['rev-parse', `HEAD:${file}`], w.repo);
+    rmSync(join(w.repo, '.git', 'objects', id.slice(0, 2), id.slice(2)), { force: true });
+  };
+
+  it('holds back a changed file while git cannot say whether it was cut off', async () => {
+    dotClaude.theirs({ 'a.md': 'two two\n', 'b.md': 'other two\n' });
+    await stop({ 'a.md': 'mine\n' });
+    loseBlob(`${CLAUDE.repo}/a.md`);
+    dotClaude.mine({ 'c.md': 'mine\n' });
+    const state = await readState();
+    await CLAUDE.push(state);
+    expect(state.undecided).toEqual([`${CLAUDE.repo}/a.md`]);
+    expect([...state.sent].map((key) => key.split('\0')[0])).toEqual([`${CLAUDE.repo}/c.md`]);
+    // The next pull does not take it for a file of the synced version that is gone now.
+    state.theirs.delete(`${CLAUDE.repo}/a.md`);
+    (await import('./synced-record.ts')).recordSynced(null, { ts: 'pull', synced: state });
+    expect(readFileSync(join(CLAUDE.local(), 'a.md'), 'utf8')).toBe('mine\n');
+  });
+
+  it('starts no git process for each file', async () => {
+    const countFor = async (names: string[]): Promise<number> => {
+      const files = (text: string): Record<string, string> =>
+        Object.fromEntries(names.map((name) => [name, text]));
+      dotClaude.theirs(files('two two\n'));
+      dotClaude.dropRecord();
+      await stop(files('mine\n'));
+      let count = 0;
+      vi.doMock('node:child_process', async (importOriginal) => {
+        const real = await importOriginal<typeof childProcess>();
+        const execFileSync = (...args: Parameters<typeof real.execFileSync>): unknown => {
+          count++;
+          return real.execFileSync(...args);
+        };
+        return { ...real, execFileSync };
+      });
+      vi.resetModules();
+      const { planFiles } = await import('./synced-files.ts');
+      const state = await readState();
+      const plan = planFiles(await claudeRoot(), state);
+      const { pastBlobs } = await import('./synced-history.ts');
+      expect(pastBlobs(state, CLAUDE.repo)).toBe(pastBlobs(state, CLAUDE.repo));
+      expect(plan.undecided).toEqual(expect.arrayContaining(names));
+      vi.doUnmock('node:child_process');
+      vi.resetModules();
+      return count;
+    };
+    const few = await countFor(['d1.md']);
+    expect(await countFor(['d1.md', 'd2.md', 'd3.md', 'd4.md'])).toBe(few);
   });
 });
 
@@ -1038,6 +1222,94 @@ describe('a .planning file that a stopped pull cut off', () => {
     expect((await dotClaude.send()).undecided).toEqual([]);
   });
 
+  /** Let the project sync `names` too. */
+  const alsoSync = (...names: string[]): void => {
+    const map = {
+      projects: { p: { 'test-host': w.proj } },
+      extras: { p: ['.planning', ...names] },
+    };
+    w.upstream({ 'path-map.json': JSON.stringify(map) });
+    w.rebase();
+  };
+
+  it('is told apart from a .claude file of the same name', async () => {
+    alsoSync('.claude');
+    applyFiles(w.proj, { '.claude/n.md': 'mine\n' });
+    dotClaude.theirs({ 'n.md': 'theirs\n' });
+    w.rebase();
+    const { divergenceCheckExtras } = await import('./extras/extras.ts');
+    expect(divergenceCheckExtras('ts', undefined, true, await readState()).replaced).toBe(2);
+    expect(said()).toContain('local folder .claude/ in repo p differs');
+  });
+
+  it('is named as replaced, not as kept, before the pull replaces it', async () => {
+    applyFiles(w.proj, { '.planning/o.md': 'mine\n' });
+    w.upstream({ [`${PLANNING}/o.md`]: 'theirs\n' });
+    w.rebase();
+    const { divergenceCheckExtras, remapExtrasPull } = await import('./extras/extras.ts');
+    const state = await readState();
+    expect(divergenceCheckExtras('ts', undefined, true, state)).toEqual({
+      keptLocal: 1,
+      replaced: 1,
+    });
+    expect(said()).toMatch(
+      /1 file in \.planning\/ of repo p is cut off.*saves a copy first.*\n.* n\.md/,
+    );
+    expect(said()).toMatch(/differs from the synced copy in 1 file;.*will keep your local copy/);
+    divergenceCheckExtras('ts', undefined, false, state);
+    expect(said()).toContain('it with the synced copy (your version is backed up to');
+    applyFiles(w.proj, { '.planning/o.md': 'the' });
+    log.length = 0;
+    divergenceCheckExtras('ts', undefined, true, state);
+    expect(said()).toContain('2 files in .planning/ of repo p are cut off');
+    expect(said()).not.toContain('will keep');
+    remapExtrasPull('ts', { synced: state });
+    expect(readFileSync(file(), 'utf8')).toBe('two two\n');
+  });
+
+  it('is kept by a pull, but not sent, while git cannot say whether it is cut off', async () => {
+    const id = gitOut(['rev-parse', `HEAD:${PLANNING}/n.md`], w.repo);
+    rmSync(join(w.repo, '.git', 'objects', id.slice(0, 2), id.slice(2)));
+    const { remapExtrasPull, remapExtrasPush } = await import('./extras/extras.ts');
+    const state = await readState();
+    remapExtrasPush('ts', { synced: state });
+    expect(state.undecided).toEqual([`${PLANNING}/n.md`]);
+    remapExtrasPull('ts', { synced: state });
+    expect(readFileSync(file(), 'utf8')).toBe('two');
+  });
+
+  /** The files a dry-run push scans for leaks. */
+  const scan = async (): Promise<string[]> => {
+    const scanned: string[] = [];
+    vi.doMock('../commands/push/gitleaks.ts', () => ({
+      scanStagedTree: (dir: string) => {
+        scanned.push(...listFiles(join(dir, 'shared')).map((path) => path.split(sep).join('/')));
+        return [];
+      },
+    }));
+    vi.resetModules();
+    const { previewPushLeaks } = await import('../commands/push/preview.ts');
+    previewPushLeaks(JSON.parse(readFileSync(join(w.repo, 'path-map.json'), 'utf8')) as PathMap);
+    return scanned.sort();
+  };
+
+  it('is not in the dry-run leak scan, as push does not send it', async () => {
+    alsoSync('CLAUDE.md');
+    writeFileSync(join(w.proj, 'CLAUDE.md'), 'mine\n');
+    expect(await scan()).toEqual(['extras/p/.planning/same.md', 'extras/p/CLAUDE.md']);
+  });
+
+  it.skipIf(process.platform === 'win32')(
+    'is in that scan when it is the copy in the sync repo itself, which push sends',
+    async () => {
+      const { symlinkSync } = await import('node:fs');
+      rmSync(w.proj, { recursive: true });
+      symlinkSync(dirname(join(w.repo, PLANNING)), w.proj);
+      writeFileSync(file(), 'two');
+      expect(await scan()).toEqual(['extras/p/.planning/n.md']);
+    },
+  );
+
   it('loses its mark in a pull that finds the folder gone from the sync repo', async () => {
     w.upstream({ [PLANNING]: null });
     await pull();
@@ -1049,5 +1321,43 @@ describe('a .planning file that a stopped pull cut off', () => {
     vi.resetModules();
     await pull();
     expect(Object.keys(saved().unfinished!)).toEqual([expect.stringContaining('.planning')]);
+  });
+});
+
+describe('a .planning file shortened here after a pull that stopped before it', () => {
+  const PLANNING = 'shared/extras/p/.planning';
+  const local = (): string => readFileSync(join(w.proj, '.planning', 'n.md'), 'utf8');
+
+  beforeEach(async () => {
+    const map = { projects: { p: { 'test-host': w.proj } }, extras: { p: ['.planning'] } };
+    w.upstream({ 'path-map.json': JSON.stringify(map), [`${PLANNING}/n.md`]: 'two two\n' });
+    skills.theirs({ 'x/SKILL.md': '1\n' });
+    await wholePull();
+    await skills.send();
+  });
+
+  it.each([false, true])('is kept and sent (push first: %s)', async (isPushed) => {
+    w.rebase();
+    const state = await readState();
+    (await import('./synced-record.ts')).markAll(null, state);
+    applyFiles(w.proj, { '.planning/n.md': 'two' });
+    if (isPushed) expect((await dotClaude.send()).undecided).toEqual([]);
+    await wholePull();
+    expect(local()).toBe('two');
+    await dotClaude.send();
+    expect(w.inOrigin(PLANNING)).toEqual({ 'n.md': 'two' });
+  });
+
+  it('is sent when the pull stopped in its rebase', async () => {
+    writeFileSync(join(w.repo, '.git', 'info', 'nomad-unsaved-pull'), '');
+    applyFiles(w.proj, { '.planning/n.md': 'two' });
+    expect((await dotClaude.send()).undecided).toEqual([]);
+    expect(w.inOrigin(PLANNING)).toEqual({ 'n.md': 'two' });
+  });
+
+  it('is held back when the record is damaged, as the pull may have cut it off', async () => {
+    writeFileSync(recordPath(), '{');
+    applyFiles(w.proj, { '.planning/n.md': 'two' });
+    expect((await dotClaude.send()).undecided).toEqual([`${PLANNING}/n.md`]);
   });
 });

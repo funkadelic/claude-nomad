@@ -193,9 +193,8 @@ export function syncSkillsPull(
 
 /**
  * Which local skills a pull removes when the sync repo lacks them: those the repo had before the
- * rebase and, with a usable record, that this machine once had in sync. Without the latter, another
- * machine's deletion is not about the local skill of that name. Also those a stopped pull brought.
- * None when the sync repo could not be read. Takes a path in the skills folder; only its top-level name counts.
+ * rebase and, with a usable record, that this machine once had in sync, and those a stopped pull
+ * brought. None when the sync repo could not be read. Only the first name of the path counts.
  */
 export function removesSkill(
   synced: SyncedState,

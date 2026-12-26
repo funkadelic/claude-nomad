@@ -33,7 +33,7 @@ import {
   type PathMap,
 } from '../../core/config.ts';
 import { assertSafeLogical } from '../../core/config.sharedDirs.guard.ts';
-import { claudeExtraRoot } from '../../sync/extras/core.ts';
+import { claudeExtraRoot, planningRoot, type ExtrasTarget } from '../../sync/extras/core.ts';
 import { copyExtras } from '../../sync/extras/extras.ts';
 import { leadsTo } from '../../sync/extras/root-file.ts';
 import { sharedNameRoot } from '../../sync/links.mirror.ts';
@@ -53,6 +53,7 @@ import { skillsRoot } from '../../sync/skills-sync.ts';
 import { stageFiles } from '../../sync/synced-apply.ts';
 import { hasRealFolder, type SyncedRoot } from '../../sync/synced-roots.ts';
 import { readSynced, type SyncedState } from '../../sync/synced-state.ts';
+import { cutFiles } from '../../sync/synced-unfinished.ts';
 import { nowTimestamp } from '../../core/utils.fs.ts';
 import { NomadFatal, warn } from '../../core/utils.ts';
 import { escapeUnsafe } from '../../sync/settings-classify.ts';
@@ -175,6 +176,17 @@ function stageShared(tmpRoot: string, map: PathMap, synced: SyncedState): number
 /** What push sends for `src`: a link to its own synced copy sends that copy, not the link. */
 const sentFrom = (src: string, own: string): string => (leadsTo(src, own) ? own : src);
 
+/** Stage a root file or a `.planning`, without the cut-off files that push does not send. */
+function stageCopy(t: ExtrasTarget, synced: SyncedState, tmpRoot: string): void {
+  const src = join(t.localRoot, t.dirname);
+  const repoPath = join('shared', 'extras', t.logical, t.dirname);
+  const [from, dst] = [sentFrom(src, join(repoHome(), repoPath)), join(tmpRoot, repoPath)];
+  copyExtras(from, dst);
+  if (t.dirname !== '.planning' || from !== src) return;
+  const cut = cutFiles(planningRoot(t.logical, t.localRoot), synced, true);
+  for (const rel of cut) rmSync(join(dst, rel));
+}
+
 /**
  * Stage whitelisted extras for HOST into
  * `<tmpRoot>/shared/extras/<logical>/<dirname>/`. Mirrors the skip semantics of
@@ -209,8 +221,7 @@ function stageExtras(tmpRoot: string, map: PathMap, synced: SyncedState): number
         staged += stageChanged(claudeExtraRoot(logical, localRoot, map), synced, tmpRoot);
         continue;
       }
-      const dst = join(tmpRoot, 'shared', 'extras', logical, name);
-      copyExtras(sentFrom(src, join(repoHome(), 'shared', 'extras', logical, name)), dst);
+      stageCopy({ logical, localRoot, dirname: name }, synced, tmpRoot);
       staged++;
     }
   }

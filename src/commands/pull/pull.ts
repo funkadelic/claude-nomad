@@ -5,7 +5,7 @@ import { assertNoAutostashConflict } from '../autostash-guard.ts';
 import { backupBase, HOST, repoHome, type PathMap } from '../../core/config.ts';
 import { dropHiddenCopies, dropUnmappedCopies } from '../../sync/synced-clean.ts';
 import { assertTracked, emptyRemote, readForPull } from '../../sync/synced-state.ts';
-import { notingFirstPull } from '../../sync/synced-unfinished.ts';
+import { notingPull } from '../../sync/synced-note.ts';
 import { divergenceCheckExtras } from '../../sync/extras/extras.ts';
 import {
   buildMirrorSection,
@@ -406,7 +406,7 @@ function runPullWithBackupTs(
       // --force-remote recovery dispatch must not run at this seam.
       assertNoAutostashConflict(repo, 'nomad pull');
     });
-  const prePostHeads = capturePrePostHeads(repo, () => notingFirstPull(repo, dryRun, rebase));
+  const prePostHeads = capturePrePostHeads(repo, () => notingPull(repo, dryRun, rebase));
   dropUnmappedCopies(repo, left, ts);
   // Read path-map.json for sharedDirs/symlink threading. Falls back to a
   // no-sharedDirs map when the file is absent (fresh-clone before init).

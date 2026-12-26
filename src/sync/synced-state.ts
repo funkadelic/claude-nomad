@@ -6,6 +6,7 @@ import { join, sep } from 'node:path';
 
 import { syncedRecordPath } from '../core/config.ts';
 import { errorText } from '../core/error-text.ts';
+import { lexists } from '../core/fs-presence.ts';
 import { gitInfoPath } from '../core/git-info-path.ts';
 import { gitProbe } from '../core/git-probe.ts';
 import { die, gitCaptureRaw, warn } from '../core/utils.ts';
@@ -61,6 +62,8 @@ export type SyncedState = {
   sent: Set<string>;
   /** Content the sync repo ever had in a skill; read by `synced-history.ts` when needed. */
   history?: Map<string, Map<string, Set<string>>>;
+  /** Blobs it ever had, by folder and then repo path; read by `synced-history.ts` when needed. */
+  past?: Map<string, Map<string, Set<string>>>;
   /** Local `.gitignore` files a pull kept, with how many private files each hides. */
   keptIgnores: Map<string, number>;
   /** Local folders whose private files a pull could not tell, so it left all that may be. */
@@ -69,8 +72,8 @@ export type SyncedState = {
   steps: Map<string, 'marked' | 'started' | 'done'>;
   /** Folders an earlier pull was stopped in, by `folderKey`. */
   unfinished: Map<string, Mark>;
-  /** Set for a push after a pull that could not save its marks: the commit it knew. */
-  unsaved?: string[];
+  /** Whether marks of a stopped pull may be missing: there is a note, or the record is damaged. */
+  isUnsaved: boolean;
   /** Files such a pull may have changed, which push neither sends nor deletes. */
   undecided: string[];
   /** Whether this previews a sync, whose pull takes over unsent changes, so that its push sends them. */
@@ -317,27 +320,25 @@ export function marksIn(record: Manifest | undefined): Map<string, Mark> {
   );
 }
 
-/** The commits in the note `path`, if it is there. One that cannot be read counts, with none known. */
-function readUnsaved(path: string): string[] | undefined {
-  if (!existsSync(path)) return undefined;
-  try {
-    return readFileSync(path, 'utf8').split('\n');
-  } catch {
-    return [''];
-  }
-}
+/** Whether there is a record that cannot be read. It may hold marks. */
+export const isRecordDamaged = (): boolean =>
+  lexists(syncedRecordPath()) && readManifest(syncedRecordPath()) === null;
+
+/** Whether a pull left its note (`synced-note.ts`). */
+export const hasNote = (repo: string): boolean =>
+  lexists(orStop(repo, () => gitInfoPath(repo, UNSAVED_PULL)));
 
 /** The part of the state that comes from this machine's record. */
 function fromRecord(
   repo: string,
   firstCommit: string,
-): Pick<SyncedState, 'record' | 'unfinished' | 'unsaved'> {
+): Pick<SyncedState, 'record' | 'unfinished' | 'isUnsaved'> {
   const record = readRecord(firstCommit);
   const unfinished = marksIn(record);
   // A first pull that was stopped leaves only its marks, which say nothing about any file.
   const isEmpty = unfinished.size > 0 && Object.keys(record!.files).length === 0;
-  const unsaved = readUnsaved(orStop(repo, () => gitInfoPath(repo, UNSAVED_PULL)));
-  return { record: isEmpty ? undefined : record?.files, unfinished, unsaved };
+  const isUnsaved = hasNote(repo) || isRecordDamaged();
+  return { record: isEmpty ? undefined : record?.files, unfinished, isUnsaved };
 }
 
 /** A state for a sync repo nothing was fetched from. */
@@ -365,6 +366,7 @@ const emptyState = (repo: string): SyncedState => ({
   unsure: new Set(),
   steps: new Map(),
   unfinished: new Map(),
+  isUnsaved: false,
   undecided: [],
   isFailed: false,
 });
@@ -403,8 +405,8 @@ export function readSynced(repo: string): SyncedState {
 /** `readSynced` for a pull, which warns and goes on when git fails, keeping what may be private. */
 export function readForPull(repo: string): SyncedState {
   try {
-    // The note is for push: a pull that left one copied nothing. This pull can have written it itself.
-    return { ...readSynced(repo), unsaved: undefined };
+    // Only push has to be told: this pull has left the note itself.
+    return { ...readSynced(repo), isUnsaved: false };
   } catch (err) {
     warn(
       `${escapeUnsafe(errorText(err))} Until then a pull leaves files next to a .gitignore in your skills, project .claude folders and shared folders as they are`,

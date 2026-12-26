@@ -40,6 +40,7 @@ const state = (replaced: string[], left: number, more: Partial<SyncedState> = {}
   commit: '',
   unfinished: new Map(),
   undecided: [],
+  isUnsaved: false,
   isFailed: false,
   ...more,
 });

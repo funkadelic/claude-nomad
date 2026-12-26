@@ -106,11 +106,11 @@ function pushClaude(root: SyncedRoot, synced: SyncedState, ts: string, dryRun: b
   return false;
 }
 
-/** Files of a project's `.planning` that a stopped pull left cut off. Push names them and leaves them out. */
+/** Cut-off files of a project's `.planning`, which push names and leaves out. */
 function cutIn({ dirname, logical, localRoot }: ExtrasTarget, synced: SyncedState): Set<string> {
   if (dirname !== '.planning') return new Set();
   const root = planningRoot(logical, localRoot);
-  const cut = cutFiles(root, synced);
+  const cut = cutFiles(root, synced, true);
   synced.undecided = [
     ...new Set([...synced.undecided, ...[...cut].map((rel) => repoPathOf(root, rel))]),
   ];

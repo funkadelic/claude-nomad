@@ -53,7 +53,7 @@ export type SkillNotes = {
   spared?: string;
   /** The files of a skill that was never in sync here, and that the sync repo lacks. */
   added?: string[];
-  /** The changes in a skill another machine deleted, of which a stopped pull may have left a part. */
+  /** The changes in a skill deleted elsewhere, of which a stopped pull may have left only a part. */
   dropped?: string[];
   /** Changes here that are not sent, as the other copy stays. */
   unsent: string[];
@@ -130,7 +130,7 @@ function replaceWhole(rows: SyncedRow[]): void {
 
 const isSkillMd = (rel: string): boolean => looseKey(basename(rel)) === 'skill.md';
 
-/** Whether a stopped pull may have left only a part of the skill here. Such a copy never goes out whole. */
+/** Whether a stopped pull may have left the skill incomplete. Such a copy never goes out whole. */
 const isPartOnly = (rows: SyncedRow[]): boolean =>
   rows.some((r) => r.isLost === true || r.isPart === true);
 
