@@ -19,6 +19,7 @@ import {
   isSyncedCopy,
   loadValidatedExtras,
 } from './extras/core.ts';
+import { extrasEntries } from './extras/replaced.ts';
 import { leadsTo } from './extras/root-file.ts';
 import { sharedNameRoot } from './links.mirror.ts';
 import { buildManifest, writeManifest, type ManifestEntry } from './manifest.ts';
@@ -253,6 +254,8 @@ export function recordSynced(map: PathMap | null, { ts, synced, only }: After = 
     const isSome = only !== undefined || !existsSync(join(state.repo, 'path-map.json'));
     const files = oldEntries(state, away, isSome ? here : undefined);
     for (const { root } of linked) Object.assign(files, linkedEntries(root, state));
+    // One folder of its own leaves the entries of the others as they are.
+    if (only === undefined) Object.assign(files, extrasEntries(state));
     folders.forEach(({ root }, i) => {
       const hasRecord = state.record?.[folderKey(root)] !== undefined;
       const isPartial = state.partial.has(folderKey(root));

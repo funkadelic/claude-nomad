@@ -392,7 +392,7 @@ describe('recordSynced', () => {
     expect(Object.keys(recorded())).toEqual([`${SKILLS}/x/a.md`]);
   });
 
-  it('leaves out extras that go by other rules', async () => {
+  it('records root files too, for the versions push names', async () => {
     const map = {
       projects: { p: { 'test-host': w.proj } },
       extras: { p: ['.claude', 'CLAUDE.md'] },
@@ -400,7 +400,10 @@ describe('recordSynced', () => {
     w.upstream({ 'path-map.json': JSON.stringify(map) });
     applyFiles(w.proj, { '.claude/a.md': '1\n', 'CLAUDE.md': '1\n' });
     await send();
-    expect(Object.keys(recorded())).toEqual(['shared/extras/p/.claude/a.md']);
+    expect(Object.keys(recorded()).sort()).toEqual([
+      'shared/extras/p/.claude/a.md',
+      'shared/extras/p/CLAUDE.md',
+    ]);
   });
 });
 

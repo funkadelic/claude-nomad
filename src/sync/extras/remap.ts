@@ -21,13 +21,13 @@ import {
 } from './core.ts';
 import { listDivergingModified } from './diff.ts';
 import { propagatePlanningDeletes } from './planning-deletes.ts';
+import { replacedExtras, wereSynced } from './replaced.ts';
 import { assertNotLost, leadsTo, replaceWhole, strayRootCopies } from './root-file.ts';
 import { backupExtrasWrite, backupRepoWrite } from '../../core/utils.fs.ts';
 import { warn } from '../../core/utils.ts';
 import { obstruction } from '../remap.selective.ts';
 import { escapeUnsafe } from '../settings-classify.ts';
 import { isLiveLink, keepUpstream, pushFiles, unsentRemovals } from '../synced-apply.ts';
-import { blobsEver } from '../synced-history.ts';
 import { reportRemovals } from '../synced-report.ts';
 import { recordApplied } from '../synced-record.ts';
 import {
@@ -38,7 +38,7 @@ import {
   type SyncedRoot,
 } from '../synced-roots.ts';
 import { keepPrivate } from '../synced-private.ts';
-import { idsOnDisk, readForPull, readSynced, type SyncedState } from '../synced-state.ts';
+import { readForPull, readSynced, type SyncedState } from '../synced-state.ts';
 
 export { keptDeletePreview } from './planning-deletes.ts';
 
@@ -129,6 +129,9 @@ function pushClaude(root: SyncedRoot, synced: SyncedState, ts: string, dryRun: b
  * - Root files (`CLAUDE.md`): replaced in the repo. Stops when the file is a link to its own copy
  *   there and that is lost (`assertNotLost`).
  *
+ * Versions of `.planning` and root files that another machine may have changed are noted as
+ * replaced (`replacedExtras`).
+ *
  * What is a link to its own synced copy, or in a project folder that is one, is not copied.
  *
  * @param ts - backup timestamp namespace.
@@ -166,13 +169,16 @@ export function remapExtrasPush(
       src: join(localRoot, dirname),
       dst: join(repoExtras, logical, dirname),
     }),
-    (src, dst, { dirname, logical, localRoot }) => {
+    (src, dst, target) => {
+      const { dirname, logical, localRoot } = target;
       if (dirname === '.claude') {
         return pushClaude(claudeExtraRoot(logical, localRoot, v.map), synced, ts, dryRun);
       }
       if (!existsSync(src)) return false;
       // An edit to the synced copy itself is already there.
       if (leadsTo(src, dst)) return true;
+      // The map can list an extra twice.
+      synced.replaced = [...new Set([...synced.replaced, ...replacedExtras(synced, target)])];
       const deny = extrasDenySet(dirname);
       const isOwn = (rel: string): boolean => isOwnLink(join(src, rel), join(dst, rel));
       if (dryRun) {
@@ -209,14 +215,7 @@ function isLinkedHome(root: SyncedRoot): boolean {
  */
 function keepsUnsent(synced: SyncedState, repoFile: string, file: string): boolean {
   const repoPath = relative(synced.repo, repoFile).split(sep).join('/');
-  try {
-    const past = blobsEver(synced.repo, '@{u}', [repoPath], 'shared/extras').map(([, b]) => b);
-    const wanted = past.flatMap((blob) => [`100644 ${blob}`, `100755 ${blob}`]);
-    const [ids] = idsOnDisk(synced, [{ abs: file, repoPath, wanted }]);
-    if (ids.some((id) => past.includes(id.split(' ')[1]))) return false;
-  } catch {
-    // Without the history the file may be an edit.
-  }
+  if (wereSynced(synced, [{ repoPath, abs: file }]).size > 0) return false;
   const [kind, next] = lstatSync(repoFile).isSymbolicLink()
     ? ['link', 'Otherwise your next push replaces the link with this file']
     : ['folder', '`nomad push` stops until you do'];

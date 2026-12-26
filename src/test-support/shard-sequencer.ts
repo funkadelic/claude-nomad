@@ -19,6 +19,7 @@ export const MINUTES: Record<string, number> = {
   'src/sync/synced-record.test.ts': 4.2,
   'src/sync/synced-files.skills.test.ts': 3.6,
   'src/commands/local-copies.test.ts': 3.3,
+  'src/integration/push-names-replaced-extras.test.ts': 3.8,
   'src/integration/push-keeps-lost-files.test.ts': 2.8,
   'src/sync/links.mirror.stale.test.ts': 2.2,
   'src/sync/synced-private.test.ts': 2,
@@ -31,6 +32,7 @@ export const MINUTES: Record<string, number> = {
   'src/commands/held-files.test.ts': 1.1,
   'src/integration/push-saves-hand-edits.test.ts': 1.1,
   'src/commands/push/gitleaks-beta-header.test.ts': 1,
+  'src/sync/extras/replaced.test.ts': 1,
   'src/integration/first-push.test.ts': 1,
 };
 /** Average of all other files. */

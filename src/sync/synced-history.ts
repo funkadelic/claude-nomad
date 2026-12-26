@@ -1,5 +1,6 @@
 /** Which content the sync repo has ever had, by its place in a skill. */
 
+import { HOST } from '../core/config.ts';
 import { gitCaptureRaw } from '../core/utils.ts';
 import { looseKey } from './remap.head.ts';
 import type { SyncedRow } from './synced-decide.ts';
@@ -47,6 +48,41 @@ function readBlobs(repo: string, range: string, specs: string[]): [string, strin
     blobs.push([fields[i + 1], before], [fields[i + 1], after]);
   }
   return blobs;
+}
+
+/** Subject of every commit a push makes. */
+export const pushSubject = (): string => `chore: sync from ${HOST}`;
+
+/**
+ * Those of `paths` whose upstream version a push from this machine put there, going by the newest
+ * commit that changed each. What a merge brought counts as the merge's own change. May also return
+ * other paths of `folder`. Throws when git fails.
+ *
+ * @param folder - Read all of this folder instead when there are too many paths for one command.
+ */
+export function sentFromHere(repo: string, paths: string[], folder: string): Set<string> {
+  const specs = paths.length > MAX_PATHS ? [folder] : paths.map((path) => `:(literal)${path}`);
+  const settings = ['log.showSignature=false', 'log.showRoot=true', 'log.follow=false'];
+  const config = settings.flatMap((setting) => ['-c', setting]);
+  // Not `none`, which gives the character set of the system, as on native Windows.
+  const log = ['log', '--first-parent', '-m', '--name-only', '-z', '--no-renames'];
+  const format = ['--no-color', '--encoding=UTF-8', '--format=%x01%P%x01%s'];
+  const out = gitCaptureRaw([...config, ...log, ...format, '@{u}', '--', ...specs], repo);
+  const own = pushSubject().trim();
+  const newest = new Map<string, { isOwn: boolean; isFirst: boolean }>();
+  let commit = { isOwn: false, isFirst: false };
+  for (const field of out.split('\0')) {
+    // Each commit is one field, `\x01<parents>\x01<subject>`. The files it changed follow.
+    const [start, parents, subject] = field.split('\x01', 3);
+    if (parents !== undefined) commit = { isOwn: subject === own, isFirst: parents === '' };
+    else if (!newest.has(start.trimStart())) newest.set(start.trimStart(), commit);
+  }
+  const sent = [...newest].filter(([, { isOwn }]) => isOwn);
+  // The oldest commit of a shallow clone seems to add every file, whoever did.
+  const isShallow =
+    sent.some(([, { isFirst }]) => isFirst) &&
+    gitCaptureRaw(['rev-parse', '--is-shallow-repository'], repo).trim() !== 'false';
+  return new Set(sent.flatMap(([path, { isFirst }]) => (isFirst && isShallow ? [] : [path])));
 }
 
 /** Every blob the upstream branch ever had in a skills folder, by place and then project. */

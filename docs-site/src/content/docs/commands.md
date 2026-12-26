@@ -305,6 +305,20 @@ On native Windows, a shared folder that the sync repo does not have yet stays on
 you run `nomad adopt <name>`. If `shared/<name>` is a broken link or cannot be read, push skips that
 name and warns you. If a file inside a shared folder here cannot be read, push stops and names it.
 
+### `.planning/` files and a root `CLAUDE.md`
+
+Push sends every `.planning/` file and root `CLAUDE.md` that differs from the synced copy, even if
+yours is the older one. If that replaces a version another machine may have changed since this
+machine last had it, push names the file. It names up to ten files and counts the rest, and the
+message has a Git command that shows the earlier versions. `nomad sync` does the same, and
+`--dry-run` says which files push would replace.
+
+- A pull keeps your copy of such a file if it differs, so the next push still names the version the
+  pull left aside.
+- Push names a version only once, and says nothing about a file that only you changed.
+- On the first push after an install or upgrade, nomad does not know yet which versions this machine
+  had. It then names every version it replaces that this machine did not send itself.
+
 ### When nothing is left in a folder
 
 Something other than you can delete `~/.claude` and make it again. So push deletes nothing from the

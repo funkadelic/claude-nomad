@@ -23,6 +23,7 @@ import { assertStagedUnderCap } from './size-gate.ts';
 import type { Rewrites } from '../../sync/remap.base.ts';
 import { shQuotePrintable } from '../../sync/resume.ts';
 import { escapeUnsafe } from '../../sync/settings-classify.ts';
+import { pushSubject } from '../../sync/synced-history.ts';
 import { withSpinner } from '../../render/spinner.ts';
 import { fail, gitCaptureRaw, gitOrFatal, log, NomadFatal, warn } from '../../core/utils.ts';
 
@@ -98,7 +99,7 @@ function commitAndSend(repo: string, isRedacted: boolean): void {
     : undefined;
   // One step, so that after the reset the list says again who staged each file.
   notingStaged(repo, () => {
-    gitOrFatal(['commit', '-m', `chore: sync from ${HOST}`], 'git commit', repo);
+    gitOrFatal(['commit', '-m', pushSubject()], 'git commit', repo);
     try {
       withSpinner('Pushing', () => gitOrFatal(['push'], 'git push', repo));
     } catch (err) {
