@@ -17,6 +17,8 @@ it.each([
   ['a.md', 'b.md'],
   // No disk takes these for one name, although upper case makes them equal.
   ['stra\u00dfe.md', 'strasse.md'],
+  // The dotless i has the upper case of a plain i.
+  ['s\u0131n\u0131f.md', 'sinif.md'],
 ])('gives %s and %s keys of their own', (one, other) => {
   expect(looseKey(one)).not.toBe(looseKey(other));
 });
