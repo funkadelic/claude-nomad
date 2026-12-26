@@ -379,6 +379,11 @@ then, and for the files push copies there: skills, sessions, memory files, a pro
 you have not pushed since you made it. Push says nothing about a file that a `.gitignore` in the
 same skill, `.claude` folder or native Windows shared folder on this machine still hides.
 
+In `.planning` and in a project's session folder, which also holds its memory files, a `.gitignore`
+that is only on this machine protects a file in the same way. Push says nothing about such a file
+while the rule is here. A pull can replace a `.gitignore` in the session folder with the one from the
+sync repo. If your file is no longer hidden after that, push keeps it out and names it.
+
 Nomad keeps the names in a list on this machine, the file `.git/info/nomad-private` in the sync repo
 folder:
 
@@ -406,7 +411,8 @@ list. The next run stops again until you choose:
 From then on the file is a shared one: changes you make to it are sent to your other machines. The
 same goes for a private file where the other machine has a folder, or the other way round. A private
 file in a skill, a project's `.claude` or a native Windows shared folder that a `.gitignore` in that
-folder on this machine still hides stops nothing: it stays as it is, and so does the other version.
+folder on this machine still hides stops nothing: it stays as it is, and so does the other version. In
+`.planning` and the session folder, nomad stops for such a file too.
 
 A pull that finishes makes the files it syncs in your skills and each project's `.claude` the same as
 in the sync repo. Files that a `.gitignore` there hides stay as they are. If the pull removes a

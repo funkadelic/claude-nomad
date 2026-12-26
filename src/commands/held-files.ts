@@ -25,7 +25,7 @@ import {
 } from '../core/utils.ts';
 import { escapeUnsafe } from '../sync/settings-classify.ts';
 import { nameList } from '../sync/synced-report.ts';
-import { heldFiles, inGitForm, trackedFiles } from './local-copies.ts';
+import { heldFiles, inGitForm, type LocalFile, trackedFiles } from './local-copies.ts';
 import { pathKey } from './path-key.ts';
 import { notingStaged } from './save-staged.ts';
 
@@ -250,9 +250,20 @@ function heldHere(repo: string): string[] {
   return wouldHold(repo, paths).map((path) => find(path)!);
 }
 
-/** Name the held files and say how to share them. A dry run copies nothing, so it looks here too. */
-export function reportHeld(repo: string, held: PushStatus, dryRun: boolean): void {
-  const entries = [...new Set([...held.entries, ...(dryRun ? heldHere(repo) : [])])];
+/**
+ * Name the held files and say how to share them. A dry run copies nothing, so it looks here too.
+ *
+ * @param own - Files a rule on this machine still hides, which need no message.
+ */
+export function reportHeld(
+  repo: string,
+  held: PushStatus,
+  dryRun: boolean,
+  own: LocalFile[] = [],
+): void {
+  const silent = new Set(own.map(({ path }) => path));
+  const all = new Set([...held.entries, ...(dryRun ? heldHere(repo) : [])]);
+  const entries = [...all].filter((entry) => !silent.has(entry));
   if (entries.length === 0) return;
   const what =
     entries.length === 1
