@@ -260,9 +260,11 @@ describe('assertPushTarget, elsewhere', () => {
     const fork = useFork();
     g(['remote', 'set-url', 'fork', w.origin], w.repo);
     config('remote.fork.pushurl', fork);
+    // After `origin`, as git lists the remotes by name.
+    g(['remote', 'rename', 'fork', 'second'], w.repo);
     commit('by hand');
     g(['push', '-q'], w.repo);
-    expect(await refusal()).toContain('but git pushes to `main` of `fork`');
+    expect(await refusal()).toContain('but git pushes to `main` of `second`');
   });
 
   it('is silent before the pull when only the push fails, and stops after it', async () => {
