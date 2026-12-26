@@ -156,13 +156,14 @@ const sameIn = (repo: string, entries: string[], tree: Tree): Set<string> => {
 };
 
 /**
- * The list with the spelling git has of each name, or the one here if git has none. Both only where
- * the disk has one file for the old and the new spelling.
+ * The list with the spelling git has of each name, or the one here if git has none. A line only
+ * changes where the disk of the file has one file for the old and the new spelling.
  */
 function respelled(repo: string, tracked: Set<string>, files: LocalFile[]): string[] {
   const lines = readList(repo);
   const inRepo = asInGit(
-    lines.map((path) => ({ path, abs: join(repo, path) })),
+    // Files copied from elsewhere are compared there: that disk can keep the two names apart.
+    lines.filter((path) => !isCopied(path)).map((path) => ({ path, abs: join(repo, path) })),
     tracked,
   );
   const inGit = files.filter(({ path }) => tracked.has(path));

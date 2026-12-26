@@ -687,6 +687,22 @@ it.skipIf(tmpIgnoresCase)('keeps the line of a private file beside a shared one'
   expect((await held()).sort()).toEqual([lines[1], lines[2]].sort());
 });
 
+it.skipIf(tmpIgnoresCase)(
+  'keeps the line of a private file where only the sync repo has one file for it and a shared one',
+  async () => {
+    const [shared, own] = ['cafe', 'Cafe'].map((name) => `.planning/${name}.private`);
+    const [there, line] = [shared, own].map((rel) => `${EXTRAS}/${rel}`);
+    setUp('', { [there]: 'one\n' });
+    asOneFile([join(w.repo, line), join(w.repo, there)]);
+    applyFiles(w.proj, { [shared]: 'one\n', [own]: 'mine\n' });
+    applyFiles(w.repo, { '.git/info/nomad-private': `${line}\n` });
+    expect(await holdWhile({ 'shared/a.md': 'x\n' })).toEqual([line]);
+    // Still held once the shared one is gone everywhere.
+    applyFiles(w.proj, { [shared]: null });
+    expect(await holdWhile({ [there]: null })).toEqual([line]);
+  },
+);
+
 it('drops the line of a file only in the sync repo that is shared in another case', async () => {
   setUp(RULES);
   const [own, other] = ['Cafe', 'cafe'].map((name) => `shared/rules/${name}.private`);
@@ -708,6 +724,24 @@ it('does not take a session file for deleted that is here in another spelling', 
   const old = buildManifest({ [other]: entry, [keep]: entry, [gone]: entry }, 'v', 'c');
   const { deleted } = loadSelectionForPush(join(w.repo, 'path-map.json'), old, 'v', 'c', false);
   expect(deleted).toEqual([gone]);
+});
+
+it.skipIf(tmpIgnoresCase)('does not mind two spellings in another project', async () => {
+  // A name of the same length, so that the rest of the paths would match.
+  const elsewhere = PROJECT.replace(/.$/, '0');
+  const names = ['cafe', 'Cafe'].map((name) => `${elsewhere}/memory/${name}.md`);
+  setUp('', { [`${PROJECT}/memory/cafe.md`]: 'x\n', [names[0]]: 'x\n', [names[1]]: 'x\n' });
+  applyFiles(sessions, { 'memory/Cafe.md': 'x\n', 'memory/keep.md': 'x\n' });
+  const [own, other, keep] = ['Cafe', 'cafe', 'keep'].map((name) =>
+    join(sessions, 'memory', `${name}.md`),
+  );
+  asOneFile([other, own]);
+  const { loadSelectionForPush } = await import('./push/selection.ts');
+  const { buildManifest } = await import('../sync/manifest.ts');
+  const entry = { size: 1, mtime: 0, hash: '' };
+  const old = buildManifest({ [other]: entry, [keep]: entry }, 'v', 'c');
+  const { deleted } = loadSelectionForPush(join(w.repo, 'path-map.json'), old, 'v', 'c', false);
+  expect(deleted).toEqual([]);
 });
 
 it.skipIf(tmpIgnoresCase)(

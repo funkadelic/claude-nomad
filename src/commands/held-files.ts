@@ -77,7 +77,10 @@ const toLine = (path: string): string =>
 /** A repo path without the slash git puts after a folder. */
 export const bare = (path: string): string => path.replace(/\/$/, '');
 
-/** A function that finds which of `entries` a repo path is, or is inside. The outermost one wins. */
+/**
+ * A function that finds which of `entries` a repo path is, or is inside. The outermost one wins.
+ * `key` makes the spellings equal that the disk of the sync repo cannot tell apart.
+ */
 export function finder(
   repo: string,
   entries: string[],
