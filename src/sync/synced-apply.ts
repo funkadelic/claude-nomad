@@ -209,11 +209,20 @@ function countLeft(root: SyncedRoot, state: SyncedState, left: string[]): number
  */
 export function pushFiles(root: SyncedRoot, state: SyncedState, ts: string, dryRun = false): void {
   const plan = planFiles(root, state);
-  for (const what of ['replaced', 'unchecked', 'spared', 'unsent', 'hidden'] as const) {
+  for (const what of [
+    'replaced',
+    'unchecked',
+    'spared',
+    'unsent',
+    'hidden',
+    'undecided',
+  ] as const) {
     state[what].push(...plan[what].map((rel) => repoPathOf(root, rel)));
   }
   state.resent.push(...plan.resent.map((files) => repoPathOf(root, files[0])));
-  const changedThere = plan.rows.filter((r) => r.verdict === 'leave' && r.theirs !== r.base);
+  const changedThere = plan.rows.filter(
+    (r) => r.verdict === 'leave' && r.theirs !== r.base && r.isUndecided !== true,
+  );
   state.left += countLeft(
     root,
     state,
@@ -312,8 +321,8 @@ export function unsentRemovals(
   if (state.isFailed) return [];
   try {
     if (!hasRealFolder(root)) return [];
-    const { resent, added } = planFiles(root, state, true);
-    return [...resent, ...added]
+    const { resent, added, dropped } = planFiles(root, state, true);
+    return [...resent, ...added, ...dropped]
       .filter((files) => isRemoved(files[0]))
       .map((files) => files.map((rel) => join(root.local, rel)));
   } catch {

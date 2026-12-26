@@ -13,6 +13,7 @@ import {
   claudeExtraRoot,
   eachExtrasTarget,
   loadValidatedExtras,
+  planningRoot,
   type ExtrasCounts,
   type ExtrasTarget,
 } from './core.ts';
@@ -20,7 +21,9 @@ import { warn } from '../../core/utils.ts';
 import { escapeUnsafe } from '../settings-classify.ts';
 import { previewPrivate } from '../synced-private.ts';
 import { pullRoot } from '../synced-roots.ts';
+import { fileCount } from '../synced-report.ts';
 import { readForPull, type SyncedState } from '../synced-state.ts';
+import { cutFiles } from '../synced-unfinished.ts';
 import { encodePath } from '../../core/utils.json.ts';
 
 // Re-export `copyExtras` so import sites that pull it from this module's public
@@ -108,6 +111,26 @@ function divergenceWarnLine(o: {
   return `local ${kind} ${name} in repo ${o.logical} differs from the synced copy in ${fileCount}; the next pull step ${outcome} ${yours} ${backup})`;
 }
 
+/** Those of `modified` that an earlier pull cut off in a `.planning` folder. A pull replaces them. */
+function cutAmong(t: ExtrasTarget, modified: string[], synced: SyncedState): string[] {
+  if (t.dirname !== '.planning') return [];
+  const cut = cutFiles(planningRoot(t.logical, t.localRoot), synced);
+  return modified.filter((file) => cut.has(file));
+}
+
+/** Say that the pull replaces the cut-off `.planning` files `cut`, if there are any. */
+function warnCut(logical: string, cut: string[], backup: string, dryRun: boolean): void {
+  if (cut.length === 0) return;
+  const [are, them] = cut.length === 1 ? ['is', 'it'] : ['are', 'them'];
+  const saved = dryRun
+    ? 'the pull saves a copy first'
+    : `your version is backed up to ${escapeUnsafe(backup)}/`;
+  warn(
+    `${fileCount(cut.length)} in .planning/ of repo ${escapeUnsafe(logical)} ${are} cut off, probably by an earlier pull that did not finish; the next pull step will replace ${them} with the synced copy (${saved})`,
+  );
+  for (const file of cut) warn(`  ${escapeUnsafe(file)}`);
+}
+
 /**
  * Read-only pre-pull check: compare local `<localRoot>/<dirname>/` against
  * the just-pulled `shared/extras/<logical>/<dirname>/` and emit a WARN per
@@ -136,8 +159,9 @@ function divergenceWarnLine(o: {
  *   backup, so the WARN does not name a backup path.
  * @param synced - State to share with the other pull steps; read here when absent.
  * @returns Both-sides-modified (M) file counts across every diverging extra,
- *   split into files the pull keeps local and `.claude` files it replaces with
- *   the repo copy. Callers that only need the WARN output may ignore it.
+ *   split into files the pull keeps local and those it replaces with the repo
+ *   copy: `.claude` files and cut-off `.planning` files. Callers that only need
+ *   the WARN output may ignore it.
  */
 export function divergenceCheckExtras(
   ts: string,
@@ -161,13 +185,17 @@ export function divergenceCheckExtras(
     // regardless, so neither is a conflict; counting them would over-state the
     // keep-local reassurance (the honest-count goal).
     const isKept = keptHere({ logical, localRoot, dirname }, v.map, synced);
-    const modified = divergingFor(local, repoEntry, logical, dirname, dryRun).filter(
+    const differing = divergingFor(local, repoEntry, logical, dirname, dryRun).filter(
       (file) => !isKept(file),
     );
+    const projectBackupRoot = join(backupRoot, encodePath(localRoot));
+    const cut = cutAmong({ logical, localRoot, dirname }, differing, synced);
+    warnCut(logical, cut, projectBackupRoot, dryRun);
+    total.replaced += cut.length;
+    const modified = differing.filter((file) => !cut.includes(file));
     if (modified.length === 0) continue;
     if (isClaudeExtraName(dirname)) total.replaced += modified.length;
     else total.keptLocal += modified.length;
-    const projectBackupRoot = join(backupRoot, encodePath(localRoot));
     warn(
       divergenceWarnLine({
         dirname,

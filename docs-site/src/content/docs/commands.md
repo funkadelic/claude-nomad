@@ -276,6 +276,37 @@ sync repo, or map a project to another folder:
 - To avoid sending older copies, run `nomad pull` once first. It replaces edits to these files that
   you have not pushed, after backing them up.
 
+**After a pull that did not finish** (nomad was killed, a copy failed, or nomad could not save its
+record), your folders can hold a mix of old and new files. Until a pull finishes, push is careful
+with the folders that pull had not completed. It is as careful with all folders when nomad's record
+is damaged or cannot be read:
+
+- Files the pull updated, and files it did not get to, are not sent. The exception is a skill you
+  changed that has to replace the synced copy as a whole (see above): it goes out with all of its
+  files, and push names the ones it replaces.
+- A file that is missing is not deleted from the sync repo, and a file that is cut off is not sent.
+  A file you deleted or shortened yourself looks the same, so it stays too.
+- Your other edits and new files go out as usual. Once a push has seen a file, deleting or
+  shortening it goes out as well, except in `.planning`.
+- If your copy of a skill would have to replace the synced one as a whole, but may lack files, the
+  synced copy stays. Push names your changes in it that were not sent.
+- If no pull ever finished on this machine, nomad cannot tell an edit from an old file. For project
+  `.claude` files and shared config, push then sends no file that differs from the synced one. For
+  skills it can tell.
+- In a project's `.planning`, push only holds back files that are cut off.
+
+Each push names, up to ten and with a count of the rest, the files that may hold a change of yours:
+files that are cut off, files that were still here when that pull began and are missing now, and files
+that differ on a machine where no pull ever finished. It only counts files the pull did not get to. A
+file you deleted before that pull is not named and comes back. A folder that is missing as a whole is
+not named either.
+
+Run `nomad pull` to end this. It saves a copy of your files before it replaces them, and names the
+cut-off `.planning` files it replaces. If push named a change of yours, make it again after that pull
+and push. If nomad cannot save its record, for example because the disk is full, pull stops before it
+copies the next of these folders. Before a project's `.planning` it warns and goes on instead. If
+that pull is stopped before it is done, the next push can send files from there that are cut off.
+
 A machine with an older nomad replaces these folders in the sync repo with its own copy on every
 push, so upgrade all of your machines.
 

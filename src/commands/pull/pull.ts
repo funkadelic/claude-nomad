@@ -5,6 +5,7 @@ import { assertNoAutostashConflict } from '../autostash-guard.ts';
 import { backupBase, HOST, repoHome, type PathMap } from '../../core/config.ts';
 import { dropHiddenCopies, dropUnmappedCopies } from '../../sync/synced-clean.ts';
 import { assertTracked, emptyRemote, readForPull } from '../../sync/synced-state.ts';
+import { notingPull } from '../../sync/synced-note.ts';
 import { divergenceCheckExtras } from '../../sync/extras/extras.ts';
 import {
   buildMirrorSection,
@@ -392,7 +393,7 @@ function runPullWithBackupTs(
   // the delete pass in remapExtrasPull is skipped (overlay only, safe).
   // When pre === post (already up to date) the diff is empty and nothing
   // is deleted (benign no-op).
-  const prePostHeads = capturePrePostHeads(repo, () => {
+  const rebase = (): void =>
     rebaseHolding(repo, left, () => {
       pullWithCollisionRunbook(repo, mirrored, ts);
       // Re-probe immediately after the pull returns: git pull --rebase
@@ -405,7 +406,7 @@ function runPullWithBackupTs(
       // --force-remote recovery dispatch must not run at this seam.
       assertNoAutostashConflict(repo, 'nomad pull');
     });
-  });
+  const prePostHeads = capturePrePostHeads(repo, () => notingPull(repo, dryRun, rebase));
   dropUnmappedCopies(repo, left, ts);
   // Read path-map.json for sharedDirs/symlink threading. Falls back to a
   // no-sharedDirs map when the file is absent (fresh-clone before init).

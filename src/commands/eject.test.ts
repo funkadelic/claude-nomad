@@ -410,6 +410,17 @@ describe('cmdEject', () => {
       expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('removed sync record:'));
     });
 
+    it('live: removes the note of a pull that stopped', () => {
+      const { claudeHome, repoHome } = makeTempRoots();
+      const note = join(repoHome, '.git', 'info', 'nomad-unsaved-pull');
+      mkdirSync(dirname(note), { recursive: true });
+      writeFileSync(note, '');
+      cmdEject({ dryRun: true }, { claudeHome, repoHome });
+      expect(existsSync(note)).toBe(true);
+      cmdEject({}, { claudeHome, repoHome });
+      expect(existsSync(note)).toBe(false);
+    });
+
     it('live: a record that is already gone is skipped quietly', () => {
       const { claudeHome, repoHome } = makeTempRoots();
       const { cacheDir, records } = makeCache();

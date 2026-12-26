@@ -36,6 +36,7 @@ import {
 } from './synced-roots.ts';
 import { entriesOf, rename, respelledFolders } from './synced-spelling.ts';
 import { idsOnDisk, type SyncedState } from './synced-state.ts';
+import { broughtInto, idsBrought, settleRows } from './synced-unfinished.ts';
 
 /** Everything push does to one synced folder, as relative paths. */
 export type SyncedPlan = {
@@ -54,10 +55,14 @@ export type SyncedPlan = {
   spared: string[];
   /** The files of each skill that was never in sync here, and that the sync repo lacks. */
   added: string[][];
+  /** The changed files of each skill another machine deleted that may be here only in part. */
+  dropped: string[][];
   /** Files of skills that changed here and are not sent, as the other copy stays. */
   unsent: string[];
   /** New files that another machine's `.gitignore` hides, so git will not commit them. */
   hidden: string[];
+  /** Files a stopped pull may have changed, and that this push neither sends nor deletes. */
+  undecided: string[];
   /** How many files stay in the sync repo because this folder has nothing left (`isEmptied`). */
   emptied: number;
   /** Every file git will not commit. */
@@ -100,7 +105,7 @@ function decideSkills(
   root: SyncedRoot,
   state: SyncedState,
   rows: SyncedRow[],
-): Pick<SyncedPlan, 'resent' | 'spared' | 'added' | 'unsent'> {
+): Pick<SyncedPlan, 'resent' | 'spared' | 'added' | 'dropped' | 'unsent'> {
   const isOne = root.skills !== '' && rows.some((r) => r.rel === root.skills);
   const skills = new Map<string, SyncedRow[]>();
   for (const row of rows) {
@@ -115,6 +120,7 @@ function decideSkills(
     resent: notes.flatMap((n) => (n.resent ? [n.resent] : [])),
     spared: notes.flatMap((n) => n.spared ?? []),
     added: notes.flatMap((n) => (n.added ? [n.added] : [])),
+    dropped: notes.flatMap((n) => (n.dropped?.length ? [n.dropped] : [])),
     unsent: notes.flatMap((n) => n.unsent),
   };
 }
@@ -132,7 +138,7 @@ function readRows(root: SyncedRoot, state: SyncedState, theirs: string[]): Synce
     const at = { rel, repoPath: repoPathOf(root, rel), abs };
     const entry = entryFor(at);
     const linked = entry.linked === true && !local.has(rel) ? entry : undefined;
-    const { hash, mine } = linked === undefined ? entry : {};
+    const { hash, mine, settled } = linked === undefined ? entry : {};
     const base = typeof hash === 'string' ? hash : undefined;
     return {
       ...at,
@@ -141,18 +147,24 @@ function readRows(root: SyncedRoot, state: SyncedState, theirs: string[]): Synce
       mine: base !== undefined && typeof mine === 'string' ? mine : base,
       // Only written back to the record, so its types are checked when it is read again.
       linked: linked as ManifestEntry | undefined,
+      isSettled: settled === true,
     };
   });
   const here = files.filter((f) => local.has(f.rel));
+  const brought = broughtInto(root, state);
   const ids = idsOnDisk(
     state,
-    here.map((f) => ({ ...f, wanted: [f.theirs, f.mine] })),
+    here.map((f) => ({
+      ...f,
+      wanted: [f.theirs, f.mine, ...idsBrought(brought, f.repoPath)],
+    })),
   );
   const idsOf = new Map(here.map((f, i) => [f.rel, ids[i]]));
-  return files.map((f) => {
+  const rows = files.map((f) => {
     const row = { ...f, ids: idsOf.get(f.rel) ?? [] };
     return { ...row, verdict: decide(row) };
   });
+  return brought === undefined ? rows : settleRows(root, state, rows, brought);
 }
 
 /** Local text of `.gitignore` files by repo path, `undefined` for one that is gone. */
@@ -335,6 +347,7 @@ function planOnce(
   const isInTheWay = (rel: string): boolean =>
     copyDirs.has(rel) || parentsOf(rel).some((dir) => copy.has(dir));
   const inTheWay = pick('keep').filter(isInTheWay);
+  const unclear = new Set(rows.filter((r) => r.isUndecided).map((r) => r.rel));
   const plan = {
     rows,
     copy: [...copy],
@@ -356,6 +369,7 @@ function planOnce(
     held: pick('hold'),
     emptied: kept.some((r) => r.mine !== undefined || r.linked) ? kept.length : 0,
     unchecked,
+    undecided: pick('leave', 'keep').filter((rel) => unclear.has(rel) && !isInTheWay(rel)),
     ...notes,
     unsent: [...notes.unsent, ...keptRules, ...blocked.map((r) => r.rel)],
     hidden: notSent.map((r) => r.rel),

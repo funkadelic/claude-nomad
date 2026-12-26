@@ -7,11 +7,11 @@
  * match exactly leads to a question.
  */
 
-import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { eachBlob } from '../../core/git-blobs.ts';
 import { ALLOW_COMMENT, allowComment } from '../redact/core.ts';
 import type { Finding } from './gitleaks.scan.ts';
 import { repoExecOpts } from './gitleaks.stage.ts';
@@ -35,9 +35,6 @@ export const textsFrom =
     }
   };
 
-/** How much file content one git process returns, unless a single file is larger. */
-const BATCH_BYTES = 64 * 1024 * 1024;
-
 /**
  * The files of a git tree, or of the index, read by a few git processes for any number of files.
  *
@@ -45,52 +42,11 @@ const BATCH_BYTES = 64 * 1024 * 1024;
  * @param tree - `HEAD`, or `:0` for the index.
  */
 export function textsInGit(repo: string, tree: string): TextsOf {
-  const opts = { ...repoExecOpts(repo), maxBuffer: Infinity };
-  const catFile = (mode: string, names: string[]): Buffer =>
-    execFileSync('git', ['cat-file', mode], {
-      ...opts,
-      stdio: ['pipe', 'pipe', 'pipe'],
-      input: names.map((name) => `${name}\n`).join(''),
-    }) as Buffer;
   return (files, use) => {
+    const prefix = `${tree}:`;
     // git takes one name per line and drops a CR at its end, which would name another file.
-    const names = files.filter((file) => !/[\r\n]/.test(file));
-    if (names.length === 0) return;
-    try {
-      const found = catFile(
-        '--batch-check',
-        names.map((file) => `${tree}:${file}`),
-      )
-        .toString()
-        .split('\n');
-      const blobs = names.flatMap((file, i) => {
-        const [, sha, size] = /^([0-9a-f]+) blob (\d+)$/.exec(found[i]) ?? [];
-        return sha === undefined ? [] : [{ file, sha, size: Number(size) }];
-      });
-      while (blobs.length > 0) {
-        let bytes = blobs[0].size;
-        let count = 1;
-        while (count < blobs.length && (bytes += blobs[count].size) <= BATCH_BYTES) count++;
-        const batch = blobs.splice(0, count);
-        const out = catFile(
-          '--batch',
-          batch.map((blob) => blob.sha),
-        );
-        // Each blob is a header line, its content and a line break.
-        let at = 0;
-        for (const { file, sha, size } of batch) {
-          const header = `${sha} blob ${size}\n`;
-          const start = at + header.length;
-          at = start + size + 1;
-          // Without this check, output that is cut short would give one file the text of another.
-          if (out.toString('latin1', start - header.length, start) !== header) return;
-          if (out.length < at) return;
-          use(file, out.subarray(start, start + size));
-        }
-      }
-    } catch {
-      // git failed: the files not read yet are left out.
-    }
+    const names = files.filter((file) => !/[\r\n]/.test(file)).map((file) => prefix + file);
+    eachBlob(names, repoExecOpts(repo), (name, text) => use(name.slice(prefix.length), text));
   };
 }
 

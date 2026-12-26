@@ -21,6 +21,7 @@ import {
 import { fail, item, log, warn } from '../core/utils.ts';
 import { readPathMap } from '../core/utils.json.ts';
 import { shQuotePrintable } from '../sync/resume.ts';
+import { dropNote } from '../sync/synced-note.ts';
 import {
   classifyName,
   errMessage,
@@ -308,7 +309,8 @@ function defaultEjectRoots(): EjectRoots {
  * under us) aborts with exit 1 and a FATAL message naming the failed entry, the
  * names already materialized, and a do-not-delete-the-repo-yet hint.
  *
- * Then removes this host's sync records ({@link forgetHostRecords}).
+ * Then removes this host's sync records ({@link forgetHostRecords}), and the note of a pull that
+ * stopped, if there is one.
  *
  * `dryRun: true` previews actions and prints the checklist without writing.
  *
@@ -385,6 +387,7 @@ export function cmdEject(
   // exit 1, matching the dangling-abort exit semantics above.
   try {
     runLiveEject(names, classifications, claudeHome, sharedRoot, cacheDir);
+    dropNote(repoHome);
   } catch (err) {
     fail(errMessage(err));
     process.exit(EXIT.GENERIC_FAILURE);

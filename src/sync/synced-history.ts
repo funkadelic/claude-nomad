@@ -50,6 +50,20 @@ function readBlobs(repo: string, range: string, specs: string[]): [string, strin
   return blobs;
 }
 
+/** Every blob the upstream history has in a folder, by repo path. Read once for each state. */
+export function pastBlobs(state: SyncedState, folder: string): Map<string, Set<string>> {
+  state.past ??= new Map();
+  const known = state.past.get(folder);
+  if (known !== undefined) return known;
+  const past = new Map<string, Set<string>>();
+  for (const [path, blob] of readBlobs(state.repo, state.commit, [`:(literal)${folder}`])) {
+    // Zeros stand for a file that is not there before or after the commit.
+    if (!/^0+$/.test(blob)) past.set(path, (past.get(path) ?? new Set()).add(blob));
+  }
+  state.past.set(folder, past);
+  return past;
+}
+
 /** Subject of every commit a push makes. */
 export const pushSubject = (): string => `chore: sync from ${HOST}`;
 
@@ -103,7 +117,9 @@ function readHistory(repo: string): NonNullable<SyncedState['history']> {
  * upper and lower case below the project. With line endings git would convert, either form counts. Another project's
  * history counts only when that project is gone from the sync repo, as it may have been renamed.
  */
-export function historyOf(state: SyncedState): (row: SyncedRow) => boolean {
+export function historyOf(
+  state: SyncedState,
+): (row: Pick<SyncedRow, 'repoPath' | 'abs'>) => boolean {
   let projects: Set<string> | undefined;
   return (row) => {
     state.history ??= readHistory(state.repo);

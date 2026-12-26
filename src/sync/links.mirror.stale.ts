@@ -30,8 +30,10 @@ export function staleFiles(
   dryRun: boolean,
 ): Set<string> | undefined {
   try {
-    const { left, held } = planFiles(root, synced);
-    return new Set([...left, ...held].map(looseKey));
+    const { rows, left, held } = planFiles(root, synced);
+    // Left out here, the pull would take a file for one that another machine deleted.
+    const own = new Set(rows.filter((r) => r.isMaybeOwn).map((r) => r.rel));
+    return new Set([...left.filter((rel) => !own.has(rel)), ...held].map(looseKey));
   } catch (err) {
     warnNotCompared(name, err, dryRun);
     return undefined;

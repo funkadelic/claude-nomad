@@ -8,10 +8,11 @@
  * other file.
  */
 
-import { lstatSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
 
 import { errorText } from '../core/error-text.ts';
+import { gitInfoPath } from '../core/git-info-path.ts';
 import { renameAtomicRetry } from '../core/utils.fs.ts';
 import {
   die,
@@ -45,15 +46,8 @@ export type PushStatus = {
 };
 
 /** Where the list is. Git's own folder is never pushed. */
-export const listPath = (repo: string, env?: Env): string => {
-  const git = join(repo, '.git');
-  // Only in a linked work tree is `.git` a file.
-  if (statSync(git, { throwIfNoEntry: false })?.isFile() !== true) {
-    return join(git, 'info', 'nomad-private');
-  }
-  const path = gitCaptureRaw(['rev-parse', '--git-path', 'info/nomad-private'], repo, env);
-  return resolve(repo, path.replace(/\n$/, ''));
-};
+export const listPath = (repo: string, env?: Env): string =>
+  gitInfoPath(repo, 'nomad-private', env);
 
 /** Any failure stops the command before it can send a private file. */
 export function orStop<T>(repo: string, step: () => T): T {
