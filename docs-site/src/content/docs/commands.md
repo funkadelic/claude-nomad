@@ -610,7 +610,8 @@ Replace secrets in a session's local transcripts, including its subagent transcr
 them up. Refuses a session that changed in the last 5 minutes, because Claude Code may still be
 writing to it. Also refuses when the session, or another file your next push can send, has a copy of
 the secret that gitleaks does not see, plain or in base64 or hex. Exits with an error if a secret it
-was to replace is still there afterwards; a dry run only warns. Safe to run again. See [Recovery flows](/claude-nomad/recovery/#nomad-redact).
+was to replace is still there afterwards; a dry run only warns. Safe to run again. See
+[Recovery flows](/claude-nomad/recovery/#nomad-redact).
 
 | Flag | Description |
 | ---- | ----------- |

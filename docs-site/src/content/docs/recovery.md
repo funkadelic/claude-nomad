@@ -87,7 +87,13 @@ Good to know:
   or the secret in base64 or hex with other text right before it. If there is one, redact changes
   nothing, exits with an error and lists the file, line and rule, so that push keeps stopping on the
   secret. Remove those copies yourself, wait 5 minutes, then redact again. If the secret is not a
-  real one, allow it instead.
+  real one, allow it instead: run `nomad push`, and when it stops, the `nomad allow` command that
+  redact printed.
+- A copy can also be in a commit that an earlier push made but could not send. Editing the file does
+  not change that commit, so nomad prints a `git reset --soft` command that takes it back and keeps
+  your files. Run it, remove the copy from the file if it is still there, then try again.
+- A copy on a line with a `gitleaks:allow` comment counts as one that gitleaks does not see.
+- If nomad cannot open a file that the next push can send, redact changes nothing and names it.
 - **Copies in another encoding are not found**, such as percent encoding, base64 in base64, base64
   broken over several lines, or a compressed file. So replace every real secret that nomad finds with
   a new one at its provider.
@@ -216,9 +222,10 @@ again.
 Before Redact, also with `--redact-all`, push searches the files it is about to send for copies of the
 secrets that gitleaks does not see, in the same way as [`nomad redact`](#nomad-redact). If there is
 one, push carries out none of your choices, stops with exit code 5 and names the file and line. It
-does so every time until you remove the copy, or allow the secret because it is not a real one. Drop
-session is no way around this: when the copy is in another file, the push then sends it. **Copies
-in other encodings are not found, so replace every real secret that nomad finds with a new one.**
+does so every time until you remove the copy. If the secret is not a real one, run the `nomad allow`
+command that push prints instead. Drop session is no way around this: when the copy is in another
+file, the push then sends it. **Copies in other encodings are not found, so replace every real secret
+that nomad finds with a new one.**
 
 After Redact it searches the files once more for plain copies. That finds one only if a file changed
 in the meantime. The next push does not know these values any more, so remove such a copy before you
