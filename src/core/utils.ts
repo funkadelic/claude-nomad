@@ -268,7 +268,7 @@ export function gitOrFatal(
   args: readonly string[],
   context: string,
   cwd?: string,
-  input?: string,
+  input?: string | Buffer,
 ): void {
   const stdin = input === undefined ? 'ignore' : 'pipe';
   try {

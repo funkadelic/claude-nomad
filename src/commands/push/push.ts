@@ -28,6 +28,7 @@ import { assertPushTarget } from './push-target.ts';
 import { dropHiddenCopies, dropLeftCopies } from '../../sync/synced-clean.ts';
 import { recordSynced } from '../../sync/synced-record.ts';
 import { assertNotWedged, probeGitleaks, rebaseBeforePush } from './checks.ts';
+import { dropPrivateFirst, dropPrivateLast } from '../private-staged.ts';
 import { savingStaged } from '../save-replaced.ts';
 import { remapPush } from '../../sync/remap.ts';
 import { shQuotePrintable } from '../../sync/resume.ts';
@@ -196,11 +197,15 @@ function toPushCoreResult(
  *      another branch or address, with files nomad does not compare with)
  *   2. `rebaseBeforePush` (surface remote conflicts against committed state,
  *      not against in-flight `remapPush` copies), then both again, the second
- *      only if it did not ask the remote before
+ *      only if it did not ask the remote before. In between, `dropPrivateFirst`
+ *      unstages the new files that an ignore rule here hides; what the user
+ *      staged, and any last copy, is saved to the backup folder first
  *   3. `remapPush` (copy host-encoded session dirs into shared logical names)
  *   4. `remapExtrasPush` (copy whitelisted per-project extras under
  *      `shared/extras/<logical>/<dirname>/`, between `remapPush` and the
- *      gitlink walk so produced paths reach both the walk and the allow-list)
+ *      gitlink walk so produced paths reach both the walk and the allow-list).
+ *      After the skills and shared files, `dropPrivateLast` does the same as
+ *      `dropPrivateFirst` by the rules that are in the sync repo folder now
  *   5. `findGitlinks` walk of `shared/` (refuse to push nested .git entries)
  *   6. allow-list enforcement on the resulting `git status` (runtime
  *      `shared/extras/<logical>/` prefix per declared logical added)
@@ -390,6 +395,7 @@ async function pushSteps(
     rebaseHolding(repo, left, () => rebaseBeforePush(repo, dryRun, ts), true),
   );
   dropLeftCopies(repo, [...left, ...heldPlanning(repo, dryRun)], ts);
+  const first = dropPrivateFirst(repo, ts, opts);
   // Before the copies below, so that only what the user staged can differ from the file on disk.
   atEnd.report = savingStaged(repo, ts, dryRun);
   // What the other machines have, and what was last in sync here. After the rebase, so it is
@@ -441,6 +447,7 @@ async function pushSteps(
     // Last, as these copies follow what the steps above left in shared/.
     updateHomeCopies(map, synced, ts);
   });
+  const taken = dropPrivateLast(repo, ts, opts, first, { ...remap, selection });
   const st: PushState = { dryRun, remap, extras, globalConfig: [] };
   guardGitlinks(repo);
   // Untrimmed: `sh` would .trim() the leading status-space and shift parsePorcelainZ's offsets.
@@ -473,6 +480,7 @@ async function pushSteps(
       synced,
       withheld: remap.withheld,
       linked: remap.linked,
+      taken,
     });
   // A dry-run with no map cannot enforce nor scan: render the no-scan tree and
   // return without dying. A real push with a non-empty status still dies.
