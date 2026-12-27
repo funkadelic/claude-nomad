@@ -96,6 +96,13 @@ export function isOneFile(a: string, b: string): boolean {
   return one !== undefined && one.ino === other?.ino;
 }
 
+/** Whether `path` is one of `links` or in a linked folder, also where the disk takes two spellings for one. */
+export const isBehind = (path: string, links: readonly string[]): boolean =>
+  links.some((link) => {
+    const top = path.split(sep).slice(0, link.split(sep).length).join(sep);
+    return top === link || (looseKey(top) === looseKey(link) && isOneFile(top, link));
+  });
+
 /** Whether both paths are on disk as separate files, not one file under two spellings. */
 const areTwoFiles = (a: string, b: string): boolean =>
   existsSync(a) && lstatSync(a, { bigint: true }).ino !== lstatSync(b, { bigint: true }).ino;

@@ -16,8 +16,8 @@ import {
 } from './manifest.ts';
 import { encodePath, readPathMap } from '../../core/utils.json.ts';
 import { warn } from '../../core/utils.ts';
-import { isOneFile, looseKey } from '../../sync/remap.head.ts';
-import { isBehind, ownLinks } from '../../sync/remap.linked.ts';
+import { isBehind, isOneFile, looseKey } from '../../sync/remap.head.ts';
+import { ownLinks } from '../../sync/remap.linked.ts';
 import { linkToSend } from '../../sync/remap.selective.ts';
 import { isDeadLink } from '../../sync/remap.size.ts';
 import { nameList } from '../../sync/synced-report.ts';

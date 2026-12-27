@@ -5,7 +5,7 @@ import { HOST, type PathMap } from '../core/config.ts';
 import { die } from '../core/utils.ts';
 import { renameAtomicRetry } from '../core/utils.fs.ts';
 import { type ManifestDiff } from './manifest.ts';
-import { restoreKept, type CompareWithHead, type Restore } from './remap.head.ts';
+import { isBehind, restoreKept, type CompareWithHead, type Restore } from './remap.head.ts';
 import {
   applySelective,
   obstruction,
@@ -116,9 +116,9 @@ export function planMirror(
   };
 }
 
-/** Remove `dir` and the folders in it that hold no files, but not those in `keep`. Never follows links. */
-export function pruneEmptyDirs(dir: string, keep: ReadonlySet<string> = new Set()): void {
-  if (keep.has(dir)) return;
+/** Remove `dir` and the folders in it that hold no files, but not those behind `keep`. Never follows links. */
+export function pruneEmptyDirs(dir: string, keep: readonly string[] = []): void {
+  if (isBehind(dir, keep)) return;
   for (const e of readdirSync(dir, { withFileTypes: true })) {
     if (e.isDirectory()) pruneEmptyDirs(join(dir, e.name), keep);
   }
@@ -151,7 +151,10 @@ export function applyMirror(
   rmSync(tmp, { recursive: true, force: true });
   // An empty `.git` left behind would make the gitlink guard refuse every later push.
   if (!lstatSync(repoDst, { throwIfNoEntry: false })?.isDirectory()) return;
-  pruneEmptyDirs(repoDst, new Set([...plan.keep].map((rel) => join(repoDst, rel))));
+  pruneEmptyDirs(
+    repoDst,
+    [...plan.keep].map((rel) => join(repoDst, rel)),
+  );
 }
 
 /** The temp folders a full re-copy of `logical` uses: its own, and `copyDirJsonlOnly`'s inside that. */
@@ -267,7 +270,10 @@ export function planProject(
     };
   }
   const compare = ctx.compareWithHead;
-  const keep = new Set([...judged.keep.keys(), ...linked]);
+  // The sync repo can spell a linked folder differently.
+  const own = linked.map((rel) => join(repoDst, rel));
+  const synced = listFiles(repoDst).filter((rel) => isBehind(join(repoDst, rel), own));
+  const keep = new Set([...judged.keep.keys(), ...linked, ...synced]);
   const plan = planMirror(localDir, repoDst, compare, deleted, undefined, keep);
   const leave = new Set(abs(linked));
   return {

@@ -253,6 +253,7 @@ export function remapPull(
 
   const dirs = new Map<string, string>();
   const looks = new Map<string, Look>();
+  const linked: string[] = [];
   const known = knownFiles(readManifest(manifestPath()));
   const isGrown = (srcEntry: string, dstEntry: string): boolean => {
     const path = relative(repo, srcEntry).split(sep).join('/');
@@ -293,6 +294,7 @@ export function remapPull(
       // repo-tracked file (defense-in-depth; retain-merge means local-only
       // entries survive, so this backup is a safety net, not the primary guard).
       backupBeforeWrite(dst, ts);
+      linked.push(...ownLinks(dst, src).map((rel) => join(dst, rel)));
       // Retain-merge overlay (never mirror-replace): local-only transcripts,
       // subagents/ dirs, and memory/ files absent from the repo survive the pull.
       overlaySessionDir(src, dst, kept, looks, isGrown);
@@ -302,7 +304,7 @@ export function remapPull(
     isComplete = true;
   } finally {
     // Also after a failure: the projects before it have their files.
-    if (!dryRun) recordPulled(repo, { dirs, looks, kept, isComplete }, opts.missing);
+    if (!dryRun) recordPulled(repo, { dirs, looks, kept, linked, isComplete }, opts.missing);
   }
   return { unmapped, pulled, wouldPull, grownKept: grownKept + kept.length };
 }
@@ -410,7 +412,7 @@ type RemapPushResult = {
  * Other files only the repo has stay with HEAD's content (another machine may
  * have added them), and are counted in a log line when there is no record.
  * A project dir that is a link or a file refuses a full copy.
- * A link to its own synced copy stays as it is on both sides (`ownLinks`).
+ * A memory folder that links to its own synced copy stays as it is on both sides (`ownLinks`).
  * A `shared/` or `shared/projects/` that is not a real directory refuses the
  * push (`assertPlainProjectsRoot`), in dry runs too.
  *

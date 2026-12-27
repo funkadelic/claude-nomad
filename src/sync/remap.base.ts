@@ -19,7 +19,7 @@ import {
   type Manifest,
   type ManifestEntry,
 } from './manifest.ts';
-import { isOneFile, looseKey, upstreamReader } from './remap.head.ts';
+import { isBehind, isOneFile, looseKey, upstreamReader } from './remap.head.ts';
 import { type ProjectPush } from './remap.mirror.ts';
 import { linkToSend } from './remap.selective.ts';
 import { blobInRepo, blobsHere, SYNCED_REF, type Theirs } from './remap.theirs.ts';
@@ -79,6 +79,8 @@ export type PullCopy = {
   looks: ReadonlyMap<string, Look>;
   /** Absolute local paths of transcripts it kept, as they grew here. */
   kept: readonly string[];
+  /** Links to their own synced copy that it replaced (`ownLinks`), by absolute local path. */
+  linked: readonly string[];
   /** Whether it got through every project. */
   isComplete: boolean;
 };
@@ -101,7 +103,7 @@ const isSyncedLook = (synced: string, look: Look | undefined): look is Look =>
 function copiedFiles(
   repo: string,
   known: Manifest['files'],
-  { dirs, looks }: Pick<PullCopy, 'dirs' | 'looks'>,
+  { dirs, looks, linked }: Pick<PullCopy, 'dirs' | 'looks' | 'linked'>,
 ): Manifest['files'] {
   const files: Manifest['files'] = {};
   const blobs = blobsAt(repo, '@{u}');
@@ -117,7 +119,8 @@ function copiedFiles(
     // Where the sync repo still has an unsent copy from here, upstream's version never came here.
     // Unless Redact made that copy from it, and changed nothing else.
     const isTheirs = old?.theirs?.from === blob && old.theirs.to === blobInRepo(repo, path);
-    const base = same.has(path) || isTheirs ? blob : old?.blob;
+    // What was changed through a link was made on top of upstream's version.
+    const base = same.has(path) || isTheirs || isBehind(src, linked) ? blob : old?.blob;
     const hash = old !== undefined && old.blob === base ? old.hash : '';
     files[src] = { size: isSynced ? look.size : -1, mtime: look?.mtimeMs ?? 0, hash, blob: base };
   }
@@ -131,7 +134,7 @@ function copiedFiles(
  *   Deleting one again goes out.
  */
 export function recordPulled(repo: string, copy: PullCopy, missing: Manifest['files'] = {}): void {
-  const { kept, isComplete } = copy;
+  const { kept, linked, isComplete } = copy;
   try {
     const old = readManifest(manifestPath());
     // Without a scanner version, the first push still scans everything.
@@ -144,7 +147,8 @@ export function recordPulled(repo: string, copy: PullCopy, missing: Manifest['fi
     for (const src of kept) delete next.files[src];
     next.pulled = { ...next.pulled };
     for (const [src, entry] of Object.entries(copied)) {
-      (hadIt.has(src) ? next.files : next.pulled)[src] = entry;
+      // This machine had the files behind a link, so deleting one now counts.
+      (hadIt.has(src) || isBehind(src, linked) ? next.files : next.pulled)[src] = entry;
     }
     if (old === null && Object.keys(copied).length === 0) return;
     writeManifest(manifestPath(), next);
