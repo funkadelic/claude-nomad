@@ -471,7 +471,7 @@ describe('hiddenCopies', () => {
   it('stops when the scan of a file with a copy fails, and finds nothing without a secret', () => {
     const other = put('other', VALUE);
     expect(() => look([put('own', VALUE), other], { own: [found(1)] })).toThrow(
-      /^gitleaks could not scan .*other for copies of the secrets\. Nothing was changed\. Try again$/,
+      /^gitleaks could not scan .*other for copies of the secrets\. Nothing was changed\. Try again, or remove the copy/,
     );
     expect(look([put('own', VALUE), other], {})).toEqual([]);
   });

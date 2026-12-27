@@ -655,6 +655,15 @@ describe('Redact for files outside a session', () => {
       expect(readFileSync(local, 'utf8')).toBe(`key=${SECRET}\n`);
     });
 
+    it('does not repeat an error that is not about a file', async () => {
+      putKind('skill', `key=${SECRET}\n`);
+      const scan: ScanFn = () => {
+        throw new Error(SECRET);
+      };
+      const stopped = await stopAfterRedact(['r'], { scan });
+      expect((stopped as Error).message).toMatch(/other copies of the secrets\. Try again$/);
+    });
+
     it('says so when gitleaks cannot scan a file with a copy', async () => {
       const [local] = putKind('skill', `key=${SECRET}\n`);
       put(join(repo, 'hosts/h.json'), JSON.stringify(SECRET));

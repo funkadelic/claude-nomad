@@ -185,7 +185,7 @@ export function hiddenCopies(
     if (seen === null) {
       const where = escapeUnsafe(path);
       return die(
-        `gitleaks could not scan ${where} for copies of the secrets. Nothing was changed. Try again`,
+        `gitleaks could not scan ${where} for copies of the secrets. Nothing was changed. Try again, or remove the copy of the secret from it`,
       );
     }
     const asked = seen.filter(isAsked);
