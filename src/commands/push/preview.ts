@@ -363,7 +363,7 @@ export function previewPushLeaks(map: PathMap, opts: Partial<PreviewOpts> = {}):
     }
     const verdict = verdictFromFindings(findings);
     // The pull of a sync puts a real folder there first, and push leaves big files in that out.
-    if (verdict.leak || opts.synced?.isPulledFirst) return verdict;
+    if (findings?.length !== 0 || opts.synced?.isPulledFirst) return verdict;
     // Those left out of the preview, as push holds them back, are gone from it by now.
     const sizes = (opts.linked ?? [])
       .filter((path) => existsSync(join(tmpRoot, path)))

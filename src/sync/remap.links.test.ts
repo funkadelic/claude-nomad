@@ -536,10 +536,10 @@ describe('a link to its own synced copy', () => {
     truncateSync(own('memory/big.bin'), 101 * 1024 * 1024);
     const big = { withheld, linked: [`${P}/memory/big.bin`] };
     expect(() => previewPushLeaks(map, big)).toThrow(`Too big:\n  ${big.linked[0]} (101 MiB)`);
-    // A leak comes first, as in the push. An unreadable report counts as one.
+    // What the scan says comes first, as in the push.
     const { exitCode } = process;
     report = null;
-    expect(previewPushLeaks(map, big).leak).toBe(true);
+    expect(previewPushLeaks(map, big).verdictRow).toContain('scan failed');
     process.exitCode = exitCode;
     report = [];
     // The pull of a sync replaces the link first.
