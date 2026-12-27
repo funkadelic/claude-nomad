@@ -458,6 +458,9 @@ describe('a link to its own synced copy', () => {
       expect(push(full)).toEqual(['p']);
       expect(['memory/a.md', 'memory/f.md'].map(sent)).toEqual(['a\nmore', 'file']);
       expect(isLink('memory/a.md')).toBe(true);
+      rmSync(own('memory/a.md'));
+      expect(push(full)).toEqual(['p']);
+      expect(sent('memory/a.md')).toBeUndefined();
     });
 
     it('takes no old version made through the link for one that did not change', () => {
@@ -573,7 +576,9 @@ describe('a link to its own synced copy', () => {
   it('counts only in the memory folder, as sessions can be dropped', () => {
     here({ 'subagents/x.md': 'x\n', 'memory/a.md': 'edit\n' });
     push();
-    for (const rel of ['subagents', 'memory/d']) linkTo(rel);
+    // Another folder, where the disk tells the two names apart.
+    const rest = tmpIgnoresCase ? ['subagents'] : ['subagents', 'Memory'];
+    for (const rel of [...rest, 'memory/d']) linkTo(rel);
     expect(ownLinks(local, own(''))).toEqual([join('memory', 'd')]);
     linkTo('');
     expect(ownLinks(local, own(''))).toEqual([]);
