@@ -350,6 +350,19 @@ describe.each(TESTED)('a pull of $name', ({ name, repo, local, step }) => {
     expect([here('x/a/.gitignore'), here('x/b/.gitignore')]).toEqual(['*.tmp\n', undefined]);
   });
 
+  it.runIf(process.platform === 'linux')(
+    'knows a leftover .gitignore in a folder whose name differs only in case',
+    async () => {
+      mine({ 'x/k.md': 'k\n' });
+      await send();
+      theirs({ 'x/a/.gitignore': '*.tmp\n' });
+      w.rebase();
+      applyFiles(join(w.repo, repo), { 'x/A/.gitignore': '*.log\n' });
+      await pull();
+      expect([here('x/a/.gitignore'), here('x/A/.gitignore')]).toEqual(['*.tmp\n', undefined]);
+    },
+  );
+
   it('leaves private files out of the way of incoming files and folders', async () => {
     mine({ 'x/.gitignore': 'p\nq/\n', 'x/p': 'mine\n', 'x/q/r.json': 'mine\n', 'x/q2': 'k\n' });
     await send();

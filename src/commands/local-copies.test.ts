@@ -1058,6 +1058,17 @@ it.each([undefined, '*.log\n'])(
   },
 );
 
+it('does not count a rule that is only staged, but counts one in a linked shared folder', async () => {
+  const folders = [`${PROJECT}/memory`, 'shared/commands', `${EXTRAS}/.planning`];
+  const [memory, commands, planning] = folders.map((folder) => `${folder}/n.own`);
+  setUp('', { [`${PROJECT}/memory/.gitignore`]: '*.own\n' });
+  const rules = folders.map((folder): [string, string] => [`${folder}/.gitignore`, '*.own\n']);
+  applyFiles(w.repo, Object.fromEntries(rules));
+  g(['add', '-A'], w.repo);
+  const { hiddenForGood } = await import('./held-own.ts');
+  expect([...hiddenForGood(w.repo, [memory, commands, planning])]).toEqual([memory, commands]);
+});
+
 it('names a folder on the list only if it holds a file that no rule here hides', async () => {
   const folder = `${PROJECT}/memory/priv/`;
   const memory = join(sessions, 'memory');
@@ -1077,6 +1088,13 @@ it('names a folder on the list only if it holds a file that no rule here hides',
   expect(report(false)).toBe('');
   applyFiles(memory, { '.gitignore': 'a.md\n' });
   expect(report(true)).toContain(folder);
+  // The sync repo folder can spell the name of a file differently.
+  const [path, abs] = [`${PROJECT}/memory/n.own`, join(memory, 'n.own')];
+  said = [];
+  reportHeld(w.repo, { status: '', paths: [path.toUpperCase()], entries: [path] }, false, [
+    { path, abs },
+  ]);
+  expect(said).toEqual([]);
 });
 
 it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
