@@ -4,20 +4,23 @@
 
 ### What's new
 
-This release fixes several cases where nomad could send a private file or put an older copy over your edits. Run `nomad update` on all your machines.
+This release fixes several cases where nomad could send a private file or put an older copy over your edits. Most of them are edge cases you may never have run into. Run `nomad update` on all your machines anyway, because a private file that was sent once stays in the Git history of your sync repo.
 
-**Private files**
+There have been several releases in the past week, and they mostly closed cases like these.
 
-* `nomad push` and `nomad sync` no longer send a file that a stopped push left behind if a `.gitignore` hides it by now. This also covers files you deleted since, and rules that came from another machine.
-* If you staged such a file in the sync repo yourself, even with `git add -f`, nomad saves your version to the backup folder, names it and doesn't send it.
+**More likely to come up**
+
+* If you change a file in your skills or a project's `.claude` and pull before you push, `nomad pull` and `nomad sync` now name the files they replaced or removed. The message says where the copies are.
+* If a push stops on a secret in a new session or memory file and you remove the secret, the next pull no longer brings it back.
+* If a push stops and you then hide one of its new files with a `.gitignore`, the next push no longer sends that file. This also works if you deleted the file, or if the rule came from another machine.
+
+**Edge cases**
+
+* If you keep memory files private with a `.gitignore`, `nomad pull` and `nomad sync` no longer put an older copy over your edits. An edited `.gitignore` in a memory folder is still replaced by its older copy.
+* If you staged a file in the sync repo yourself and a `.gitignore` hides it by now, nomad saves your version to the backup folder, names it and doesn't send it.
 * If a push is killed while it removes a private file together with its `.gitignore`, a later push no longer sends that file.
-* A few rare cases are still open. If a project's memory folder gets lost, run `nomad pull` before `nomad push`, so that its `.gitignore` comes back first.
-
-**Your edits**
-
-* `nomad pull` and `nomad sync` keep a private memory file as you edited it. The same goes for a session or memory file that a stopped push never sent, so a secret you removed from it doesn't come back. An edited `.gitignore` in a memory folder is still replaced by its older copy.
-* `nomad pull` and `nomad sync` now name files in your skills and a project's `.claude` that they replaced or removed although you had changed them and not pushed yet. The message says where the copies are.
 * `nomad push` no longer empties a project's memory folder when that folder is a link to its own copy in the sync repo.
+* A few rare cases are still open. If a project's memory folder gets lost, run `nomad pull` before `nomad push`, so that its `.gitignore` comes back first.
 
 ### Fixed
 
