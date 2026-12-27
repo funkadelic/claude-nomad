@@ -443,8 +443,8 @@ and could send such a copy after you deleted both your file and its rule. Push a
 these copies, and first save and name those without an identical file here. Your own files stay as
 they are. A dry run only names the copies in `.planning`.
 
-If you delete a file on the list, keep its line. Without the line, `nomad sync` can bring back and send
-the copy that the sync repo folder still has.
+If you delete a file on the list that is not in `.planning`, keep its line. Without the line,
+`nomad sync` can bring back and send the copy that the sync repo folder still has.
 
 A dry run updates the list too, because it also brings in changes from other machines.
 
