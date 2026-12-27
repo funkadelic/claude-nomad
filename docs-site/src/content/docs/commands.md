@@ -48,9 +48,10 @@ Pull keeps your local copy of:
 
 If you did not edit such a `.planning/` file or root `CLAUDE.md` since it was last in sync here, pull
 takes the version of the other machine. It also removes a `.planning/` file that was deleted from the
-sync repo, unless a `.gitignore` in your `.planning/` hides it. It names these files, up to ten and a count of the rest, and saves the old ones in the
-backup folder first. `--dry-run` names them too, and so does `nomad diff` for changes this machine
-has already fetched. It does not take an older version that is in the sync repo again; see
+sync repo, unless a `.gitignore` in your `.planning/` hides it. It names these files, up to ten and a
+count of the rest, and saves the old ones in the backup folder first. `--dry-run` names them too, and
+so does `nomad diff` for changes this machine has already fetched. It does not take an older version
+that is in the sync repo again; see
 [push](/claude-nomad/commands/#planning-files-and-a-root-claudemd).
 
 Your own skills, a project's `.claude` and project memory files work differently: pull takes the
@@ -379,8 +380,9 @@ replace.
   [how to get it back](/claude-nomad/faq/#i-have-local-changes-to-push-and-remote-changes-to-pull-what-order-do-i-run-them-in).
 - To stop syncing a `.planning/` file but keep it here, add a rule for it to `.planning/.gitignore`
   and push. Then delete the file from the sync repo with Git and push that too. It stays on every
-  machine where a `.gitignore` in `.planning/` hides it, and pulls remove it on the others. Until it
-  is deleted there, it is still synced.
+  machine where a `.gitignore` in `.planning/` hides it. On the others, a pull removes it, but a copy
+  that was edited there stays, and the next push from that machine sends it again. Until the file is
+  deleted from the sync repo, it is still synced.
 - A root `CLAUDE.md` that was deleted from the sync repo stays here, and the next push sends it again.
 - If someone rewrote the history of the sync repo, nomad may not find the version this machine last
   had. It then treats your copy as edited.
@@ -444,11 +446,13 @@ folder:
 Push does not copy a file that a `.gitignore` in `.planning` hides into the sync repo folder, unless
 Git already tracks it there or it is a `.gitignore` that hides itself. Older versions copied them all,
 and could send such a copy after you deleted both your file and its rule. Push and pull now remove
-these copies, and first save and name those without an identical file here. Your own files stay as
-they are. A dry run only names the copies in `.planning`.
+these copies, and first save and name those without an identical file here. The same goes for a new
+file that a stopped push left there, if you added a rule for it since. Your own files stay as they
+are. If a project has no path on this machine, its copies stay too, as nomad cannot tell whether they
+are your only ones. A dry run only names the copies in `.planning`.
 
-If you delete a file on the list that is not in `.planning`, keep its line. Without the line,
-`nomad sync` can bring back and send the copy that the sync repo folder still has.
+If you delete a file on the list, keep its line. Without the line, `nomad sync` can bring back and
+send the copy that the sync repo folder still has.
 
 A dry run updates the list too, because it also brings in changes from other machines.
 
