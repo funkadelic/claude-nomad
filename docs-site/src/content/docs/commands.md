@@ -446,10 +446,9 @@ folder:
 Push does not copy a file that a `.gitignore` in `.planning` hides into the sync repo folder, unless
 Git already tracks it there or it is a `.gitignore` that hides itself. Older versions copied them all,
 and could send such a copy after you deleted both your file and its rule. Push and pull now remove
-these copies, and first save and name those without an identical file here. The same goes for a new
-file that a stopped push left there, if you added a rule for it since. Your own files stay as they
-are. If a project has no path on this machine, its copies stay too, as nomad cannot tell whether they
-are your only ones. A dry run only names the copies in `.planning`.
+these copies, and first save and name those without an identical file here. Your own files stay as
+they are. If a project has no path on this machine, its copies stay too, as nomad cannot tell whether
+they are your only ones. A dry run only names the copies in `.planning`.
 
 If you delete a file on the list, keep its line. Without the line, `nomad sync` can bring back and
 send the copy that the sync repo folder still has.
