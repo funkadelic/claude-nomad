@@ -35,6 +35,7 @@ export const MINUTES: Record<string, number> = {
   'src/integration/push-drop-session.test.ts': 1.3,
   'src/commands/push/gitleaks-beta-header.test.ts': 1.2,
   'src/integration/names-that-differ-in-case.test.ts': 1.2,
+  'src/integration/push-drops-deleted-private-files.test.ts': 1.2,
   'src/commands/save-replaced.test.ts': 1.2,
   'src/integration/first-push.test.ts': 1.1,
   'src/commands/held-files.test.ts': 1,

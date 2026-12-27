@@ -73,10 +73,15 @@ export function releaseOwn(repo: string, own: LocalFile[]): void {
     const copies = paths.filter((path) => lexists(join(repo, path)));
     const covered = hiddenForGood(repo, copies);
     const open = new Set(copies.filter((path) => !covered.has(path)));
-    const free = new Set(paths.filter((path) => !open.has(path)));
+    const list = readList(repo);
+    // The user is told to move such a `.gitignore` away, which must not share what it hides.
+    const clashing = list.filter(isRule).map((path) => path.slice(0, -'.gitignore'.length));
+    const isFree = (path: string): boolean =>
+      !open.has(path) && !clashing.some((folder) => path.startsWith(folder));
+    const free = new Set(paths.filter(isFree));
     writeList(
       repo,
-      readList(repo).filter((entry) => !free.has(entry)),
+      list.filter((entry) => !free.has(entry)),
     );
   } catch {
     // What stays on the list is only kept private longer.

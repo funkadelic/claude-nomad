@@ -355,3 +355,98 @@ describe('a copy of a file that only the .gitignore of another machine hides', (
     expect(out).toEqual([]);
   });
 });
+
+describe('a copy of a private .planning file', () => {
+  const PLANNING = 'shared/extras/p/.planning';
+  const files = { '.gitignore': '*.private\n', 'a.private': 'x\n', 'b.private': 'old\n' };
+  const map = (extras: string[], host = 'test-host'): string =>
+    JSON.stringify({ projects: { p: { [host]: w.proj } }, extras: { p: extras } });
+  const here = (changes: Record<string, string | null>): void =>
+    applyFiles(join(w.proj, '.planning'), changes);
+  const copies = (): boolean[] =>
+    ['a.private', 'b.private'].map((rel) => isThere(inRepo(rel, PLANNING)));
+
+  beforeEach(() => {
+    applyFiles(w.repo, { 'path-map.json': map(['.planning']) });
+    applyFiles(inRepo('.', PLANNING), files);
+    here({ ...files, 'b.private': 'new\n' });
+  });
+
+  it('is removed, saved only if this machine has another version, and stays here', async () => {
+    await drop();
+    expect(copies()).toEqual([false, false]);
+    expect([saved('a.private', PLANNING), saved('b.private', PLANNING)]).toEqual([
+      undefined,
+      'old\n',
+    ]);
+    expect(readFileSync(join(w.proj, '.planning', 'a.private'), 'utf8')).toBe('x\n');
+    expect(readFileSync(join(w.proj, '.planning', 'b.private'), 'utf8')).toBe('new\n');
+  });
+
+  it('is left for the push to replace once the rule is gone here', async () => {
+    here({ '.gitignore': null });
+    const { dropHiddenCopies } = await import('./synced-clean.ts');
+    const left = ['a.private', 'b.private'].map((rel) => `${PLANNING}/${rel}`);
+    expect(dropHiddenCopies(w.repo, 'ts')).toEqual(left);
+    // A dry run also takes none of them out after its rebase.
+    expect(dropHiddenCopies(w.repo, 'ts', { dryRun: true })).toEqual([]);
+    expect([copies(), out]).toEqual([[true, true], []]);
+  });
+
+  it.each([
+    ['.planning is not synced any more', (): string => map(['.claude'])],
+    ['the project is not mapped here', (): string => map(['.planning'], 'other')],
+  ])('is removed and saved when %s', async (_name, text) => {
+    applyFiles(w.repo, { 'path-map.json': text() });
+    await drop();
+    expect(copies()).toEqual([false, false]);
+    expect(saved('a.private', PLANNING)).toBe('x\n');
+  });
+
+  it.skipIf(process.platform === 'win32')('is not touched where it is the file here', async () => {
+    rmSync(join(w.proj, '.planning'), { recursive: true });
+    symlinkSync(inRepo('.', PLANNING), join(w.proj, '.planning'));
+    await drop();
+    expect([copies(), out]).toEqual([[true, true], []]);
+  });
+
+  it('stays if it is a .gitignore that hides itself, until this machine has none', async () => {
+    const rules = { '.gitignore': '*\n', 'c.md': 'x\n' };
+    applyFiles(inRepo('n', PLANNING), rules);
+    here({ 'n/.gitignore': '*\n# more\n', 'n/c.md': 'x\n' });
+    await drop();
+    const there = (): boolean[] =>
+      ['n/.gitignore', 'n/c.md'].map((rel) => isThere(inRepo(rel, PLANNING)));
+    expect([there(), saved('n/.gitignore', PLANNING)]).toEqual([[true, false], undefined]);
+    here({ n: null });
+    await drop();
+    expect([there(), saved('n/.gitignore', PLANNING)]).toEqual([[false, false], '*\n']);
+  });
+
+  it('does not stop the rebase that can repair path-map.json, unlike a copy elsewhere', async () => {
+    applyFiles(w.repo, { 'path-map.json': '{' });
+    await expect(drop()).resolves.toBeUndefined();
+    expect([copies(), out]).toEqual([[true, true], []]);
+    applyFiles(inRepo(), { ...HIDES, 'x/a.json': '1\n' });
+    await expect(drop()).rejects.toThrow('could not parse path-map.json');
+    expect(copies()).toEqual([true, true]);
+  });
+
+  it('is only named on a dry run, and the copies in other folders still go', async () => {
+    applyFiles(inRepo(), { ...HIDES, 'x/a.json': '1\n' });
+    const { dropHiddenCopies } = await import('./synced-clean.ts');
+    dropHiddenCopies(w.repo, 'ts', { dryRun: true });
+    expect([copies(), saved('b.private', PLANNING)]).toEqual([[true, true], undefined]);
+    expect(isThere(inRepo('x/a.json'))).toBe(false);
+    expect(out).toHaveLength(2);
+    expect(out[0]).toContain(
+      `removed 1 file that a .gitignore hides from the sync repo folder: ${SKILLS}/x/a.json. `,
+    );
+    expect(out[1]).toContain(
+      `would remove 1 file that a .gitignore hides from the sync repo folder, and save copies first: ${PLANNING}/b.private. `,
+    );
+    out.length = 0;
+    dropHiddenCopies(w.repo, 'ts', { dryRun: true, isPulledFirst: true });
+    expect(out).toEqual([]);
+  });
+});

@@ -23,6 +23,7 @@ import {
 import { isTemporary } from './collision.ts';
 import { listDivergingModified } from './diff.ts';
 import { propagatePlanningDeletes } from './planning-deletes.ts';
+import { privatePlanning } from './planning-private.ts';
 import { attempt, isKnown, pairsOf, replacedExtras, wereSynced } from './replaced.ts';
 import { assertNotLost, leadsTo, replaceWhole, strayRootCopies } from './root-file.ts';
 import {
@@ -172,7 +173,8 @@ function leftOut(src: string, left: string[]): (rel: string) => boolean {
  *   propagate (overlay overwrites). The deny-set filter strips
  *   ALWAYS_NEVER_SYNC basenames at the copy layer (defense-in-depth before
  *   the allow-list gate), preventing secret residue from accumulating in the
- *   repo working tree between push invocations. Push-side delete detection is
+ *   repo working tree between push invocations. Private files are left out too
+ *   (`privatePlanning`). Push-side delete detection is
  *   DEFERRED (per-host last-synced manifest, backlog candidate). A link where
  *   the repo has a file or folder is named and left out (`blockedLinks`). The
  *   allow-list gate (`enforceAllowList`) remains the security boundary.
@@ -242,7 +244,11 @@ export function remapExtrasPush(
       const replaced = replacedExtras(synced, target, leftPaths).filter(isSent);
       synced.replaced = [...new Set([...synced.replaced, ...replaced])];
       const deny = extrasDenySet(dirname);
-      const isLeftOut = leftOut(src, [...left.map(({ rel }) => rel), ...cut]);
+      const hidden =
+        dirname === '.planning'
+          ? privatePlanning(planningRoot(logical, localRoot), repo)
+          : new Set<string>();
+      const isLeftOut = leftOut(src, [...left.map(({ rel }) => rel), ...cut, ...hidden]);
       const isSkipped = (rel: string): boolean =>
         isLeftOut(rel) || isOwnLink(join(src, rel), join(dst, rel));
       if (dryRun) {

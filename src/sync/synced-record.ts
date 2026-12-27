@@ -18,7 +18,7 @@ import {
   eachExtrasTarget,
   isSyncedCopy,
   loadValidatedExtras,
-  planningRoot,
+  planningRoots,
 } from './extras/core.ts';
 import { extrasEntries } from './extras/replaced.ts';
 import { leadsTo } from './extras/root-file.ts';
@@ -377,15 +377,8 @@ export function patchRecord(entries: Record<string, ManifestEntry | undefined>):
  * @param map - Parsed `path-map.json`, for the shared names native Windows copies.
  */
 export function markAll(map: PathMap | null, synced: SyncedState): void {
-  const extras = loadValidatedExtras({});
-  const planning =
-    extras === null
-      ? []
-      : [...eachExtrasTarget(extras, { unmapped: 0, skipped: 0 })]
-          .filter((t) => t.dirname === '.planning')
-          .map((t) => planningRoot(t.logical, t.localRoot))
-          // In a marked one, a pull undoes a file that was shortened here.
-          .filter((root) => synced.unfinished.has(folderKey(root)));
+  // In a marked one, a pull undoes a file that was shortened here.
+  const planning = planningRoots().filter((root) => synced.unfinished.has(folderKey(root)));
   markUnfinished([...recordedRoots(map).map(({ root }) => root), ...planning], synced);
 }
 

@@ -254,7 +254,7 @@ to tell:
   machine changes that `.gitignore`. If another machine's `.gitignore` hides a file you added, push
   does not send it, and names it.
 
-Older versions of nomad left copies of hidden files in the sync repo folder. Push and pull remove
+Older versions of nomad left copies of such hidden files in the sync repo folder. Push and pull remove
 them, also with `--dry-run`, and first save and name those without an identical file here. A version
 that was synced before stays in the Git history. To find such files, run
 `git ls-files -ci --exclude-standard` in the sync repo. If one holds a secret, replace that secret.
@@ -436,6 +436,12 @@ folder:
 - **To share a file,** delete its line there and push again. The message shows the full path. A line
   that ends with `/` stands for a whole folder.
 - **To keep a file private without the message,** add a rule for it to a `.gitignore` again.
+
+Push does not copy a file that a `.gitignore` in `.planning` hides into the sync repo folder, unless
+Git already tracks it there or it is a `.gitignore` that hides itself. Older versions copied them all,
+and could send such a copy after you deleted both your file and its rule. Push and pull now remove
+these copies, and first save and name those without an identical file here. Your own files stay as
+they are. A dry run only names the copies in `.planning`.
 
 If you delete a file on the list, keep its line. Without the line, `nomad sync` can bring back and send
 the copy that the sync repo folder still has.

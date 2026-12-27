@@ -1,0 +1,122 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { gitOut, pushUpstreamChange } from '../test-support/git.ts';
+import { applyFiles } from '../test-support/synced.ts';
+import { a, canPush, nomad, origin, projOf, tmp, useTwoHosts } from '../test-support/two-hosts.ts';
+
+// Each case chains several real nomad, git and gitleaks subprocesses (as with execFileSync).
+vi.setConfig({ testTimeout: 90_000, hookTimeout: 90_000 });
+
+describe.skipIf(!canPush)('a private .planning file that is deleted here with its rule', () => {
+  const PLANNING = 'shared/extras/p/.planning';
+  const COPY = `${PLANNING}/n.private`;
+  const RULES = { '.gitignore': '*.log\n*.private\nown/\n' };
+  const dir = (): string => join(projOf(a), '.planning');
+  const here = (files: Record<string, string | null>): void => applyFiles(dir(), files);
+  const sent = (): string[] =>
+    gitOut(['ls-tree', '-r', '--name-only', 'main', '--', PLANNING], origin).split('\n');
+  const isCopied = (rel = 'n.private'): boolean => existsSync(join(a.repo, PLANNING, rel));
+  /** Leave copies in the sync repo folder, as older versions did on every push. */
+  const leaveCopies = (files: Record<string, string>): void =>
+    applyFiles(join(a.repo, PLANNING), files);
+
+  useTwoHosts(() => {
+    const projects = { p: { 'host-a': projOf(a) } };
+    const map = JSON.stringify({ projects, extras: { p: ['.claude', '.planning'] } });
+    pushUpstreamChange(origin, tmp, 'path-map.json', map, 'map');
+    nomad(a, ['pull']);
+    here({ ...RULES, 'open.md': 'x\n', 'n.private': 'x\n', 'own/d/f.md': 'x\n' });
+    nomad(a, ['push']);
+  });
+
+  it('was never copied into the sync repo folder', () => {
+    expect([isCopied(), isCopied('own'), isCopied('open.md')]).toEqual([false, false, true]);
+  });
+
+  it('does not end the stop at a .gitignore that hides itself, where another one is shared', () => {
+    here({ 'n/.gitignore': '*\n', 'n/f.md': 'x\n' });
+    nomad(a, ['push']);
+    expect([isCopied('n/.gitignore'), isCopied('n/f.md')]).toEqual([true, false]);
+    pushUpstreamChange(origin, tmp, `${PLANNING}/n/.gitignore`, '*.log\n', 'rule');
+    for (const cmd of ['pull', 'push', 'sync']) {
+      expect(nomad(a, [cmd], 1)).toContain(`here: ${join(dir(), 'n', '.gitignore')}.`);
+    }
+    expect(gitOut(['show', `main:${PLANNING}/n/.gitignore`], origin)).toBe('*.log');
+    // As the message says. What the file hid is still not sent.
+    here({ 'n/.gitignore': null });
+    nomad(a, ['pull']);
+    expect(nomad(a, ['push'])).toContain(`did not send 1 private file or folder`);
+    expect(sent()).toContain(`${PLANNING}/n/.gitignore`);
+    expect(sent()).not.toContain(`${PLANNING}/n/f.md`);
+  });
+
+  describe('with a copy from an older version', () => {
+    beforeEach(() => leaveCopies({ 'n.private': 'x\n', 'own/d/f.md': 'x\n' }));
+
+    it.each([['push'], ['pull'], ['sync']])('is not sent and does not come back by %s', (cmd) => {
+      here({ '.gitignore': '*.log\n', 'n.private': null, own: null });
+      const said = nomad(a, [cmd]);
+      expect(said).toContain(`removed 2 files that a .gitignore hides from the sync repo folder`);
+      const [, saved] = /Copies are in (\S+)/.exec(said)!;
+      expect(readFileSync(join(saved, COPY), 'utf8')).toBe('x\n');
+      nomad(a, ['push']);
+      nomad(a, ['pull']);
+      expect(sent()).toEqual([`${PLANNING}/.gitignore`, `${PLANNING}/open.md`]);
+      expect([existsSync(join(dir(), 'n.private')), existsSync(join(dir(), 'own'))]).toEqual([
+        false,
+        false,
+      ]);
+    });
+
+    it('is not sent under its old name after it was renamed with its rule', () => {
+      here({ '.gitignore': '*.mine\nown/\n', 'n.private': null, 'n.mine': 'x\n' });
+      nomad(a, ['push']);
+      expect(sent()).toEqual([`${PLANNING}/.gitignore`, `${PLANNING}/open.md`]);
+      expect([isCopied(), isCopied('n.mine')]).toEqual([false, false]);
+    });
+
+    it('is not sent when another machine removes the rule', () => {
+      here({ 'n.private': null });
+      pushUpstreamChange(origin, tmp, `${PLANNING}/.gitignore`, '*.log\n', 'rule');
+      nomad(a, ['push']);
+      here({ '.gitignore': '*.log\n' });
+      nomad(a, ['push']);
+      expect([sent().includes(COPY), isCopied()]).toEqual([false, false]);
+    });
+
+    it('stays as it is here while the rule is here, with an edit or not', () => {
+      here({ 'n.private': 'edited\n' });
+      // The file under `own` is the same on both sides, so only the edited one is named.
+      expect(nomad(a, ['pull'])).toContain(`sync repo folder: ${COPY}. This machine`);
+      expect(readFileSync(join(dir(), 'n.private'), 'utf8')).toBe('edited\n');
+      expect(readFileSync(join(dir(), 'own', 'd', 'f.md'), 'utf8')).toBe('x\n');
+      expect([isCopied(), isCopied('own')]).toEqual([false, false]);
+    });
+
+    it('is sent as it is now when only the rule was removed', () => {
+      here({ '.gitignore': '*.log\nown/\n', 'n.private': 'now\n' });
+      expect(nomad(a, ['push'])).not.toContain('sync repo folder');
+      expect(gitOut(['show', `main:${COPY}`], origin)).toBe('now');
+    });
+
+    it('is only named by a dry run, once', () => {
+      here({ '.gitignore': '*.log\nown/\n', 'n.private': null });
+      for (const cmd of ['push', 'pull', 'sync']) {
+        const said = nomad(a, [cmd, '--dry-run']);
+        expect(said.split(`and save copies first: ${COPY}. This machine`)).toHaveLength(2);
+        expect([isCopied(), isCopied('own/d/f.md')]).toEqual([true, true]);
+      }
+    });
+
+    it('is not called a difference by a dry run, as the pull does not', () => {
+      here({ 'n.private': 'edited\n', 'open.md': 'edited\n' });
+      const said = nomad(a, ['pull', '--dry-run']);
+      expect(said).toContain('differs from the synced copy in 1 file;');
+      const real = nomad(a, ['pull']);
+      expect(real).toContain('differs from the synced copy in 1 file;');
+    });
+  });
+});
