@@ -5,6 +5,7 @@ import {
   lstatSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   readlinkSync,
   renameSync,
@@ -87,10 +88,20 @@ describe('a pull and the copies no commit has', () => {
   });
 
   it('puts back a rule that no file here needs gone', async () => {
-    here({ 'memory/x.md': null });
-    copies({ 'memory/x.md': null });
+    here({ 'memory/x.md': null, 'memory/sub/.gitignore': 'z\n' });
+    copies({ 'memory/x.md': null, 'memory/sub/.gitignore': 'z\n' });
     await pull();
     expect(read('memory/.gitignore')).toBe('*\n');
+  });
+
+  it('puts back a deleted file when it also puts back the rule that hides it', async () => {
+    copies({ 'memory/.gitignore': 'y.md\n', 'memory/x.md': null });
+    w.commit();
+    copies({ 'memory/y.md': 'y\n' });
+    here({ 'memory/.gitignore': 'z\n' });
+    await pull();
+    expect(read('memory/.gitignore')).toBe('y.md\n');
+    expect(read('memory/y.md')).toBe('y\n');
   });
 
   it('puts back the rule of a folder that was lost, and made again since', async () => {
@@ -234,6 +245,14 @@ describe('judgeCopies', () => {
     expect(judge([], ['memory/x.md', 'memory/y.md'])).toEqual(noVerdict());
   });
 
+  it.skipIf(process.platform === 'win32')('keeps a rule that is missing behind a link', () => {
+    here({ 'memory/sub/y.md': 'y\n' });
+    copies({ 'memory/sub/.gitignore': '*\n', 'memory/sub/y.md': 'y\n' });
+    renameSync(join(local, 'memory'), join(tmp, 'notes'));
+    symlinkSync(join(tmp, 'notes'), join(local, 'memory'));
+    expect(judge(['memory/x.md', 'memory/sub/y.md'])).toEqual(noVerdict());
+  });
+
   it('removes a private copy without a file here once no rule hides it', () => {
     copies({ 'memory/y.md': 'y\n' });
     here({ 'memory/.gitignore': 'x.md\n' });
@@ -366,13 +385,14 @@ describe('removing private copies', () => {
     expect(read('memory/.gitignore', synced)).toBe('*\n');
 
     copies({ 'memory/x.md': null, 'memory/sub/deep/y.md': 'y\n' });
-    applySelective(
-      { changed: new Set(), deleted: [join(local, 'memory', 'sub', 'deep', 'y.md')] },
-      local,
-      synced,
-    );
+    const deep = [join(local, 'memory', 'sub', 'deep', 'y.md')];
+    applySelective({ changed: new Set(), deleted: deep }, local, synced);
     // A pull would put the empty folder in place of a link here.
     expect(existsSync(join(synced, 'memory', 'sub'))).toBe(false);
+    const all = ['n.md', '.gitignore'].map((rel) => join(local, 'memory', rel));
+    applySelective({ changed: new Set(), deleted: all }, local, synced);
+    expect(readdirSync(synced)).toEqual([]);
+    copies({ 'memory/.gitignore': '*\n' });
     mkdirSync(join(synced, 'memory', 'x.md', 'in'), { recursive: true });
 
     const plan = { staged: true, restore: [], keep: new Set<string>(), kept: 0 };

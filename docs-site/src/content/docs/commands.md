@@ -439,8 +439,9 @@ and name it. As in Git, a `.gitignore` that is a link has no effect.
 
 If you delete a `.gitignore` in `.planning/` that contains `*` but keep the files it hid, the next push
 shares them. The same goes for a memory folder, if it is still the folder that push copied the rule
-from. If the folder was lost and made again, or is behind a link, nomad cannot tell whether you deleted
-the rule. The files then stay private, and the next pull or sync brings the rule back.
+from. If it is behind a link, the files can stay private, and the next pull or sync then brings the
+rule back. If you lost a memory folder with its rules, run `nomad pull` before you push: it brings the
+rules back, while a push can take the missing ones for deleted.
 
 Push also copies private memory files into the sync repo folder, where Git ignores them. Your own file
 always counts more than such a copy: a pull does not replace it, and once you share it, push sends it
