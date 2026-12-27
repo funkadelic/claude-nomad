@@ -9,7 +9,7 @@ import { join, sep } from 'node:path';
 import { backupBase } from '../core/config.ts';
 import { errorText } from '../core/error-text.ts';
 import { lexists } from '../core/fs-presence.ts';
-import { die, gitCaptureRaw, gitErrorText, gitOrFatal, warn } from '../core/utils.ts';
+import { die, gitErrorText, gitOrFatal, warn } from '../core/utils.ts';
 import { pruneEmptyDirs } from '../sync/remap.mirror.ts';
 import { obstruction } from '../sync/remap.selective.ts';
 import { escapeUnsafe } from '../sync/settings-classify.ts';
@@ -18,15 +18,17 @@ import { rulesFrom, rulesOnDisk } from '../sync/synced-ignore.ts';
 import { fileCount, nameList } from '../sync/synced-report.ts';
 import { relOf, type SyncedRoot } from '../sync/synced-roots.ts';
 import { orStop } from './held-files.ts';
+import { bytes, listBytes } from './repo-names.ts';
 import { copiedRoots, rulesHere, trackedFiles } from './local-copies.ts';
 import { notingStaged, saveByHand, unusedStamp } from './save-staged.ts';
 
-/** Repo paths of the staged files that no commit has, `git add -N` ones too. */
-function stagedNew(repo: string): string[] {
-  const list = gitCaptureRaw(['ls-files', '-z', '--', 'shared'], repo).split('\0').filter(Boolean);
-  if (list.length === 0) return [];
-  const tracked = trackedFiles(repo);
-  return [...new Set(list)].filter((path) => !tracked.has(path));
+/** The staged files that no commit has, `git add -N` ones too: git's bytes for each, by repo path. */
+function stagedNew(repo: string): Map<string, string[]> {
+  const found = Map.groupBy(new Set(listBytes(repo, ['ls-files', '-z', '--', 'shared'])), (name) =>
+    bytes(name).toString(),
+  );
+  if (found.size > 0) for (const path of trackedFiles(repo)) found.delete(path);
+  return found;
 }
 
 /** Where a repo path is on this machine, `''` for one that push copies from nowhere. */
@@ -40,21 +42,58 @@ function placeOf({ roots, sessions }: ReturnType<typeof copiedRoots>, path: stri
   return isCopied ? join(session.local, relOf(session, path)) : '';
 }
 
+/** Which text of the `.gitignore` at a repo path counts. `here`: its place on this machine, `''` for none. */
+type RulesAt = (repo: string, path: string, here: string) => Buffer | undefined;
+
+/** Those in the sync repo folder. Once push has copied, the next commit has them. */
+const rulesInRepo: RulesAt = (repo, path) => rulesOnDisk(join(repo, path));
+
+/** Those a pull leaves here: the ones here, and those only the sync repo has. */
+const rulesForPull: RulesAt = (repo, path, here) =>
+  lexists(here) ? rulesHere(here) : rulesOnDisk(join(repo, path));
+
 /**
- * Repo paths of the staged files that no commit has and that are private now. Goes by the
- * `.gitignore` files here and those only the sync repo has. One that hides itself is private too.
+ * Those here, before push copies. One that is only in the sync repo counts later: the user can have
+ * deleted it here to share a file. In `.planning`, push does not delete it there.
  */
-export function privateStaged(repo: string): string[] {
-  if (!existsSync(join(repo, '.git'))) return [];
+const rulesBeforeCopy: RulesAt = (repo, path, here) => {
+  const isDeletable = here !== '' && !/^shared\/extras\/[^/]+\/\.planning\//.test(path);
+  return isDeletable && !lexists(here) ? undefined : rulesForPull(repo, path, here);
+};
+
+/** What push would do with the session files, by local path. Without a `selection`, it copies all. */
+type WouldCopy = {
+  selection?: { changed: ReadonlySet<string> };
+  /** Not copied, as the sync repo has a newer version. */
+  withheld?: ReadonlySet<string>;
+  /** Deleted in the sync repo. */
+  removed?: ReadonlySet<string>;
+};
+
+/**
+ * `rulesInRepo` for a dry run, which copies nothing. Outside session folders, push itself leaves out
+ * what a new rule of another machine hides.
+ */
+const rulesOnceCopied =
+  ({ selection, withheld, removed }: WouldCopy): RulesAt =>
+  (repo, path, here) => {
+    if (!path.startsWith('shared/projects/')) return rulesBeforeCopy(repo, path, here);
+    if (removed?.has(here)) return undefined;
+    const isCopied = selection?.changed.has(here) !== false && withheld?.has(here) !== true;
+    return (isCopied ? rulesForPull : rulesInRepo)(repo, path, here);
+  };
+
+/** The staged files that no commit has and that `rulesAt` hides. One that hides itself counts too. */
+function privateStaged(repo: string, rulesAt: RulesAt): Map<string, string[]> {
+  if (!existsSync(join(repo, '.git'))) return new Map();
   return orStop(repo, () => {
     const staged = stagedNew(repo);
-    if (staged.length === 0) return [];
+    if (staged.size === 0) return staged;
     const copied = copiedRoots(repo);
-    const rules = rulesFrom(repo, staged, (path) => {
-      const here = placeOf(copied, path);
-      return lexists(here) ? rulesHere(here) : rulesOnDisk(join(repo, path));
-    });
-    return staged.filter((path) => rules.has(path));
+    const rules = rulesFrom(repo, [...staged.keys()], (path) =>
+      rulesAt(repo, path, placeOf(copied, path)),
+    );
+    return new Map([...staged].filter(([path]) => rules.has(path)));
   });
 }
 
@@ -87,22 +126,26 @@ function dropCopies(repo: string, paths: string[], ts: string, dryRun: boolean):
 }
 
 /**
- * Take staged files that are private now out of the index. Call it after the rebase, before anything
- * is copied. The user's own staged versions are saved and named, and so are copies that differ from
- * the file here. In between, a file is always saved, gone from disk or still staged.
+ * Take staged files that `rulesAt` hides out of the index. What the user staged is saved and named, and
+ * so are copies that differ from the file here. After a failure partway, all are still staged.
  *
  * @param ts - Backup timestamp of this run.
+ * @param rulesAt - Which rules count.
  * @param opts.dryRun - Only name them.
- * @param opts.isPulledFirst - The push half of a sync dry run, whose pull half named them already.
+ * @param opts.known - Paths that this dry run found already.
+ * @param opts.isQuiet - Name nothing.
+ * @returns Their repo paths.
  */
-export function dropPrivateStaged(
+function dropHidden(
   repo: string,
   ts: string,
-  { dryRun = false, isPulledFirst = false }: { dryRun?: boolean; isPulledFirst?: boolean },
-): void {
-  if (isPulledFirst) return;
-  const paths = privateStaged(repo);
-  if (paths.length === 0) return;
+  rulesAt: RulesAt,
+  opts: { dryRun?: boolean; known?: ReadonlySet<string>; isQuiet?: boolean } = {},
+): ReadonlySet<string> {
+  const { dryRun = false, known, isQuiet = false } = opts;
+  const found = privateStaged(repo, rulesAt);
+  const paths = [...found.keys()].filter((path) => known?.has(path) !== true);
+  if (paths.length === 0 || isQuiet) return new Set(paths);
   const stamp = unusedStamp(ts);
   const root = join(backupBase(), stamp);
   // The run can have saved other things there.
@@ -114,7 +157,9 @@ export function dropPrivateStaged(
     if (!dryRun) {
       const fromStdin = ['--pathspec-from-file=-', '--pathspec-file-nul'];
       const args = ['--literal-pathspecs', 'rm', '--cached', '-q', '-f', ...fromStdin];
-      notingStaged(repo, () => gitOrFatal(args, 'git rm', repo, paths.join('\0')));
+      // As git's bytes: a name that is not UTF-8 reads back changed.
+      const input = bytes(paths.flatMap((path) => found.get(path)!).join('\0'));
+      notingStaged(repo, () => gitOrFatal(args, 'git rm', repo, input));
     }
   } catch (err) {
     // The message of a failed git command would show its arguments.
@@ -122,17 +167,68 @@ export function dropPrivateStaged(
     const why = stderr === undefined ? errorText(err) : gitErrorText(stderr).trim();
     const saved = isSaved() ? ` What nomad saved so far is in ${escapeUnsafe(root)}.` : '';
     die(
-      `could not take files that a .gitignore hides now out of the next push (${escapeUnsafe(why)}). Nothing was sent.${saved} ` +
-        `Check that git works in ${escapeUnsafe(repo)}, that you may change the files in it, that their names are valid UTF-8, and that nomad can write to ${escapeUnsafe(backupBase())}. Then try again.`,
+      `could not take files that an ignore rule hides now out of the next push (${escapeUnsafe(why)}). Nothing was sent.${saved} ` +
+        `Check that git works in ${escapeUnsafe(repo)}, that you may change the files in it, and that nomad can write to ${escapeUnsafe(backupBase())}. Then try again.`,
     );
   }
-  if (names.size === 0) return;
-  const which = `${fileCount(names.size)} that a .gitignore hides now out of what \`nomad push\` sends`;
-  const list = nameList([...names]);
-  const copies = isSaved() ? ` Copies are in ${escapeUnsafe(root)}.` : '';
+  if (names.size > 0) report([...names], dryRun, isSaved() ? root : '', known !== undefined);
+  return new Set(paths);
+}
+
+/**
+ * Name the files, and say how to share one.
+ *
+ * @param root - Where the copies are, `''` without any.
+ * @param isTheirs - Whether only the sync repo has the rule, so that a pull must bring it first.
+ */
+function report(names: string[], dryRun: boolean, root: string, isTheirs: boolean): void {
+  const which = `${fileCount(names.length)} that an ignore rule hides now out of what \`nomad push\` sends`;
+  const list = nameList(names);
+  const copies = root === '' ? '' : ` Copies are in ${escapeUnsafe(root)}.`;
+  const edit = isTheirs
+    ? 'run `nomad pull` to get the rule that hides it, edit it'
+    : 'edit the rule that hides it';
   warn(
     dryRun
-      ? `would take ${which}, and save copies first: ${list}`
-      : `took ${which}: ${list}.${copies} To share one, change the rule that hides it, make sure the file is on this machine, then push`,
+      ? `would take ${which}, and first save the versions that are not on this machine: ${list}`
+      : `took ${which}: ${list}.${copies} To share one, ${edit} (in \`.planning\`, deleting the .gitignore is not enough), make sure the file is on this machine, then push`,
   );
+}
+
+/** What a push knows about itself. `isPulledFirst`: the push half of a sync dry run. */
+type PushOpts = { dryRun?: boolean; isPulledFirst?: boolean };
+
+/** `dropHidden` for a pull, after its rebase and before it copies anything. */
+export function dropPrivateStaged(repo: string, ts: string, dryRun: boolean): void {
+  dropHidden(repo, ts, rulesForPull, { dryRun });
+}
+
+/**
+ * `dropHidden` for a push, after its rebase and before it copies anything over a version the user
+ * staged. In a sync dry run, the pull half named the files already.
+ */
+export const dropPrivateFirst = (
+  repo: string,
+  ts: string,
+  { dryRun, isPulledFirst: isQuiet = false }: PushOpts,
+): ReadonlySet<string> =>
+  dropHidden(repo, ts, isQuiet ? rulesForPull : rulesBeforeCopy, { dryRun, isQuiet });
+
+/**
+ * `dropHidden` again, once push has copied, by the rules of the next commit: another machine can have
+ * changed one that is here too.
+ *
+ * @param known - What `dropPrivateFirst` returned.
+ * @param would - What a dry run would have copied.
+ * @returns The files of both.
+ */
+export function dropPrivateLast(
+  repo: string,
+  ts: string,
+  { dryRun = false }: PushOpts,
+  known: ReadonlySet<string>,
+  would: WouldCopy,
+): ReadonlySet<string> {
+  const rulesAt = dryRun ? rulesOnceCopied(would) : rulesInRepo;
+  return new Set([...known, ...dropHidden(repo, ts, rulesAt, { dryRun, known })]);
 }

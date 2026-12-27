@@ -3,6 +3,7 @@ import { join } from 'node:path';
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { encodePath } from '../core/utils.json.ts';
 import { g, gitOut, pushUpstreamChange } from '../test-support/git.ts';
 import { applyFiles } from '../test-support/synced.ts';
 import { a, canPush, nomad, origin, projOf, tmp, useTwoHosts } from '../test-support/two-hosts.ts';
@@ -13,7 +14,8 @@ vi.setConfig({ testTimeout: 90_000, hookTimeout: 90_000 });
 describe.skipIf(!canPush)('a file that a stopped push left staged and that is private now', () => {
   const PLANNING = 'shared/extras/p/.planning';
   const LATE = `${PLANNING}/late.md`;
-  const TOOK = `that a .gitignore hides now out of what \`nomad push\` sends`;
+  const TOKEN = `token = "${['ghp', 'aB3dE5fG7hJ9kL1mN2pQ4rS6tU8vW0xY2zA4'].join('_')}"\n`;
+  const TOOK = `that an ignore rule hides now out of what \`nomad push\` sends`;
   const here = (files: Record<string, string | null>): void =>
     applyFiles(join(projOf(a), '.planning'), files);
   const sent = (path: string): string =>
@@ -27,8 +29,7 @@ describe.skipIf(!canPush)('a file that a stopped push left staged and that is pr
     pushUpstreamChange(origin, tmp, 'path-map.json', map, 'map');
     nomad(a, ['pull']);
     // The leak scan stops the push once everything is staged.
-    const secret = ['ghp', 'aB3dE5fG7hJ9kL1mN2pQ4rS6tU8vW0xY2zA4'].join('_');
-    here({ 'late.md': 'x\n', 'open.md': `token = "${secret}"\n` });
+    here({ 'late.md': 'x\n', 'open.md': TOKEN });
     expect(nomad(a, ['push'], 5)).toContain('gitleaks detected secrets');
   });
 
@@ -70,8 +71,7 @@ describe.skipIf(!canPush)('a file that a stopped push left staged and that is pr
   });
 
   it('is not scanned by a dry run when only another machine has the rule', () => {
-    const secret = ['ghp', 'aB3dE5fG7hJ9kL1mN2pQ4rS6tU8vW0xY2zA4'].join('_');
-    here({ 'late.md': `token = "${secret}"\n` });
+    here({ 'late.md': TOKEN });
     nomad(a, ['push', '--dry-run'], 5);
     pushUpstreamChange(origin, tmp, `${PLANNING}/.gitignore`, 'late.md\n', 'rule');
     nomad(a, ['push', '--dry-run']);
@@ -89,10 +89,82 @@ describe.skipIf(!canPush)('a file that a stopped push left staged and that is pr
     const [, dir] = /Copies are in (\S+)\. To share/.exec(said)!;
     expect(readFileSync(join(dir, 'repo-staged', PLANNING, 'hand.log'), 'utf8')).toBe('mine\n');
     expect(sent(`${PLANNING}/hand.log`)).toBe('');
-    // As the message says.
-    here({ '.gitignore': null, 'hand.log': 'mine\n' });
-    applyFiles(join(a.repo, PLANNING), { '.gitignore': null });
+    // As the message says. Without the rule here, push goes by the one in the sync repo.
+    here({ '.gitignore': '# none\n', 'hand.log': 'mine\n' });
     nomad(a, ['push']);
     expect(sent(`${PLANNING}/hand.log`)).toContain('+mine');
+  });
+
+  describe('with a rule in a memory folder', () => {
+    const MEMORY = 'shared/projects/p/memory';
+    const FILE = `${MEMORY}/late.md`;
+    const mine = (files: Record<string, string | null>): void =>
+      applyFiles(join(a.claudeHome, 'projects', encodePath(projOf(a)), 'memory'), files);
+    const now = (path: string): string => gitOut(['show', `main:${path}`], origin);
+
+    beforeEach(() => {
+      mine({ '.gitignore': '*.log\n', 'open.md': 'old\n' });
+      nomad(a, ['push']);
+    });
+
+    it.each([
+      ['here', 'x\n'],
+      ['gone here', null],
+    ])('is not sent when another machine adds its name to that rule, %s', (_, text) => {
+      mine({ 'late.md': 'x\n', 'new.md': TOKEN });
+      nomad(a, ['push'], 5);
+      pushUpstreamChange(origin, tmp, `${MEMORY}/.gitignore`, '*.log\nlate.md\n', 'rule');
+      mine({ 'late.md': text, 'new.md': 'now\n' });
+      const named = [`would take 1 file ${TOOK}`, `took 1 file ${TOOK}: ${FILE}`];
+      expect(nomad(a, ['push', '--dry-run']).includes(named[0])).toBe(text === null);
+      expect(nomad(a, ['push']).includes(named[1])).toBe(text === null);
+      nomad(a, ['push']);
+      expect(sent(FILE)).toBe('');
+      expect([now(`${MEMORY}/new.md`), now(`${MEMORY}/.gitignore`)]).toEqual([
+        'now',
+        '*.log\nlate.md',
+      ]);
+    });
+
+    it('is saved when the user staged it, and can be shared as the message says', () => {
+      pushUpstreamChange(origin, tmp, `${MEMORY}/.gitignore`, '*.log\nlate.md\n', 'rule');
+      applyFiles(a.repo, { [FILE]: 'mine\n' });
+      g(['add', '-f', FILE], a.repo);
+      const said = nomad(a, ['push']);
+      const [, dir] = /Copies are in (\S+)\. To share one, run `nomad pull`/.exec(said)!;
+      expect(readFileSync(join(dir, 'repo-staged', FILE), 'utf8')).toBe('mine\n');
+      expect(sent(FILE)).toBe('');
+      nomad(a, ['pull']);
+      mine({ '.gitignore': '*.log\n', 'late.md': 'mine\n' });
+      nomad(a, ['push']);
+      expect(sent(FILE)).toContain('+mine');
+    });
+
+    it('is sent, scanned first and not named, when the user deleted the rule here', () => {
+      mine({ '.gitignore': 'late.md\n' });
+      nomad(a, ['push']);
+      applyFiles(a.repo, { [FILE]: 'mine\n' });
+      g(['add', '-f', FILE], a.repo);
+      mine({ '.gitignore': null, 'late.md': TOKEN });
+      expect(nomad(a, ['push', '--dry-run'], 5)).not.toContain(TOOK);
+      mine({ 'late.md': 'mine\n' });
+      expect(nomad(a, ['push'])).not.toContain(TOOK);
+      expect(sent(FILE)).toContain('+mine');
+    });
+  });
+
+  it('is scanned by a dry run when the user deleted the rule in .claude here', () => {
+    const claude = (files: Record<string, string | null>): void =>
+      applyFiles(join(projOf(a), '.claude'), files);
+    claude({ '.gitignore': 'hand.md\n', 'open.md': 'x\n' });
+    nomad(a, ['push']);
+    const path = 'shared/extras/p/.claude/hand.md';
+    applyFiles(a.repo, { [path]: 'mine\n' });
+    g(['add', '-f', path], a.repo);
+    claude({ '.gitignore': null, 'hand.md': TOKEN });
+    expect(nomad(a, ['push', '--dry-run'], 5)).not.toContain(TOOK);
+    claude({ 'hand.md': 'mine\n' });
+    expect(nomad(a, ['push'])).not.toContain(TOOK);
+    expect(sent(path)).toContain('+mine');
   });
 });

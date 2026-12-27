@@ -51,7 +51,6 @@ import { leadsTo } from '../../sync/extras/root-file.ts';
 import { untouchedFiles } from '../../sync/extras/untouched.ts';
 import { sharedNameRoot } from '../../sync/links.mirror.ts';
 import { wouldHold } from '../held-files.ts';
-import { privateStaged } from '../private-staged.ts';
 import { stageHomeCopies } from './home-copy.ts';
 import { type ManifestDiff } from './manifest.ts';
 import { assertStagedUnderCap } from './size-gate.ts';
@@ -85,6 +84,8 @@ export type PreviewOpts = {
   withheld: ReadonlySet<string> | undefined;
   /** Repo paths of session files push sends as they are in the sync repo (`changedBehind`). */
   linked: readonly string[] | undefined;
+  /** Staged files push would take out, by repo path, see `dropPrivateStaged`. */
+  taken?: ReadonlySet<string>;
 };
 
 /** Rendered neutral Leak scan row when there was nothing to scan. */
@@ -283,8 +284,8 @@ function stageAll(tmpRoot: string, map: PathMap, opts: Partial<PreviewOpts>): nu
     stageShared(tmpRoot, map, synced);
   // Push leaves held files out, so they are not scanned either.
   const files = listFiles(tmpRoot).map((rel) => rel.split(sep).join('/'));
-  const own = new Set(privateStaged(repoHome()));
-  const held = [...new Set([...wouldHold(repoHome(), files), ...files.filter((f) => own.has(f))])];
+  const wouldTake = files.filter((path) => opts.taken?.has(path) === true);
+  const held = [...new Set([...wouldHold(repoHome(), files), ...wouldTake])];
   for (const path of held) rmSync(join(tmpRoot, path));
   // Also when no file is there, as in an empty folder or one with only cut-off files.
   const hasNone = held.length === files.length;

@@ -376,6 +376,8 @@ type RemapPushResult = {
   withheld?: ReadonlySet<string>;
   /** Repo paths of what changed in the sync repo through such links (`changedBehind`). */
   linked?: readonly string[];
+  /** Those that push deletes in the sync repo, as they are gone here. */
+  removed?: ReadonlySet<string>;
   /** Make the new manifest say what really went out (`settleManifest`). */
   settle?: (next: Manifest, rewrites: Rewrites) => void;
   /** Remember what Redact changed when the push stops after it (`recordRedacted`). */
@@ -524,6 +526,11 @@ export function remapPush(
         ...projects.flatMap((p) => [...p.judged.keep.keys()].map((rel) => join(p.localDir, rel))),
       ]),
       linked,
+      removed: new Set(
+        projects.flatMap((p) =>
+          p.gone.filter((rel) => !p.judged.spared.has(rel)).map((rel) => join(p.localDir, rel)),
+        ),
+      ),
       settle: (next, rewrites) => settleManifest(next, projects, theirs, rewrites),
       recordRedacted: (rewrites, at) => recordRedacted(projects, theirs, rewrites, at),
       reportReplaced,

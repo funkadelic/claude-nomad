@@ -147,17 +147,18 @@ function saveEntries(
     const needed = trees && stagedOnly(repo, trees, env);
     const entries = found.filter((entry) => needed?.has(nameOf(entry)) !== false);
     if (entries.length === 0) return [];
-    const paths = entries.map((entry) => textOf(nameOf(entry)));
+    const names = entries.map(nameOf);
+    // Without `trees`, no caller looks a file up by its name.
+    const paths = names.map(trees ? textOf : (name) => bytes(name).toString());
     mkdirSync(dirname(copies), { recursive: true });
     // Git does not know who could read the file on disk, so only this user can open the folder. The
     // mode has no effect on native Windows.
     mkdirSync(copies, { mode: 0o700 });
     const prefix = `${copies.split(sep).join('/')}/`;
-    const names = paths.map((path) => `${path}\0`).join('');
     const write = [...LONG_PATHS, 'checkout-index', '-z', '--stdin', `--prefix=${prefix}`];
-    gitCaptureRaw(write, repo, env, names);
+    gitCaptureRaw(write, repo, env, bytes(names.map((name) => `${name}\0`).join('')));
     // Older versions of git exit 0 when they could not write a file.
-    for (const path of paths) lstatSync(join(copies, path));
+    for (const name of names) lstatSync(Buffer.concat([Buffer.from(`${copies}/`), bytes(name)]));
     return [{ copies, paths, entries }];
   } finally {
     rmSync(tmp, { recursive: true, force: true });

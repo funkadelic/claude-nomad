@@ -2,11 +2,13 @@ import {
   chmodSync,
   existsSync,
   lstatSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   rmSync,
   symlinkSync,
+  writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -49,8 +51,27 @@ const saved = (dir = join(backups(), 'ts'), rel = ''): Record<string, string> =>
   });
   return Object.fromEntries(entries) as Record<string, string>;
 };
-const run = async (opts: { dryRun?: boolean; isPulledFirst?: boolean } = {}): Promise<void> => {
-  (await import('./private-staged.ts')).dropPrivateStaged(w.repo, 'ts', opts);
+const run = async (dryRun = false): Promise<void> => {
+  (await import('./private-staged.ts')).dropPrivateStaged(w.repo, 'ts', dryRun);
+};
+/** What a push does before it copies. */
+const runFirst = async (
+  opts: { dryRun?: boolean; isPulledFirst?: boolean } = {},
+): Promise<string[]> => [
+  ...(await import('./private-staged.ts')).dropPrivateFirst(w.repo, 'ts', opts),
+];
+/** What it does after that, for a dry run with what it would have copied. */
+const runLast = async (
+  would?: { changed?: string[]; withheld?: string[]; removed?: string[] },
+  known: string[] = [],
+): Promise<string[]> => {
+  const { dropPrivateLast } = await import('./private-staged.ts');
+  const [changed, withheld, removed] = [would?.changed, would?.withheld, would?.removed].map(
+    (paths) => paths && new Set(paths),
+  );
+  const selection = changed && { changed };
+  const opts = { dryRun: would !== undefined };
+  return [...dropPrivateLast(w.repo, 'ts', opts, new Set(known), { selection, withheld, removed })];
 };
 /** Stage `files` as a push does, which nomad remembers as its own. */
 const stagedByNomad = async (folder: string, files: Files): Promise<void> => {
@@ -112,7 +133,7 @@ describe.each([[PLANNING], [CLAUDE], [SKILL], [MEMORY]])('a private file of %s',
     expect(saved()).toEqual({ [`repo${folder.slice(6)}/q/n.md`]: 'x\n' });
     expect(out).toHaveLength(1);
     expect(out[0]).toContain(
-      `took 1 file that a .gitignore hides now out of what \`nomad push\` sends: ${folder}/q/n.md. Copies are in ${join(backups(), 'ts')}. To share one`,
+      `took 1 file that an ignore rule hides now out of what \`nomad push\` sends: ${folder}/q/n.md. Copies are in ${join(backups(), 'ts')}. To share one, edit the rule`,
     );
   });
 });
@@ -181,14 +202,16 @@ describe('a file that the user staged', () => {
     inRepo(PLANNING, { 'n.md': 'one\n' });
     g(['add', '-A'], w.repo);
     await stagedByNomad(PLANNING, { 'gone.md': 'x\n' });
-    await run({ dryRun: true, isPulledFirst: true });
+    const paths = [`${PLANNING}/gone.md`, PATH];
+    expect(await runFirst({ dryRun: true, isPulledFirst: true })).toEqual(paths);
+    expect(await runLast({}, paths)).toEqual(paths);
     expect(out).toEqual([]);
-    await run({ dryRun: true });
+    await run(true);
     expect(staged()).toEqual([`${PLANNING}/gone.md`, PATH]);
     expect([isCopied(PATH), isCopied(`${PLANNING}/gone.md`), saved()]).toEqual([true, true, {}]);
     expect(out).toHaveLength(1);
     expect(out[0]).toContain(
-      `would take 2 files that a .gitignore hides now out of what \`nomad push\` sends, and save copies first: ${PATH}, ${PLANNING}/gone.md`,
+      `would take 2 files that an ignore rule hides now out of what \`nomad push\` sends, and first save the versions that are not on this machine: ${PATH}, ${PLANNING}/gone.md`,
     );
   });
 
@@ -230,6 +253,92 @@ it('goes by a rule that only the sync repo has, but not by one right in a sessio
     `${SESSION}/${id}`,
     `${SESSION}/memory/n.md`,
   ]);
+});
+
+describe('a rule that push finds in the sync repo', () => {
+  const FILE = `${MEMORY}/n.md`;
+  const local = (name: string): string => join(localOf[MEMORY], name);
+  /** The next commit has another machine's version of a rule that is here too. */
+  const theirRule = (): void => {
+    here(MEMORY, { '.gitignore': '*.log\n' });
+    inRepo(MEMORY, { '.gitignore': '*.log\nn.md\n' });
+  };
+
+  it('counts once push has copied, although another version is here', async () => {
+    await stagedByNomad(MEMORY, { 'n.md': 'x\n', 'open.md': 'x\n' });
+    theirRule();
+    expect(await runFirst()).toEqual([]);
+    expect(await runLast({ changed: [local('n.md')] })).toEqual([FILE]);
+    expect(out[0]).toContain(`would take 1 file`);
+    expect(staged()).toContain(FILE);
+    expect(await runLast()).toEqual([FILE]);
+    expect(staged()).toEqual([`${MEMORY}/open.md`]);
+    expect(saved()).toEqual({ 'repo/projects/p/memory/n.md': 'x\n' });
+    expect(out[1]).toContain('To share one, run `nomad pull` to get the rule');
+  });
+
+  it('saves what the user staged, also when the same file is here', async () => {
+    theirRule();
+    here(MEMORY, { 'n.md': 'x\n' });
+    inRepo(MEMORY, { 'n.md': 'x\n' });
+    g(['add', '-f', FILE], w.repo);
+    await runLast();
+    expect([staged(), isCopied(FILE)]).toEqual([[], true]);
+    expect(saved()).toEqual({ 'repo-staged/projects/p/memory/n.md': 'x\n' });
+  });
+
+  it('is told in a dry run from one that push would send, leave or delete', async () => {
+    await stagedByNomad(MEMORY, { 'n.md': 'x\n' });
+    theirRule();
+    const rule = local('.gitignore');
+    expect(await runLast({})).toEqual([]);
+    expect(await runLast({ changed: [rule] })).toEqual([]);
+    expect(await runLast({ changed: [rule], withheld: [rule] })).toEqual([FILE]);
+    here(MEMORY, { '.gitignore': null });
+    expect(await runLast({ changed: [] })).toEqual([FILE]);
+    expect(await runLast({ changed: [], removed: [rule] })).toEqual([]);
+  });
+
+  it.each([[CLAUDE], [SKILL], [MEMORY]])('does not count before that in %s', async (folder) => {
+    await stagedByNomad(folder, { 'n.md': 'x\n', '.gitignore': '# none\n' });
+    inRepo(folder, { '.gitignore': 'n.md\n' });
+    here(folder, { 'n.md': 'x\n' });
+    expect(await runFirst()).toEqual([]);
+    if (folder !== MEMORY) expect(await runLast({})).toEqual([]);
+    expect(staged()).toContain(`${folder}/n.md`);
+  });
+
+  it.skipIf(process.platform === 'win32')('is not replaced by a link here', async () => {
+    await stagedByNomad(PLANNING, { 'n.md': 'x\n' });
+    inRepo(PLANNING, { '.gitignore': 'n.md\n' });
+    applyFiles(tmp, { rules: '*\n' });
+    here(PLANNING, { 'n.md': 'x\n' });
+    symlinkSync(join(tmp, 'rules'), join(localOf[PLANNING], '.gitignore'));
+    await run();
+    // As in Git, the link hides nothing, and it is what counts here.
+    expect(staged()).toEqual([`${PLANNING}/n.md`]);
+    await runLast();
+    expect(staged()).toEqual([]);
+  });
+});
+
+// Other systems have no such names.
+it.skipIf(process.platform !== 'linux')('takes out a name that is not UTF-8', async () => {
+  const dir = join(w.repo, PLANNING);
+  mkdirSync(dir, { recursive: true });
+  for (const byte of [0xfe, 0xff]) {
+    const name = Buffer.concat([Buffer.from(`${dir}/x`), Buffer.from([byte])]);
+    writeFileSync(name, `${byte}\n`);
+  }
+  g(['add', '-A'], w.repo);
+  here(PLANNING, { '.gitignore': 'x*\n' });
+  await run();
+  expect(staged()).toEqual([]);
+  const dst = join(backups(), 'ts', 'repo-staged', PLANNING);
+  const texts = readdirSync(dst, { encoding: 'buffer' }).map((name) =>
+    readFileSync(Buffer.concat([Buffer.from(`${dst}/`), name]), 'utf8'),
+  );
+  expect(texts.sort()).toEqual(['254\n', '255\n']);
 });
 
 it('takes out a .gitignore that hides itself, and keeps its copy while it is here', async () => {
@@ -299,7 +408,7 @@ describe('a failure stops the run with the file still staged', () => {
       force: true,
     });
     const said = await run().then(String, String);
-    expect(said).toContain('could not take files that a .gitignore hides now');
+    expect(said).toContain('could not take files that an ignore rule hides now');
     expect(said).toContain(id);
     expect(said).not.toContain('checkout-index');
     expect([staged(), isCopied(`${PLANNING}/n.md`)]).toEqual([[`${PLANNING}/n.md`], true]);
