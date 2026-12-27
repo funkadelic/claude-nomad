@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.71.2](https://github.com/funkadelic/claude-nomad/compare/v0.71.1...v0.71.2) (2026-12-27)
+
+
+### Fixed
+
+* **pull:** keep an edited private memory file over its older copy ([#868](https://github.com/funkadelic/claude-nomad/issues/868)) ([787ad41](https://github.com/funkadelic/claude-nomad/commit/787ad41cbfb4b50bb77b204ebbb3f674a6e5e41f))
+* **pull:** name edited skill and .claude files that a pull removes or replaces ([#867](https://github.com/funkadelic/claude-nomad/issues/867)) ([86d6cae](https://github.com/funkadelic/claude-nomad/commit/86d6cae1fa521970f2e97bdd340ac6bff30f5e63))
+* **push:** do not send files a stopped push left staged once they are private ([#866](https://github.com/funkadelic/claude-nomad/issues/866)) ([38c860d](https://github.com/funkadelic/claude-nomad/commit/38c860d957d7e750153ac39f753b306c0bf892d9))
+* **push:** keep a memory folder that links to its own synced copy ([#865](https://github.com/funkadelic/claude-nomad/issues/865)) ([cf1407e](https://github.com/funkadelic/claude-nomad/commit/cf1407e604a96ce2234daa5fbd04838d33106f47))
+
+
+### Changed
+
+* run the tests on macOS ([#863](https://github.com/funkadelic/claude-nomad/issues/863)) ([7512e18](https://github.com/funkadelic/claude-nomad/commit/7512e185c9defaeab132c6d8d67717595d719510))
+
 ## [0.71.1](https://github.com/funkadelic/claude-nomad/compare/v0.71.0...v0.71.1) (2026-12-27)
 
 ### What's new
