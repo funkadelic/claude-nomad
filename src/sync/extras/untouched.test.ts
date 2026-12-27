@@ -20,6 +20,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { g, gitOut } from '../../test-support/git.ts';
 import {
   applyFiles,
+  asOneFolder,
   isThere,
   makeSyncedWorld,
   type SyncedWorld,
@@ -139,6 +140,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.doUnmock('../../core/utils.fs.ts');
+  vi.doUnmock('node:fs');
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
   rmSync(tmp, { recursive: true, force: true });
@@ -516,11 +518,17 @@ describe('a push of files nobody edited here', () => {
       here({ 'CLAUDE.md': 'edit\n', [others[0]]: 'half', [others[1]]: 'mine' });
       let seen: boolean[] = [];
       scan.mockImplementation((tree) => {
-        seen = [...BOTH, ...others].map((f) => existsSync(join(tree, EXTRAS, f)));
+        seen = [...BOTH, ...others, ...hidden].map((f) => existsSync(join(tree, EXTRAS, f)));
         return [];
       });
+      const hidden = ['.planning/mine.md', '.planning/own'];
+      here({
+        '.planning/.gitignore': 'mine.md\nown/\n',
+        [hidden[0]]: 'x',
+        [`${hidden[1]}/f`]: 'x',
+      });
       previewPushLeaks(map);
-      expect(seen).toEqual([false, true, false, true]);
+      expect(seen).toEqual([false, true, false, true, false, false]);
     } finally {
       vi.doUnmock('../../commands/push/gitleaks.ts');
     }
@@ -598,6 +606,164 @@ describe('a file another machine deleted from .planning', () => {
       vi.doUnmock('node:fs');
     }
     expect(['last', 'new'].map((n) => read(`.planning/d/${n}.md`))).toEqual([undefined, 'new\n']);
+  });
+
+  it.each([
+    ['pull', true],
+    ['pull', false],
+    ['push', true],
+    ['push', false],
+  ])('stays when a rule here hides it: %s first, with a record: %s', async (first, hasRecord) => {
+    here({ '.planning/x.md': 'first\n', '.planning/d/x.md': 'first\n' });
+    await push();
+    theirs({ '.planning/x.md': null, '.planning/d/x.md': null });
+    here({ '.planning/.gitignore': 'x.md\n' });
+    if (!hasRecord) rmSync(await recordPath());
+    if (first === 'push') expect((await push()).left).toBe(0);
+    const from = said.length;
+    await pull();
+    expect(said.slice(from)).toEqual([]);
+    await push();
+    expect([read('.planning/x.md'), read('.planning/d/x.md')]).toEqual(['first\n', 'first\n']);
+    expect(Object.keys(w.inOrigin(EXTRAS))).toEqual(['.planning/.gitignore']);
+    // Shared again, it is a new file and not one that another machine deleted.
+    expect(await recorded()).toEqual(['.planning/.gitignore']);
+    here({ '.planning/.gitignore': '# none\n' });
+    await push();
+    await pull();
+    expect([read('.planning/x.md'), inOrigin('.planning/x.md')]).toEqual(['first\n', 'first']);
+  });
+
+  it('stays when it was edited, made private and set back to the synced text', async () => {
+    here({ '.planning/x.md': 'first\n', '.planning/y.md': 'y\n' });
+    await push();
+    theirs({ '.planning/x.md': null });
+    here({ '.planning/.gitignore': 'x.md\n', '.planning/x.md': 'mine\n' });
+    await pull();
+    here({ '.planning/x.md': 'first\n' });
+    await push();
+    await pull();
+    expect([read('.planning/x.md'), inOrigin('.planning/x.md')]).toEqual(['first\n', undefined]);
+  });
+
+  it.each([[true], [false]])(
+    'stays when a disk that ignores case has it in another spelling, record: %s',
+    async (hasRecord) => {
+      here({ '.planning/x.md': 'first\n', '.planning/y.md': 'y\n' });
+      await push();
+      theirs({ '.planning/x.md': null, '.planning/y.md': null });
+      here({ '.planning/x.md': null });
+      here({ '.planning/X.md': 'first\n', '.planning/.gitignore': '[Xx].md\n' });
+      if (!hasRecord) rmSync(await recordPath());
+      const [alias, real] = ['x.md', 'X.md'].map((name) => join(w.proj, '.planning', name));
+      vi.doMock('node:fs', asOneFolder(alias, real));
+      vi.resetModules();
+      await pull();
+      expect([read('.planning/X.md'), read('.planning/y.md')]).toEqual(['first\n', undefined]);
+    },
+  );
+
+  // Names that differ only in case are two files only where the disk tells them apart.
+  it.runIf(process.platform === 'linux').each([[true], [false]])(
+    'goes when a private file differs from it only in case, record: %s',
+    async (hasRecord) => {
+      here({ '.planning/x.md': 'first\n', '.planning/d/x.md': 'first\n', '.planning/y.md': 'y\n' });
+      await push();
+      theirs({ '.planning/x.md': null, '.planning/d/x.md': null });
+      here({ '.planning/d': 'a file\n', '.planning/D/x.md': 'mine\n', '.planning/X.md': 'mine\n' });
+      here({ '.planning/.gitignore': 'X.md\nD/\n' });
+      if (!hasRecord) rmSync(await recordPath());
+      await pull();
+      expect(['x.md', 'X.md', 'D/x.md'].map((name) => read(`.planning/${name}`))).toEqual([
+        undefined,
+        'mine\n',
+        'mine\n',
+      ]);
+    },
+  );
+
+  // Names that differ only in case are two files only where the disk tells them apart.
+  it.runIf(process.platform === 'linux')(
+    'stays when a rule here hides it and another machine changed only its case',
+    async () => {
+      here({ '.planning/x.md': 'first\n' });
+      await push();
+      theirs({ '.planning/x.md': null, '.planning/X.md': 'first\n' });
+      here({ '.planning/.gitignore': 'x.md\n' });
+      await pull();
+      expect([read('.planning/x.md'), read('.planning/X.md')]).toEqual(['first\n', 'first\n']);
+    },
+  );
+
+  it.skipIf(isWin || process.getuid?.() === 0)(
+    'is no error when nobody can look at a private file with nearly its name',
+    async () => {
+      here({ '.planning/d/X.md': 'first\n' });
+      await push();
+      theirs({ '.planning/d/X.md': null });
+      here({ '.planning/d/X.md': null });
+      here({ '.planning/d/x.md': 'mine\n', '.planning/.gitignore': 'x.md\n' });
+      w.rebase();
+      const { divergenceCheckExtras } = await import('./extras.ts');
+      chmodSync(join(w.proj, '.planning', 'd'), 0o400);
+      try {
+        expect(divergenceCheckExtras('ts', undefined, true)).toEqual({ keptLocal: 0, replaced: 0 });
+      } finally {
+        chmodSync(join(w.proj, '.planning', 'd'), 0o700);
+      }
+    },
+  );
+
+  it('is no error when a file is in place of its folder, whose case another machine changed', async () => {
+    here({ '.planning/d/x.md': 'first\n' });
+    await push();
+    theirs({ '.planning/d': null });
+    theirs({ '.planning/D/x.md': 'first\n' });
+    here({ '.planning/d': 'a file\n' });
+    const { gonePairs } = await import('./replaced.ts');
+    const { readSynced } = await import('../synced-state.ts');
+    w.rebase();
+    const target = { logical: 'p', localRoot: w.proj, dirname: '.planning' };
+    expect(gonePairs(readSynced(w.repo), target)).toEqual([]);
+  });
+
+  it.skipIf(isWin || process.getuid?.() === 0)(
+    'stays, without an error from a comparison, when a folder beside it cannot be read',
+    async () => {
+      here({ '.planning/x.md': 'first\n', '.planning/d/y.md': 'y\n' });
+      await push();
+      theirs({ '.planning/x.md': null });
+      w.rebase();
+      chmodSync(join(w.proj, '.planning', 'd'), 0);
+      const { divergenceCheckExtras } = await import('./extras.ts');
+      try {
+        expect(divergenceCheckExtras('ts', undefined, true)).toEqual({ keptLocal: 0, replaced: 0 });
+      } finally {
+        chmodSync(join(w.proj, '.planning', 'd'), 0o700);
+      }
+      expect(divergenceCheckExtras('ts', undefined, true)).toEqual({ keptLocal: 0, replaced: 1 });
+    },
+  );
+
+  it.each([[true], [false]])('goes when its rule only comes with it, record: %s', async (is) => {
+    here({ '.planning/x.md': 'first\n', '.planning/y.md': 'y\n' });
+    await push();
+    theirs({ '.planning/x.md': null, '.planning/.gitignore': 'x.md\n' });
+    if (!is) rmSync(await recordPath());
+    await pull();
+    expect([read('.planning/x.md'), read('.planning/.gitignore')]).toEqual([undefined, 'x.md\n']);
+  });
+
+  it('is taken when it was only changed, as a rule does not hide what is synced', async () => {
+    here({ '.planning/x.md': 'first\n' });
+    await push();
+    theirs({ '.planning/x.md': 'newer\n' });
+    here({ '.planning/.gitignore': 'x.md\n' });
+    expect((await push()).left).toBe(1);
+    const { divergenceCheckExtras } = await import('./extras.ts');
+    expect(divergenceCheckExtras('ts')).toEqual({ keptLocal: 0, replaced: 1 });
+    await pull();
+    expect([read('.planning/x.md'), inOrigin('.planning/x.md')]).toEqual(['newer\n', 'newer']);
   });
 
   it('stays when it was deleted here too and then put back', async () => {

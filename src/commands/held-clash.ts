@@ -11,6 +11,7 @@ import { lexists } from '../core/fs-presence.ts';
 import { backUp } from '../core/utils.fs.ts';
 import { die, gitCaptureRaw, warn } from '../core/utils.ts';
 import { leadsTo } from '../sync/extras/root-file.ts';
+import { inGitForm } from '../sync/remap.head.ts';
 import { escapeUnsafe } from '../sync/settings-classify.ts';
 import { isSameContent } from '../sync/synced-clean.ts';
 import { fileCount, nameList } from '../sync/synced-report.ts';
@@ -23,7 +24,6 @@ import {
   heldFiles,
   hiddenHere,
   hiddenPaths,
-  inGitForm,
   isAlwaysCopied,
   type LocalFile,
   localFiles,

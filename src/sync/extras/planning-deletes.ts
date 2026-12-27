@@ -16,6 +16,7 @@ import { dirname, join, sep } from 'node:path';
 
 import { eachExtrasTarget, type ExtrasTarget, type ValidatedExtras } from './core.ts';
 import { planningDeleteTargets } from './planning-diff.ts';
+import { finderOf } from './planning-private.ts';
 import { lexists } from '../../core/fs-presence.ts';
 import { backupExtrasWrite } from '../../core/utils.fs.ts';
 import {
@@ -199,7 +200,7 @@ function linkedRootWarnLines(planningRoot: string, pairs: DeletePair[]): string[
  * What `propagatePlanningDeletes` would do: the files it would delete, and the WARN lines for those
  * it would keep. A git failure yields nothing rather than throwing.
  *
- * @param named - Host paths the pull has removed by then (`applyUntouched`).
+ * @param named - Host paths the pull has removed by then (`applyUntouched`), and private ones.
  */
 export function keptDeletePreview(
   v: ValidatedExtras,
@@ -210,6 +211,7 @@ export function keptDeletePreview(
 ): { kept: string[]; removed: string[] } {
   const kept: string[] = [];
   const removed: string[] = [];
+  const isNamed = finderOf(named);
   for (const t of eachExtrasTarget(v, { unmapped: 0, skipped: 0 })) {
     if (t.dirname !== '.planning') continue;
     let raw: string;
@@ -218,7 +220,7 @@ export function keptDeletePreview(
     } catch {
       continue; // tolerant preview: a git failure surfaces nothing rather than throwing
     }
-    const pairs = deletePairsFor(t, raw, repo).filter(({ target }) => !named.has(target));
+    const pairs = deletePairsFor(t, raw, repo).filter(({ target }) => !isNamed(target));
     const planningRoot = join(t.localRoot, t.dirname);
     if (isLinkedRoot(planningRoot)) {
       kept.push(...linkedRootWarnLines(planningRoot, pairs));
@@ -289,7 +291,7 @@ function applyPlanningDeletes(
  * WARN (push to reconcile); unmodified files are deleted. Nothing is deleted
  * when the project's `.planning` is a symlink.
  *
- * @param named - Host paths that stay, as the pull has said (`applyUntouched`).
+ * @param named - Host paths that stay: private ones, and those the pull has named (`applyUntouched`).
  */
 export function propagatePlanningDeletes(
   v: ValidatedExtras,
@@ -298,6 +300,7 @@ export function propagatePlanningDeletes(
   repo: string,
   named: ReadonlySet<string> = new Set(),
 ): void {
+  const isNamed = finderOf(named);
   for (const t of eachExtrasTarget(v, { unmapped: 0, skipped: 0 })) {
     if (t.dirname !== '.planning') continue;
     let raw: string;
@@ -313,7 +316,7 @@ export function propagatePlanningDeletes(
           `run nomad pull --force-remote to recover`,
       );
     }
-    const pairs = deletePairsFor(t, raw, repo).filter(({ target }) => !named.has(target));
+    const pairs = deletePairsFor(t, raw, repo).filter(({ target }) => !isNamed(target));
     if (pairs.length > 0) applyPlanningDeletes(t, pairs, ts, prePostHeads.pre, repo);
   }
 }

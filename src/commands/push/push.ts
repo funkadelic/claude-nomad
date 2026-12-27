@@ -5,7 +5,7 @@ import { allSharedLinks, backupBase, HOST, manifestPath, repoHome } from '../../
 import { copyStep } from './copy-step.ts';
 import { updateHomeCopies } from './home-copy.ts';
 import { computeConfigHash, type Manifest, readManifest } from './manifest.ts';
-import { type PushStatus, readPushStatus, reportHeld } from '../held-files.ts';
+import { heldPlanning, type PushStatus, readPushStatus, reportHeld } from '../held-files.ts';
 import { dropHeldCopies } from '../held-clash.ts';
 import { forgetHeld, type LocalFile } from '../local-copies.ts';
 import { releaseOwn } from '../held-own.ts';
@@ -25,7 +25,7 @@ import { syncSkillsPush } from '../../sync/skills-sync.ts';
 import { reportPush } from '../../sync/synced-report.ts';
 import { assertTracked, readSynced } from '../../sync/synced-state.ts';
 import { assertPushTarget } from './push-target.ts';
-import { dropHiddenCopies, dropUnmappedCopies } from '../../sync/synced-clean.ts';
+import { dropHiddenCopies, dropLeftCopies } from '../../sync/synced-clean.ts';
 import { recordSynced } from '../../sync/synced-record.ts';
 import { assertNotWedged, probeGitleaks, rebaseBeforePush } from './checks.ts';
 import { savingStaged } from '../save-replaced.ts';
@@ -381,14 +381,15 @@ async function pushSteps(
   );
   // Collision-resistant ts for the snapshots of repo-side state below.
   const ts = freshBackupTs(backup);
-  const left = dropHiddenCopies(repo, ts);
+  const left = dropHiddenCopies(repo, ts, { dryRun, isPulledFirst: opts.isPulledFirst });
   // Rebase BEFORE any file is copied in (only old private copies are gone by
-  // now): surfaces remote conflicts against the user's committed state, not
-  // against in-flight remapPush copies. Runs under dryRun too so the network round-trip mirrors a real push.
+  // now, and dropLeftCopies removes the rest): surfaces remote conflicts against the user's
+  // committed state, not against in-flight remapPush copies. Runs under dryRun too so the network
+  // round-trip mirrors a real push.
   atEnd.own = withSpinner('Rebasing onto origin', () =>
     rebaseHolding(repo, left, () => rebaseBeforePush(repo, dryRun, ts), true),
   );
-  dropUnmappedCopies(repo, left, ts);
+  dropLeftCopies(repo, [...left, ...heldPlanning(repo, dryRun)], ts);
   // Before the copies below, so that only what the user staged can differ from the file on disk.
   atEnd.report = savingStaged(repo, ts, dryRun);
   // What the other machines have, and what was last in sync here. After the rebase, so it is

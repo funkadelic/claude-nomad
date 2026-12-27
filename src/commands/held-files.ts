@@ -23,9 +23,10 @@ import {
   NomadFatal,
   warn,
 } from '../core/utils.ts';
+import { inGitForm } from '../sync/remap.head.ts';
 import { escapeUnsafe } from '../sync/settings-classify.ts';
 import { nameList } from '../sync/synced-report.ts';
-import { heldFiles, inGitForm, type LocalFile, trackedFiles } from './local-copies.ts';
+import { heldFiles, type LocalFile, trackedFiles } from './local-copies.ts';
 import { pathKey } from './path-key.ts';
 import { notingStaged } from './save-staged.ts';
 
@@ -112,6 +113,15 @@ export function readList(repo: string, env?: Env): string[] {
     );
   }
 }
+
+/**
+ * The list entries in `.planning`, for `dropLeftCopies`: there, a pull needs no copy of them. None on a
+ * dry run, which removes no copies in `.planning`.
+ */
+export const heldPlanning = (repo: string, dryRun: boolean): string[] =>
+  dryRun
+    ? []
+    : readList(repo).filter((entry) => /^shared\/extras\/[^/]+\/\.planning\//.test(entry));
 
 /**
  * Replace the list in one step, so a stopped run leaves the old or the new one. An entry inside

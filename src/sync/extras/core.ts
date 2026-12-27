@@ -369,6 +369,15 @@ export const planningRoot = (logical: string, localRoot: string): SyncedRoot =>
     extrasDenySet('.planning'),
   );
 
+/** The `.planning` folders of this machine's projects. */
+export function planningRoots(): SyncedRoot[] {
+  const extras = loadValidatedExtras({});
+  if (extras === null) return [];
+  return [...eachExtrasTarget(extras, { unmapped: 0, skipped: 0 })]
+    .filter(({ dirname }) => dirname === '.planning')
+    .map(({ logical, localRoot }) => planningRoot(logical, localRoot));
+}
+
 /** A project's `.claude` as a synced folder. */
 export function claudeExtraRoot(logical: string, localRoot: string, map: PathMap): SyncedRoot {
   const repo = `shared/extras/${logical}/.claude`;

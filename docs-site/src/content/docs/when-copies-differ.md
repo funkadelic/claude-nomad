@@ -62,7 +62,8 @@ back.
    [handles it as a whole](/claude-nomad/commands/#skills-project-claude-and-shared-config).
 3. To delete a `.planning` file everywhere, delete it
    [in the sync repo](/claude-nomad/how-it-works/#path-remapping) too. A pull then removes it, unless
-   you edited it.
+   you edited it or a `.gitignore` in `.planning/` hides it here. It also stays if nomad was just
+   installed on this machine: the next push then sends it again.
 4. This happens when both changed the same lines. Edits in different places of a file are combined.
    Follow the message, or see
    [the steps in the FAQ](/claude-nomad/faq/#state-3-conflicted-autostash-pop).

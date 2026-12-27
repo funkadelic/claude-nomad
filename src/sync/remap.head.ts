@@ -42,6 +42,13 @@ export const foldCase = (path: string): string =>
         return (upper.length === char.length ? upper : char).toLowerCase();
       }).join('');
 
+/**
+ * A repo path in the form git has, with its default settings on macOS. That takes both forms of an
+ * accent for one name, and can store the one git does not use. Elsewhere they are two files.
+ */
+export const inGitForm = (path: string): string =>
+  process.platform === 'darwin' ? path.normalize('NFC') : path;
+
 /** Key that ignores case and accent form, so a name git spells differently is never a leftover. */
 export const looseKey = (path: string): string => foldCase(path.normalize('NFC'));
 

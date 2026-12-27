@@ -20,11 +20,12 @@ import {
 } from './core.ts';
 import { warn } from '../../core/utils.ts';
 import { escapeUnsafe } from '../settings-classify.ts';
-import { previewPrivate } from '../synced-private.ts';
+import { findPrivate, previewPrivate } from '../synced-private.ts';
 import { fileCount, reportFromOthers, reportOlder } from '../synced-report.ts';
-import { pullRoot } from '../synced-roots.ts';
+import { pullRoot, repoPathOf } from '../synced-roots.ts';
 import { readForPull, type SyncedState } from '../synced-state.ts';
 import { cutFiles } from '../synced-unfinished.ts';
+import { finderOf, keptPlanning } from './planning-private.ts';
 import { isGone, pullable, reportUntouched, untouchedFiles, type Untouched } from './untouched.ts';
 import { encodePath } from '../../core/utils.json.ts';
 
@@ -100,7 +101,9 @@ function compareExtra(
   const coming = untouched.filter((p) => isGone(p) || differing.includes(p.rel));
   const taken = new Set(coming.map((p) => p.rel));
   const isKept = keptHere(t, map, synced);
-  const others = differing.filter((file) => !isKept(file) && !taken.has(file));
+  const others = withoutPrivate(t, differing, synced).filter(
+    (file) => !isKept(file) && !taken.has(file),
+  );
   const cut = cutAmong(t, others, synced);
   return { coming, cut, modified: others.filter((file) => !cut.includes(file)) };
 }
@@ -136,6 +139,18 @@ function divergenceWarnLine(o: {
     ? 'will replace your local copy with the synced one (push first to keep your edits;'
     : 'will keep your local copy (push to reconcile;';
   return `local ${kind} ${name} in repo ${o.logical} differs from the synced copy in ${fileCount}; the next pull step ${outcome} ${yours} ${backup})`;
+}
+
+/** `modified` without private `.planning` files, of which only a dry run can still find an old copy. */
+function withoutPrivate(t: ExtrasTarget, modified: string[], synced: SyncedState): string[] {
+  if (t.dirname !== '.planning' || modified.length === 0) return modified;
+  const root = planningRoot(t.logical, t.localRoot);
+  const { files, isSure } = findPrivate(root, synced);
+  const isPrivate = finderOf(new Set([...files].map((file) => join(root.local, file))));
+  return modified.filter(
+    (file) =>
+      !isSure || !isPrivate(join(root.local, file)) || synced.theirs.has(repoPathOf(root, file)),
+  );
 }
 
 /** Those of `modified` that an earlier pull cut off in a `.planning` folder. A pull replaces them. */
@@ -247,7 +262,7 @@ export function divergenceCheckExtras(
 
   // Delete-vs-edit keep-local preview (dry-run only; see the JSDoc note above).
   if (prePostHeads !== undefined) {
-    previewDeletes(v, prePostHeads, dryRun, named);
+    previewDeletes(v, prePostHeads, dryRun, new Set([...named, ...keptPlanning(synced)]));
   }
   return total;
 }

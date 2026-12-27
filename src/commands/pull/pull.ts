@@ -3,7 +3,7 @@ import { join } from 'node:path';
 
 import { assertNoAutostashConflict } from '../autostash-guard.ts';
 import { backupBase, HOST, repoHome, type PathMap } from '../../core/config.ts';
-import { dropHiddenCopies, dropUnmappedCopies } from '../../sync/synced-clean.ts';
+import { dropHiddenCopies, dropLeftCopies } from '../../sync/synced-clean.ts';
 import { assertTracked, emptyRemote, readForPull } from '../../sync/synced-state.ts';
 import { notingPull } from '../../sync/synced-note.ts';
 import { divergenceCheckExtras } from '../../sync/extras/extras.ts';
@@ -16,7 +16,7 @@ import {
   reconcileSharedLinksBeforePull,
 } from './win32.ts';
 import { heldFiles, type LocalFile } from '../local-copies.ts';
-import { readList } from '../held-files.ts';
+import { heldPlanning, readList } from '../held-files.ts';
 import { releaseOwn } from '../held-own.ts';
 import { checkAtStart, finishPull, rebaseHolding } from '../held-rebase.ts';
 import { isSystemError } from '../push/copy-step.ts';
@@ -237,7 +237,7 @@ export type PullCoreResult =
  * (the dry-run path is not deferred to the caller; only the wet path returns
  * sections for caller-controlled rendering). The per-run backup directory
  * under `~/.cache/claude-nomad/backup/<ts>/` is not created up front; under
- * dryRun only `dropHiddenCopies`, `dropUnmappedCopies` and `pullSaving` write there, and only to save
+ * dryRun only `dropHiddenCopies`, `dropLeftCopies` and `pullSaving` write there, and only to save
  * a copy.
  *
  * `opts.forceRemote` (default `false`): when `true` and the repo is wedged
@@ -389,9 +389,9 @@ function runPullWithBackupTs(
   // Both plans are read-only and empty on darwin and linux, so a posix host
   // pays nothing for computing them here.
   const sharedPlans = dryRun ? planSharedReconcileBeforePull(repo, ts) : undefined;
-  // This and dropUnmappedCopies below also remove copies from the sync repo on a dry run, since
-  // its rebase is real too.
-  const left = dropHiddenCopies(repo, ts);
+  // This and dropLeftCopies below also remove copies from the sync repo on a dry run, since
+  // its rebase is real too. Those in `.planning` stay then.
+  const left = dropHiddenCopies(repo, ts, { dryRun });
   // Capture the pre/post-rebase REPO_HOME HEADs and run git pull --rebase
   // --autostash between them. capturePrePostHeads handles the unborn-HEAD
   // case (fresh clone, no commits) by returning undefined; when undefined
@@ -413,7 +413,7 @@ function runPullWithBackupTs(
     });
   };
   const prePostHeads = capturePrePostHeads(repo, () => notingPull(repo, dryRun, rebase));
-  dropUnmappedCopies(repo, left, ts);
+  dropLeftCopies(repo, [...left, ...heldPlanning(repo, dryRun)], ts);
   // Read path-map.json for sharedDirs/symlink threading. Falls back to a
   // no-sharedDirs map when the file is absent (fresh-clone before init).
   // A parse failure dies fatally, which propagates to the caller's
