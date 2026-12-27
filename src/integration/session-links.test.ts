@@ -64,14 +64,32 @@ describe.skipIf(!canPush || process.platform === 'win32')('links in a memory fol
 
     rmSync(memory, { recursive: true });
     symlinkSync(own, memory);
-    applyFiles(memory, { 'a.md': 'edit\n', 'new.md': 'new\n' });
-    expect(nomad(a, ['push', '--full-scan', '--dry-run'])).toMatch(/Sessions\n.* p\n/);
+    applyFiles(memory, { 'a.md': 'edit\n', 'new.md': 'new\n', 'f.md': null });
+    const dry = nomad(a, ['push', '--full-scan', '--dry-run']);
+    expect(dry).toMatch(/Sessions\n.* p\n/);
+    expect(dry).toContain('no leaks');
     expect(nomad(a, ['push', '--full-scan'])).toMatch(/Sessions\n.* p\n/);
     expect(readlinkSync(memory)).toBe(own);
     nomad(b, ['pull']);
     expect(readFileSync(join(memoryOf(b), 'a.md'), 'utf8')).toBe('edit\n');
     nomad(b, ['push']);
-    expect(inOrigin()).toEqual(['memory/a.md', 'memory/f.md', 'memory/new.md', 's.jsonl']);
+    expect(inOrigin()).toEqual(['memory/a.md', 'memory/new.md', 's.jsonl']);
+  });
+
+  it('a push with nothing to send forgets no other deletion', () => {
+    const inOrigin = (): string =>
+      gitOut(['ls-tree', '-r', '--name-only', 'main', 'shared/projects/p/'], origin);
+    applyFiles(memoryOf(a), { 'a.md': 'a\n', 'q.md': '1\n' });
+    nomad(a, ['push']);
+    nomad(b, ['pull']);
+    applyFiles(memoryOf(b), { 'q.md': '2\n' });
+    nomad(b, ['push']);
+    applyFiles(memoryOf(a), { 'q.md': null });
+    expect(nomad(a, ['push'])).toContain('because another machine changed it too');
+    nomad(a, ['pull']);
+    applyFiles(memoryOf(a), { 'q.md': null });
+    nomad(a, ['push']);
+    expect(inOrigin()).not.toContain('q.md');
   });
 
   it('a dry run finds a secret behind a link to the synced copy, as the push does', () => {
