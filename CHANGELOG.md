@@ -2,6 +2,29 @@
 
 ## [0.71.1](https://github.com/funkadelic/claude-nomad/compare/v0.71.0...v0.71.1) (2026-12-27)
 
+### What's new
+
+**Update every machine, then check your sync repo.** Versions up to 0.71.0 could send some private files and hidden copies of secrets to it.
+
+* If nomad ever found a real secret, replace it with a new one, even if you redacted it. An encoded copy could go out after Redact reported success.
+* If you use a `.gitignore` to keep files private, look for those files in your sync repo, first in `.planning` and memory folders.
+* Updating doesn't remove what was already sent. It stays in the sync repo's Git history, and your other machines may have it too.
+* A few rare cases are not fixed yet. Keep replacing every real secret nomad finds, and check the sync repo now and then if you keep private files next to synced ones.
+
+**Private files and secrets**
+
+* `nomad push` and `nomad sync` no longer send a private file in `.planning` or a memory folder when its `.gitignore` is only on this machine. They also keep back a private file in a skill or a project's `.claude` when another machine deleted its `.gitignore`.
+* A private `.planning` file that you delete together with its `.gitignore` rule is no longer sent or brought back by a pull. If you delete a `.gitignore` in `.planning` but keep the files it hid, the next push shares them.
+* On macOS and native Windows, nomad now stops when the name of a private file differs from another machine's file only in upper and lower case.
+* `nomad push --redact-all`, Redact in the push menu and `nomad redact` now look for copies of the secret that the scan doesn't see, plain or in base64 or hex. If there is one, they change nothing and name the file and line.
+
+**Sync between machines**
+
+* `nomad pull` and `nomad sync` take a newer `.planning` file or project `CLAUDE.md` from another machine if you didn't edit it here. `nomad push` no longer sends your old copy over it. If both machines changed the file, the last push wins, and the text it replaced is in the backup folder and the Git history.
+* After a pull that was killed or failed, `nomad push` holds back old, missing and cut-off files until a pull completes. It names the ones that may have your changes.
+* `nomad push` and `nomad sync` stop when Git would send your files to the wrong branch or repo, where they could delete another machine's files. The message says how to fix it.
+* A push no longer deletes a session file from the sync repo after a pull changed the upper and lower case of its name.
+* The new docs page [When copies differ](https://funkadelic.github.io/claude-nomad/when-copies-differ/) shows what push and pull do when a file is not the same on two machines.
 
 ### Fixed
 
