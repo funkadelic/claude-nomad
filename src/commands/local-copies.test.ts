@@ -1175,7 +1175,7 @@ it('knows a name by either form of an accent on macOS', async () => {
   setUp(RULES);
   // As macOS can store it, while git there has the other form.
   applyFiles(w.proj, { '.planning/e\u0301.private': 'x\n', '.planning/a\u0301.private': 'x\n' });
-  await holdWhile({ '.gitignore': null, [`${EXTRAS}/.planning/\u00e1.private`]: 'theirs\n' });
+  await holdWhile({ '.gitignore': null, [`${EXTRAS}/.planning/\u00e1.private`]: 'x\n' });
   // This one another machine shares, in the form git has.
   const paths = [...(await import('./local-copies.ts')).trackedFiles(w.repo)];
   expect((await import('./held-files.ts')).wouldHold(w.repo, paths)).toEqual([]);
@@ -1282,8 +1282,13 @@ it('removes copies of held files that a pull does not need, unless they are the 
 });
 
 it.each([
-  ['linux', ['NFC', 'NFD']],
-  ['linux', ['NFC']],
+  // A Mac has one file for both forms, whatever platform the test names.
+  ...(process.platform === 'darwin'
+    ? []
+    : ([
+        ['linux', ['NFC', 'NFD']],
+        ['linux', ['NFC']],
+      ] as const)),
   ['darwin', ['NFC']],
 ] as const)('removes copies of files that differ only in the accent (%s, %j)', async (os, has) => {
   vi.spyOn(process, 'platform', 'get').mockReturnValue(os);

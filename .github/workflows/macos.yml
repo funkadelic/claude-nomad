@@ -1,0 +1,73 @@
+name: macOS
+permissions:
+  contents: read
+
+# Not on pull requests: jobs can wait a long time for a free macOS runner, or be cancelled without
+# one. Start it by hand for a branch that changes how file names, links or paths are handled, and
+# look at its result before you merge a release PR.
+on:
+  push:
+    branches: [main, test/run-on-macos]
+    paths-ignore: ['**.md', 'LICENSE', 'docs-site/**']
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: macos (${{ matrix.part }})
+    # The code of a release commit has been tested already.
+    if: ${{ github.event_name != 'push' || !startsWith(github.event.head_commit.message, 'chore(main)') }}
+    runs-on: macos-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: unit
+            args: --project unit
+          - part: subprocess 1/3
+            args: --project subprocess --shard 1/3
+          - part: subprocess 2/3
+            args: --project subprocess --shard 2/3
+          - part: subprocess 3/3
+            args: --project subprocess --shard 3/3
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v6
+        with:
+          node-version: '24'
+          cache: npm
+
+      - run: npm ci
+
+      - name: Install gitleaks
+        env:
+          GITLEAKS_VERSION: 8.30.1
+          GITLEAKS_SHA256_MACOS: b40ab0ae55c505963e365f271a8d3846efbc170aa17f2607f13df610a9aeb6a5
+        run: |
+          mkdir -p "$RUNNER_TEMP/gitleaks"
+          curl -fsSL --retry 3 --retry-delay 2 --retry-all-errors \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_darwin_arm64.tar.gz" \
+            -o "$RUNNER_TEMP/gitleaks.tar.gz"
+          echo "${GITLEAKS_SHA256_MACOS}  $RUNNER_TEMP/gitleaks.tar.gz" | shasum -a 256 -c -
+          tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$RUNNER_TEMP/gitleaks" gitleaks
+          echo "$RUNNER_TEMP/gitleaks" >> "$GITHUB_PATH"
+
+      # Without this, the tests for such disks would be skipped and the job still pass.
+      - name: Check that the disk ignores case
+        run: |
+          touch "$RUNNER_TEMP/Notes.md"
+          test -e "$RUNNER_TEMP/notes.md"
+
+      - name: Test
+        env:
+          ARGS: ${{ matrix.args }}
+        run: |
+          # shellcheck disable=SC2086
+          npx vitest run $ARGS

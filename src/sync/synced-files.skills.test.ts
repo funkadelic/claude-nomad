@@ -627,7 +627,9 @@ describe.each(TESTED)('push of $name', (folder) => {
       async () => {
         const X = x.slice(0, -1) + 'X';
         w.upstreamEdit((clone) => {
-          g(['mv', `${repo}/${x}`, `${repo}/${X}`], clone);
+          // In two steps, as macOS takes X for the folder that is there.
+          g(['mv', `${repo}/${x}`, `${repo}/${x}-between`], clone);
+          g(['mv', `${repo}/${x}-between`, `${repo}/${X}`], clone);
         });
         mine(inX({ 'n.md': 'n\n' }));
         vi.resetModules();
