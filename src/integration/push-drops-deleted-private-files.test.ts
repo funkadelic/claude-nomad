@@ -75,6 +75,22 @@ describe.skipIf(!canPush)('a private .planning file that is deleted here with it
     },
   );
 
+  it.each([['push'], ['pull'], ['sync']])(
+    'is not sent when a stopped push left it staged before it was private: %s next',
+    (cmd) => {
+      // The leak scan stops the push once everything is staged.
+      const secret = ['ghp', 'aB3dE5fG7hJ9kL1mN2pQ4rS6tU8vW0xY2zA4'].join('_');
+      here({ 'late.md': 'x\n', 'leak.md': `token = "${secret}"\n` });
+      expect(nomad(a, ['push'], 5)).toContain('gitleaks detected secrets');
+      expect(isCopied('late.md')).toBe(true);
+      here({ '.gitignore': `${RULES['.gitignore']}late.md\n`, 'late.md': null, 'leak.md': 'x\n' });
+      expect(nomad(a, [cmd])).toContain(`sync repo folder: ${PLANNING}/late.md. This machine`);
+      nomad(a, ['push']);
+      expect(sent()).not.toContain(`${PLANNING}/late.md`);
+      expect(isCopied('late.md')).toBe(false);
+    },
+  );
+
   describe('with a copy from an older version', () => {
     beforeEach(() => leaveCopies({ 'n.private': 'x\n', 'own/d/f.md': 'x\n' }));
 
@@ -120,8 +136,17 @@ describe.skipIf(!canPush)('a private .planning file that is deleted here with it
 
     it('is sent as it is now when only the rule was removed', () => {
       here({ '.gitignore': '*.log\nown/\n', 'n.private': 'now\n' });
-      expect(nomad(a, ['push'])).not.toContain('sync repo folder');
+      nomad(a, ['push']);
       expect(gitOut(['show', `main:${COPY}`], origin)).toBe('now');
+    });
+
+    it('is not sent when the file goes too, after a pull without the rule', () => {
+      leaveCopies({ 's/.gitignore': '*\n', 's/f.md': 'x\n' });
+      here({ 's/f.md': 'new\n' });
+      nomad(a, ['pull']);
+      here({ s: null });
+      nomad(a, ['push']);
+      expect(sent()).toEqual([`${PLANNING}/.gitignore`, `${PLANNING}/open.md`]);
     });
 
     it.each([

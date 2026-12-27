@@ -10,12 +10,13 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
+import type * as nodeFs from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { g } from '../test-support/git.ts';
+import { g, gitOut } from '../test-support/git.ts';
 import { applyFiles, isThere, makeSyncedWorld, type SyncedWorld } from '../test-support/synced.ts';
 
 const SKILLS = 'shared/skills';
@@ -37,6 +38,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.doUnmock('./synced-ignore.ts');
+  vi.doUnmock('node:fs');
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
   rmSync(tmp, { recursive: true, force: true });
@@ -333,7 +335,9 @@ describe('a copy of a file that only the .gitignore of another machine hides', (
       mkdirSync(join(locked, 'empty'), { recursive: true });
       chmodSync(locked, 0o500);
       const gone = rebaseOnto({ ...NO_MAP, [`${CLAUDE}/.gitignore`]: null });
-      await expect(gone).rejects.toThrow('could not remove old copies');
+      await expect(gone).rejects.toThrow(
+        /could not remove old copies .* Nothing was copied to this machine or sent\./,
+      );
       chmodSync(locked, 0o700);
       expect(isThere(join(w.repo, secret))).toBe(false);
       expect(out.join('\n')).toContain(`no longer syncs: ${secret}. Copies are in`);
@@ -344,6 +348,14 @@ describe('a copy of a file that only the .gitignore of another machine hides', (
     await rebaseOnto({ [`${CLAUDE}/.gitignore`]: null });
     expect(isThere(join(w.repo, secret))).toBe(true);
     expect(out).toEqual([]);
+  });
+
+  it('loses its own .gitignore, although it stays', async () => {
+    applyFiles(w.repo, { [`${CLAUDE}/c/.gitignore`]: '*\n', [`${CLAUDE}/c/k.md`]: 'x\n' });
+    applyFiles(join(w.proj, '.claude'), { 'c/k.md': 'x\n' });
+    await drop();
+    const there = ['c/.gitignore', 'c/k.md'].map((rel) => isThere(inRepo(rel, CLAUDE)));
+    expect(there).toEqual([false, true]);
   });
 
   it('is removed without touching what a link in the sync repo leads to', async () => {
@@ -390,31 +402,209 @@ describe('a copy of a private .planning file', () => {
     expect(readFileSync(join(w.proj, '.planning', 'b.private'), 'utf8')).toBe('new\n');
   });
 
-  it('is left for the push to replace once the rule is gone here', async () => {
+  it('is removed too when the rule is gone here, as the push copies the file again', async () => {
     here({ '.gitignore': null });
     const { dropHiddenCopies } = await import('./synced-clean.ts');
-    const left = ['a.private', 'b.private'].map((rel) => `${PLANNING}/${rel}`);
-    expect(dropHiddenCopies(w.repo, 'ts')).toEqual(left);
-    // A dry run also takes none of them out after its rebase.
-    expect(dropHiddenCopies(w.repo, 'ts', { dryRun: true })).toEqual([]);
-    expect([copies(), out]).toEqual([[true, true], []]);
+    expect(dropHiddenCopies(w.repo, 'ts')).toEqual([]);
+    expect(copies()).toEqual([false, false]);
+    expect([saved('a.private', PLANNING), saved('b.private', PLANNING)]).toEqual([
+      undefined,
+      'old\n',
+    ]);
   });
 
-  it.each([
-    ['.planning is not synced any more', (): string => map(['.claude'])],
-    ['the project is not mapped here', (): string => map(['.planning'], 'other')],
-  ])('is removed and saved when %s', async (_name, text) => {
-    applyFiles(w.repo, { 'path-map.json': text() });
+  it('is removed and saved when .planning is not synced any more', async () => {
+    applyFiles(w.repo, { 'path-map.json': map(['.claude']) });
     await drop();
     expect(copies()).toEqual([false, false]);
     expect(saved('a.private', PLANNING)).toBe('x\n');
   });
 
-  it.skipIf(process.platform === 'win32')('is not touched where it is the file here', async () => {
-    rmSync(join(w.proj, '.planning'), { recursive: true });
-    symlinkSync(inRepo('.', PLANNING), join(w.proj, '.planning'));
+  it.each(['other', 'test-host'])('stays when the project has no path here (%s)', async (host) => {
+    // The files can be the originals, with a link to them anywhere on this machine.
+    const text = map(['.planning'], host).replace(JSON.stringify(w.proj), '"TBD"');
+    applyFiles(w.repo, { 'path-map.json': text });
     await drop();
+    const { dropLeftCopies } = await import('./synced-clean.ts');
+    dropLeftCopies(w.repo, [`${PLANNING}/a.private`], 'ts');
     expect([copies(), out]).toEqual([[true, true], []]);
+  });
+
+  it('is removed after a rebase that brings a path for the project', async () => {
+    applyFiles(w.repo, { 'path-map.json': map(['.planning'], 'other') });
+    const { dropHiddenCopies, dropLeftCopies } = await import('./synced-clean.ts');
+    expect(dropHiddenCopies(w.repo, 'ts', { dryRun: true })).toEqual([]);
+    const left = dropHiddenCopies(w.repo, 'ts');
+    applyFiles(w.repo, { 'path-map.json': map(['.planning']) });
+    dropLeftCopies(w.repo, left, 'ts');
+    expect([copies(), saved('b.private', PLANNING)]).toEqual([[false, false], 'old\n']);
+  });
+
+  it.each([['.planning'], ['.claude']])(
+    'is not touched where it is the file here, with %s in extras',
+    async (extra) => {
+      applyFiles(w.repo, { 'path-map.json': map([extra]) });
+      rmSync(join(w.proj, '.planning'), { recursive: true });
+      symlinkSync(inRepo('.', PLANNING), join(w.proj, '.planning'), 'junction');
+      await drop();
+      const { dropLeftCopies } = await import('./synced-clean.ts');
+      dropLeftCopies(w.repo, [`${PLANNING}/a.private`], 'ts');
+      expect([copies(), out]).toEqual([[true, true], []]);
+    },
+  );
+
+  it.skipIf(process.platform === 'win32')('is removed when a link took its place', async () => {
+    here({ '.gitignore': null, 'a.private': null });
+    symlinkSync('/nowhere', join(w.proj, '.planning', 'a.private'));
+    await drop();
+    expect([copies(), saved('a.private', PLANNING)]).toEqual([[false, false], 'x\n']);
+    expect(isThere(join(w.proj, '.planning', 'a.private'))).toBe(true);
+  });
+
+  /** Remove the copies, but stop at the `nth` file or folder, as a program that has it open does. */
+  const stopAt = async (nth: number): Promise<void> => {
+    let n = 0;
+    vi.resetModules();
+    vi.doMock('node:fs', async (importOriginal) => {
+      const actual = await importOriginal<typeof nodeFs>();
+      const rm: typeof rmSync = (path, options) => {
+        if (String(path).startsWith(inRepo('.', PLANNING)) && ++n === nth) throw new Error('EBUSY');
+        actual.rmSync(path, options);
+      };
+      return { ...actual, rmSync: rm };
+    });
+    await expect(drop()).rejects.toThrow(/that you may change the files and folders in it/);
+    vi.doUnmock('node:fs');
+    vi.resetModules();
+  };
+
+  it.each([1, 2, 3, 4, 5, 6, 7])(
+    'never stays without its rule, stopped at removal %i',
+    async (nth) => {
+      const nested = { 'n/.gitignore': '*\n', 'n/c.md': 'x\n', 'n/d/.gitignore': '# none\n' };
+      applyFiles(inRepo('.', PLANNING), {
+        ...files,
+        '.gitignore': '*\n',
+        ...nested,
+        'n/d/e': 'x\n',
+      });
+      here({ '.gitignore': null, 'a.private': null, 'b.private': null });
+      await stopAt(nth);
+      // What git would send.
+      expect(gitOut(['status', '--porcelain', '-uall', '--', PLANNING], w.repo)).toBe('');
+      await drop();
+      expect(isThere(inRepo('.', PLANNING))).toBe(false);
+    },
+  );
+
+  it('keeps a rule that hides the only copy of a file here, but no other', async () => {
+    applyFiles(inRepo('.', PLANNING), {
+      '.gitignore': '*\n',
+      'd/own.md': 'x\n',
+      'n/c.md': 'x\n',
+      'n/.gitignore': 'c.md\n',
+    });
+    here({ '.gitignore': null });
+    symlinkSync(inRepo('d', PLANNING), join(w.proj, '.planning', 'd'), 'junction');
+    await drop();
+    const there = ['.gitignore', 'd/own.md', 'n/c.md', 'n/.gitignore'].map((rel) =>
+      isThere(inRepo(rel, PLANNING)),
+    );
+    expect(there).toEqual([true, true, false, false]);
+    expect(out).toHaveLength(1);
+    expect(out[0]).not.toContain(`${PLANNING}/.gitignore`);
+  });
+
+  it('goes with its rule although another one in it stays', async () => {
+    const rules = { '.gitignore': '*\n', 'n/.gitignore': '# none\n' };
+    applyFiles(inRepo('.', PLANNING), { ...files, ...rules });
+    here({ '.gitignore': null, 'n/.gitignore': '# none\n' });
+    await drop();
+    const there = Object.keys(rules).map((rel) => isThere(inRepo(rel, PLANNING)));
+    expect([copies(), there]).toEqual([
+      [false, false],
+      [false, true],
+    ]);
+  });
+
+  it('keeps a rule after a rebase while it hides a copy that was not named', async () => {
+    applyFiles(inRepo('.', PLANNING), { '.gitignore': '*\n', 'n/.gitignore': 'x\n' });
+    here({ '.gitignore': null });
+    const { dropLeftCopies } = await import('./synced-clean.ts');
+    const left = ['.gitignore', 'a.private', 'b.private'].map((rel) => `${PLANNING}/${rel}`);
+    dropLeftCopies(w.repo, left, 'ts');
+    expect([copies(), isThere(inRepo('.gitignore', PLANNING))]).toEqual([[false, false], true]);
+  });
+
+  describe('that a stopped push left staged', () => {
+    const NEW = ['late.md', 'n/late.md', 'open.md'];
+    const inIndex = (): string =>
+      gitOut(['diff', '--cached', '--name-only', '--', PLANNING], w.repo);
+    beforeEach(() => {
+      applyFiles(inRepo('.', PLANNING), {
+        ...Object.fromEntries([...Object.keys(files), 'n'].map((rel) => [rel, null])),
+        ...Object.fromEntries(NEW.map((rel) => [rel, 'x\n'])),
+      });
+      g(['add', '-A'], w.repo);
+    });
+
+    it('goes once a rule here hides it, whether the file is still here or not', async () => {
+      here({ '.gitignore': 'late.md\n', 'late.md': 'x\n' });
+      const { dropHiddenCopies } = await import('./synced-clean.ts');
+      dropHiddenCopies(w.repo, 'ts', { dryRun: true });
+      expect(out[0]).toContain(`copies first: ${PLANNING}/n/late.md. This`);
+      expect(inIndex().split('\n')).toEqual(NEW.map((rel) => `${PLANNING}/${rel}`));
+      await drop();
+      expect(NEW.map((rel) => isThere(inRepo(rel, PLANNING)))).toEqual([false, false, true]);
+      expect([inIndex(), saved('n/late.md', PLANNING)]).toEqual([`${PLANNING}/open.md`, 'x\n']);
+      expect(readFileSync(join(w.proj, '.planning', 'late.md'), 'utf8')).toBe('x\n');
+    });
+
+    it('goes from the index when an earlier run stopped after it removed the file', async () => {
+      here({ '.gitignore': 'late.md\n' });
+      applyFiles(inRepo('.', PLANNING), { 'late.md': null, 'n/late.md': null });
+      await drop();
+      expect(inIndex()).toBe(`${PLANNING}/open.md`);
+    });
+
+    it('stays if git has it in a commit, or if it is a rule this machine has too', async () => {
+      w.commit();
+      applyFiles(inRepo('.', PLANNING), { 'n/late.md': 'y\n', 'n/.gitignore': '# none\n' });
+      g(['add', '-A'], w.repo);
+      here({ '.gitignore': 'late.md\n', 'n/.gitignore': '*\n' });
+      await drop();
+      expect(inIndex().split('\n')).toEqual(
+        ['n/.gitignore', 'n/late.md'].map((rel) => `${PLANNING}/${rel}`),
+      );
+      expect(readFileSync(inRepo('n/late.md', PLANNING), 'utf8')).toBe('y\n');
+    });
+
+    it('goes when git would take it for a renamed file, and stays below a link here', async () => {
+      w.commit();
+      g(['mv', `${PLANNING}/open.md`, `${PLANNING}/moved.md`], w.repo);
+      applyFiles(inRepo('.', PLANNING), { 'l/moved.md': 'z\n' });
+      g(['add', '-A'], w.repo);
+      here({ '.gitignore': 'moved.md\n' });
+      mkdirSync(join(tmp, 'elsewhere'));
+      symlinkSync(join(tmp, 'elsewhere'), join(w.proj, '.planning', 'l'), 'junction');
+      await drop();
+      const there = ['moved.md', 'l/moved.md'].map((rel) => isThere(inRepo(rel, PLANNING)));
+      expect(there).toEqual([false, true]);
+    });
+
+    it('stays when nothing here hides it, or another extra has it', async () => {
+      await drop();
+      applyFiles(w.repo, { 'path-map.json': map(['.claude']) });
+      here({ '.gitignore': 'late.md\n' });
+      await drop();
+      rmSync(join(w.proj, '.planning'), { recursive: true });
+      applyFiles(w.repo, { 'path-map.json': map(['.planning']) });
+      await drop();
+      applyFiles(w.repo, { 'path-map.json': '{' });
+      await drop();
+      expect(inIndex().split('\n')).toHaveLength(3);
+      expect(out).toEqual([]);
+    });
   });
 
   it('stays if it is a .gitignore that hides itself, until this machine has none', async () => {
@@ -436,7 +626,9 @@ describe('a copy of a private .planning file', () => {
     const left = dropHiddenCopies(w.repo, 'ts');
     expect(left).toEqual(['a.private', 'b.private'].map((rel) => `${PLANNING}/${rel}`));
     expect(dropHiddenCopies(w.repo, 'ts', { dryRun: true })).toEqual([]);
-    expect(() => dropLeftCopies(w.repo, left, 'ts')).toThrow('could not parse path-map.json');
+    expect(() => dropLeftCopies(w.repo, left, 'ts')).toThrow(
+      /could not parse path-map.json.* Nothing was copied to this machine or sent\./,
+    );
     expect([copies(), out]).toEqual([[true, true], []]);
     applyFiles(w.repo, { 'path-map.json': map(['.planning']) });
     dropLeftCopies(w.repo, left, 'ts');
@@ -448,6 +640,18 @@ describe('a copy of a private .planning file', () => {
     applyFiles(inRepo(), { ...HIDES, 'x/a.json': '1\n' });
     await expect(drop()).rejects.toThrow('could not parse path-map.json');
     expect(copies()).toEqual([true, true]);
+  });
+
+  it('is named without a slash if it is a git repo of its own and had to wait', async () => {
+    applyFiles(w.repo, { 'path-map.json': '{' });
+    applyFiles(inRepo('.', PLANNING), { '.gitignore': 'v/\n', 'v/a.md': 'x\n' });
+    g(['init', '-q'], inRepo('v', PLANNING));
+    const { dropHiddenCopies, dropLeftCopies } = await import('./synced-clean.ts');
+    const left = dropHiddenCopies(w.repo, 'ts');
+    applyFiles(w.repo, { 'path-map.json': map(['.planning']) });
+    dropLeftCopies(w.repo, left, 'ts');
+    expect([isThere(inRepo('v', PLANNING)), saved('v/a.md', PLANNING)]).toEqual([false, 'x\n']);
+    expect(out[0]).toContain(`sync repo folder: ${PLANNING}/v. This machine`);
   });
 
   it('is only named on a dry run, and the copies in other folders still go', async () => {
