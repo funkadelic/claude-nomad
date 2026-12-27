@@ -255,7 +255,10 @@ export function divergenceCheckExtras(
         dryRun,
       }),
     );
-    for (const f of modified) warn(`  ${escapeUnsafe(f)}`);
+    for (const f of modified) {
+      warn(`  ${escapeUnsafe(f)}`);
+      synced.announced.add(join(localRoot, dirname, f));
+    }
   }
 
   reportOlder(synced);

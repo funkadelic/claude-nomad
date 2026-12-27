@@ -636,27 +636,27 @@ describe('a project skill another machine deleted, with changes never sent', () 
   });
 
   it('is not named when the folder in the sync repo cannot be read', async () => {
-    const { unsentRemovals } = await import('./synced-apply.ts');
+    const { findUnsent } = await import('./synced-unsent.ts');
     const { claudeExtraRoot } = await import('./extras/core.ts');
     const { readForPull } = await import('./synced-state.ts');
     const root = claudeExtraRoot('p', w.proj, { projects: {} });
-    expect(unsentRemovals(root, readForPull(w.repo))).toHaveLength(1);
+    expect(findUnsent(root, readForPull(w.repo)).skills).toHaveLength(1);
     applyFiles(w.repo, { 'shared/extras/p': 'a file\n' });
-    expect(unsentRemovals(root, readForPull(w.repo))).toEqual([]);
+    expect(findUnsent(root, readForPull(w.repo))).toEqual({ skills: [], files: [] });
   });
 });
 
 it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
   'names no removed skills when the local folder cannot be looked up',
   async () => {
-    const { unsentRemovals } = await import('./synced-apply.ts');
+    const { findUnsent } = await import('./synced-unsent.ts');
     const { claudeExtraRoot } = await import('./extras/core.ts');
     const { readForPull } = await import('./synced-state.ts');
     const synced = readForPull(w.repo);
     chmodSync(w.proj, 0);
-    const found = unsentRemovals(claudeExtraRoot('p', w.proj, { projects: {} }), synced);
+    const found = findUnsent(claudeExtraRoot('p', w.proj, { projects: {} }), synced);
     chmodSync(w.proj, 0o700);
-    expect(found).toEqual([]);
+    expect(found).toEqual({ skills: [], files: [] });
   },
 );
 

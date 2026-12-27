@@ -1,9 +1,9 @@
 /** What push and pull tell the user about synced files. */
 
-import { lstatSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { backupBase } from '../core/config.ts';
+import { lexists } from '../core/fs-presence.ts';
 import { log, warn } from '../core/utils.ts';
 import { shQuotePrintable } from './resume.ts';
 import { escapeUnsafe } from './settings-classify.ts';
@@ -115,15 +115,22 @@ export function reportPush(state: SyncedState, dryRun = false): void {
   }
 }
 
-/** Name a file of each skill `unsentRemovals` found, once the pull is done: one still there was kept. */
+/** Name a file of each skill `findUnsent` found, once the pull is done: one still there was kept. */
 export function reportRemovals(found: string[][], ts: string): void {
-  const isGone = (file: string): boolean =>
-    lstatSync(file, { throwIfNoEntry: false }) === undefined;
-  const files = found.flatMap((own) => own.find(isGone) ?? []);
+  const files = found.flatMap((own) => own.find((file) => !lexists(file)) ?? []);
   if (files.length === 0) return;
   warn(
     `removed ${files.length} ${files.length === 1 ? 'skill' : 'skills'} the sync repo does not have, with changes here that were never sent: ${nameList(files)}. ` +
       `Copies are in ${escapeUnsafe(join(backupBase(), ts))}. To keep such a skill, push before you pull`,
+  );
+}
+
+/** Name other files with changes never sent that a pull removed or replaced. */
+export function reportReplaced(files: string[], ts: string): void {
+  if (files.length === 0) return;
+  warn(
+    `removed or replaced ${fileCount(files.length)} with changes here that were never sent: ${nameList(files)}. ` +
+      `Copies are in ${escapeUnsafe(join(backupBase(), ts))}. To keep such changes, push before you pull`,
   );
 }
 

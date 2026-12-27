@@ -1,0 +1,254 @@
+// Runs real git through the fixtures (execFileSync), so it belongs in the bounded project.
+import type * as nodeFs from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, relative } from 'node:path';
+
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+
+import { g } from '../test-support/git.ts';
+import { applyFiles, isThere, makeSyncedWorld, type SyncedWorld } from '../test-support/synced.ts';
+
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
+
+const SKILLS = 'shared/skills';
+const CLAUDE = 'shared/extras/p/.claude';
+/** Git on native Windows may check links out as plain files. */
+const onPosix = it.skipIf(process.platform === 'win32');
+
+let tmp: string;
+let w: SyncedWorld;
+let said: string[];
+let skills: string;
+let claude: string;
+
+const pull = async (opts: { dryRun?: boolean } = {}): Promise<void> => {
+  vi.resetModules();
+  said = [];
+  (await import('../commands/pull/pull.ts')).runPullCore(opts);
+};
+
+const recordFile = (): string => {
+  const cache = join(w.home, '.cache', 'claude-nomad');
+  return join(
+    cache,
+    readdirSync(cache).find((name) => name.startsWith('synced'))!,
+  );
+};
+
+/** The files a pull names as removed or replaced, each after a look at its backup. */
+function named(): string[] {
+  const lines = said.filter((line) => line.includes('removed or replaced'));
+  return lines.flatMap((line) => {
+    const [, count, list, folder] =
+      /replaced (\d+) files? with changes here that were never sent: (.*)\. Copies are in (.*)\. To keep/.exec(
+        line,
+      )!;
+    const files = list.split(', ');
+    expect(files).toHaveLength(Number(count));
+    const saved = readdirSync(folder, { recursive: true }).map(String);
+    return files.map((file) => {
+      const isSkill = file.startsWith(skills);
+      const rel = relative(isSkill ? join(w.home, '.claude') : w.proj, file);
+      const copy = saved.find((path) =>
+        isSkill ? path === rel : path.startsWith('extras') && path.endsWith(rel),
+      );
+      expect(readFileSync(join(folder, copy!), 'utf8')).toBe('mine\n');
+      return relative(tmp, file).replaceAll('\\', '/');
+    });
+  });
+}
+
+beforeEach(async () => {
+  tmp = mkdtempSync(join(tmpdir(), 'nomad-unsent-'));
+  w = makeSyncedWorld(tmp);
+  skills = join(w.home, '.claude', 'skills');
+  claude = join(w.proj, '.claude');
+  mkdirSync(join(w.home, '.claude'));
+  said = [];
+  for (const method of ['log', 'error'] as const) {
+    vi.spyOn(console, method).mockImplementation((...args) => void said.push(args.join(' ')));
+  }
+  const names = ['SKILL.md', 'a.md', 'b.md', 'c.md', 'd.md', 'e.md'];
+  w.upstream(
+    Object.fromEntries(
+      [`${SKILLS}/x`, `${CLAUDE}/commands`].flatMap((dir) =>
+        names.map((name) => [`${dir}/${name}`, `${name}\n`]),
+      ),
+    ),
+  );
+  await pull();
+});
+
+afterEach(() => {
+  vi.doUnmock('node:fs');
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+  rmSync(tmp, { recursive: true, force: true });
+});
+
+const EDITS = {
+  'a.md': 'mine\n',
+  'b.md': 'mine\n',
+  'c.md': 'mine\n',
+  'new.md': 'mine\n',
+  // Comes back, which is no loss.
+  'e.md': null,
+};
+
+/** Edit files in both folders, and change the same ones and `d.md` on the other machine. */
+function changeBoth(): void {
+  applyFiles(join(skills, 'x'), { ...EDITS, '__pycache__/a.pyc': 'cache\n' });
+  applyFiles(join(claude, 'commands'), EDITS);
+  for (const dir of [`${SKILLS}/x`, `${CLAUDE}/commands`]) {
+    w.upstream({
+      [`${dir}/a.md`]: null,
+      [`${dir}/b.md`]: null,
+      [`${dir}/b.md/n.md`]: '2\n',
+      [`${dir}/c.md`]: '2\n',
+      [`${dir}/d.md`]: null,
+      // Hides a file that the pull removes all the same.
+      [`${dir}/.gitignore`]: 'new.md\n',
+    });
+  }
+}
+
+it('names each edited file that is removed, turned into a folder or replaced, and no other', async () => {
+  changeBoth();
+  // A new skill of this machine stays.
+  applyFiles(skills, { 'own/SKILL.md': 'mine\n' });
+  applyFiles(claude, { 'skills/gone/SKILL.md': 'mine\n' });
+  await pull({ dryRun: true });
+  expect(named()).toEqual([]);
+  await pull();
+  expect(named().sort()).toEqual([
+    'home/.claude/skills/x/a.md',
+    'home/.claude/skills/x/b.md',
+    'home/.claude/skills/x/c.md',
+    'home/.claude/skills/x/new.md',
+    'proj/.claude/commands/a.md',
+    'proj/.claude/commands/b.md',
+    'proj/.claude/commands/new.md',
+  ]);
+  // A whole skill has its own message, and the warning before the copy has `c.md`.
+  expect(said.filter((line) => line.includes('removed 1 skill'))).toHaveLength(1);
+  expect(said.filter((line) => line.endsWith(join('commands', 'c.md')))).toHaveLength(1);
+  expect(isThere(join(skills, 'own', 'SKILL.md'))).toBe(true);
+  await pull();
+  expect(named()).toEqual([]);
+});
+
+it.each([
+  { folder: 'skills', to: (): string => skills, first: 'home/.claude/skills/x' },
+  { folder: 'a .claude', to: (): string => claude, first: 'proj/.claude/commands' },
+])(
+  'names what it removed from $folder before it failed, and still fails',
+  async ({ to, first }) => {
+    changeBoth();
+    applyFiles(to(), { 'skills/gone/SKILL.md': 'mine\n', 'gone/SKILL.md': 'mine\n' });
+    const target = to();
+    vi.doMock('node:fs', async (importOriginal) => {
+      const actual = await importOriginal<typeof nodeFs>();
+      const cpSync = (...args: Parameters<typeof actual.cpSync>): void => {
+        if (args[1] === target) throw Object.assign(new Error('EIO: i/o error'), { code: 'EIO' });
+        actual.cpSync(...args);
+      };
+      return { ...actual, cpSync };
+    });
+    await expect(pull()).rejects.toMatchObject({
+      name: 'NomadFatal',
+      message: expect.stringContaining('could not finish the pull: EIO') as string,
+    });
+    const found = named().filter((file) => file.startsWith(first));
+    expect(found.sort().slice(0, 2)).toEqual([`${first}/a.md`, `${first}/b.md`]);
+    expect(isThere(join(target, first.endsWith('x') ? 'x' : 'commands', 'a.md'))).toBe(false);
+  },
+);
+
+it('without a record, does not name versions that were synced once', async () => {
+  const many = Array.from({ length: 51 }, (_, i) => `${SKILLS}/x/f${i}.md`);
+  w.upstream(Object.fromEntries(many.map((path) => [path, 'old\n'])));
+  await pull();
+  rmSync(recordFile());
+  w.upstream(Object.fromEntries(many.map((path) => [path, null])));
+  w.upstream({ [`${CLAUDE}/commands/a.md`]: null, [`${SKILLS}/x/a.md`]: 'new\n' });
+  writeFileSync(join(skills, 'x', 'b.md'), 'mine\n');
+  await pull();
+  expect(isThere(join(skills, 'x', 'f0.md'))).toBe(false);
+  expect(named()).toEqual(['home/.claude/skills/x/b.md']);
+});
+
+it('does not name what git ignores anyway, what stays, or a file an earlier pull cut off', async () => {
+  // Read by git in the sync repo only, like a user's own list.
+  writeFileSync(join(w.repo, '.git', 'info', 'exclude'), '*.junk\n');
+  const long = 'line\n'.repeat(50);
+  w.upstream({ [`${SKILLS}/x/long.md`]: long });
+  g(['pull', '-q', '--rebase'], w.repo);
+  const { readForPull } = await import('./synced-state.ts');
+  (await import('./synced-record.ts')).markAll(null, readForPull(w.repo));
+  applyFiles(join(skills, 'x'), {
+    'long.md': long.slice(0, 20),
+    'tmp.junk': 'mine\n',
+    // Has to hide the other file, so both stay.
+    'sub/.gitignore': 'private\n',
+    'sub/private': 'mine\n',
+  });
+  await pull();
+  expect(readFileSync(join(skills, 'x', 'long.md'), 'utf8')).toBe(long);
+  expect(isThere(join(skills, 'x', 'tmp.junk'))).toBe(false);
+  expect(isThere(join(skills, 'x', 'sub', '.gitignore'))).toBe(true);
+  expect(named()).toEqual([]);
+});
+
+onPosix('names an edited file that a link replaced, but no link to its synced copy', async () => {
+  for (const [dir, here] of [
+    [`${SKILLS}/x`, join(skills, 'x')],
+    [`${CLAUDE}/commands`, join(claude, 'commands')],
+  ]) {
+    applyFiles(here, { 'a.md': 'mine\n', 'b.md': null });
+    symlinkSync(join(w.repo, dir, 'b.md'), join(here, 'b.md'));
+    w.upstreamEdit((clone) => {
+      rmSync(join(clone, dir, 'a.md'));
+      symlinkSync('c.md', join(clone, dir, 'a.md'));
+    });
+  }
+  await pull();
+  expect(named()).toEqual(['home/.claude/skills/x/a.md', 'proj/.claude/commands/a.md']);
+});
+
+onPosix('names a file that now lies below a link to itself', async () => {
+  writeFileSync(join(skills, 'x', 'a.md'), 'mine\n');
+  w.upstreamEdit((clone) => {
+    rmSync(join(clone, SKILLS, 'x'), { recursive: true });
+    symlinkSync('x', join(clone, SKILLS, 'x'));
+  });
+  await pull();
+  expect(named()).toEqual(['home/.claude/skills/x/a.md']);
+});
+
+onPosix('does not name files behind a linked .claude, which stay', async () => {
+  const real = join(w.proj, 'real');
+  applyFiles(real, { 'commands/a.md': 'mine\n' });
+  rmSync(claude, { recursive: true });
+  symlinkSync(real, claude);
+  w.upstream({ [`${CLAUDE}/commands/a.md`]: null });
+  await pull();
+  expect(readFileSync(join(real, 'commands', 'a.md'), 'utf8')).toBe('mine\n');
+  expect(named()).toEqual([]);
+});
+
+it('names nothing when the sync repo cannot be read, as any file may be an edit then', async () => {
+  g(['branch', '--unset-upstream'], w.repo);
+  const { readForPull } = await import('./synced-state.ts');
+  const { skillsRoot } = await import('./skills-sync.ts');
+  const { findUnsent } = await import('./synced-unsent.ts');
+  expect(findUnsent(skillsRoot(), readForPull(w.repo))).toEqual({ skills: [], files: [] });
+});

@@ -60,13 +60,16 @@ repo does not have is removed, even if you only just added it. A new skill of yo
 folder, stays. Pull saves what was there in `~/.cache/claude-nomad/backup/<timestamp>/` first. To
 keep your changes, push before you pull.
 
-Pull warns about each `.claude` file that differs from the synced copy, but it [does not name every
-file](/claude-nomad/when-copies-differ/#what-nomad-does-not-name) it replaces or removes. When
-another machine deleted a whole skill or everything in a project's `.claude`, and you pushed before
-pulling, pull names up to ten of the files it removes and counts the rest. If you changed or added a
-file in the skill after that push, pull leaves a skill in `~/.claude/skills` alone, and the next push
-sends it again. It still removes one in a project's `.claude`, and names your changes. `nomad diff`
-and `--dry-run` do not list removals.
+Pull warns about each `.claude` file that has other content in the sync repo. It also names the files
+in skills and `.claude` that it replaced or removed although you had changed them here and never sent
+the change, even if it then stops because of an error. It [does not
+name](/claude-nomad/when-copies-differ/#what-nomad-does-not-name) every other file.
+
+When another machine deleted a whole skill or everything in a project's `.claude`, and you pushed
+before pulling, pull names up to ten of the files it removes and counts the rest. If you changed or
+added a file in the skill after that push, pull leaves a skill in `~/.claude/skills` alone, and the
+next push sends it again. It still removes one in a project's `.claude`, and names your changes.
+`nomad diff` and `--dry-run` do not list removals.
 
 If you ran `git add` in the sync repo and then changed or deleted the file, Git has a second, staged
 version of it. Git drops that version when the pull brings new commits, also with `--dry-run`. If it

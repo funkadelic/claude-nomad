@@ -37,6 +37,7 @@ const state = (replaced: string[], left: number, more: Partial<SyncedState> = {}
   lostSessions: 0,
   sent: new Set(),
   keptIgnores: new Map(),
+  announced: new Set(),
   unsure: new Set(),
   steps: new Map(),
   commit: '',
