@@ -17,7 +17,6 @@ export const MINUTES: Record<string, number> = {
   'src/sync/synced-files.test.ts': 5.1,
   'src/sync/synced-record.test.ts': 5.1,
   'src/commands/local-copies.test.ts': 5,
-  'src/integration/keeps-edited-private-memory.test.ts': 5,
   'src/sync/synced-files.skills.test.ts': 4.6,
   'src/sync/home-claude.test.ts': 4.4,
   'src/integration/push-keeps-other-files.test.ts': 4.3,
@@ -38,6 +37,7 @@ export const MINUTES: Record<string, number> = {
   'src/integration/home-claude.test.ts': 1.8,
   'src/integration/push-names-replaced-extras.test.ts': 1.7,
   'src/sync/remap.links.test.ts': 1.7,
+  'src/integration/keeps-edited-private-memory.test.ts': 1.6,
   'src/sync/synced-state.test.ts': 1.4,
   'src/commands/held-files.test.ts': 1.3,
   'src/commands/save-replaced.test.ts': 1.2,
@@ -50,7 +50,7 @@ export const MINUTES: Record<string, number> = {
   'src/integration/first-push.test.ts': 0.8,
   'src/commands/private-staged.test.ts': 0.8,
   'src/integration/push-saves-hand-edits.test.ts': 0.8,
-  'src/sync/remap.own.test.ts': 0.8,
+  'src/sync/remap.own.test.ts': 0.5,
 };
 /** Average of all other files. */
 const OTHER = 0.07;

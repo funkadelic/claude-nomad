@@ -58,7 +58,8 @@ Your own skills, a project's `.claude` and project memory files work differently
 synced version. A file you changed here is replaced, and in skills and `.claude`, a file the sync
 repo does not have is removed, even if you only just added it. A new skill of your own, in its own
 folder, stays. Pull saves what was there in `~/.cache/claude-nomad/backup/<timestamp>/` first. To
-keep your changes, push before you pull. A memory file that is only on this machine stays as it is.
+keep your changes, push before you pull. A memory file that no commit of the sync repo has, such as a
+private one, stays as you edited it.
 
 Pull warns about each `.claude` file whose content differs from the sync repo. It also names the files
 in skills and `.claude` that it replaced or removed although you had changed them here and never sent
@@ -437,16 +438,8 @@ sync repo. If your file is no longer hidden after that, push keeps it out, and n
 when you change it. If nomad cannot read one of these `.gitignore` files, push, pull and sync stop
 and name it. As in Git, a `.gitignore` that is a link has no effect.
 
-If you delete a `.gitignore` in `.planning/` that contains `*` but keep the files it hid, the next push
-shares them. The same goes for a memory folder, if it is still the folder that push copied the rule
-from. If it is behind a link, the files can stay private, and the next pull or sync then brings the
-rule back. If you lost a memory folder with its rules, run `nomad pull` before you push: it brings the
-rules back, while a push can take the missing ones for deleted.
-
-Push also copies private memory files into the sync repo folder, where Git ignores them. Your own file
-always counts more than such a copy: a pull does not replace it, and once you share it, push sends it
-as it is then. If you delete the file, a pull or sync can put it back from the copy, together with the
-`.gitignore` that hides it. If you delete both and push, nomad does not send the copy.
+If you delete a `.gitignore` in `.planning/` that contains `*` but keep the files it hid, the next
+push shares them.
 
 The rule does not protect a file if the last commit of the sync repo on this machine already had a
 file of that name when you made yours or its rule. That can be a file another machine shared and a
@@ -467,10 +460,9 @@ rule can also come from another machine, but in `.planning` your own `.gitignore
 one. If a pull changes a `.gitignore` that you already have, the push after it takes the file out.
 Nomad first saves the version you staged, any copy without an identical file here, and a staged
 version that is the last one, and names those files. A pull can still put an older version from the
-sync repo folder over a file you edited in a skill or a project's `.claude`. Pull then
-names the file and the backup folder with your edit. A memory file that is in no commit of the
-sync repo stays as it is. One that is in a commit is replaced without a message, so push again before
-you pull.
+sync repo folder over a file you edited in a skill or a project's `.claude`, and then names it and the
+backup folder. A memory file that no commit of the sync repo has stays as you edited it. One that is
+in a commit is replaced without a message, so push again before you pull.
 
 To share such a file, edit the rule that hides it, then push. If the rule is another machine's, run
 `nomad pull` first. In `.planning`, deleting the `.gitignore` is not enough, as the one in the sync

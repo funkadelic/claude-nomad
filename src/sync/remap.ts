@@ -295,7 +295,7 @@ export function remapPull(
         continue;
       }
       const copies =
-        ownCopies(repo, logical, dst, compareWithHead) ??
+        ownCopies(src, compareWithHead) ??
         die(
           `git could not say which files in ${escapeUnsafe(src)} are in a commit, and an older copy there could replace a file here. The sessions were not pulled. Check that git works in ${escapeUnsafe(repo)}, then pull again.`,
         );
@@ -306,7 +306,7 @@ export function remapPull(
       linked.push(...ownLinks(dst, src).map((rel) => join(dst, rel)));
       // Retain-merge overlay (never mirror-replace): local-only transcripts,
       // subagents/ dirs, and memory/ files absent from the repo survive the pull.
-      overlaySessionDir(src, dst, kept, looks, isGrown, keptHere(repo, dst, copies));
+      overlaySessionDir(src, dst, kept, looks, isGrown, keptHere(src, dst, copies));
       pulled.push(logical);
       dirs.set(logical, dst);
     }

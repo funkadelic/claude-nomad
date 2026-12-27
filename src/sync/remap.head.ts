@@ -1,5 +1,5 @@
 import { existsSync, lstatSync, mkdirSync } from 'node:fs';
-import { basename, join, relative, resolve, sep } from 'node:path';
+import { join, relative, resolve, sep } from 'node:path';
 
 import { gitCaptureRaw, gitOrFatal } from '../core/utils.ts';
 import { renameAtomicRetry } from '../core/utils.fs.ts';
@@ -53,9 +53,6 @@ export const inGitForm = (path: string): string =>
 
 /** Key that ignores case and accent form, so a name git spells differently is never a leftover. */
 export const looseKey = (path: string): string => foldCase(path.normalize('NFC'));
-
-/** Whether a path is a `.gitignore`, in any case, as a disk that ignores case has only one. */
-export const isIgnoreFile = (path: string): boolean => looseKey(basename(path)) === '.gitignore';
 
 /** Run a git listing of `shared/projects` in `ref`; `undefined` when git fails. */
 function listSessions(repo: string, args: string[], ref = 'HEAD'): string[] | undefined {

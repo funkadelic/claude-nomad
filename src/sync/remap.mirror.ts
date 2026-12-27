@@ -5,13 +5,7 @@ import { HOST, type PathMap } from '../core/config.ts';
 import { die } from '../core/utils.ts';
 import { renameAtomicRetry } from '../core/utils.fs.ts';
 import { type ManifestDiff } from './manifest.ts';
-import {
-  isBehind,
-  isIgnoreFile,
-  restoreKept,
-  type CompareWithHead,
-  type Restore,
-} from './remap.head.ts';
+import { isBehind, restoreKept, type CompareWithHead, type Restore } from './remap.head.ts';
 import {
   applySelective,
   obstruction,
@@ -145,9 +139,7 @@ export function applyMirror(
   const tmp = `${repoDst}${TMP_SUFFIX}`;
   restoreKept(plan.restore, repo, repoDst, tmp);
   copyLocal(tmp);
-  // A `.gitignore` last: a push can stop in between, and it hides the others until then.
-  const rulesLast = plan.remove.toSorted((x, y) => +isIgnoreFile(x) - +isIgnoreFile(y));
-  for (const rel of rulesLast) rmSync(join(repoDst, rel), { force: true });
+  for (const rel of plan.remove) rmSync(join(repoDst, rel), { force: true });
   for (const rel of listFiles(tmp).filter((rel) => !plan.keep.has(rel))) {
     const dst = join(repoDst, rel);
     const blocker = obstruction(repoDst, dst);

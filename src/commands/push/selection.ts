@@ -1,8 +1,7 @@
 import { existsSync, readlinkSync, statSync } from 'node:fs';
 import { dirname, extname, join, relative, sep } from 'node:path';
 
-import { backupBase, claudeHome, HOST, repoHome, type PathMap } from '../../core/config.ts';
-import { escapeUnsafe } from '../../core/escape-unsafe.ts';
+import { claudeHome, HOST, repoHome, type PathMap } from '../../core/config.ts';
 import { lexists } from '../../core/fs-presence.ts';
 import {
   buildManifest,
@@ -16,13 +15,13 @@ import {
   shouldFullRescan,
 } from './manifest.ts';
 import { encodePath, readPathMap } from '../../core/utils.json.ts';
-import { log, warn } from '../../core/utils.ts';
+import { warn } from '../../core/utils.ts';
 import { isBehind, isOneFile, looseKey } from '../../sync/remap.head.ts';
 import { ownLinks } from '../../sync/remap.linked.ts';
-import { judgeCopies, neverSent, noVerdict } from '../../sync/remap.own.ts';
+import { staleCopies } from '../../sync/remap.own.ts';
 import { linkToSend } from '../../sync/remap.selective.ts';
 import { isDeadLink } from '../../sync/remap.size.ts';
-import { fileCount, nameList } from '../../sync/synced-report.ts';
+import { nameList } from '../../sync/synced-report.ts';
 import { orStop } from '../held-files.ts';
 import { trackedFiles } from '../local-copies.ts';
 
@@ -101,20 +100,6 @@ function buildCurrentMap(map: PathMap | null): {
   return { current, dirs, dead, linked };
 }
 
-/**
- * Name the private copies push removed, as their files and rules are gone here.
- *
- * @param orphans - Their repo paths.
- * @param ts - Backup timestamp of this push.
- */
-export function reportOrphans(orphans: string[], ts: string, dryRun: boolean): void {
-  if (orphans.length === 0) return;
-  log(
-    `${dryRun ? 'would remove' : 'removed'} ${fileCount(orphans.length)} from the sync repo folder: ${nameList(orphans)}. No .gitignore hides ${orphans.length === 1 ? 'it' : 'them'} any more, and this machine has no such file. ` +
-      `Copies ${dryRun ? 'would be' : 'are'} in ${escapeUnsafe(join(backupBase(), ts, 'repo'))}`,
-  );
-}
-
 /** Loose keys of the session files here for which git has two names, by local path. */
 function twinKeys(dirs: Map<string, string>): Set<string> {
   const [seen, twins] = [new Set<string>(), new Set<string>()];
@@ -148,14 +133,13 @@ function twinKeys(dirs: Map<string, string>): Set<string> {
  * @param scannerVersion - Current scanner version from `probeGitleaks()`.
  * @param configHash - Current config identity from `computeConfigHash()`.
  * @param fullScan - `true` when `--full-scan` was passed.
- * @param isPulledFirst - A dry run for a sync, whose real run pulls before it pushes.
- * @returns `{ selection, deleted, newManifest, isLinked, orphans }` ready for remapPush and
+ * @returns `{ selection, deleted, newManifest, isLinked }` ready for remapPush and
  *   writeManifest. `isLinked` tells the files behind a link to their own synced copy.
  *   `deleted` lists the paths `old` has and this machine no
  *   longer has, full rescan or not, but for those files and one only spelled in another case now;
  *   `undefined` when there is no `old`. When none of the recorded
  *   files is left in any project, `deleted` is empty and `lost` counts them: something other than
- *   the user may have removed them. `orphans` is for `reportOrphans`.
+ *   the user may have removed them.
  */
 function computePushSelection(
   map: PathMap | null,
@@ -163,14 +147,12 @@ function computePushSelection(
   scannerVersion: string,
   configHash: string,
   fullScan: boolean,
-  isPulledFirst = false,
 ): {
   selection: ManifestDiff | undefined;
   deleted: string[] | undefined;
   lost: number;
   newManifest: Manifest;
   isLinked: (key: string) => boolean;
-  orphans: string[];
 } {
   const { current, dirs, dead, linked } = buildCurrentMap(map);
   /** Whether the file is the synced copy itself. It gets no entry, so it never counts as deleted here. */
@@ -189,6 +171,11 @@ function computePushSelection(
     return !twins.has(looseKey(key));
   };
   const known = knownFiles(old);
+  const projects = join(repoHome(), 'shared', 'projects');
+  const isRecorded = (key: string): boolean => key in current && Object.hasOwn(known, key);
+  for (const key of staleCopies(repoHome(), projects, dirs, isRecorded)) {
+    known[key] = { ...known[key], size: -1 };
+  }
   const fullRescan = shouldFullRescan(old, scannerVersion, configHash, fullScan);
   const hashCache = new Map<string, string>();
   const cachedHash = (p: string): string => {
@@ -198,6 +185,11 @@ function computePushSelection(
     hashCache.set(p, h);
     return h;
   };
+  // `delta` drives manifest hashing for both paths: on a full rescan every file
+  // is (re)hashed, on an incremental push only the changed set is.
+  const delta: ManifestDiff = fullRescan
+    ? { changed: new Set(Object.keys(current)), deleted: [] }
+    : diffManifest({ ...old!, files: known }, current, cachedHash);
   // Not `diffManifest`: it reads each entry, and a full rescan must survive a corrupt one.
   // Without a scanner version, only pulls wrote it.
   const gone = old?.scannerVersion
@@ -206,24 +198,11 @@ function computePushSelection(
       )
     : undefined;
   const isAnyLeft = Object.keys(known).some((k) => k in current || isLinked(k));
-  const copies = isAnyLeft
-    ? judgeCopies(repoHome(), dirs, (key) => key in current, new Set(gone), isPulledFirst)
-    : noVerdict();
-  const unsent = neverSent(repoHome(), dirs, Object.keys(current), known);
-  // The entry can be right for a version that push looked at, and the copy another one, or gone.
-  for (const key of [...copies.shared, ...unsent].filter((path) => Object.hasOwn(known, path))) {
-    known[key] = { ...known[key], size: -1 };
-  }
-  const deleted = isAnyLeft ? gone && [...gone, ...copies.removed] : gone && [];
+  const deleted = isAnyLeft ? gone : gone && [];
   const lost = isAnyLeft
     ? 0
     : (gone ?? []).filter((k) => [...dirs.keys()].some((dir) => k.startsWith(`${dir}${sep}`)))
         .length;
-  // `delta` drives manifest hashing for both paths: on a full rescan every file
-  // is (re)hashed, on an incremental push only the changed set is.
-  const delta: ManifestDiff = fullRescan
-    ? { changed: new Set(Object.keys(current)), deleted: [] }
-    : diffManifest({ ...old!, files: known }, current, cachedHash);
   const files: Record<string, ManifestEntry> = {};
   for (const [key, meta] of Object.entries(current)) {
     const hash = delta.changed.has(key) ? cachedHash(key) : known[key].hash;
@@ -242,7 +221,6 @@ function computePushSelection(
     lost,
     newManifest: { ...buildManifest(files, scannerVersion, configHash), pulled },
     isLinked,
-    orphans: copies.orphans,
   };
 }
 
@@ -260,8 +238,7 @@ function computePushSelection(
  * @param scannerVersion - Current scanner version from `probeGitleaks()`.
  * @param configHash - Current config identity from `computeConfigHash()`.
  * @param fullScan - `true` when `--full-scan` was passed.
- * @param isPulledFirst - A dry run for a sync, whose real run pulls before it pushes.
- * @returns `{ map, selection, deleted, lost, newManifest, isLinked, orphans }` ready for remapPush and
+ * @returns `{ map, selection, deleted, lost, newManifest, isLinked }` ready for remapPush and
  *   writeManifest; see `computePushSelection`.
  */
 export function loadSelectionForPush(
@@ -270,7 +247,6 @@ export function loadSelectionForPush(
   scannerVersion: string,
   configHash: string,
   fullScan: boolean,
-  isPulledFirst = false,
 ): {
   map: PathMap | null;
   selection: ManifestDiff | undefined;
@@ -278,11 +254,7 @@ export function loadSelectionForPush(
   lost: number;
   newManifest: Manifest;
   isLinked: (key: string) => boolean;
-  orphans: string[];
 } {
   const map: PathMap | null = existsSync(mapPath) ? readPathMap(mapPath) : null;
-  return {
-    map,
-    ...computePushSelection(map, old, scannerVersion, configHash, fullScan, isPulledFirst),
-  };
+  return { map, ...computePushSelection(map, old, scannerVersion, configHash, fullScan) };
 }
