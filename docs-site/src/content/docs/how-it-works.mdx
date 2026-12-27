@@ -185,13 +185,9 @@ What happens to files that exist on only one side depends on the extra:
   kept, with a warning.
 
 For `.planning` files and a root `CLAUDE.md`, nomad records the version this machine last had in
-sync. A file that is still that version was not edited here, so a pull takes the newer version from
-another machine, and a push leaves that version alone. A `.gitignore` in `.planning` is an
-exception: if another machine changed it, the one here stays and the next push sends it. If both
-machines changed a file, your copy wins, and push names it. The other machine takes your version on
-its next pull, unless you touched the file there after its last sync. The text it had is then in its
-backup folder and in the sync repo's history. If the sync repo has a version again that is older
-than the one here, the one here stays and the next push sends it again.
+sync, to tell whether you edited a file here. [When copies differ](/claude-nomad/when-copies-differ/)
+shows what push and pull then do, for these and all other files. The exceptions are under
+[push](/claude-nomad/commands/#planning-files-and-a-root-claudemd).
 
 Without a record of a file, as on the first run after an install or upgrade, nomad cannot tell your
 edit from an older copy. If another machine changed the file, nomad then keeps your copy, and **your

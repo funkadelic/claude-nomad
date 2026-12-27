@@ -342,16 +342,11 @@ Run `nomad sync`. It pulls first, keeps your local sessions and the `.planning/`
 continued a session that another machine continued too.** The pull half of `sync` replaces those
 with the synced version. Your copy is then only in the backup folder.
 
-**If the same file changed on two machines, the last push wins.** The version it replaces stays in
-the sync repo's Git history. For sessions and memory notes, push names the file and prints a command
-that saves the other version. For `.planning/` files and a root `CLAUDE.md`, it names the file and
-prints a command that shows the earlier versions. Skills are decided as a whole; see
-[push](/claude-nomad/commands/#skills-project-claude-and-shared-config).
-
-**For a `.planning/` file or a root `CLAUDE.md`, the machine that pushed first then gets the other
-version too.** If you did not touch the file there since, its next pull takes the version that won
-and names the file. The text it had is in its backup folder and in the sync repo's history. To
-get it back, see the end of this answer.
+**If the same file changed on two machines, the last push wins.** There are two exceptions: a skill can
+be [decided as a whole](/claude-nomad/commands/#skills-project-claude-and-shared-config), and in shared
+folders such as `commands/` nomad can stop and let you choose. When a push replaces a file, it names
+the file and prints a command to see the other version. [When copies differ](/claude-nomad/when-copies-differ/) shows what
+push and pull do for each type of file. To get an older version back, see the end of this answer.
 
 **Watch out for older copies on the first run.** Nomad keeps a record of the version of each file
 this machine last had in sync. For `.planning/` files and a root `CLAUDE.md`, that is how it tells
