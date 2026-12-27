@@ -426,6 +426,9 @@ sync repo. If your file is no longer hidden after that, push keeps it out, and n
 when you change it. If nomad cannot read one of these `.gitignore` files, push, pull and sync stop
 and name it. As in Git, a `.gitignore` that is a link has no effect.
 
+If you delete a `.gitignore` in `.planning/` that contains `*` but keep the files it hid, the next
+push shares them.
+
 The rule does not protect a file if the last commit of the sync repo on this machine already had a
 file of that name when you made yours or its rule. That can be a file another machine shared and a
 pull, a push or a dry run brought in. Push then sends yours, so give a private file a name that the
