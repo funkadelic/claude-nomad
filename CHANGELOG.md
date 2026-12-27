@@ -2,6 +2,22 @@
 
 ## [0.71.2](https://github.com/funkadelic/claude-nomad/compare/v0.71.1...v0.71.2) (2026-12-27)
 
+### What's new
+
+This release fixes several cases where nomad could send a private file or put an older copy over your edits. Run `nomad update` on all your machines.
+
+**Private files**
+
+* `nomad push` and `nomad sync` no longer send a file that a stopped push left behind if a `.gitignore` hides it by now. This also covers files you deleted since, and rules that came from another machine.
+* If you staged such a file in the sync repo yourself, even with `git add -f`, nomad saves your version to the backup folder, names it and doesn't send it.
+* If a push is killed while it removes a private file together with its `.gitignore`, a later push no longer sends that file.
+* A few rare cases are still open. If a project's memory folder gets lost, run `nomad pull` before `nomad push`, so that its `.gitignore` comes back first.
+
+**Your edits**
+
+* `nomad pull` and `nomad sync` keep a private memory file as you edited it. The same goes for a session or memory file that a stopped push never sent, so a secret you removed from it doesn't come back. An edited `.gitignore` in a memory folder is still replaced by its older copy.
+* `nomad pull` and `nomad sync` now name files in your skills and a project's `.claude` that they replaced or removed although you had changed them and not pushed yet. The message says where the copies are.
+* `nomad push` no longer empties a project's memory folder when that folder is a link to its own copy in the sync repo.
 
 ### Fixed
 
