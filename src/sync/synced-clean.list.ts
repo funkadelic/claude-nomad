@@ -40,18 +40,6 @@ export function listHidden(repo: string, folders: string[]): { folder: string; f
     .filter(({ found }) => found.length > 0);
 }
 
-/** Repo paths of the new `.planning` files in Git's index, as a push that stopped leaves them. */
-export const stagedNew = (repo: string): string[] =>
-  gitCaptureRaw(
-    [
-      ...['diff', '--cached', '--name-only', '--no-renames', '--diff-filter=A', '-z', '--'],
-      ':(glob)shared/extras/*/.planning/**',
-    ],
-    repo,
-  )
-    .split('\0')
-    .filter(Boolean);
-
 /** Those of `paths` that are in the sync repo folder and that git does not track, ignored or not. */
 export function untracked(repo: string, paths: string[]): string[] {
   const found: string[] = [];

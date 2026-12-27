@@ -17,28 +17,15 @@ import { basename, dirname, join, sep } from 'node:path';
 
 import { backupBase } from '../core/config.ts';
 import { errorText } from '../core/error-text.ts';
-import { classifyPresence, lexists } from '../core/fs-presence.ts';
+import { classifyPresence } from '../core/fs-presence.ts';
 import { backUp } from '../core/utils.fs.ts';
-import { die, gitOrFatal, log, NomadFatal } from '../core/utils.ts';
+import { die, log, NomadFatal } from '../core/utils.ts';
 import { looseKey } from './remap.head.ts';
 import { pruneEmptyDirs } from './remap.mirror.ts';
 import { obstruction } from './remap.selective.ts';
 import { escapeUnsafe } from './settings-classify.ts';
-import {
-  hiddenIn,
-  listHidden,
-  stagedNew,
-  toRel,
-  toRepoPath,
-  untracked,
-} from './synced-clean.list.ts';
-import {
-  copyFolders,
-  isFolder,
-  isPlanning,
-  localPlaces,
-  type Place,
-} from './synced-clean.places.ts';
+import { hiddenIn, listHidden, toRel, toRepoPath, untracked } from './synced-clean.list.ts';
+import { copyFolders, isPlanning, localPlaces, type Place } from './synced-clean.places.ts';
 import { fileCount, nameList } from './synced-report.ts';
 
 /** What did not happen yet when the clean-up fails, before the rebase or after it. */
@@ -174,29 +161,10 @@ function orStop<T>(repo: string, step: () => T, when: When = 'before'): T {
   }
 }
 
-/** Those of `staged` in one folder that a rule here hides by now, as relative paths. */
-function privateStaged(repo: string, folder: string, place: Place, staged: string[]): string[] {
-  if (!place.isSynced || !isFolder(place.local)) return [];
-  const rels = staged
-    .filter((path) => path.startsWith(`${folder}/`))
-    .map((path) => toRel(folder, path))
-    .filter((rel) => obstruction(place.local, join(place.local, rel)) === undefined);
-  return [...hiddenIn(repo, place.local, rels)];
-}
-
-/** Take those of `paths` that are gone from the disk out of Git's index. */
-function unstageGone(repo: string, paths: string[]): void {
-  const gone = paths.filter((path) => !lexists(join(repo, path)));
-  if (gone.length === 0) return;
-  const fromStdin = ['--pathspec-from-file=-', '--pathspec-file-nul'];
-  const args = ['--literal-pathspecs', 'rm', '--cached', '-q', '-f', ...fromStdin];
-  gitOrFatal(args, 'git rm', repo, gone.join('\0'));
-}
-
 /**
- * Remove the copies of private files from the sync repo folder: those a `.gitignore` there hides, and
- * what a stopped push left staged. Call it right before a rebase, also on a dry run: with another
- * `.gitignore`, a copy looks like any new file. A dry run only names those in `.planning`.
+ * Remove the copies of private files from the sync repo folder: those a `.gitignore` there hides.
+ * Call it right before a rebase, also on a dry run: with another `.gitignore`, a copy looks like any
+ * new file. A dry run only names those in `.planning`.
  *
  * @param ts - Backup timestamp, for copies without an identical file on this machine.
  * @param opts.isPulledFirst - The push half of a sync dry run, whose pull half named them already.
@@ -208,12 +176,9 @@ export function dropHiddenCopies(
   opts: { dryRun?: boolean; isPulledFirst?: boolean } = {},
 ): string[] {
   if (!existsSync(join(repo, '.git'))) return [];
-  const [hidden, staged] = orStop(repo, () => [
-    listHidden(repo, copyFolders(repo)),
-    stagedNew(repo),
-  ]);
+  const hidden = orStop(repo, () => listHidden(repo, copyFolders(repo)));
   // With nothing to decide, a damaged path-map.json is no stop: the rebase may repair it.
-  if (hidden.length === 0 && staged.length === 0) return [];
+  if (hidden.length === 0) return [];
   let placeOf: ReturnType<typeof placesOrStop>;
   try {
     placeOf = placesOrStop(repo, 'before');
@@ -224,20 +189,15 @@ export function dropHiddenCopies(
     return hidden.flatMap(({ folder, found }) => found.map((rel) => toRepoPath(folder, rel)));
   }
   const isPreview = (folder: string): boolean => opts.dryRun === true && isPlanning(folder);
-  const [unstaged, unknown]: string[][] = [[], []];
+  const unknown: string[] = [];
   const cleaned = orStop(repo, () =>
-    copyFolders(repo).flatMap((folder) => {
+    hidden.flatMap(({ folder, found }) => {
       const place = placeOf(folder);
-      const own = hidden.find((one) => one.folder === folder)?.found ?? [];
       if (place === undefined) {
         // The rebase can bring a path for this project.
-        unknown.push(...own.map((rel) => toRepoPath(folder, rel)));
+        unknown.push(...found.map((rel) => toRepoPath(folder, rel)));
         return [];
       }
-      const late = privateStaged(repo, folder, place, staged);
-      unstaged.push(...late.map((rel) => toRepoPath(folder, rel)));
-      const found = [...own, ...late.filter((rel) => lexists(join(repo, folder, rel)))];
-      if (found.length === 0) return [];
       const done = cleanFolder(repo, folder, found, place, ts, isPreview(folder));
       return { folder, ...done, isPreview: isPreview(folder) };
     }),
@@ -258,7 +218,6 @@ export function dropHiddenCopies(
     );
   }
   // After the messages, which a failure here would otherwise hide.
-  orStop(repo, () => unstageGone(repo, unstaged));
   prune(repo, cleaned);
   return [...cleaned.flatMap((c) => c.left), ...(opts.dryRun === true ? [] : unknown)];
 }
