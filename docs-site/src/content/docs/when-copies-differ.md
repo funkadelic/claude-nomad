@@ -83,16 +83,19 @@ More cases:
 
 Push names the first ten files it replaced and counts the rest. Pull does the same for a file in a
 skill or a project's `.claude` that it replaced or removed, if you changed or added the file here and
-never sent that version. If it removes a whole skill with such changes, it names one of the files. If
-it cannot check a folder for such changes, it says so and gives the backup folder. It says nothing
-when it:
+never sent that version. For each whole skill it removes with such changes, it names one of the
+changed files. If it cannot check a folder for such changes, it says so and gives the backup folder.
+
+Pull also lists every `.claude` file whose content differs from the sync repo before it replaces it,
+if it is still a file there. If you pushed before you pulled, it names the files that another machine
+deleted. Apart from that, it says nothing when it:
 
 - replaces a session or a memory note
 - replaces or removes a file in a skill or a project's `.claude` that you did not change, or whose
-  content was synced before (it still lists every `.claude` file whose content differs from the sync
-  repo)
-- replaces or removes a file in a skill or a project's `.claude` that is in `__pycache__`, or that a
-  Git ignore rule outside that folder hides
+  content was synced before
+- replaces or removes a file in a skill or a project's `.claude` that is in `__pycache__`
+- removes a file that is not in the sync repo and that a Git ignore rule outside your skills folder
+  or the project's `.claude` hides
 - removes a file that nomad never syncs, such as `settings.local.json`, together with the skill or the
   folder it is in
 - leaves out a root `CLAUDE.md` that is a link in the sync repo

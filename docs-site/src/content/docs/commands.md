@@ -68,8 +68,8 @@ unnamed](/claude-nomad/when-copies-differ/#what-nomad-does-not-name).
 When another machine deleted a whole skill or everything in a project's `.claude`, and you pushed
 before pulling, pull names up to ten of the files it removes and counts the rest. If you changed or
 added a file in the skill after that push, pull leaves a skill in `~/.claude/skills` alone, and the
-next push sends it again. It still removes one in a project's `.claude`, and names your changes.
-`nomad diff` and `--dry-run` do not list removals.
+next push sends it again. It still removes one in a project's `.claude`, and names one of the files
+you changed in each such skill. `nomad diff` and `--dry-run` do not list removals.
 
 If you ran `git add` in the sync repo and then changed or deleted the file, Git has a second, staged
 version of it. Git drops that version when the pull brings new commits, also with `--dry-run`. If it
