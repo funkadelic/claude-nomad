@@ -291,7 +291,7 @@ export function runDryRunPreview(
   opts: PreviewOpts,
 ): void {
   // Dry-run stages nothing, so diff against HEAD to capture working-tree changes.
-  const held = new Set([...readPushStatus(repo).paths, ...(opts.taken ?? [])]);
+  const held = new Set(readPushStatus(repo).paths);
   st.globalConfig = collectGlobalConfigChanges(repo, HOST, { staged: false, map }).filter(
     ({ path }) => !held.has(path),
   );

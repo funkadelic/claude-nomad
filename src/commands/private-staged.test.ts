@@ -11,7 +11,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -158,14 +158,14 @@ it.each([
   },
 );
 
-it('an older version nomad staged is not saved while the file is here, but counted', async () => {
+it('an older version nomad staged is not saved while the file is here', async () => {
   await stagedByNomad(PLANNING, { 'n.md': 'x\n', 'gone.md': 'x\n' });
   inRepo(PLANNING, { 'n.md': null });
   here(PLANNING, { '.gitignore': '*.md\n', 'n.md': 'newer\n' });
   await run();
   expect(saved()).toEqual({ 'repo/extras/p/.planning/gone.md': 'x\n' });
   expect(out[0]).toContain(`took 1 file`);
-  expect(out[0]).toContain(`${PLANNING}/gone.md, and 1 more without a copy. Copies are in`);
+  expect(out[0]).toContain(`${PLANNING}/gone.md. Copies are in`);
 });
 
 describe('a file that the user staged', () => {
@@ -399,22 +399,68 @@ it('takes out a .gitignore that hides itself, and keeps its copy while it is her
   expect([isCopied(`${PLANNING}/.gitignore`), isCopied(`${PLANNING}/n.md`)]).toEqual([true, false]);
 });
 
-it('says nothing about an edit to a file in a linked shared folder that nomad had staged', async () => {
-  await stagedByNomad('shared/rules', { 'n.md': 'x\n' });
-  inRepo('shared/rules', { '.gitignore': 'n.md\n', 'n.md': 'newer\n' });
-  await run();
-  expect([staged(), saved(), out]).toEqual([[], {}, []]);
-  expect(readFileSync(join(w.repo, 'shared/rules/n.md'), 'utf8')).toBe('newer\n');
+describe('a shared folder', () => {
+  const RULES = 'shared/rules';
+  const FILE = `${RULES}/n.md`;
+  /** On native Windows it is a copy here, elsewhere a link, so that what is there is the user's own. */
+  const on = (platform: NodeJS.Platform): void => {
+    vi.spyOn(process, 'platform', 'get').mockReturnValue(platform);
+  };
+
+  it('that is a link keeps an edit to a file nomad had staged, without a word', async () => {
+    on('linux');
+    await stagedByNomad(RULES, { 'n.md': 'x\n' });
+    inRepo(RULES, { '.gitignore': 'n.md\n', 'n.md': 'newer\n' });
+    await run();
+    expect([staged(), saved(), out]).toEqual([[], {}, []]);
+    expect(readFileSync(join(w.repo, FILE), 'utf8')).toBe('newer\n');
+  });
+
+  it('that is a link keeps the only copy on disk', async () => {
+    on('linux');
+    inRepo(RULES, { 'n.md': 'mine\n' });
+    g(['add', '-A'], w.repo);
+    inRepo(RULES, { '.gitignore': 'n.md\n' });
+    expect(await runFirst({ dryRun: true })).toEqual([FILE]);
+    await run();
+    expect([staged(), isCopied(FILE)]).toEqual([[], true]);
+    expect(saved()).toEqual({ 'repo-staged/rules/n.md': 'mine\n' });
+  });
+
+  it.each([
+    ['only in the sync repo', false],
+    ['here', true],
+  ])('that is a copy, with the rule %s, is cleaned like a skill', async (_, isHere) => {
+    on('win32');
+    vi.stubEnv('USERPROFILE', w.home);
+    inRepo(RULES, { 'n.md': 'mine\n' });
+    g(['add', '-A'], w.repo);
+    const local = join(w.home, '.claude', 'rules');
+    applyFiles(isHere ? local : join(w.repo, RULES), { '.gitignore': 'n.md\n' });
+    // What only the sync repo has can be deleted here, so it counts once push has copied.
+    expect(await runFirst({ dryRun: true })).toEqual(isHere ? [FILE] : []);
+    if (isHere) await runFirst();
+    else await runLast();
+    expect([staged(), isCopied(FILE)]).toEqual([[], false]);
+    expect(saved()).toEqual({ 'repo-staged/rules/n.md': 'mine\n', 'repo/rules/n.md': 'mine\n' });
+  });
 });
 
-it('leaves the only copy in a linked shared folder on disk', async () => {
-  inRepo('shared/rules', { 'n.md': 'mine\n' });
-  g(['add', '-A'], w.repo);
-  inRepo('shared/rules', { '.gitignore': 'n.md\n' });
-  expect(await runFirst({ dryRun: true })).toEqual(['shared/rules/n.md']);
+it.each([
+  ['the memory folder', SESSION, 'memory', 's1/sub/n.md'],
+  ['a folder in it', SESSION, 'memory/d', 's1/sub/n.md'],
+  ['a .planning folder', PLANNING, 'd', 'q/n.md'],
+])('keeps an empty folder that %s here links to', async (_, folder, linked, file) => {
+  const copy = join(w.repo, folder, linked);
+  mkdirSync(copy, { recursive: true });
+  await stagedByNomad(folder, { [file]: 'x\n' });
+  here(folder, { [join(dirname(file), '.gitignore')]: 'n.md\n' });
+  const link = join(localOf[folder], linked);
+  mkdirSync(dirname(link), { recursive: true });
+  symlinkSync(copy, link, 'junction');
   await run();
-  expect([staged(), isCopied('shared/rules/n.md')]).toEqual([[], true]);
-  expect(saved()).toEqual({ 'repo-staged/rules/n.md': 'mine\n' });
+  expect([staged(), isCopied(`${folder}/${file.split('/')[0]}`)]).toEqual([[], false]);
+  expect(existsSync(link)).toBe(true);
 });
 
 it('removes nothing through a link in the sync repo', async () => {

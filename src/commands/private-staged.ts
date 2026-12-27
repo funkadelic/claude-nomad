@@ -3,14 +3,14 @@
  * that stopped leaves its files staged, and git goes by no rule for a staged file.
  */
 
-import { existsSync, lstatSync } from 'node:fs';
+import { existsSync, lstatSync, rmdirSync } from 'node:fs';
 import { join, sep } from 'node:path';
 
 import { backupBase } from '../core/config.ts';
 import { errorText } from '../core/error-text.ts';
 import { lexists } from '../core/fs-presence.ts';
 import { die, gitErrorText, gitOrFatal, warn } from '../core/utils.ts';
-import { pruneEmptyDirs } from '../sync/remap.mirror.ts';
+import { parentsOf } from '../sync/remap.mirror.ts';
 import { obstruction } from '../sync/remap.selective.ts';
 import { escapeUnsafe } from '../sync/settings-classify.ts';
 import { cleanFolder } from '../sync/synced-clean.ts';
@@ -104,6 +104,17 @@ function isOnDisk(repo: string, path: string): boolean {
   return isClear && lstatSync(abs, { throwIfNoEntry: false }) !== undefined;
 }
 
+/** Remove the folders in `base` that `rels` left empty. No other empty one: a link here can lead to it. */
+function dropEmptyParents(base: string, rels: string[]): void {
+  for (const rel of rels) {
+    try {
+      for (const dir of parentsOf(rel).reverse()) rmdirSync(join(base, dir));
+    } catch {
+      // The first one that is not empty, or that is gone already.
+    }
+  }
+}
+
 /**
  * Remove nomad's copies of `paths` from the sync repo folder. A memory file that is still here keeps
  * its copy, as push copies private ones too, and only once.
@@ -120,7 +131,7 @@ function dropCopies(repo: string, paths: string[], ts: string, dryRun: boolean):
       .filter((rel) => !sessions.includes(root) || !lexists(join(root.local, rel)));
     const place = { local: root.local, isSynced: true };
     const { saved, isCleaned } = cleanFolder(repo, root.repo, found, place, ts, dryRun);
-    if (isCleaned) pruneEmptyDirs(join(repo, root.repo));
+    if (isCleaned) dropEmptyParents(join(repo, root.repo), found);
     return saved;
   });
 }
@@ -174,29 +185,19 @@ function dropHidden(
         `Check that git works in ${escapeUnsafe(repo)}, that you may change the files in it, and that nomad can write to ${escapeUnsafe(backupBase())}. Then try again.`,
     );
   }
-  const others = paths.length - names.size;
-  if (names.size > 0) {
-    report([...names], others, dryRun, isSaved() ? root : '', known !== undefined);
-  }
+  if (names.size > 0) report([...names], dryRun, isSaved() ? root : '', known !== undefined);
   return new Set(paths);
 }
 
 /**
  * Name the files, and say how to share one.
  *
- * @param others - How many more were taken out that needed no copy.
  * @param root - Where the copies are, `''` without any.
  * @param isTheirs - Whether only the sync repo has the rule, so that a pull must bring it first.
  */
-function report(
-  names: string[],
-  others: number,
-  dryRun: boolean,
-  root: string,
-  isTheirs: boolean,
-): void {
+function report(names: string[], dryRun: boolean, root: string, isTheirs: boolean): void {
   const which = `${fileCount(names.length)} that an ignore rule hides now out of what \`nomad push\` sends`;
-  const list = nameList(names) + (others === 0 ? '' : `, and ${others} more without a copy`);
+  const list = nameList(names);
   const copies = root === '' ? '' : ` Copies are in ${escapeUnsafe(root)}.`;
   const edit = isTheirs
     ? 'run `nomad pull` to get the rule that hides it, edit it'
