@@ -16,6 +16,7 @@ import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { reportOrphans } from '../commands/push/selection.ts';
 import { encodePath } from '../core/utils.json.ts';
 import { applyFiles, makeSyncedWorld, type SyncedWorld } from '../test-support/synced.ts';
 import { headReader } from './remap.head.ts';
@@ -204,6 +205,26 @@ describe('judgeCopies', () => {
     expect(judge(['memory/x.md'])).toEqual(noVerdict());
     rmSync(join(w.repo, '.git'), { recursive: true, force: true });
     expect(ownCopies(w.repo, 'p', local, headReader(w.repo))).toEqual([]);
+  });
+});
+
+describe('naming the removed copies', () => {
+  it('says what a push removed and where it is, and what a dry run would', () => {
+    const say = (paths: string[], opts = {}): string => {
+      const log = vi.spyOn(console, 'log').mockClear();
+      reportOrphans(paths, 'ts', opts);
+      return log.mock.calls.join();
+    };
+    expect(say(['x.md'])).toMatch(
+      /removed 1 file .*: x\.md\. .*hides it .*Copies are in .*ts.repo$/,
+    );
+    const dry = say(['x.md', 'y.md'], { dryRun: true });
+    expect(dry).toMatch(
+      /would remove 2 files .*: x\.md, y\.md\. .*hides them .*Copies would be in /,
+    );
+    expect(say([])).toBe('');
+    // In the real sync, the pull brings them back first.
+    expect(say(['x.md'], { dryRun: true, isPulledFirst: true })).toBe('');
   });
 });
 
