@@ -25,7 +25,7 @@ import { fileCount, reportFromOthers, reportOlder } from '../synced-report.ts';
 import { pullRoot, repoPathOf } from '../synced-roots.ts';
 import { readForPull, type SyncedState } from '../synced-state.ts';
 import { cutFiles } from '../synced-unfinished.ts';
-import { keptPlanning } from './planning-private.ts';
+import { finderOf, keptPlanning } from './planning-private.ts';
 import { isGone, pullable, reportUntouched, untouchedFiles, type Untouched } from './untouched.ts';
 import { encodePath } from '../../core/utils.json.ts';
 
@@ -146,8 +146,10 @@ function withoutPrivate(t: ExtrasTarget, modified: string[], synced: SyncedState
   if (t.dirname !== '.planning' || modified.length === 0) return modified;
   const root = planningRoot(t.logical, t.localRoot);
   const { files, isSure } = findPrivate(root, synced);
+  const isPrivate = finderOf(new Set([...files].map((file) => join(root.local, file))));
   return modified.filter(
-    (file) => !isSure || !files.has(file) || synced.theirs.has(repoPathOf(root, file)),
+    (file) =>
+      !isSure || !isPrivate(join(root.local, file)) || synced.theirs.has(repoPathOf(root, file)),
   );
 }
 

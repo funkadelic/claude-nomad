@@ -9,9 +9,9 @@ import { join, relative, sep } from 'node:path';
 
 import { lexists } from '../../core/fs-presence.ts';
 import { eachExtrasTarget, extrasDenySet, loadValidatedExtras, type ExtrasTarget } from './core.ts';
-import { finderOf, unsharedPlanning } from './planning-private.ts';
+import { finderOf, mayBeOneFile, unsharedPlanning } from './planning-private.ts';
 import type { ManifestEntry } from '../manifest.ts';
-import { isOneFile, looseKey } from '../remap.head.ts';
+import { looseKey } from '../remap.head.ts';
 import { parentsOf } from '../remap.mirror.ts';
 import { contentOf } from '../synced-decide.ts';
 import { blobsEver, sentFromHere } from '../synced-history.ts';
@@ -98,7 +98,7 @@ export function gonePairs(state: SyncedState, target: ExtrasTarget): Pair[] {
       (name) =>
         name === rel ||
         [root.local, join(state.repo, root.repo)].some((dir) =>
-          isOneFile(join(dir, rel), join(dir, name)),
+          mayBeOneFile(join(dir, rel), join(dir, name)),
         ),
     );
   const keys = Object.keys(state.record ?? {}).filter((key) => isIn(root, key));

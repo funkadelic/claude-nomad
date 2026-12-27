@@ -21,14 +21,13 @@ import { orStop, type SyncedState } from '../synced-state.ts';
 export function privatePlanning(root: SyncedRoot, repo: string): Set<string> {
   if (!existsSync(join(repo, '.git'))) return new Set();
   const list = ['--literal-pathspecs', 'ls-files', '-z', '--', root.repo];
-  const tracked = new Set(
-    orStop(repo, () => gitCaptureRaw(list, repo))
-      .split('\0')
-      .map(looseKey),
-  );
+  const tracked = orStop(repo, () => gitCaptureRaw(list, repo))
+    .split('\0')
+    .filter(Boolean);
+  const isTracked = finderOf(new Set(tracked.map((path) => join(root.local, relOf(root, path)))));
   const files = listFiles(root.local, root.isExcluded);
   const pathOf = (rel: string): string => repoPathOf(root, inGitForm(rel));
-  const unsent = files.map(pathOf).filter((path) => !tracked.has(looseKey(path)));
+  const unsent = files.filter((rel) => !isTracked(join(root.local, rel))).map(pathOf);
   const hiding = rulesFrom(repo, unsent, (path) => {
     const here = path.startsWith(`${root.repo}/`) ? join(root.local, relOf(root, path)) : '';
     return rulesOnDisk(lexists(here) ? here : join(repo, path));
@@ -50,11 +49,22 @@ export function privatePlanning(root: SyncedRoot, repo: string): Set<string> {
  */
 export function unsharedPlanning(root: SyncedRoot, state: SyncedState): Set<string> {
   if (!existsSync(root.local)) return new Set();
-  const theirs = new Set(treeFiles(root, state).map(looseKey));
-  const own = listFiles(root.local, root.isExcluded).filter((rel) => !theirs.has(looseKey(rel)));
+  const isTheirs = finderOf(new Set(treeFiles(root, state).map((rel) => join(root.local, rel))));
+  const own = listFiles(root.local, root.isExcluded).filter(
+    (rel) => !isTheirs(join(root.local, rel)),
+  );
   if (own.length === 0) return new Set();
   const hidden = ignoredIn(state.repo, root.local, own.map(inGitForm), true);
   return new Set(own.filter((rel) => hidden?.has(inGitForm(rel)) !== false));
+}
+
+/** Whether the disk has one file for both spellings, or cannot say. */
+export function mayBeOneFile(a: string, b: string): boolean {
+  try {
+    return isOneFile(a, b);
+  } catch {
+    return true;
+  }
 }
 
 /** Tells whether a path is one of `files`, also in another spelling that the disk takes for it. */
@@ -62,7 +72,7 @@ export function finderOf(files: ReadonlySet<string>): (path: string) => boolean 
   const near = Map.groupBy(files, looseKey);
   return (path) =>
     files.has(path) ||
-    (lexists(path) && (near.get(looseKey(path)) ?? []).some((file) => isOneFile(file, path)));
+    (lexists(path) && (near.get(looseKey(path)) ?? []).some((file) => mayBeOneFile(file, path)));
 }
 
 /** Local paths of `unsharedPlanning` in all of this machine's projects, which a pull keeps. */

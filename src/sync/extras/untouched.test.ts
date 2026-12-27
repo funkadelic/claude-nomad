@@ -682,6 +682,51 @@ describe('a file another machine deleted from .planning', () => {
     },
   );
 
+  // Names that differ only in case are two files only where the disk tells them apart.
+  it.runIf(process.platform === 'linux')(
+    'stays when a rule here hides it and another machine changed only its case',
+    async () => {
+      here({ '.planning/x.md': 'first\n' });
+      await push();
+      theirs({ '.planning/x.md': null, '.planning/X.md': 'first\n' });
+      here({ '.planning/.gitignore': 'x.md\n' });
+      await pull();
+      expect([read('.planning/x.md'), read('.planning/X.md')]).toEqual(['first\n', 'first\n']);
+    },
+  );
+
+  it.skipIf(isWin || process.getuid?.() === 0)(
+    'is no error when nobody can look at a private file with nearly its name',
+    async () => {
+      here({ '.planning/d/X.md': 'first\n' });
+      await push();
+      theirs({ '.planning/d/X.md': null });
+      here({ '.planning/d/X.md': null });
+      here({ '.planning/d/x.md': 'mine\n', '.planning/.gitignore': 'x.md\n' });
+      w.rebase();
+      const { divergenceCheckExtras } = await import('./extras.ts');
+      chmodSync(join(w.proj, '.planning', 'd'), 0o400);
+      try {
+        expect(divergenceCheckExtras('ts', undefined, true)).toEqual({ keptLocal: 0, replaced: 0 });
+      } finally {
+        chmodSync(join(w.proj, '.planning', 'd'), 0o700);
+      }
+    },
+  );
+
+  it('is no error when a file is in place of its folder, whose case another machine changed', async () => {
+    here({ '.planning/d/x.md': 'first\n' });
+    await push();
+    theirs({ '.planning/d': null });
+    theirs({ '.planning/D/x.md': 'first\n' });
+    here({ '.planning/d': 'a file\n' });
+    const { gonePairs } = await import('./replaced.ts');
+    const { readSynced } = await import('../synced-state.ts');
+    w.rebase();
+    const target = { logical: 'p', localRoot: w.proj, dirname: '.planning' };
+    expect(gonePairs(readSynced(w.repo), target)).toEqual([]);
+  });
+
   it.skipIf(isWin || process.getuid?.() === 0)(
     'stays, without an error from a comparison, when a folder beside it cannot be read',
     async () => {
