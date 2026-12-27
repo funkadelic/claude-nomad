@@ -511,7 +511,7 @@ describe.each(TESTED)('a pull of $name', ({ name, repo, local, step }) => {
     },
   );
 
-  it.skipIf(process.platform === 'win32')(
+  it.runIf(process.platform === 'linux')(
     'sees an incoming .gitignore that shows a file under another spelling of its folder',
     async () => {
       mine({ '.gitignore': 'p\n', 'X/.gitignore': 'o\n', 'X/p': 'private\n' });
