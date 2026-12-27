@@ -797,7 +797,9 @@ describe('what a pull removes', () => {
       'keeps the .gitignore when the sync repo spells the skill in another case',
       async () => {
         w.upstreamEdit((clone) => {
-          g(['mv', `${SKILLS}/x`, `${SKILLS}/X`], clone);
+          // In two steps, as macOS takes X for the folder that is there.
+          g(['mv', `${SKILLS}/x`, `${SKILLS}/between`], clone);
+          g(['mv', `${SKILLS}/between`, `${SKILLS}/X`], clone);
         });
         vi.resetModules();
         vi.doMock('node:fs', asOneFolder(join(skills(), 'X'), join(skills(), 'x')));

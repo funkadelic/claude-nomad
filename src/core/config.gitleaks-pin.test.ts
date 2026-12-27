@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { GITLEAKS_PINNED_VERSION } from './config.ts';
 
 // Drift gate: a pure file-read comparison asserting GITLEAKS_PINNED_VERSION
-// stays in lockstep with the GITLEAKS_VERSION env pinned in both CI workflow
+// stays in lockstep with the GITLEAKS_VERSION env pinned in the CI workflow
 // YAMLs. No mocks, no module-resetting, no YAML parser (none is in the tree).
 // A bump that touches the workflows but misses the constant (or vice versa)
 // fails here before it can ship "works in CI, fails locally" gitleaks drift.
@@ -40,11 +40,10 @@ function readWorkflowPin(rel: string): string {
 }
 
 describe('gitleaks pin drift-gate', () => {
-  it('GITLEAKS_PINNED_VERSION equals the GITLEAKS_VERSION pin in tests.yml', () => {
-    expect(readWorkflowPin('tests.yml')).toBe(GITLEAKS_PINNED_VERSION);
-  });
-
-  it('GITLEAKS_PINNED_VERSION equals the GITLEAKS_VERSION pin in gitleaks.yml', () => {
-    expect(readWorkflowPin('gitleaks.yml')).toBe(GITLEAKS_PINNED_VERSION);
-  });
+  it.each(['tests.yml', 'gitleaks.yml', 'macos.yml'])(
+    'GITLEAKS_PINNED_VERSION equals the GITLEAKS_VERSION pin in %s',
+    (workflow) => {
+      expect(readWorkflowPin(workflow)).toBe(GITLEAKS_PINNED_VERSION);
+    },
+  );
 });
