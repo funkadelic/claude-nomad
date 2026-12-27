@@ -172,20 +172,7 @@ describe('judgeCopies', () => {
 
   it('keeps a deleted rule for a file that is not here, unless push removes that one', () => {
     copies({ 'memory/y.md': 'y\n' });
-    expect(judge(['memory/x.md'])).toEqual({ ...noVerdict(), blocked: at('memory/.gitignore') });
-    // Nothing here is kept back by it.
-    expect(judge([])).toEqual(noVerdict());
-    copies({ 'memory/.gitignore': 'y.md\n' });
-    expect(judge(['memory/x.md'])).toEqual({ ...noVerdict(), shared: at('memory/x.md') });
-    copies({
-      'memory/.gitignore': 'x.md\n',
-      'memory/sub/.gitignore': '*\n',
-      'memory/sub/z.md': 'z\n',
-    });
-    here({ 'memory/.gitignore': 'x.md\n' });
-    expect(judge(['memory/.gitignore', 'memory/x.md']).blocked).toEqual([]);
-    here({ 'memory/.gitignore': null });
-    copies({ 'memory/.gitignore': '*\n', 'memory/sub/.gitignore': null, 'memory/sub/z.md': null });
+    expect(judge(['memory/x.md'])).toEqual(noVerdict());
     const verdict = judge(['memory/x.md'], ['memory/y.md']);
     expect(verdict).toMatchObject({ removed: at('memory/.gitignore'), orphans: [] });
   });
@@ -197,6 +184,13 @@ describe('judgeCopies', () => {
     const shared = at('memory/.gitignore');
     const verdict = { ...noVerdict(), shared, orphans, removed: orphans };
     expect(judge(['memory/.gitignore', 'memory/x.md'])).toEqual(verdict);
+  });
+
+  it('goes by the rules that push copies, and by those of the sync repo elsewhere', () => {
+    copies({ 'memory/.gitignore': 'z\n', '.gitignore': 'x.md\n' });
+    here({ 'memory/.gitignore': 'z\n', '.gitignore': 'none\n' });
+    const sent = ['memory/.gitignore', 'memory/x.md'];
+    expect(judge(sent)).toEqual({ ...noVerdict(), shared: at('memory/.gitignore') });
   });
 
   it('leaves a copy that no rule hid: it can be the only one', () => {

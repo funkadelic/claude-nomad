@@ -84,17 +84,17 @@ describe.skipIf(!canPush)('private memory files after a push', () => {
     expect(readHere('x.md')).toBe('one\n');
   });
 
-  it('deleting a file and its rule sends no old copy', () => {
+  it.each([[[]], [['--full-scan']]])('deleting a file and its rule sends no copy %s', (scan) => {
     here({ 'x.md': null, '.gitignore': null });
     const [copy, inRepo] = ['x.md', '.gitignore'].map((rel) => join(a.repo, FOLDER, rel));
-    expect(nomad(a, ['push', '--dry-run'])).toMatch(/would remove 1 file .*x\.md/);
+    expect(nomad(a, ['push', '--dry-run', ...scan])).toMatch(/would remove 1 file .*x\.md/);
     expect(existsSync(copy)).toBe(true);
     // The pull of a sync brings both back first.
     expect(nomad(a, ['sync', '--dry-run'])).not.toContain('would remove');
 
-    const out = nomad(a, ['push']);
+    const out = nomad(a, ['push', ...scan]);
     const [, backup] = /removed 1 file .*x\.md.* Copies are in (\S+)/.exec(out)!;
-    const saved = join(backup.replace('~', a.home), FOLDER, 'x.md');
+    const saved = join(backup, FOLDER, 'x.md');
     expect(readFileSync(saved, 'utf8')).toBe('one\n');
     expect([copy, inRepo].map((path) => existsSync(path))).toEqual([false, false]);
     expect(sent()).toEqual({ 'n.md': 'note' });
@@ -121,10 +121,9 @@ describe.skipIf(!canPush)('private memory files after a push', () => {
     here({ '.gitignore': '*\n', 'x.md': 'mine\n', 'y.md': 'gone\n' });
     nomad(a, ['push']);
     here({ '.gitignore': null, 'y.md': null });
-    expect(nomad(a, ['push'])).toMatch(/still has .*\.gitignore, which you deleted here/);
+    nomad(a, ['push']);
     expect(sent()).toEqual({ 'n.md': 'note' });
-    // What the message says to do.
-    expect(nomad(a, ['push', '--full-scan'])).not.toContain('still has');
+    nomad(a, ['push', '--full-scan']);
     expect(sent()).toEqual({ 'n.md': 'note', 'x.md': 'mine' });
   });
 

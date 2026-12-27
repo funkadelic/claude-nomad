@@ -34,16 +34,12 @@ export function ownCopies(
 }
 
 /** Whether this machine has no file for a copy: nothing there, a broken link or a folder. */
-function isAway({ abs }: OwnCopy): boolean {
+function isAway({ abs }: Pick<OwnCopy, 'abs'>): boolean {
   const presence = classifyPresence(abs);
   if (presence === 'absent') return true;
   const st = lstatSync(abs);
   return st.isDirectory() || (st.isSymbolicLink() && presence !== 'resolves');
 }
-
-/** Whether a copy is in the folder of the `.gitignore` `rule`. */
-const isBeside = (rule: OwnCopy, { path }: OwnCopy): boolean =>
-  path.startsWith(`${posix.dirname(rule.path)}/`);
 
 /**
  * The `.gitignore` files among `away` that go, as the user deleted them here. Not one beside another
@@ -51,7 +47,9 @@ const isBeside = (rule: OwnCopy, { path }: OwnCopy): boolean =>
  */
 function deletedRules(away: OwnCopy[]): OwnCopy[] {
   const files = away.filter(({ path }) => !isIgnoreFile(path));
-  return away.filter((c) => isIgnoreFile(c.path) && !files.some((file) => isBeside(c, file)));
+  const isAlone = (rule: string): boolean =>
+    !files.some(({ path }) => path.startsWith(`${posix.dirname(rule)}/`));
+  return away.filter(({ path }) => isIgnoreFile(path) && isAlone(path));
 }
 
 /** Those of `copies` that no rule hides, going by the `.gitignore` texts of `textOf`, by repo path. */
@@ -108,12 +106,10 @@ export type CopyVerdict = {
   removed: string[];
   /** Copies of files that are not here, and that no rule would hide any more. */
   orphans: string[];
-  /** Each `.gitignore` deleted here that stays, and keeps files here private, as it hides others too. */
-  blocked: string[];
 };
 
 /** The verdict without any copies. */
-export const noVerdict = (): CopyVerdict => ({ shared: [], removed: [], orphans: [], blocked: [] });
+export const noVerdict = (): CopyVerdict => ({ shared: [], removed: [], orphans: [] });
 
 /** `judgeCopies` for the copies of one project. */
 function judgeProject(
@@ -127,20 +123,20 @@ function judgeProject(
   const rules = deletedRules([...away]);
   const deleted = new Set([...gone, ...rules.map(({ abs }) => abs)]);
   const textOf = (path: string): Buffer | undefined => {
-    // Without `shared/projects/<logical>/`.
-    const abs = join(localDir, ...path.split('/').slice(3));
+    // Without `shared/projects/<logical>/`. Push copies no `.gitignore` directly in a session folder.
+    const rel = path.split('/').slice(3);
+    const abs = join(localDir, ...rel);
     if (deleted.has(abs)) return undefined;
-    return rulesOnDisk(isSent(abs) ? abs : join(repo, path));
+    return rulesOnDisk(rel.length > 1 && !isAway({ abs }) ? abs : join(repo, path));
   };
   const open = openIn(repo, copies, textOf).filter(({ abs }) => !deleted.has(abs));
   // One that is not hidden now either can be the user's only one, as after a link to it is gone.
-  const lost = open.filter((c) => away.has(c));
-  const orphans = opened(repo, lost, textOf).map(({ abs }) => abs);
-  const isHiding = (rule: OwnCopy): boolean =>
-    copies.some((c) => isSent(c.abs) && !open.includes(c) && isBeside(rule, c));
-  const staying = [...away].filter((c) => isIgnoreFile(c.path) && !rules.includes(c));
+  const orphans = opened(
+    repo,
+    open.filter((c) => away.has(c)),
+    textOf,
+  ).map(({ abs }) => abs);
   return {
-    blocked: staying.filter(isHiding).map(({ abs }) => abs),
     shared: open.map(({ abs }) => abs).filter(isSent),
     removed: [...orphans, ...rules.map(({ abs }) => abs)],
     orphans,

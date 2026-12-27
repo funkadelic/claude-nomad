@@ -11,7 +11,7 @@ import { forgetHeld, type LocalFile } from '../local-copies.ts';
 import { releaseOwn } from '../held-own.ts';
 import { checkAtStart, rebaseHolding } from '../held-rebase.ts';
 import { assertPushPrivate } from './privacy-gate.ts';
-import { loadSelectionForPush, reportCopies } from './selection.ts';
+import { loadSelectionForPush, reportOrphans } from './selection.ts';
 import { enforceAllowList } from './allowlist.ts';
 import { buildNoScanSections, type PushState, renderNoScanTree } from './sections.ts';
 import { reportSettingsAheadDrift, stripGsdHooksFromBase } from './settings.ts';
@@ -415,7 +415,7 @@ async function pushSteps(
   const remap = withSpinner('Syncing sessions', () =>
     copyStep('sessions', dryRun, () => remapPush(ts, { dryRun, selection, deleted, old, synced })),
   );
-  reportCopies(loaded.copies, ts, opts);
+  reportOrphans(loaded.orphans, ts, opts);
   // remapExtrasPush lands between remapPush and findGitlinks so the
   // produced `shared/extras/<logical>/<dirname>/` paths are visible to
   // both the gitlink walk and the downstream allow-list classification.
