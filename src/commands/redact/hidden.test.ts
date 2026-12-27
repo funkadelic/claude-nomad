@@ -215,7 +215,7 @@ describe('hiddenCopies', () => {
       ['a plain copy', VALUE],
       ['a copy in base64', `x${b64(VALUE)}`],
     ])('finds %s as git stores it, and leaves nothing in the repo', (_name, copy) => {
-      expect(lookBeside('a.txt', utf16(`\n${copy}`))).toEqual(['a.txt:2']);
+      expect(lookBeside('a.txt', utf16(`é\n${copy}`))).toEqual(['a.txt:2']);
       const count = execFileSync('git', ['count-objects'], { cwd: root }).toString();
       expect(count).toMatch(/^0 objects/);
     });
@@ -223,7 +223,8 @@ describe('hiddenCopies', () => {
     it('is empty without a copy, or when gitleaks sees it there', () => {
       expect(lookBeside('a.txt', utf16('clean'))).toEqual([]);
       const other = put('a.txt', utf16(VALUE));
-      const scan: ScanFn = (_path, o) => (o?.content === '' ? [] : [found(1)]);
+      const scan: ScanFn = (path, o) =>
+        path === other.path && o?.content !== VALUE ? [] : [found(1)];
       expect(hiddenCopies([put('own', VALUE), other], scan)).toEqual([]);
     });
 
