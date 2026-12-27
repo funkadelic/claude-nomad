@@ -29,7 +29,7 @@ export type MirrorPlan = {
   remove: string[];
   /** Kept files to put back to git HEAD's content. */
   restore: Restore[];
-  /** Local files not copied in, as the repo has a newer version (`judgeProject`). */
+  /** Local files not copied in, as the repo has a newer version, or links to its own (`ownLinks`). */
   keep: ReadonlySet<string>;
   /** How many files that only the repo has stay there. */
   kept: number;
@@ -116,10 +116,11 @@ export function planMirror(
   };
 }
 
-/** Remove `dir` and the folders in it that hold no files, without following links. */
-export function pruneEmptyDirs(dir: string): void {
+/** Remove `dir` and the folders in it that hold no files, but not those in `keep`. Never follows links. */
+export function pruneEmptyDirs(dir: string, keep: ReadonlySet<string> = new Set()): void {
+  if (keep.has(dir)) return;
   for (const e of readdirSync(dir, { withFileTypes: true })) {
-    if (e.isDirectory()) pruneEmptyDirs(join(dir, e.name));
+    if (e.isDirectory()) pruneEmptyDirs(join(dir, e.name), keep);
   }
   if (readdirSync(dir).length === 0) rmdirSync(dir);
 }
@@ -149,7 +150,8 @@ export function applyMirror(
   }
   rmSync(tmp, { recursive: true, force: true });
   // An empty `.git` left behind would make the gitlink guard refuse every later push.
-  if (lstatSync(repoDst, { throwIfNoEntry: false })?.isDirectory()) pruneEmptyDirs(repoDst);
+  if (!lstatSync(repoDst, { throwIfNoEntry: false })?.isDirectory()) return;
+  pruneEmptyDirs(repoDst, new Set([...plan.keep].map((rel) => join(repoDst, rel))));
 }
 
 /** The temp folders a full re-copy of `logical` uses: its own, and `copyDirJsonlOnly`'s inside that. */
@@ -196,8 +198,8 @@ export type PushContext = {
   compareWithHead: CompareWithHead;
   /** What the other machines have. */
   theirs: Theirs;
-  /** Copy one local project folder to a path that holds nothing. */
-  copyLocal: (localDir: string, dst: string) => void;
+  /** Copy one local project folder, but not the paths of `leave`, to a path that holds nothing. */
+  copyLocal: (localDir: string, dst: string, leave: ReadonlySet<string>) => void;
 };
 
 /** One project's push, decided before anything is written. */
@@ -218,12 +220,17 @@ export type ProjectPush = {
   write: () => boolean;
 };
 
-/** Decide how to push one project: the manifest's changes file by file, or a full re-copy. */
+/**
+ * Decide how to push one project: the manifest's changes file by file, or a full re-copy.
+ *
+ * @param linked - What `ownLinks` found. Neither these links nor their repo copies are touched.
+ */
 export function planProject(
   logical: string,
   localDir: string,
   repoDst: string,
   ctx: PushContext,
+  linked: readonly string[],
 ): ProjectPush {
   assertReachable(localDir);
   const { selection, theirs } = ctx;
@@ -238,10 +245,12 @@ export function planProject(
     assertTempNamesFree(logical, ctx.map);
     assertPlainLocalDir(localDir);
   }
-  const rels = isSelective ? under(selection.changed) : stageableFiles(localDir, Infinity);
+  const rels = isSelective
+    ? under(selection.changed)
+    : stageableFiles(localDir, Infinity).filter((rel) => !linked.includes(rel));
   const judged = judgeProject(theirs, logical, localDir, { rels, gone });
   const project = { logical, repoDst, localDir, rels, gone, judged };
-  const abs = (paths: string[]): string[] => paths.map((rel) => join(localDir, rel));
+  const abs = (paths: readonly string[]): string[] => paths.map((rel) => join(localDir, rel));
   const deleted = abs(gone.filter((rel) => !judged.spared.has(rel)));
   if (isSelective) {
     const sel = { changed: new Set(abs(rels.filter((rel) => !judged.keep.has(rel)))), deleted };
@@ -258,14 +267,15 @@ export function planProject(
     };
   }
   const compare = ctx.compareWithHead;
-  const keep = new Set(judged.keep.keys());
+  const keep = new Set([...judged.keep.keys(), ...linked]);
   const plan = planMirror(localDir, repoDst, compare, deleted, undefined, keep);
+  const leave = new Set(abs(linked));
   return {
     ...project,
     kept: plan.kept,
     wouldStage: () => plan.staged,
     write: () => {
-      applyMirror(plan, ctx.repo, repoDst, (tmp) => ctx.copyLocal(localDir, tmp));
+      applyMirror(plan, ctx.repo, repoDst, (tmp) => ctx.copyLocal(localDir, tmp, leave));
       putBack(theirs, repoDst, judged);
       return plan.staged;
     },

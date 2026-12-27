@@ -19,7 +19,15 @@
  */
 
 import { randomBytes } from 'node:crypto';
-import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
+import {
+  copyFileSync,
+  cpSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  rmSync,
+} from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, sep } from 'node:path';
 
@@ -33,6 +41,7 @@ import {
   type PathMap,
 } from '../../core/config.ts';
 import { assertSafeLogical } from '../../core/config.sharedDirs.guard.ts';
+import { lexists } from '../../core/fs-presence.ts';
 import { isTemporary } from '../../sync/extras/collision.ts';
 import { claudeExtraRoot, planningRoot, type ExtrasTarget } from '../../sync/extras/core.ts';
 import { copyExtras } from '../../sync/extras/extras.ts';
@@ -69,8 +78,10 @@ export type PreviewOpts = {
   selection: ManifestDiff | undefined;
   /** What push compares files with. */
   synced: SyncedState;
-  /** Local session files push does not send, by absolute path. */
+  /** Local session files and links push does not copy, by absolute path. */
   withheld: ReadonlySet<string> | undefined;
+  /** Repo paths of session files push sends as they are in the sync repo (`changedBehind`). */
+  linked: readonly string[] | undefined;
 };
 
 /** Rendered neutral Leak scan row when there was nothing to scan. */
@@ -103,7 +114,7 @@ function stageSessionDir(
   if (selection !== undefined && !selectionNeedsMirror(selection, localDir, repoDst)) {
     applySelective({ changed: selection.changed, deleted: [] }, localDir, dstDir);
   } else {
-    copyDirJsonlOnly(localDir, dstDir);
+    copyDirJsonlOnly(localDir, dstDir, undefined, withheld);
   }
   for (const rel of listFiles(dstDir)) {
     if (withheld.has(join(localDir, rel))) rmSync(join(dstDir, rel));
@@ -157,6 +168,15 @@ function stageSessions(
     if (stageSessionDir(localDir, dstDir, repoDst, selection, withheld)) staged++;
   }
   return staged;
+}
+
+/** Stage the session files that were changed in the sync repo itself, through a link. */
+function stageLinked(tmpRoot: string, linked: readonly string[] = []): number {
+  const files = linked.filter((path) => lexists(join(repoHome(), path)));
+  for (const path of files) {
+    cpSync(join(repoHome(), path), join(tmpRoot, path), { verbatimSymlinks: true });
+  }
+  return files.length;
 }
 
 /**
@@ -250,6 +270,7 @@ function stageAll(tmpRoot: string, map: PathMap, opts: Partial<PreviewOpts>): nu
   const synced = opts.synced ?? readSynced(repoHome());
   const staged =
     stageSessions(tmpRoot, map, opts) +
+    stageLinked(tmpRoot, opts.linked) +
     stageExtras(tmpRoot, map, synced) +
     stageChanged(skillsRoot(), synced, tmpRoot) +
     stageShared(tmpRoot, map, synced);

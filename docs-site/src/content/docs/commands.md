@@ -231,9 +231,12 @@ stopped push left behind for sessions that are gone here. What to know about lin
   before it changes any session. Put the real folder back, then push again. If the link's target is
   missing (an unplugged disk, say), an ordinary push stops too when this machine has pushed that
   project before.
-- If a folder inside a project's session folder is a link (a linked `memory/`, say), a full scan
-  replaces that folder in the sync repo with the link. That removes files only another machine had
-  in it. Push names them like other replaced files, and backs them up first.
+- If a folder inside a project's session folder is a link to another place (a linked `memory/`, say),
+  a full scan replaces that folder in the sync repo with the link. That removes files only another
+  machine had in it. Push names them like other replaced files, and backs them up first.
+- A link to its own copy under `shared/projects/` in the sync repo is left alone, whether it is a
+  folder or a single file. What you change through it is already in the sync repo, and the next push
+  sends it. The next pull puts a real folder or file in place of the link.
 - A link that leads nowhere, to itself or to a folder that it is in is not sent. The sync repo keeps
   what it has in that place, and push names the link unless the sync repo has the same one.
 - A relative link is sent as it is, but one that leads out of the project's session folder is sent as

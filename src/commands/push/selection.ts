@@ -17,6 +17,7 @@ import {
 import { encodePath, readPathMap } from '../../core/utils.json.ts';
 import { warn } from '../../core/utils.ts';
 import { isOneFile, looseKey } from '../../sync/remap.head.ts';
+import { isBehind, ownLinks } from '../../sync/remap.linked.ts';
 import { linkToSend } from '../../sync/remap.selective.ts';
 import { isDeadLink } from '../../sync/remap.size.ts';
 import { nameList } from '../../sync/synced-report.ts';
@@ -58,18 +59,21 @@ function reportDead(links: string[]): void {
  *
  * @param map - Parsed path-map, or `null` when `path-map.json` is absent.
  * @returns Map from absolute path to `{size, mtime}`, the project folders found with the name of each
- *   project, and the links push cannot follow.
+ *   project, the links push cannot follow, and those to their own synced copy, whose files are not
+ *   in the map.
  */
 function buildCurrentMap(map: PathMap | null): {
   current: Record<string, { size: number; mtime: number }>;
   dirs: Map<string, string>;
   dead: string[];
+  linked: string[];
 } {
   const current: Record<string, { size: number; mtime: number }> = {};
   const dirs = new Map<string, string>();
   const dead: string[] = [];
+  const linked: string[] = [];
   const unsent: string[] = [];
-  if (map === null) return { current, dirs, dead };
+  if (map === null) return { current, dirs, dead, linked };
   const claude = claudeHome();
   for (const [logical, hostMap] of Object.entries(map.projects)) {
     const localPath = hostMap[HOST];
@@ -80,7 +84,11 @@ function buildCurrentMap(map: PathMap | null): {
     if (!existsSync(localDir)) continue;
     dirs.set(localDir, logical);
     const deadHere: string[] = [];
-    for (const f of enumerateSourceFiles(localDir, deadHere)) {
+    const files = enumerateSourceFiles(localDir, deadHere);
+    const repoDst = join(repoHome(), 'shared', 'projects', logical);
+    const own = ownLinks(localDir, repoDst).map((rel) => join(localDir, rel));
+    linked.push(...own);
+    for (const f of files.filter((path) => !isBehind(path, own))) {
       const st = statSync(f);
       current[f] = { size: st.size, mtime: st.mtimeMs };
     }
@@ -88,7 +96,7 @@ function buildCurrentMap(map: PathMap | null): {
     unsent.push(...deadHere.filter((src) => isWorthNaming(src, localDir, logical)));
   }
   reportDead(unsent);
-  return { current, dirs, dead };
+  return { current, dirs, dead, linked };
 }
 
 /** Loose keys of the session files here for which git has two names, by local path. */
@@ -124,9 +132,10 @@ function twinKeys(dirs: Map<string, string>): Set<string> {
  * @param scannerVersion - Current scanner version from `probeGitleaks()`.
  * @param configHash - Current config identity from `computeConfigHash()`.
  * @param fullScan - `true` when `--full-scan` was passed.
- * @returns `{ selection, deleted, newManifest }` ready for remapPush and
- *   writeManifest. `deleted` lists the paths `old` has and this machine no
- *   longer has, full rescan or not, but for a file that is only spelled in another case now;
+ * @returns `{ selection, deleted, newManifest, isLinked }` ready for remapPush and
+ *   writeManifest. `isLinked` tells the files behind a link to their own synced copy.
+ *   `deleted` lists the paths `old` has and this machine no
+ *   longer has, full rescan or not, but for those files and one only spelled in another case now;
  *   `undefined` when there is no `old`. When none of the recorded
  *   files is left in any project, `deleted` is empty and `lost` counts them: something other than
  *   the user may have removed them.
@@ -142,8 +151,11 @@ function computePushSelection(
   deleted: string[] | undefined;
   lost: number;
   newManifest: Manifest;
+  isLinked: (key: string) => boolean;
 } {
-  const { current, dirs, dead } = buildCurrentMap(map);
+  const { current, dirs, dead, linked } = buildCurrentMap(map);
+  /** Whether the file is the synced copy itself. It gets no entry, so it never counts as deleted here. */
+  const isLinked = (key: string): boolean => isBehind(key, linked);
   /** Whether a dead link hides the file, so nobody can tell if it was deleted. */
   const isHidden = (key: string): boolean =>
     !(key in current) && dead.some((link) => key === link || key.startsWith(`${link}${sep}`));
@@ -175,9 +187,11 @@ function computePushSelection(
   // Not `diffManifest`: it reads each entry, and a full rescan must survive a corrupt one.
   // Without a scanner version, only pulls wrote it.
   const gone = old?.scannerVersion
-    ? Object.keys(old.files).filter((k) => !(k in current) && !isHidden(k) && !isRespelled(k))
+    ? Object.keys(old.files).filter(
+        (k) => !(k in current) && !isHidden(k) && !isRespelled(k) && !isLinked(k),
+      )
     : undefined;
-  const isAnyLeft = Object.keys(known).some((k) => k in current);
+  const isAnyLeft = Object.keys(known).some((k) => k in current || isLinked(k));
   const deleted = isAnyLeft ? gone : gone && [];
   const lost = isAnyLeft
     ? 0
@@ -200,6 +214,7 @@ function computePushSelection(
     deleted,
     lost,
     newManifest: { ...buildManifest(files, scannerVersion, configHash), pulled },
+    isLinked,
   };
 }
 
@@ -217,8 +232,8 @@ function computePushSelection(
  * @param scannerVersion - Current scanner version from `probeGitleaks()`.
  * @param configHash - Current config identity from `computeConfigHash()`.
  * @param fullScan - `true` when `--full-scan` was passed.
- * @returns `{ map, selection, deleted, lost, newManifest }` ready for remapPush and
- *   writeManifest; see `computePushSelection` for `deleted`.
+ * @returns `{ map, selection, deleted, lost, newManifest, isLinked }` ready for remapPush and
+ *   writeManifest; see `computePushSelection`.
  */
 export function loadSelectionForPush(
   mapPath: string,
@@ -232,14 +247,8 @@ export function loadSelectionForPush(
   deleted: string[] | undefined;
   lost: number;
   newManifest: Manifest;
+  isLinked: (key: string) => boolean;
 } {
   const map: PathMap | null = existsSync(mapPath) ? readPathMap(mapPath) : null;
-  const { selection, deleted, lost, newManifest } = computePushSelection(
-    map,
-    old,
-    scannerVersion,
-    configHash,
-    fullScan,
-  );
-  return { map, selection, deleted, lost, newManifest };
+  return { map, ...computePushSelection(map, old, scannerVersion, configHash, fullScan) };
 }
