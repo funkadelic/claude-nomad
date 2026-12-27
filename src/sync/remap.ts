@@ -69,8 +69,8 @@ function atomicMirror(src: string, dst: string, options: Parameters<typeof cpSyn
  * `stripCollidingDstSymlinks` runs BEFORE the copy so a benignly-named dst symlink
  * colliding with a repo `src` entry is removed rather than written THROUGH to an
  * external target (`~/.ssh`, `~/.bashrc`). Links to a file that `own` keeps stay.
- * `verbatimSymlinks: true` is load-bearing so relative symlink targets are not
- * rewritten across hosts (see nodejs/node issue 41693). Pull-only: `remapPush`
+ * `verbatimSymlinks: true` keeps relative symlink targets from being rewritten
+ * across hosts (see nodejs/node issue 41693). Pull-only: `remapPush`
  * merges through `planProject`.
  *
  * An upstream file/folder/link type flip (e.g. a `subagents/` dir replaced by a

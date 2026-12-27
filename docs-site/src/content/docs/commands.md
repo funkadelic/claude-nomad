@@ -59,7 +59,7 @@ synced version. A file you changed here is replaced, and in skills and `.claude`
 repo does not have is removed, even if you only just added it. A new skill of your own, in its own
 folder, stays. Pull saves what was there in `~/.cache/claude-nomad/backup/<timestamp>/` first. To
 keep your changes, push before you pull. A memory file that no commit of the sync repo has, such as a
-private one, stays as you edited it.
+private one, stays as you edited it, except a `.gitignore`.
 
 Pull warns about each `.claude` file whose content differs from the sync repo. It also names the files
 in skills and `.claude` that it replaced or removed although you had changed them here and never sent
@@ -461,8 +461,9 @@ one. If a pull changes a `.gitignore` that you already have, the push after it t
 Nomad first saves the version you staged, any copy without an identical file here, and a staged
 version that is the last one, and names those files. A pull can still put an older version from the
 sync repo folder over a file you edited in a skill or a project's `.claude`, and then names it and the
-backup folder. A memory file that no commit of the sync repo has stays as you edited it. One that is
-in a commit is replaced without a message, so push again before you pull.
+backup folder. A memory file that no commit of the sync repo has stays as you edited it, except a
+`.gitignore`. That one, and a file that is in a commit, are replaced without a message, so push again
+before you pull.
 
 To share such a file, edit the rule that hides it, then push. If the rule is another machine's, run
 `nomad pull` first. In `.planning`, deleting the `.gitignore` is not enough, as the one in the sync
