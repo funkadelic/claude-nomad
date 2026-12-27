@@ -20,7 +20,7 @@ import { errorText } from '../core/error-text.ts';
 import { classifyPresence } from '../core/fs-presence.ts';
 import { backUp } from '../core/utils.fs.ts';
 import { die, log, NomadFatal } from '../core/utils.ts';
-import { looseKey } from './remap.head.ts';
+import { isIgnoreFile } from './remap.head.ts';
 import { pruneEmptyDirs } from './remap.mirror.ts';
 import { obstruction } from './remap.selective.ts';
 import { escapeUnsafe } from './settings-classify.ts';
@@ -48,7 +48,7 @@ function placesOrStop(repo: string, when: When): ReturnType<typeof localPlaces> 
 }
 
 /** Whether `local` leads to `copy` itself: through a link, a mount or another spelling. */
-function isSameFile(copy: string, local: string): boolean {
+export function isSameFile(copy: string, local: string): boolean {
   const x = lstatSync(copy, { bigint: true });
   // `local` as it is, then where it leads if it is a link. A link whose target is gone has none.
   const places = [lstatSync(local, { bigint: true })];
@@ -80,9 +80,6 @@ export function isSameContent(a: string, b: string): boolean {
   if (x.isSymbolicLink() && y.isSymbolicLink()) return readlinkSync(a) === readlinkSync(b);
   return x.isFile() && y.isFile() && x.size === y.size && isSameBytes(a, b);
 }
-
-/** Whether a path is a `.gitignore`, in any case, as a disk that ignores case has only one. */
-const isIgnoreFile = (path: string): boolean => looseKey(basename(path)) === '.gitignore';
 
 /** Whether `rel` is in the folder of the `.gitignore` at `rule`. */
 const isBeside = (rule: string, rel: string): boolean =>

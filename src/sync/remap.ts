@@ -3,6 +3,7 @@ import { join, relative, sep } from 'node:path';
 
 import { assertSafeLogical } from '../core/config.sharedDirs.guard.ts';
 import { keptClashes } from './extras/collision.ts';
+import { attempt } from './extras/replaced.ts';
 import { cpSyncGuarded, stripCollidingDstSymlinks } from './extras/core.ts';
 import { assertSafeLocalRoot } from './extras/guards.ts';
 import { claudeHome, manifestPath, repoHome, HOST, type PathMap } from '../core/config.ts';
@@ -14,6 +15,7 @@ import { recordRedacted } from './remap.redacted.ts';
 import { isGrownEntry, listGrownLocally } from './remap.grown.ts';
 import { headReader } from './remap.head.ts';
 import { changedBehind, ownLinks } from './remap.linked.ts';
+import { changedHere, keptHere, ownCopies, putBackKept } from './remap.own.ts';
 import {
   clearStrayCopies,
   planProject,
@@ -25,6 +27,7 @@ import { replacedReporter, reportSessions } from './remap.report.ts';
 import { assertPlainProjectsRoot, copyLink, skipForSelection } from './remap.selective.ts';
 import { isDeadLink, skipOversize } from './remap.size.ts';
 import { closeTheirs, isSuperseded, openTheirs } from './remap.theirs.ts';
+import { fileCount, nameList } from './synced-report.ts';
 import { readSynced, type SyncedState } from './synced-state.ts';
 import { die, item, log } from '../core/utils.ts';
 import { backupBeforeWrite, backupRepoWrite, renameAtomicRetry } from '../core/utils.fs.ts';
@@ -65,13 +68,12 @@ function atomicMirror(src: string, dst: string, options: Parameters<typeof cpSyn
  * MINUS the prune pass (retention means never delete local-only), so there is
  * no `rmSync(dst)` and no prune call.
  *
- * `stripCollidingDstSymlinks(src, dst, () => false)` runs BEFORE the copy so a
- * benignly-named dst symlink colliding with a repo `src` entry is removed rather
- * than written THROUGH to an external target (`~/.ssh`, `~/.bashrc`); the
- * `() => false` excludes nothing (sessions have no deny-set). `verbatimSymlinks:
- * true` is load-bearing so relative symlink targets are not rewritten across
- * hosts (see nodejs/node issue 41693). Pull-only: `remapPush` merges through
- * `planProject`.
+ * `stripCollidingDstSymlinks` runs BEFORE the copy so a benignly-named dst symlink
+ * colliding with a repo `src` entry is removed rather than written THROUGH to an
+ * external target (`~/.ssh`, `~/.bashrc`). Links to a file that `own` keeps stay.
+ * `verbatimSymlinks: true` keeps relative symlink targets from being rewritten
+ * across hosts (see nodejs/node issue 41693). Pull-only: `remapPush`
+ * merges through `planProject`.
  *
  * An upstream file/folder/link type flip (e.g. a `subagents/` dir replaced by a
  * regular `subagents` file) leaves the local one alone (`keptClashes`), as it may
@@ -88,6 +90,7 @@ function atomicMirror(src: string, dst: string, options: Parameters<typeof cpSyn
  * @param kept - Collects the absolute local paths of the grown transcripts kept.
  * @param looks - Collects how each copied file looked right after its copy.
  * @param isGrown - Whether to keep a local transcript, by its repo and local path.
+ * @param own - What `keptHere` returned: the copies in `src` that are not taken.
  */
 function overlaySessionDir(
   src: string,
@@ -95,9 +98,10 @@ function overlaySessionDir(
   kept: string[],
   looks: Map<string, Look>,
   isGrown: typeof isGrownEntry,
+  own: ReturnType<typeof keptHere>,
 ): void {
   const clashes = keptClashes(src, dst);
-  stripCollidingDstSymlinks(src, dst, () => false);
+  stripCollidingDstSymlinks(src, dst, (_, srcEntry) => own.has(srcEntry));
   let last: string | undefined;
   // cpSync asks about an entry once it has copied the one before.
   const lookAtLast = (): void => {
@@ -118,14 +122,15 @@ function overlaySessionDir(
         return false;
       }
       const isKept = isGrown(srcEntry, dstEntry);
-      last = isKept ? undefined : dstEntry;
-      if (!isKept) return true;
-      kept.push(dstEntry);
-      return false;
+      const isCopied = !isKept && !own.has(srcEntry);
+      last = isCopied ? dstEntry : undefined;
+      if (isKept) kept.push(dstEntry);
+      return isCopied;
     },
     'overlaySessionDir',
   );
   lookAtLast();
+  putBackKept(own, src, dst);
 }
 
 /**
@@ -261,6 +266,7 @@ export function remapPull(
       isGrownEntry(srcEntry, dstEntry) && !isSuperseded(repo, path, dstEntry, known[dstEntry]?.blob)
     );
   };
+  const compareWithHead = headReader(repo);
   let isComplete = false;
   try {
     for (const [logical, hosts] of Object.entries(map.projects)) {
@@ -288,8 +294,20 @@ export function remapPull(
           { kind: 'overwrite', dst, src },
           `would overwrite: ${dst} (from ${src})`,
         );
+        const mine = changedHere(
+          keptHere(
+            src,
+            dst,
+            attempt(() => ownCopies(src, compareWithHead), []),
+          ),
+        );
+        if (mine.length > 0) {
+          const text = `but keep ${fileCount(mine.length)} you changed here: ${nameList(mine)}`;
+          emitPreview(opts.onPreview, { kind: 'note', text }, text);
+        }
         continue;
       }
+      const copies = ownCopies(src, compareWithHead);
       // Snapshot prior encoded-path-dir state BEFORE the overlay overwrites any
       // repo-tracked file (defense-in-depth; retain-merge means local-only
       // entries survive, so this backup is a safety net, not the primary guard).
@@ -297,7 +315,7 @@ export function remapPull(
       linked.push(...ownLinks(dst, src).map((rel) => join(dst, rel)));
       // Retain-merge overlay (never mirror-replace): local-only transcripts,
       // subagents/ dirs, and memory/ files absent from the repo survive the pull.
-      overlaySessionDir(src, dst, kept, looks, isGrown);
+      overlaySessionDir(src, dst, kept, looks, isGrown, keptHere(src, dst, copies));
       pulled.push(logical);
       dirs.set(logical, dst);
     }

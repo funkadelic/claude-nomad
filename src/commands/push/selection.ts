@@ -18,6 +18,7 @@ import { encodePath, readPathMap } from '../../core/utils.json.ts';
 import { warn } from '../../core/utils.ts';
 import { isBehind, isOneFile, looseKey } from '../../sync/remap.head.ts';
 import { ownLinks } from '../../sync/remap.linked.ts';
+import { staleCopies } from '../../sync/remap.own.ts';
 import { linkToSend } from '../../sync/remap.selective.ts';
 import { isDeadLink } from '../../sync/remap.size.ts';
 import { nameList } from '../../sync/synced-report.ts';
@@ -170,6 +171,15 @@ function computePushSelection(
     return !twins.has(looseKey(key));
   };
   const known = knownFiles(old);
+  const projects = join(repoHome(), 'shared', 'projects');
+  /** The name a local file has now. On a disk that ignores case, its copy can have another one. */
+  const nameOf = (key: string): string => {
+    const other = key in current ? key : loose.get(looseKey(key));
+    return other !== undefined && isOneFile(key, other) ? other : '';
+  };
+  for (const key of staleCopies(repoHome(), projects, dirs, known, nameOf)) {
+    known[key] = { ...known[key], size: -1 };
+  }
   const fullRescan = shouldFullRescan(old, scannerVersion, configHash, fullScan);
   const hashCache = new Map<string, string>();
   const cachedHash = (p: string): string => {

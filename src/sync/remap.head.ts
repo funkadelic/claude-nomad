@@ -1,5 +1,5 @@
 import { existsSync, lstatSync, mkdirSync } from 'node:fs';
-import { join, relative, resolve, sep } from 'node:path';
+import { basename, join, relative, resolve, sep } from 'node:path';
 
 import { gitCaptureRaw, gitOrFatal } from '../core/utils.ts';
 import { renameAtomicRetry } from '../core/utils.fs.ts';
@@ -13,6 +13,8 @@ type HeadVerdict = {
   leftover: string[];
   /** In HEAD, but the copy on disk may differ from it. */
   restore: Restore[];
+  /** Whether git could not answer, so that both lists are empty. */
+  isUnknown?: boolean;
 };
 
 /** Judges `rels`, files under the repo folder `repoDst`. Empty lists when git cannot answer. */
@@ -51,6 +53,9 @@ export const inGitForm = (path: string): string =>
 
 /** Key that ignores case and accent form, so a name git spells differently is never a leftover. */
 export const looseKey = (path: string): string => foldCase(path.normalize('NFC'));
+
+/** Whether a path is a `.gitignore`, in any case, as a disk that ignores case has only one. */
+export const isIgnoreFile = (path: string): boolean => looseKey(basename(path)) === '.gitignore';
 
 /** Run a git listing of `shared/projects` in `ref`; `undefined` when git fails. */
 function listSessions(repo: string, args: string[], ref = 'HEAD'): string[] | undefined {
@@ -119,7 +124,7 @@ export function headReader(repo: string): CompareWithHead {
     if (rels.length === 0) return verdict;
     read ??= { head: readHead(repo) };
     const { head } = read;
-    if (head === undefined) return verdict;
+    if (head === undefined) return { ...verdict, isUnknown: existsSync(join(repo, '.git')) };
     for (const rel of rels) {
       const file = join(repoDst, rel);
       const path = relative(repo, file).split(sep).join('/');
