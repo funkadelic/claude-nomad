@@ -3,6 +3,7 @@ import { join, relative, sep } from 'node:path';
 
 import { assertSafeLogical } from '../core/config.sharedDirs.guard.ts';
 import { keptClashes } from './extras/collision.ts';
+import { attempt } from './extras/replaced.ts';
 import { cpSyncGuarded, stripCollidingDstSymlinks } from './extras/core.ts';
 import { assertSafeLocalRoot } from './extras/guards.ts';
 import { claudeHome, manifestPath, repoHome, HOST, type PathMap } from '../core/config.ts';
@@ -14,7 +15,7 @@ import { recordRedacted } from './remap.redacted.ts';
 import { isGrownEntry, listGrownLocally } from './remap.grown.ts';
 import { headReader } from './remap.head.ts';
 import { changedBehind, ownLinks } from './remap.linked.ts';
-import { keptHere, ownCopies, putBackKept } from './remap.own.ts';
+import { changedHere, keptHere, ownCopies, putBackKept } from './remap.own.ts';
 import {
   clearStrayCopies,
   planProject,
@@ -26,6 +27,7 @@ import { replacedReporter, reportSessions } from './remap.report.ts';
 import { assertPlainProjectsRoot, copyLink, skipForSelection } from './remap.selective.ts';
 import { isDeadLink, skipOversize } from './remap.size.ts';
 import { closeTheirs, isSuperseded, openTheirs } from './remap.theirs.ts';
+import { fileCount, nameList } from './synced-report.ts';
 import { readSynced, type SyncedState } from './synced-state.ts';
 import { die, item, log } from '../core/utils.ts';
 import { backupBeforeWrite, backupRepoWrite, renameAtomicRetry } from '../core/utils.fs.ts';
@@ -292,13 +294,20 @@ export function remapPull(
           { kind: 'overwrite', dst, src },
           `would overwrite: ${dst} (from ${src})`,
         );
+        const mine = changedHere(
+          keptHere(
+            src,
+            dst,
+            attempt(() => ownCopies(src, compareWithHead), []),
+          ),
+        );
+        if (mine.length > 0) {
+          const text = `but keep ${fileCount(mine.length)} you changed here: ${nameList(mine)}`;
+          emitPreview(opts.onPreview, { kind: 'note', text }, text);
+        }
         continue;
       }
-      const copies =
-        ownCopies(src, compareWithHead) ??
-        die(
-          `git could not say which files in ${escapeUnsafe(src)} are in a commit, and an older copy there could replace a file here. The sessions were not pulled. Check that git works in ${escapeUnsafe(repo)}, then pull again.`,
-        );
+      const copies = ownCopies(src, compareWithHead);
       // Snapshot prior encoded-path-dir state BEFORE the overlay overwrites any
       // repo-tracked file (defense-in-depth; retain-merge means local-only
       // entries survive, so this backup is a safety net, not the primary guard).

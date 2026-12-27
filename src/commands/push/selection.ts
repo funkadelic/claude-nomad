@@ -172,9 +172,12 @@ function computePushSelection(
   };
   const known = knownFiles(old);
   const projects = join(repoHome(), 'shared', 'projects');
-  const recordOf = (key: string): ManifestEntry | undefined =>
-    key in current ? known[key] : undefined;
-  for (const key of staleCopies(repoHome(), projects, dirs, recordOf)) {
+  /** The name a local file has now. On a disk that ignores case, its copy can have another one. */
+  const nameOf = (key: string): string => {
+    const other = key in current ? key : loose.get(looseKey(key));
+    return other !== undefined && isOneFile(key, other) ? other : '';
+  };
+  for (const key of staleCopies(repoHome(), projects, dirs, known, nameOf)) {
     known[key] = { ...known[key], size: -1 };
   }
   const fullRescan = shouldFullRescan(old, scannerVersion, configHash, fullScan);

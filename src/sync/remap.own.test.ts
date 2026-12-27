@@ -6,6 +6,7 @@ import {
   mkdtempSync,
   readFileSync,
   readlinkSync,
+  realpathSync,
   renameSync,
   rmSync,
   statSync,
@@ -18,12 +19,19 @@ import { dirname, join, relative } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { encodePath } from '../core/utils.json.ts';
-import { applyFiles, makeSyncedWorld, type SyncedWorld } from '../test-support/synced.ts';
+import { tmpIgnoresCase } from '../test-support/ignores-case.ts';
+import {
+  applyFiles,
+  asOneFolder,
+  makeSyncedWorld,
+  type SyncedWorld,
+} from '../test-support/synced.ts';
 import { buildManifest, hashFile, type ManifestEntry } from './manifest.ts';
 import { headReader } from './remap.head.ts';
 import { applyMirror } from './remap.mirror.ts';
 import { ownCopies, staleCopies } from './remap.own.ts';
 import { applySelective } from './remap.selective.ts';
+import type { RemapPullPreviewEvent } from './remap.ts';
 
 // Runs real git; the word execFileSync keeps this file in the subprocess project.
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
@@ -70,6 +78,25 @@ describe('a pull and the copies no commit has', () => {
     // The one here would open the files.
     expect(read('memory/.gitignore')).toBe('*\n');
     expect(read('memory/d.md/in.md')).toBe('in\n');
+  });
+
+  it('names the files it would keep in a dry run', async () => {
+    here({ 'memory/same.md': 'same\n' });
+    copies({ 'memory/same.md': 'same\n' });
+    const { remapPull } = await import('./remap.ts');
+    const rows: string[] = [];
+    const onPreview = (e: RemapPullPreviewEvent): number =>
+      rows.push(e.kind === 'note' ? e.text : e.kind);
+    remapPull('ts', { dryRun: true, onPreview });
+    const [row, note, ...rest] = rows;
+    expect([row, rest]).toEqual(['overwrite', []]);
+    expect(note).toBe(
+      `but keep 1 file you changed here: ${join(realpathSync(join(local, 'memory')), 'x.md')}`,
+    );
+    here({ 'memory/x.md': 'old\n' });
+    rows.length = 0;
+    remapPull('ts', { dryRun: true, onPreview });
+    expect(rows).toEqual(['overwrite']);
   });
 
   it('stops when git cannot say what is in a commit', async () => {
@@ -131,16 +158,19 @@ describe('a pull and the copies no commit has', () => {
 describe('staleCopies', () => {
   const X = join('memory', 'x.md');
   const entry = (hash = '', mtime = 0): ManifestEntry => ({ size: 5, mtime, hash });
-  const ask = (record: ManifestEntry | undefined = entry()): string[] =>
-    staleCopies(w.repo, dirname(synced), new Map([[local, 'p']]), () => record);
+  const ask = (record: ManifestEntry = entry()): string[] => {
+    const known = { [join(local, X)]: record, [join(local, 'top.jsonl')]: record };
+    return staleCopies(w.repo, dirname(synced), new Map([[local, 'p']]), known, (abs) => abs);
+  };
 
   it('names a recorded file whose copy is another version, but no `.gitignore`', () => {
     here({ 'memory/.gitignore': 'z\n', 'memory/same.md': 'same\n', 'memory/n.md': 'edit\n' });
     copies({ 'memory/same.md': 'same\n' });
     expect(ask()).toEqual([join(local, X)]);
-    expect(staleCopies(w.repo, dirname(synced), new Map([[local, 'p']]), () => undefined)).toEqual(
-      [],
-    );
+    here({ 'memory/new.md': 'mine\n' });
+    copies({ 'memory/new.md': 'old\n' });
+    // Push copies a file it has no record of anyway.
+    expect(ask()).toEqual([join(local, X)]);
     rmSync(join(local, X));
     linkSync(join(synced, X), join(local, X));
     expect(ask()).toEqual([]);
@@ -208,9 +238,27 @@ describe('staleCopies', () => {
     expect(loadSelectionForPush(map, old, 'v', 'c', false)).toMatchObject({ deleted: [], lost: 1 });
   });
 
-  it('names none when git cannot tell', () => {
+  it('stops when git cannot tell', () => {
     writeFileSync(join(w.repo, '.git', 'HEAD'), 'broken\n');
-    expect(ask()).toEqual([]);
+    expect(() => ask()).toThrow(/^git could not say which files .* are in a commit/);
+  });
+
+  it('finds a file whose copy is spelled in another case, where the disk has one name for both', async () => {
+    copies({ 'memory/x.md': null, 'Memory/x.md': 'old\n' });
+    const abs = join(local, X);
+    if (!tmpIgnoresCase) {
+      vi.resetModules();
+      vi.doMock('node:fs', asOneFolder(join(local, 'Memory'), join(local, 'memory')));
+    }
+    try {
+      const { loadSelectionForPush } = await import('../commands/push/selection.ts');
+      const old = buildManifest({ [abs]: entry(hashFile(abs), statSync(abs).mtimeMs) }, 'v', 'c');
+      const map = join(w.repo, 'path-map.json');
+      const { selection } = loadSelectionForPush(map, old, 'v', 'c', false);
+      expect(selection!.changed.has(abs)).toBe(true);
+    } finally {
+      vi.doUnmock('node:fs');
+    }
   });
 });
 

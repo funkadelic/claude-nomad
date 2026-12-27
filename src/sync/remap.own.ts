@@ -7,23 +7,29 @@ import { closeSync, cpSync, lstatSync, openSync, realpathSync, statSync } from '
 import { basename, dirname, join, relative, sep } from 'node:path';
 
 import { classifyPresence, lexists } from '../core/fs-presence.ts';
+import { attempt } from './extras/replaced.ts';
 import { die } from '../core/utils.ts';
-import { hashFile, type ManifestEntry } from './manifest.ts';
+import { hashFile, type Manifest, type ManifestEntry } from './manifest.ts';
 import { headReader, isIgnoreFile, type CompareWithHead } from './remap.head.ts';
 import { listFiles } from './remap.size.ts';
 import { blobsHere } from './remap.theirs.ts';
 import { escapeUnsafe } from './settings-classify.ts';
 import { hiddenIn } from './synced-clean.list.ts';
-import { isSameFile } from './synced-clean.ts';
+import { isSameContent, isSameFile } from './synced-clean.ts';
 
 /**
- * The copies in one project's folder of the sync repo, relative to it. `undefined` when git cannot tell.
- * Without the `.gitignore` files: one here can hide less than its copy, as in another checkout that the
- * project now leads to, and would open private files.
+ * The copies in one project's folder of the sync repo, relative to it. Stops when git cannot tell them
+ * from files in the last commit. Without the `.gitignore` files: one here can hide less than its copy, as in
+ * another checkout that the project now leads to, and would open private files.
  */
-export function ownCopies(repoDst: string, compareWithHead: CompareWithHead): string[] | undefined {
+export function ownCopies(repoDst: string, compareWithHead: CompareWithHead): string[] {
   const { leftover, isUnknown } = compareWithHead(repoDst, listFiles(repoDst));
-  return isUnknown ? undefined : leftover.filter((rel) => !isIgnoreFile(rel));
+  if (isUnknown) {
+    die(
+      `git could not say which files in ${escapeUnsafe(repoDst)} are in a commit, so nomad cannot tell older copies of your files there. No sessions were copied. Check that git works in that folder, then try again.`,
+    );
+  }
+  return leftover.filter((rel) => !isIgnoreFile(rel));
 }
 
 /**
@@ -39,6 +45,12 @@ export function keptHere(src: string, dst: string, rels: string[]): Map<string, 
   const real = (abs: string): string => join(realpathSync(dirname(abs)), basename(abs));
   return new Map(rels.filter(isHere).map((rel) => [join(src, rel), real(join(dst, rel))]));
 }
+
+/** Those files of `kept` that differ from their copy, or cannot be compared. */
+export const changedHere = (kept: Map<string, string>): string[] =>
+  [...kept].flatMap(([copy, file]) =>
+    attempt(() => isSameContent(copy, file), false) ? [] : [file],
+  );
 
 /** Put the files of `kept` back that were only here through a linked folder, which the pull replaced. */
 export function putBackKept(kept: Map<string, string>, src: string, dst: string): void {
@@ -80,20 +92,22 @@ function isHidden(repo: string, localDir: string, rel: string): boolean {
  *
  * @param projects - The sync repo's `shared/projects`.
  * @param dirs - Logical project names by local session folder.
- * @param recordOf - What push recorded of a local file it looks at.
+ * @param known - What push recorded of local files.
+ * @param nameOf - The path push has for a local file, `''` for one it does not look at.
  */
 export function staleCopies(
   repo: string,
   projects: string,
   dirs: ReadonlyMap<string, string>,
-  recordOf: (abs: string) => ManifestEntry | undefined,
+  known: Manifest['files'],
+  nameOf: (abs: string) => string,
 ): string[] {
   const compareWithHead = headReader(repo);
   return [...dirs].flatMap(([localDir, logical]) => {
-    const own = (ownCopies(join(projects, logical), compareWithHead) ?? []).flatMap((rel) => {
-      const [abs, copy] = [join(localDir, rel), join(projects, logical, rel)];
-      const entry = recordOf(abs);
-      return entry === undefined ? [] : [{ rel, abs, copy, entry }];
+    const own = ownCopies(join(projects, logical), compareWithHead).flatMap((rel) => {
+      const abs = nameOf(join(localDir, rel));
+      const entry = known[abs];
+      return entry === undefined ? [] : [{ rel, abs, copy: join(projects, logical, rel), entry }];
     });
     const [locked, open] = [true, false].map((is) =>
       own.filter(({ abs }) => isUnreadable(abs) === is),
