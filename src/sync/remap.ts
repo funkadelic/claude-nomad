@@ -416,8 +416,8 @@ type RemapPushResult = {
  * A `shared/` or `shared/projects/` that is not a real directory refuses the
  * push (`assertPlainProjectsRoot`), in dry runs too.
  *
- * Returns `pushed` (logical names actually copied, wet mode) and `wouldPush`
- * (logical names under `dryRun`) alongside the counts so cmdPush can render a
+ * Returns `pushed` (logical names of projects that were copied, or changed in the
+ * sync repo itself through a link, wet mode) and `wouldPush` (the same under `dryRun`) alongside the counts so cmdPush can render a
  * grouped tree. Both lists leave out a project the size cap leaves nothing to
  * stage. A fully copied project is listed when any file is copied or removed,
  * even if the bytes come out identical (git status decides what commits).

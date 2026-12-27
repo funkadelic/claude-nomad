@@ -591,6 +591,23 @@ describe('a link to its own synced copy', () => {
     expect(ownLinks(local, own(''))).toEqual([]);
   });
 
+  it('counts only in the memory folder on a drive that has no file numbers', async () => {
+    here({ 'subagents/x.md': 'x\n' });
+    push();
+    for (const rel of ['subagents', 'memory']) linkTo(rel);
+    vi.resetModules();
+    vi.doMock('node:fs', async (importOriginal) => {
+      const actual = await importOriginal<typeof nodeFs>();
+      const lstatSync = (...args: Parameters<typeof actual.lstatSync>): unknown => {
+        const st = actual.lstatSync(...args);
+        return st && Object.assign(st, { ino: typeof st.ino === 'bigint' ? 0n : 0 });
+      };
+      return { ...actual, lstatSync };
+    });
+    const { ownLinks: found } = await import('./remap.linked.ts');
+    expect(found(local, own(''))).toEqual(['memory']);
+  });
+
   it('is replaced by a pull, and a deletion after that goes out', () => {
     linkTo('memory');
     here({ 'memory/a.md': 'edit\n' });
@@ -624,6 +641,8 @@ describe('a link to its own synced copy', () => {
     here({ 'memory/.gitignore': '*.priv\n', 'memory/x.priv': 'x\n', 'memory/y.priv': 'y\n' });
     push();
     here({ 's.jsonl': '1\n2\n' });
+    // What a stopped push left beside the linked folder is not behind the link either.
+    applyFiles(own(''), { 'left.jsonl': '1\n' });
     const { linked } = remapPush(freshTs(), { dryRun: true });
     expect(linked).toEqual([]);
     g(['add', '-f', '--', `${P}/memory/y.priv`], repo);

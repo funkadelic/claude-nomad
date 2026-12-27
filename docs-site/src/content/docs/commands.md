@@ -236,9 +236,10 @@ stopped push left behind for sessions that are gone here. What to know about lin
   in it. Push names them like other replaced files, and backs them up first.
 - The exception is a `memory/` folder that is a link to its own copy under `shared/projects/` in the
   sync repo, or such a link inside `memory/`. Push leaves both sides alone. What you change through
-  the link is already in the sync repo, and the next push sends it. The next pull puts a real folder
-  or file in place of the link. Let the pull do that: if you put a real folder there yourself, a
-  file you delete in it can stay in the sync repo and come back with the next pull.
+  the link is already in the sync repo, and the next push sends it, except for files that Git
+  ignores. If the sync repo still has the folder or file, the next pull puts a real one in place of
+  the link. Let the pull do that: if you put a real folder there yourself, a file you delete
+  in it can stay in the sync repo and come back with the next pull.
 - A link that leads nowhere, to itself or to a folder that it is in is not sent. The sync repo keeps
   what it has in that place, and push names the link unless the sync repo has the same one.
 - A relative link is sent as it is, but one that leads out of the project's session folder is sent as
