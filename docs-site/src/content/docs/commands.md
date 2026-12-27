@@ -437,8 +437,10 @@ sync repo. If your file is no longer hidden after that, push keeps it out, and n
 when you change it. If nomad cannot read one of these `.gitignore` files, push, pull and sync stop
 and name it. As in Git, a `.gitignore` that is a link has no effect.
 
-If you delete a `.gitignore` in `.planning/` or a memory folder that contains `*` but keep the files it
-hid, the next push shares them.
+If you delete a `.gitignore` in `.planning/` that contains `*` but keep the files it hid, the next push
+shares them. The same goes for a memory folder, if it is still the folder that push copied the rule
+from. If the folder was lost and made again, or is behind a link, nomad cannot tell whether you deleted
+the rule. The files then stay private, and the next pull or sync brings the rule back.
 
 Push also copies private memory files into the sync repo folder, where Git ignores them. Your own file
 always counts more than such a copy: a pull does not replace it, and once you share it, push sends it
@@ -465,7 +467,9 @@ one. If a pull changes a `.gitignore` that you already have, the push after it t
 Nomad first saves the version you staged, any copy without an identical file here, and a staged
 version that is the last one, and names those files. A pull can still put an older version from the
 sync repo folder over a file you edited in a skill or a project's `.claude`. Pull then
-names the file and the backup folder with your edit. Memory files are safe from this.
+names the file and the backup folder with your edit. A memory file that is in no commit of the
+sync repo stays as it is. One that is in a commit is replaced without a message, so push again before
+you pull.
 
 To share such a file, edit the rule that hides it, then push. If the rule is another machine's, run
 `nomad pull` first. In `.planning`, deleting the `.gitignore` is not enough, as the one in the sync
