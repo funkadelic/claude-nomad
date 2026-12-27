@@ -11,7 +11,7 @@ import { forgetHeld, type LocalFile } from '../local-copies.ts';
 import { releaseOwn } from '../held-own.ts';
 import { checkAtStart, rebaseHolding } from '../held-rebase.ts';
 import { assertPushPrivate } from './privacy-gate.ts';
-import { loadSelectionForPush } from './selection.ts';
+import { loadSelectionForPush, reportCopies } from './selection.ts';
 import { enforceAllowList } from './allowlist.ts';
 import { buildNoScanSections, type PushState, renderNoScanTree } from './sections.ts';
 import { reportSettingsAheadDrift, stripGsdHooksFromBase } from './settings.ts';
@@ -381,9 +381,10 @@ async function pushSteps(
   const old = readManifest(manifestPath());
   const mapPath = join(repo, 'path-map.json');
   // Nothing is copied yet, so the message for a dry run is right.
-  const { map, selection, deleted, lost, newManifest, isLinked } = copyStep('sessions', true, () =>
+  const loaded = copyStep('sessions', true, () =>
     loadSelectionForPush(mapPath, old, scannerVersion, configHash, fullScan),
   );
+  const { map, selection, deleted, lost, newManifest, isLinked } = loaded;
   // Collision-resistant ts for the snapshots of repo-side state below.
   const ts = freshBackupTs(backup);
   const left = dropHiddenCopies(repo, ts, { dryRun, isPulledFirst: opts.isPulledFirst });
@@ -414,6 +415,7 @@ async function pushSteps(
   const remap = withSpinner('Syncing sessions', () =>
     copyStep('sessions', dryRun, () => remapPush(ts, { dryRun, selection, deleted, old, synced })),
   );
+  reportCopies(loaded.copies, ts, opts);
   // remapExtrasPush lands between remapPush and findGitlinks so the
   // produced `shared/extras/<logical>/<dirname>/` paths are visible to
   // both the gitlink walk and the downstream allow-list classification.

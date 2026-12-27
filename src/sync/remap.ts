@@ -14,6 +14,7 @@ import { recordRedacted } from './remap.redacted.ts';
 import { isGrownEntry, listGrownLocally } from './remap.grown.ts';
 import { headReader } from './remap.head.ts';
 import { changedBehind, ownLinks } from './remap.linked.ts';
+import { keptHere, ownCopies, putBackKept } from './remap.own.ts';
 import {
   clearStrayCopies,
   planProject,
@@ -68,7 +69,7 @@ function atomicMirror(src: string, dst: string, options: Parameters<typeof cpSyn
  * `stripCollidingDstSymlinks(src, dst, () => false)` runs BEFORE the copy so a
  * benignly-named dst symlink colliding with a repo `src` entry is removed rather
  * than written THROUGH to an external target (`~/.ssh`, `~/.bashrc`); the
- * `() => false` excludes nothing (sessions have no deny-set). `verbatimSymlinks:
+ * only links left out are those `own` keeps. `verbatimSymlinks:
  * true` is load-bearing so relative symlink targets are not rewritten across
  * hosts (see nodejs/node issue 41693). Pull-only: `remapPush` merges through
  * `planProject`.
@@ -88,6 +89,7 @@ function atomicMirror(src: string, dst: string, options: Parameters<typeof cpSyn
  * @param kept - Collects the absolute local paths of the grown transcripts kept.
  * @param looks - Collects how each copied file looked right after its copy.
  * @param isGrown - Whether to keep a local transcript, by its repo and local path.
+ * @param own - What `keptHere` returned: the copies in `src` that are not taken.
  */
 function overlaySessionDir(
   src: string,
@@ -95,9 +97,10 @@ function overlaySessionDir(
   kept: string[],
   looks: Map<string, Look>,
   isGrown: typeof isGrownEntry,
+  own: ReturnType<typeof keptHere>,
 ): void {
   const clashes = keptClashes(src, dst);
-  stripCollidingDstSymlinks(src, dst, () => false);
+  stripCollidingDstSymlinks(src, dst, (_, srcEntry) => own.has(srcEntry));
   let last: string | undefined;
   // cpSync asks about an entry once it has copied the one before.
   const lookAtLast = (): void => {
@@ -118,14 +121,15 @@ function overlaySessionDir(
         return false;
       }
       const isKept = isGrown(srcEntry, dstEntry);
-      last = isKept ? undefined : dstEntry;
-      if (!isKept) return true;
-      kept.push(dstEntry);
-      return false;
+      const isCopied = !isKept && !own.has(srcEntry);
+      last = isCopied ? dstEntry : undefined;
+      if (isKept) kept.push(dstEntry);
+      return isCopied;
     },
     'overlaySessionDir',
   );
   lookAtLast();
+  putBackKept(own, src, dst);
 }
 
 /**
@@ -261,6 +265,7 @@ export function remapPull(
       isGrownEntry(srcEntry, dstEntry) && !isSuperseded(repo, path, dstEntry, known[dstEntry]?.blob)
     );
   };
+  const compareWithHead = headReader(repo);
   let isComplete = false;
   try {
     for (const [logical, hosts] of Object.entries(map.projects)) {
@@ -290,6 +295,11 @@ export function remapPull(
         );
         continue;
       }
+      const copies =
+        ownCopies(repo, logical, dst, compareWithHead) ??
+        die(
+          `git could not say which files in ${escapeUnsafe(src)} are in a commit, and an older copy there could replace a file here. The sessions were not pulled. Check that git works in ${escapeUnsafe(repo)}, then pull again.`,
+        );
       // Snapshot prior encoded-path-dir state BEFORE the overlay overwrites any
       // repo-tracked file (defense-in-depth; retain-merge means local-only
       // entries survive, so this backup is a safety net, not the primary guard).
@@ -297,7 +307,7 @@ export function remapPull(
       linked.push(...ownLinks(dst, src).map((rel) => join(dst, rel)));
       // Retain-merge overlay (never mirror-replace): local-only transcripts,
       // subagents/ dirs, and memory/ files absent from the repo survive the pull.
-      overlaySessionDir(src, dst, kept, looks, isGrown);
+      overlaySessionDir(src, dst, kept, looks, isGrown, keptHere(repo, copies));
       pulled.push(logical);
       dirs.set(logical, dst);
     }

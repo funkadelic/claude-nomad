@@ -17,6 +17,7 @@ export const MINUTES: Record<string, number> = {
   'src/sync/synced-files.test.ts': 5.1,
   'src/sync/synced-record.test.ts': 5.1,
   'src/commands/local-copies.test.ts': 5,
+  'src/integration/keeps-edited-private-memory.test.ts': 5,
   'src/sync/synced-files.skills.test.ts': 4.6,
   'src/sync/home-claude.test.ts': 4.4,
   'src/integration/push-keeps-other-files.test.ts': 4.3,
