@@ -308,6 +308,13 @@ describe('a rule that push finds in the sync repo', () => {
     expect(staged()).toContain(`${folder}/n.md`);
   });
 
+  it('counts in a sync dry run, as the pull brings it back here', async () => {
+    await stagedByNomad(MEMORY, { 'n.md': 'x\n' });
+    inRepo(MEMORY, { '.gitignore': 'n.md\n' });
+    expect(await runFirst({ dryRun: true, isPulledFirst: true })).toEqual([FILE]);
+    expect(await runFirst({ dryRun: true })).toEqual([]);
+  });
+
   it.skipIf(process.platform === 'win32')('is not replaced by a link here', async () => {
     await stagedByNomad(PLANNING, { 'n.md': 'x\n' });
     inRepo(PLANNING, { '.gitignore': 'n.md\n' });
@@ -353,6 +360,7 @@ it('leaves the only copy in a linked shared folder on disk', async () => {
   inRepo('shared/rules', { 'n.md': 'mine\n' });
   g(['add', '-A'], w.repo);
   inRepo('shared/rules', { '.gitignore': 'n.md\n' });
+  expect(await runFirst({ dryRun: true })).toEqual(['shared/rules/n.md']);
   await run();
   expect([staged(), isCopied('shared/rules/n.md')]).toEqual([[], true]);
   expect(saved()).toEqual({ 'repo-staged/rules/n.md': 'mine\n' });
