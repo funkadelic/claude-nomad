@@ -1,5 +1,45 @@
 # Changelog
 
+## [0.71.1](https://github.com/funkadelic/claude-nomad/compare/v0.71.0...v0.71.1) (2026-12-27)
+
+### What's new
+
+This release fixes several cases where nomad could send private files, or hidden copies of secrets, to your sync repo. A machine is only protected once it has this version, so run `nomad update` on all of them.
+
+* If nomad found a real secret in the past, replace it with a new one, even if you redacted it. An encoded copy may have been sent.
+* If you use a `.gitignore` to keep files private, check that they aren't in your sync repo. Updating doesn't remove what was already sent.
+* A few rare cases are still open.
+
+**Private files and secrets**
+
+* `nomad push` and `nomad sync` no longer send a private file in `.planning` or a memory folder when its `.gitignore` is only on this machine. They also keep back a private file in a skill or a project's `.claude` when another machine deleted its `.gitignore`.
+* A private `.planning` file that you delete together with its `.gitignore` rule is no longer sent or brought back by a pull. If you delete a `.gitignore` in `.planning` but keep the files it hid, the next push shares them.
+* On macOS and native Windows, nomad now stops when the name of a private file differs from another machine's file only in upper and lower case.
+* `nomad push --redact-all`, Redact in the push menu and `nomad redact` now look for copies of the secret that the scan doesn't see, plain or in base64 or hex. If there is one, they change nothing and name the file and line.
+
+**Sync between machines**
+
+* `nomad pull` and `nomad sync` take a newer `.planning` file or project `CLAUDE.md` from another machine if you didn't edit it here. `nomad push` no longer sends your old copy over it. If both machines changed the file, the last push wins, and the text it replaced is in the backup folder and the Git history.
+* After a pull that was killed or failed, `nomad push` holds back old, missing and cut-off files until a pull completes. It names the ones that may have your changes.
+* `nomad push` and `nomad sync` stop when Git would send your files to the wrong branch or repo, where they could delete another machine's files. The message says how to fix it.
+* A push no longer deletes a session file from the sync repo after a pull changed the upper and lower case of its name.
+* The new docs page [When copies differ](https://funkadelic.github.io/claude-nomad/when-copies-differ/) shows what push and pull do when a file is not the same on two machines.
+
+### Fixed
+
+* keep private files private when only one machine has their .gitignore ([#859](https://github.com/funkadelic/claude-nomad/issues/859)) ([396561d](https://github.com/funkadelic/claude-nomad/commit/396561d69434ba6baea3558379913d3830af6a03))
+* protect private files whose names differ only in case ([#856](https://github.com/funkadelic/claude-nomad/issues/856)) ([dc458e3](https://github.com/funkadelic/claude-nomad/commit/dc458e3314c5c3a0efcee36ee99477180f28b12b))
+* **pull:** keep synced files safe after a pull that did not finish ([#857](https://github.com/funkadelic/claude-nomad/issues/857)) ([ac56d5b](https://github.com/funkadelic/claude-nomad/commit/ac56d5b7d1b80694bfeb9200ce0f8f017229fbcb))
+* **push:** do not send a private planning file after it is deleted here ([#862](https://github.com/funkadelic/claude-nomad/issues/862)) ([72b1cff](https://github.com/funkadelic/claude-nomad/commit/72b1cff12d690a96b9c658a3b1d4ca0ecb41a4d8))
+* **push:** stop when a push would go to the wrong branch or repo ([#854](https://github.com/funkadelic/claude-nomad/issues/854)) ([83e7d4b](https://github.com/funkadelic/claude-nomad/commit/83e7d4be4472a6cacabbecdd789dcd5ee707d5bc))
+* **redact:** stop when a hidden copy of a secret would be left ([#860](https://github.com/funkadelic/claude-nomad/issues/860)) ([12783c7](https://github.com/funkadelic/claude-nomad/commit/12783c7099d666396a96f66cae259b8fd8182463))
+* **sync:** take newer planning files that were not edited here ([#858](https://github.com/funkadelic/claude-nomad/issues/858)) ([1947f3f](https://github.com/funkadelic/claude-nomad/commit/1947f3f50ae76b72a70e6c16f95eb05edaf146c1))
+
+
+### Documentation
+
+* add a page on what nomad does when copies differ ([#861](https://github.com/funkadelic/claude-nomad/issues/861)) ([3342628](https://github.com/funkadelic/claude-nomad/commit/3342628bc06ae72d9af66a0770e1ad2b79c0c059))
+
 ## [0.71.0](https://github.com/funkadelic/claude-nomad/compare/v0.70.5...v0.71.0) (2026-12-26)
 
 ### What's new
