@@ -66,13 +66,12 @@ function atomicMirror(src: string, dst: string, options: Parameters<typeof cpSyn
  * MINUS the prune pass (retention means never delete local-only), so there is
  * no `rmSync(dst)` and no prune call.
  *
- * `stripCollidingDstSymlinks(src, dst, () => false)` runs BEFORE the copy so a
- * benignly-named dst symlink colliding with a repo `src` entry is removed rather
- * than written THROUGH to an external target (`~/.ssh`, `~/.bashrc`); the
- * only links left out are those `own` keeps. `verbatimSymlinks:
- * true` is load-bearing so relative symlink targets are not rewritten across
- * hosts (see nodejs/node issue 41693). Pull-only: `remapPush` merges through
- * `planProject`.
+ * `stripCollidingDstSymlinks` runs BEFORE the copy so a benignly-named dst symlink
+ * colliding with a repo `src` entry is removed rather than written THROUGH to an
+ * external target (`~/.ssh`, `~/.bashrc`). Links to a file that `own` keeps stay.
+ * `verbatimSymlinks: true` is load-bearing so relative symlink targets are not
+ * rewritten across hosts (see nodejs/node issue 41693). Pull-only: `remapPush`
+ * merges through `planProject`.
  *
  * An upstream file/folder/link type flip (e.g. a `subagents/` dir replaced by a
  * regular `subagents` file) leaves the local one alone (`keptClashes`), as it may
@@ -307,7 +306,7 @@ export function remapPull(
       linked.push(...ownLinks(dst, src).map((rel) => join(dst, rel)));
       // Retain-merge overlay (never mirror-replace): local-only transcripts,
       // subagents/ dirs, and memory/ files absent from the repo survive the pull.
-      overlaySessionDir(src, dst, kept, looks, isGrown, keptHere(repo, copies));
+      overlaySessionDir(src, dst, kept, looks, isGrown, keptHere(repo, dst, copies));
       pulled.push(logical);
       dirs.set(logical, dst);
     }

@@ -5,6 +5,7 @@ import {
   mkdirSync,
   readlinkSync,
   realpathSync,
+  rmdirSync,
   rmSync,
   symlinkSync,
 } from 'node:fs';
@@ -87,6 +88,15 @@ function removeIfPresent(dst: string): number {
   if (lstatSync(dst, { throwIfNoEntry: false }) === undefined) return 0;
   rmSync(dst);
   return 1;
+}
+
+/** Remove the folders between `repoDst` and `dst` that are empty now: a pull would bring them here. */
+function pruneAbove(dst: string, repoDst: string): void {
+  try {
+    for (let dir = dirname(dst); dir !== repoDst; dir = dirname(dir)) rmdirSync(dir);
+  } catch {
+    // The first one that is not empty.
+  }
 }
 
 /**
@@ -185,7 +195,9 @@ export function applySelective(
   let changed = 0;
   const remove = (src: string): void => {
     const dst = target(src);
-    if (dst !== undefined) changed += removeIfPresent(dst);
+    if (dst === undefined) return;
+    changed += removeIfPresent(dst);
+    pruneAbove(dst, repoDst);
   };
   // A push can stop after any step. So what a `.gitignore` hides goes before that file changes or goes.
   for (const src of sel.deleted.filter((path) => !isIgnoreFile(path))) remove(src);

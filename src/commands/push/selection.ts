@@ -19,7 +19,7 @@ import { encodePath, readPathMap } from '../../core/utils.json.ts';
 import { log, warn } from '../../core/utils.ts';
 import { isBehind, isOneFile, looseKey } from '../../sync/remap.head.ts';
 import { ownLinks } from '../../sync/remap.linked.ts';
-import { judgeCopies, noVerdict } from '../../sync/remap.own.ts';
+import { judgeCopies, neverSent, noVerdict } from '../../sync/remap.own.ts';
 import { linkToSend } from '../../sync/remap.selective.ts';
 import { isDeadLink } from '../../sync/remap.size.ts';
 import { fileCount, nameList } from '../../sync/synced-report.ts';
@@ -104,15 +104,11 @@ function buildCurrentMap(map: PathMap | null): {
 /**
  * Name the private copies push removed, as their files and rules are gone here.
  *
+ * @param orphans - Their repo paths.
  * @param ts - Backup timestamp of this push.
- * @param opts.isPulledFirst - Say nothing: in the real sync, the pull brings these files back first.
  */
-export function reportOrphans(
-  orphans: string[],
-  ts: string,
-  { dryRun, isPulledFirst }: { dryRun?: boolean; isPulledFirst?: boolean },
-): void {
-  if (orphans.length === 0 || isPulledFirst) return;
+export function reportOrphans(orphans: string[], ts: string, dryRun: boolean): void {
+  if (orphans.length === 0) return;
   log(
     `${dryRun ? 'would remove' : 'removed'} ${fileCount(orphans.length)} from the sync repo folder: ${nameList(orphans)}. No .gitignore hides ${orphans.length === 1 ? 'it' : 'them'} any more, and this machine has no such file. ` +
       `Copies ${dryRun ? 'would be' : 'are'} in ${escapeUnsafe(join(backupBase(), ts, 'repo'))}`,
@@ -152,6 +148,7 @@ function twinKeys(dirs: Map<string, string>): Set<string> {
  * @param scannerVersion - Current scanner version from `probeGitleaks()`.
  * @param configHash - Current config identity from `computeConfigHash()`.
  * @param fullScan - `true` when `--full-scan` was passed.
+ * @param isPulledFirst - A dry run for a sync, whose real run pulls before it pushes.
  * @returns `{ selection, deleted, newManifest, isLinked, orphans }` ready for remapPush and
  *   writeManifest. `isLinked` tells the files behind a link to their own synced copy.
  *   `deleted` lists the paths `old` has and this machine no
@@ -166,6 +163,7 @@ function computePushSelection(
   scannerVersion: string,
   configHash: string,
   fullScan: boolean,
+  isPulledFirst = false,
 ): {
   selection: ManifestDiff | undefined;
   deleted: string[] | undefined;
@@ -209,10 +207,11 @@ function computePushSelection(
     : undefined;
   const isAnyLeft = Object.keys(known).some((k) => k in current || isLinked(k));
   const copies = isAnyLeft
-    ? judgeCopies(repoHome(), dirs, (key) => key in current, new Set(gone))
+    ? judgeCopies(repoHome(), dirs, (key) => key in current, new Set(gone), isPulledFirst)
     : noVerdict();
-  // The entry can be right for a version that push sent, and the copy another one.
-  for (const key of copies.shared.filter((path) => Object.hasOwn(known, path))) {
+  const unsent = neverSent(repoHome(), dirs, Object.keys(current), known);
+  // The entry can be right for a version that push looked at, and the copy another one, or gone.
+  for (const key of [...copies.shared, ...unsent].filter((path) => Object.hasOwn(known, path))) {
     known[key] = { ...known[key], size: -1 };
   }
   const deleted = isAnyLeft ? gone && [...gone, ...copies.removed] : gone && [];
@@ -261,6 +260,7 @@ function computePushSelection(
  * @param scannerVersion - Current scanner version from `probeGitleaks()`.
  * @param configHash - Current config identity from `computeConfigHash()`.
  * @param fullScan - `true` when `--full-scan` was passed.
+ * @param isPulledFirst - A dry run for a sync, whose real run pulls before it pushes.
  * @returns `{ map, selection, deleted, lost, newManifest, isLinked, orphans }` ready for remapPush and
  *   writeManifest; see `computePushSelection`.
  */
@@ -270,6 +270,7 @@ export function loadSelectionForPush(
   scannerVersion: string,
   configHash: string,
   fullScan: boolean,
+  isPulledFirst = false,
 ): {
   map: PathMap | null;
   selection: ManifestDiff | undefined;
@@ -280,5 +281,8 @@ export function loadSelectionForPush(
   orphans: string[];
 } {
   const map: PathMap | null = existsSync(mapPath) ? readPathMap(mapPath) : null;
-  return { map, ...computePushSelection(map, old, scannerVersion, configHash, fullScan) };
+  return {
+    map,
+    ...computePushSelection(map, old, scannerVersion, configHash, fullScan, isPulledFirst),
+  };
 }

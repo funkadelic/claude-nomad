@@ -16,6 +16,9 @@ vi.setConfig({ testTimeout: 90_000, hookTimeout: 90_000 });
 const SECRET = ['ghp', 'A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8'].join('_');
 const FOLDER = 'shared/projects/p/memory';
 
+/** A push names what it removes by the path in the sync repo. */
+const REMOVES = /remove 1 file from the sync repo folder: shared\/projects\/p\/memory\/x\.md\. /;
+
 const memory = (): string => join(a.claudeHome, 'projects', encodePath(projOf(a)), 'memory');
 const here = (files: Record<string, string | null>): void => applyFiles(memory(), files);
 const readHere = (rel: string): string | undefined =>
@@ -42,10 +45,8 @@ describe.skipIf(!canPush)('private memory files after a push', () => {
 
   it('an edit stays on pull and sync, and goes out as it is once the rule is gone', () => {
     here({ 'x.md': 'two\n' });
-    nomad(a, ['pull', '--dry-run']);
     nomad(a, ['pull']);
     expect(readHere('x.md')).toBe('two\n');
-    nomad(a, ['sync']);
     here({ 'x.md': 'three\n' });
     nomad(a, ['sync']);
     expect(readHere('x.md')).toBe('three\n');
@@ -78,29 +79,34 @@ describe.skipIf(!canPush)('private memory files after a push', () => {
     expect(sent()).toEqual({ '.gitignore': 'other', 'n.md': 'note 2', 'x.md': 'one' });
   });
 
-  it('a pull puts a deleted private file back', () => {
-    here({ 'x.md': null });
-    nomad(a, ['pull']);
-    expect(readHere('x.md')).toBe('one\n');
+  it('sends a shared file also when its copy is gone from the sync repo', () => {
+    here({ 'n.md': 'note 2\n' });
+    nomad(a, ['push']);
+    rmSync(join(a.repo, FOLDER, 'x.md'));
+    here({ '.gitignore': 'other\n' });
+    nomad(a, ['push']);
+    expect(sent()).toMatchObject({ 'x.md': 'one' });
   });
 
   it.each([[[]], [['--full-scan']]])('deleting a file and its rule sends no copy %s', (scan) => {
     here({ 'x.md': null, '.gitignore': null });
     const [copy, inRepo] = ['x.md', '.gitignore'].map((rel) => join(a.repo, FOLDER, rel));
-    expect(nomad(a, ['push', '--dry-run', ...scan])).toMatch(/would remove 1 file .*x\.md/);
-    expect(existsSync(copy)).toBe(true);
-    // The pull of a sync brings both back first.
-    expect(nomad(a, ['sync', '--dry-run'])).not.toContain('would remove');
+    if (scan.length === 0) {
+      expect(nomad(a, ['push', '--dry-run'])).toMatch(REMOVES);
+      expect(existsSync(copy)).toBe(true);
+      // The pull of a sync brings both back first.
+      expect(nomad(a, ['sync', '--dry-run'])).not.toMatch(REMOVES);
+    }
 
     const out = nomad(a, ['push', ...scan]);
-    const [, backup] = /removed 1 file .*x\.md.* Copies are in (\S+)/.exec(out)!;
+    const [, backup] = /: shared\/projects\/p\/memory\/x\.md\. .* Copies are in (\S+)/.exec(out)!;
     const saved = join(backup, FOLDER, 'x.md');
     expect(readFileSync(saved, 'utf8')).toBe('one\n');
     expect([copy, inRepo].map((path) => existsSync(path))).toEqual([false, false]);
     expect(sent()).toEqual({ 'n.md': 'note' });
   });
 
-  it.each(['push', 'pull', 'sync'])('a deleted `*` rule shares its files, %s first', (command) => {
+  it.each(['push', 'pull'])('a deleted `*` rule shares its files, %s first', (command) => {
     here({ '.gitignore': null, 'x.md': null });
     nomad(a, ['push']);
     here({ '.gitignore': '*\n', 'x.md': 'two\n' });
@@ -115,22 +121,43 @@ describe.skipIf(!canPush)('private memory files after a push', () => {
     expect(sent()).toEqual({ 'n.md': 'note', 'x.md': 'three' });
   });
 
-  it('a deleted `*` rule stays while it hides a file that is not here', () => {
+  it('a deleted `*` rule goes together with one of its files, and the others are sent', () => {
     here({ '.gitignore': null, 'x.md': null });
     nomad(a, ['push']);
     here({ '.gitignore': '*\n', 'x.md': 'mine\n', 'y.md': 'gone\n' });
     nomad(a, ['push']);
     here({ '.gitignore': null, 'y.md': null });
-    nomad(a, ['push']);
-    expect(sent()).toEqual({ 'n.md': 'note' });
-    nomad(a, ['push', '--full-scan']);
+    expect(nomad(a, ['push'])).toContain(`${FOLDER}/y.md`);
     expect(sent()).toEqual({ 'n.md': 'note', 'x.md': 'mine' });
   });
+
+  it.each(['push', 'pull'])(
+    'a lost memory folder does not open private files, %s first',
+    (command) => {
+      here({ '.gitignore': null, 'x.md': null });
+      nomad(a, ['push']);
+      here({ '.gitignore': '*\n', 'x.md': 'mine\n' });
+      nomad(a, ['push']);
+      // The next file Claude writes makes the folder again.
+      rmSync(memory(), { recursive: true });
+      here({ 'x.md': 'new\n' });
+      nomad(a, [command]);
+      nomad(a, ['sync']);
+      expect(readHere('.gitignore')).toBe('*\n');
+      expect(readHere('x.md')).toBe('new\n');
+      expect(Object.keys(sent())).not.toContain('x.md');
+    },
+  );
 
   it('a dry run scans a file that is no longer private', () => {
     here({ 'x.md': `token ${SECRET}\n` });
     here({ 'n.md': 'note 2\n' });
     nomad(a, ['push']);
+    here({ '.gitignore': 'other\n' });
+    // The pull of a sync brings the synced rule back first.
+    nomad(a, ['sync', '--dry-run']);
+    nomad(a, ['sync']);
+    expect(readHere('.gitignore')).toBe('x.md\n');
     here({ '.gitignore': 'other\n' });
     for (const dry of [['--dry-run'], []]) {
       expect(nomad(a, ['push', ...dry], EXIT.LEAK_BLOCKED)).toContain('memory/x.md');

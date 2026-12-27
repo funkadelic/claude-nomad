@@ -50,6 +50,7 @@ export const MINUTES: Record<string, number> = {
   'src/integration/first-push.test.ts': 0.8,
   'src/commands/private-staged.test.ts': 0.8,
   'src/integration/push-saves-hand-edits.test.ts': 0.8,
+  'src/sync/remap.own.test.ts': 0.8,
 };
 /** Average of all other files. */
 const OTHER = 0.07;

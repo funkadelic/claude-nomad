@@ -382,7 +382,7 @@ async function pushSteps(
   const mapPath = join(repo, 'path-map.json');
   // Nothing is copied yet, so the message for a dry run is right.
   const loaded = copyStep('sessions', true, () =>
-    loadSelectionForPush(mapPath, old, scannerVersion, configHash, fullScan),
+    loadSelectionForPush(mapPath, old, scannerVersion, configHash, fullScan, opts.isPulledFirst),
   );
   const { map, selection, deleted, lost, newManifest, isLinked } = loaded;
   // Collision-resistant ts for the snapshots of repo-side state below.
@@ -415,7 +415,7 @@ async function pushSteps(
   const remap = withSpinner('Syncing sessions', () =>
     copyStep('sessions', dryRun, () => remapPush(ts, { dryRun, selection, deleted, old, synced })),
   );
-  reportOrphans(loaded.orphans, ts, opts);
+  reportOrphans(loaded.orphans, ts, dryRun);
   // remapExtrasPush lands between remapPush and findGitlinks so the
   // produced `shared/extras/<logical>/<dirname>/` paths are visible to
   // both the gitlink walk and the downstream allow-list classification.
