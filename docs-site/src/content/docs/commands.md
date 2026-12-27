@@ -464,8 +464,8 @@ rule can also come from another machine, but in `.planning` your own `.gitignore
 one. If a pull changes a `.gitignore` that you already have, the push after it takes the file out.
 Nomad first saves the version you staged, any copy without an identical file here, and a staged
 version that is the last one, and names those files. A pull can still put an older version from the
-sync repo folder over a file you edited in a skill or a project's `.claude`. Your edit is then in the
-backup folder of that pull, but no message names it. Memory files are safe from this.
+sync repo folder over a file you edited in a skill or a project's `.claude`. Pull then
+names the file and the backup folder with your edit. Memory files are safe from this.
 
 To share such a file, edit the rule that hides it, then push. If the rule is another machine's, run
 `nomad pull` first. In `.planning`, deleting the `.gitignore` is not enough, as the one in the sync
