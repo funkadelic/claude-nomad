@@ -60,10 +60,10 @@ repo does not have is removed, even if you only just added it. A new skill of yo
 folder, stays. Pull saves what was there in `~/.cache/claude-nomad/backup/<timestamp>/` first. To
 keep your changes, push before you pull.
 
-Pull warns about each `.claude` file that has other content in the sync repo. It also names the files
+Pull warns about each `.claude` file whose content differs from the sync repo. It also names the files
 in skills and `.claude` that it replaced or removed although you had changed them here and never sent
-the change, even if it then stops because of an error. It [does not
-name](/claude-nomad/when-copies-differ/#what-nomad-does-not-name) every other file.
+the change, even if it then stops because of an error. [Some files go
+unnamed](/claude-nomad/when-copies-differ/#what-nomad-does-not-name).
 
 When another machine deleted a whole skill or everything in a project's `.claude`, and you pushed
 before pulling, pull names up to ten of the files it removes and counts the rest. If you changed or
