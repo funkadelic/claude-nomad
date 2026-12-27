@@ -232,7 +232,8 @@ secrets that gitleaks does not see, in the same way as [`nomad redact`](#nomad-r
 one, push carries out none of your choices, stops with exit code 5 and names the file and line. It
 does so every time until you remove the copy. If the secret is not a real one, run the `nomad allow`
 command that push prints instead. Drop session is no way around this: when the copy is in another
-file, the push then sends it. **Copies in other encodings are not found, so replace every real secret
+file, the push then sends it. Only a copy in a dropped session does not stop the push, if no other
+file has the secret to redact. **Copies in other encodings are not found, so replace every real secret
 that nomad finds with a new one.**
 
 After Redact it searches the files once more for plain copies. That finds one only if a file changed
