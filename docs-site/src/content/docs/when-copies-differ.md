@@ -1,0 +1,88 @@
+---
+title: When copies differ
+description: What nomad push and nomad pull do when a file is not the same on two of your machines.
+---
+
+Your machines share files through the **sync repo**, your private Git repo. A push sends files from
+this machine to it, and a pull brings files from it to this machine. This page shows what happens
+when a file changed, or is gone, on one of them.
+
+## Table of contents
+
+- [The habit to follow](#the-habit-to-follow)
+- [How nomad decides](#how-nomad-decides)
+- [What push and pull do](#what-push-and-pull-do)
+- [What nomad does not name](#what-nomad-does-not-name)
+
+## The habit to follow
+
+1. **Update nomad on every machine.** An older version can send its old copies over newer ones.
+2. **Pull before you start work, and push when you stop.** If you already edited a skill, a project's
+   `.claude` or a memory note, push first. A pull puts the synced version back, even if no other
+   machine changed the file. Also push first if you continued a session on two machines.
+3. **If a pull fails, fix what the message names and pull again.** Until a pull finishes, some files
+   here can be old. Push leaves out files it is not sure about.
+
+## How nomad decides
+
+| Question | How nomad decides | Good to know |
+| -------- | ----------------- | ------------ |
+| Who changed the file? | It remembers the version this machine last had in sync. | Without that record, as after a new install, push can [send an old copy](/claude-nomad/faq/#i-have-local-changes-to-push-and-remote-changes-to-pull-what-order-do-i-run-them-in). It names the newer file it replaced. |
+| Is a missing file really deleted? | Push deletes a file only if this machine had it at its last sync. | If nomad is not sure, or [nothing is left in the folder](/claude-nomad/commands/#when-nothing-is-left-in-a-folder), the file stays in the sync repo. |
+| Was it meant to be shared? | A file that a `.gitignore` hides stays on this machine, also when another machine removes that rule. Files named like a credential, such as `.env`, are never sent. | See [private files](/claude-nomad/commands/#private-files-in-shared-folders) for the exceptions and how to share one. |
+| Is a secret really gone? | Push scans what it sends, and sends nothing if the scan finds a secret. | The scan can miss a secret, and one that was sent before stays in the Git history. [Replace every real secret](/claude-nomad/recovery/) with a new one at its provider. |
+| Is it a real file or a link? | Push sends a link as a link, not the file it leads to. | In `.planning`, push does not send a link that took the place of a synced file, and names it. |
+
+## What push and pull do
+
+"Project files" are the ones you [chose to sync](/claude-nomad/how-it-works/#path-remapping) for a
+project. Before a pull replaces or removes a file, it saves yours in
+`~/.cache/claude-nomad/backup/<timestamp>/`. The exception is shared folders on macOS, Linux and WSL2:
+they are links into the sync repo, so the old version is in its Git history. So is a version that a
+push replaces.
+
+| File type | Only another machine changed it | Both changed it | Deleted here | Deleted on another machine |
+| --------- | ------------------------------- | --------------- | ------------ | -------------------------- |
+| Sessions | Push leaves it alone. Pull takes it. | Push sends yours and names it. Pull replaces yours. | Push deletes it. Other machines keep their copy. | Yours stays. Push sends it again only if you change it (1). |
+| Memory notes | Same as sessions. | Same as sessions. | Same as sessions. | Same as sessions. |
+| Your own skills | Push leaves it alone. Pull takes it. | Push sends yours and names it (2). Pull replaces yours. | Push deletes it. Other machines delete it when they pull. | Pull removes it, even if you edited it. Push sends it again if you edited it. |
+| Project files: `.claude` | Same as skills. | Push sends yours and names it. Pull replaces yours. | Same as skills. | Same as skills. |
+| Project files: `.planning` | Push leaves it alone. Pull takes it and names it. | Push sends yours and names it. Pull keeps yours. | Push does not delete it. Pull brings it back. | Nothing changes here (3). |
+| Project files: root `CLAUDE.md` | Same as `.planning`. | Same as `.planning`. | Same as `.planning`. | Nothing changes here. |
+| Shared folders on macOS, Linux and WSL2 | Push and pull both take it. | Push and pull stop (4). | Push deletes it. Other machines delete it when they pull or push. | Pull and push remove it. If you edited it, they stop (4). |
+| Shared folders on native Windows | Push leaves it alone. Pull takes it. | Push sends yours and names it. Pull stops (4). | Push deletes it. Other machines delete it when they pull. | Pull removes it. If you edited it, push sends yours and pull stops (4). |
+
+Shared folders are `commands/`, `rules/` and your own `sharedDirs` in `~/.claude/`. The file
+`~/.claude/CLAUDE.md` works the same way, but you cannot delete it like this: the next pull brings it
+back.
+
+1. A push with `--full-scan`, or without a record of the last push, also sends it again.
+2. If you or the other machine removed files from the skill, nomad
+   [handles it as a whole](/claude-nomad/commands/#skills-project-claude-and-shared-config).
+3. To delete a `.planning` file everywhere, delete it
+   [in the sync repo](/claude-nomad/how-it-works/#path-remapping) too. A pull then removes it, unless
+   you edited it.
+4. This happens when both changed the same lines. Edits in different places of a file are combined.
+   Follow the message, or see
+   [the steps in the FAQ](/claude-nomad/faq/#state-3-conflicted-autostash-pop).
+
+More cases:
+
+- **A session only grew here since its last push:** a pull keeps yours.
+- **You deleted a file and pull before you push:** it comes back, except in shared folders.
+- **You deleted a file that another machine changed:** push keeps the other version, and the next pull
+  brings it here. In shared folders on macOS, Linux and WSL2, push and pull stop (4). On native
+  Windows, pull stops if you did not push first, and otherwise the file stays gone here.
+
+## What nomad does not name
+
+Push names the first ten files it replaced and counts the rest. Pull is less complete. It says
+nothing when it:
+
+- replaces a session, a memory note or a file in a skill
+- removes a file from a skill or a project's `.claude` because the sync repo does not have it, even
+  if you only just added it (it does name a whole skill it removes if you had changes in it)
+- leaves out a root `CLAUDE.md` that is a link in the sync repo
+
+`nomad pull --dry-run` does not show these either. It lists each project and skill, also when nothing
+in it changed. If something is missing after a pull, look in the newest backup folder.
