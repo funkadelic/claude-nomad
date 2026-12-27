@@ -99,10 +99,10 @@ If a shard gets close to the time limit:
    list names the total, so change them all: `1/4` becomes `1/5`, and so on.
 
 [`.github/workflows/macos.yml`](.github/workflows/macos.yml) runs the suite on macOS after each push
-to `main`, not on pull requests, as free macOS runners can be hard to get. If your change affects
-how nomad handles file names, links or paths, start it by hand for your branch: macOS ignores upper
-and lower case, and takes both ways to write an accented letter for one name. Before you merge a
-release PR, check that the last run on `main` that was not skipped passed.
+to `main` that changes more than docs, not on pull requests, as free macOS runners can be hard to
+get. If your change affects how nomad handles file names, links or paths, start it by hand for your
+branch: macOS ignores upper and lower case, and takes both ways to write an accented letter for one
+name. Before you merge a release PR, check that the last run on `main` passed.
 
 If slow tests time out at random, lower `maxWorkers` for the `subprocess` project in
 [`vitest.config.ts`](vitest.config.ts).
