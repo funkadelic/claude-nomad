@@ -134,6 +134,14 @@ export function reportReplaced(files: string[], ts: string): void {
   );
 }
 
+/** Say that a pull could not tell which files in `folder` had changes never sent. */
+export function reportUnchecked(folder: string, ts: string): void {
+  warn(
+    `could not check ${escapeUnsafe(folder)} for changes that were never sent, so this pull may have removed or replaced some without naming them. ` +
+      `Copies are in ${escapeUnsafe(join(backupBase(), ts))}`,
+  );
+}
+
 /**
  * Tell the user which `.planning` and root files a pull updated or removed here.
  *

@@ -5,6 +5,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -14,7 +15,8 @@ import { join, relative } from 'node:path';
 
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-import { g } from '../test-support/git.ts';
+import type { Manifest } from './manifest.ts';
+import { g, gitOut } from '../test-support/git.ts';
 import { applyFiles, isThere, makeSyncedWorld, type SyncedWorld } from '../test-support/synced.ts';
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
@@ -46,7 +48,7 @@ const recordFile = (): string => {
 
 /** The files a pull names as removed or replaced, each after a look at its backup. */
 function named(): string[] {
-  const lines = said.filter((line) => line.includes('removed or replaced'));
+  const lines = said.filter((line) => /removed or replaced \d/.test(line));
   return lines.flatMap((line) => {
     const [, count, list, folder] =
       /replaced (\d+) files? with changes here that were never sent: (.*)\. Copies are in (.*)\. To keep/.exec(
@@ -245,10 +247,82 @@ onPosix('does not name files behind a linked .claude, which stay', async () => {
   expect(named()).toEqual([]);
 });
 
-it('names nothing when the sync repo cannot be read, as any file may be an edit then', async () => {
+/** The warnings that a folder could not be checked. */
+const unchecked = (): string[] =>
+  said.filter((line) => line.includes('for changes that were never'));
+
+it('says once that it cannot tell when the sync repo cannot be read', async () => {
   g(['branch', '--unset-upstream'], w.repo);
+  writeFileSync(join(skills, 'x', 'a.md'), 'mine\n');
   const { readForPull } = await import('./synced-state.ts');
-  const { skillsRoot } = await import('./skills-sync.ts');
-  const { findUnsent } = await import('./synced-unsent.ts');
-  expect(findUnsent(skillsRoot(), readForPull(w.repo))).toEqual({ skills: [], files: [] });
+  const { syncSkillsPull } = await import('./skills-sync.ts');
+  const synced = readForPull(w.repo);
+  said = [];
+  syncSkillsPull('ts', undefined, synced);
+  const backup = join(w.home, '.cache', 'claude-nomad', 'backup', 'ts');
+  expect(readFileSync(join(skills, 'x', 'a.md'), 'utf8')).toBe('a.md\n');
+  expect(readFileSync(join(backup, 'skills', 'x', 'a.md'), 'utf8')).toBe('mine\n');
+  expect(unchecked()).toHaveLength(1);
+  expect(unchecked()[0]).toContain(`could not check ${skills} for`);
+  expect(unchecked()[0]).toContain(`Copies are in ${backup}`);
+  expect(named()).toEqual([]);
+});
+
+onPosix('says that it cannot tell when the synced folder is below a link', async () => {
+  writeFileSync(join(claude, 'commands', 'a.md'), 'mine\n');
+  w.upstreamEdit((clone) => {
+    renameSync(join(clone, 'shared/extras/p'), join(clone, 'shared/extras/real'));
+    rmSync(join(clone, 'shared/extras/real/.claude/commands/a.md'));
+    symlinkSync('real', join(clone, 'shared/extras/p'));
+  });
+  await pull();
+  expect(isThere(join(claude, 'commands', 'a.md'))).toBe(false);
+  expect(unchecked()).toHaveLength(1);
+  expect(unchecked()[0]).toContain(`could not check ${claude} for`);
+});
+
+it('does not name an unedited file after its project was renamed in the sync repo', async () => {
+  g(['config', 'core.autocrlf', 'true'], w.repo);
+  w.upstream({ [`${CLAUDE}/commands/crlf.md`]: 'x\n' });
+  await pull();
+  const crlf = join(claude, 'commands', 'crlf.md');
+  expect(readFileSync(crlf, 'utf8')).toBe('x\r\n');
+  writeFileSync(join(claude, 'commands', 'b.md'), 'mine\n');
+  // A version that an earlier pull left here on purpose.
+  const left = join(claude, 'commands', 'c.md');
+  writeFileSync(left, 'left\n');
+  const record = JSON.parse(readFileSync(recordFile(), 'utf8')) as Manifest;
+  const key = Object.keys(record.files).find((k) => k.endsWith(left))!;
+  record.files[key].mine = `100644 ${gitOut(['hash-object', '--no-filters', left], w.repo)}`;
+  writeFileSync(recordFile(), JSON.stringify(record));
+  w.upstreamEdit((clone) => {
+    renameSync(join(clone, 'shared/extras/p'), join(clone, 'shared/extras/q'));
+    const map = { projects: { q: { 'test-host': w.proj } }, extras: { q: ['.claude'] } };
+    writeFileSync(join(clone, 'path-map.json'), JSON.stringify(map));
+    for (const name of ['a.md', 'b.md', 'c.md', 'crlf.md']) {
+      rmSync(join(clone, 'shared/extras/q/.claude/commands', name));
+    }
+  });
+  await pull();
+  expect([join(claude, 'commands', 'a.md'), left, crlf].filter(isThere)).toEqual([]);
+  expect(named()).toEqual(['proj/.claude/commands/b.md']);
+});
+
+it('asks git about all files at once, and one by one only if a file cannot be read', async () => {
+  g(['config', 'core.autocrlf', 'true'], w.repo);
+  const files = ['a.md', 'b.md', 'c.md', 'd.md', 'e.md'].map((name) => {
+    const abs = join(skills, 'x', name);
+    writeFileSync(abs, `${name}\r\n`);
+    return { abs, repoPath: `${SKILLS}/x/${name}` };
+  });
+  const { readForPull } = await import('./synced-state.ts');
+  const { wereSynced } = await import('./extras/replaced.ts');
+  const synced = readForPull(w.repo);
+  const trace = join(tmp, 'trace');
+  vi.stubEnv('GIT_TRACE', trace);
+  expect(wereSynced(synced, files, SKILLS).size).toBe(5);
+  expect(readFileSync(trace, 'utf8').match(/built-in: git check-attr/g)).toHaveLength(1);
+  // No path can have a NUL, so this one cannot be looked up.
+  const bad = { abs: 'a\0b', repoPath: `${SKILLS}/x/a.md` };
+  expect([...wereSynced(synced, [bad, files[0]], SKILLS)]).toEqual([files[0].abs]);
 });

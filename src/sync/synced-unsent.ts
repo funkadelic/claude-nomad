@@ -3,21 +3,34 @@
 import { join } from 'node:path';
 
 import { attempt, wereSynced } from './extras/replaced.ts';
-import { isCache, isChangedHere, type SyncedRow } from './synced-decide.ts';
+import { contentOf, isCache, isChangedHere, type SyncedRow } from './synced-decide.ts';
 import { planFiles } from './synced-files.ts';
-import { reportRemovals, reportReplaced } from './synced-report.ts';
+import { reportRemovals, reportReplaced, reportUnchecked } from './synced-report.ts';
 import { hasRealFolder, type SyncedRoot } from './synced-roots.ts';
 import { idsOnDisk, type SyncedState } from './synced-state.ts';
 
 /** Changes never sent: the changed files of each skill the pull removes, and all other files. */
 type Unsent = { skills: string[][]; files: SyncedRow[] };
 
-/** Find what a pull may change. Only for a message, so a folder that cannot be read has nothing. */
-export function findUnsent(root: SyncedRoot, state: SyncedState): Unsent {
-  const none = { skills: [], files: [] };
-  if (state.isFailed) return none;
-  return attempt(() => {
-    if (!hasRealFolder(root)) return none;
+/**
+ * The recorded blobs of `rows`, by repo path. Goes by the local path, as the record has another repo
+ * path after a project was renamed in the sync repo.
+ */
+function recordedBlobs(state: SyncedState, rows: SyncedRow[]): [string, string][] {
+  const repoPaths = new Map(rows.map((r) => [r.abs, r.repoPath]));
+  return Object.entries(state.record ?? {}).flatMap(([key, entry]): [string, string][] => {
+    const repoPath = repoPaths.get(key.split('\0')[1]);
+    // `String`, as the record is a file that can be damaged.
+    const blob = contentOf(String(entry?.mine ?? entry?.hash));
+    return repoPath === undefined || blob === undefined ? [] : [[repoPath, blob]];
+  });
+}
+
+/** Find what a pull may change, or `undefined` when that cannot be told. Never throws. */
+export function findUnsent(root: SyncedRoot, state: SyncedState): Unsent | undefined {
+  return attempt((): Unsent | undefined => {
+    if (!hasRealFolder(root)) return { skills: [], files: [] };
+    if (state.isFailed) return undefined;
     const { rows, resent, added, dropped, ignored, linked } = planFiles(root, state, true);
     const skills = [...resent, ...added, ...dropped];
     const skip = new Set([...skills.flat(), ...ignored, ...linked]);
@@ -29,17 +42,30 @@ export function findUnsent(root: SyncedRoot, state: SyncedState): Unsent {
         !skip.has(r.rel) &&
         !state.announced.has(r.abs),
     );
-    const old = wereSynced(state, changed, root.repo);
+    const old = wereSynced(state, changed, root.repo, recordedBlobs(state, changed));
     return {
       skills: skills.map((files) => files.map((rel) => join(root.local, rel))),
       files: changed.filter((r) => !old.has(r.abs)),
     };
-  }, none);
+  }, undefined);
+}
+
+/** Name those of the changes that are no longer here. Never throws. */
+function reportLost(state: SyncedState, { skills, files }: Unsent, ts: string): void {
+  // A path that now leads nowhere has lost its file too.
+  const idOf = (r: SyncedRow): string | undefined =>
+    attempt(() => idsOnDisk(state, [{ ...r, wanted: [] }])[0][0], undefined);
+  reportRemovals(skills, ts);
+  reportReplaced(
+    files.filter((r) => idOf(r) !== r.ids[0]).map((r) => r.abs),
+    ts,
+  );
 }
 
 /**
  * Run the pull step `copy` for one folder, which has a backup by now. Then name the changes it
- * removed or replaced, also when it failed: no later pull can. What it throws goes on to the caller.
+ * removed or replaced, or say that nobody can tell. Also when it failed, as no later pull can. What
+ * it throws goes on to the caller.
  */
 export function namingUnsent(
   root: SyncedRoot,
@@ -47,17 +73,11 @@ export function namingUnsent(
   ts: string,
   copy: () => void,
 ): void {
-  const { skills, files } = findUnsent(root, state);
+  const unsent = findUnsent(root, state);
   try {
     copy();
   } finally {
-    // Nothing here may throw. A path that now leads nowhere has lost its file too.
-    const idOf = (r: SyncedRow): string | undefined =>
-      attempt(() => idsOnDisk(state, [{ ...r, wanted: [] }])[0][0], undefined);
-    reportRemovals(skills, ts);
-    reportReplaced(
-      files.filter((r) => idOf(r) !== r.ids[0]).map((r) => r.abs),
-      ts,
-    );
+    if (unsent === undefined) reportUnchecked(root.local, ts);
+    else reportLost(state, unsent, ts);
   }
 }
