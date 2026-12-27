@@ -449,14 +449,15 @@ folder:
   that ends with `/` stands for a whole folder.
 - **To keep a file private without the message,** add a rule for it to a `.gitignore` again.
 
-A push that stops, for example on a secret, leaves its new files staged in the sync repo. If an ignore
-rule hides one of them after that, the next push, pull or sync takes it out again and does not send
-it. The same goes for a new file you staged there yourself, also with `git add -f`. The rule can also
-come from another machine, but in `.planning` your own `.gitignore` counts if you have one. If a pull
-changes a `.gitignore` that you already have, the push after it takes the file out. Nomad first
-saves the version you staged, any copy without an identical file here, and a staged version that is the last one, and names those files. A
-pull can still put an older version from the sync repo folder over a file you edited, such as a memory
-file. Your edit is then in the backup folder of that pull, but no message names it.
+A push that stops, for example on a secret, leaves its new files staged in the sync repo. If an
+ignore rule hides one of them after that, the next push, pull or sync takes it out again and does
+not send it. The same goes for a new file you staged there yourself, also with `git add -f`. The
+rule can also come from another machine, but in `.planning` your own `.gitignore` counts if you have
+one. If a pull changes a `.gitignore` that you already have, the push after it takes the file out.
+Nomad first saves the version you staged, any copy without an identical file here, and a staged
+version that is the last one, and names those files. A pull can still put an older version from the
+sync repo folder over a file you edited, such as a memory file. Your edit is then in the backup
+folder of that pull, but no message names it.
 
 To share such a file, edit the rule that hides it, then push. If the rule is another machine's, run
 `nomad pull` first. In `.planning`, deleting the `.gitignore` is not enough, as the one in the sync
