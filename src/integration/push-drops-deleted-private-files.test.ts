@@ -122,14 +122,17 @@ describe.skipIf(!canPush)('a private .planning file that is deleted here with it
       expect(sent()).toEqual([`${PLANNING}/.gitignore`, `${PLANNING}/open.md`]);
     });
 
-    it('does not come back after a dry run took in the removal of its rule', () => {
-      here({ 'n.private': null });
-      pushUpstreamChange(origin, tmp, `${PLANNING}/.gitignore`, '*.log\nown/\n', 'rule');
-      nomad(a, ['pull', '--dry-run']);
-      expect(isCopied()).toBe(true);
-      expect(nomad(a, ['pull'])).toContain(`sync repo folder: ${COPY}. This machine`);
-      expect([existsSync(join(dir(), 'n.private')), isCopied()]).toEqual([false, false]);
-    });
+    it.each([['pull'], ['push']])(
+      'is removed by %s after a dry run took in the end of its rule',
+      (cmd) => {
+        here({ 'n.private': null });
+        pushUpstreamChange(origin, tmp, `${PLANNING}/.gitignore`, '*.log\nown/\n', 'rule');
+        nomad(a, ['pull', '--dry-run']);
+        expect(isCopied()).toBe(true);
+        expect(nomad(a, [cmd])).toContain(`sync repo folder: ${COPY}. This machine`);
+        expect([existsSync(join(dir(), 'n.private')), isCopied()]).toEqual([false, false]);
+      },
+    );
 
     it('is only named by a dry run, once', () => {
       here({ '.gitignore': '*.log\nown/\n', 'n.private': null });

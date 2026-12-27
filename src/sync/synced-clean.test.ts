@@ -438,6 +438,13 @@ describe('a copy of a private .planning file', () => {
     expect(dropHiddenCopies(w.repo, 'ts', { dryRun: true })).toEqual([]);
     expect(() => dropLeftCopies(w.repo, left, 'ts')).toThrow('could not parse path-map.json');
     expect([copies(), out]).toEqual([[true, true], []]);
+    applyFiles(w.repo, { 'path-map.json': map(['.planning']) });
+    dropLeftCopies(w.repo, left, 'ts');
+    expect([copies(), saved('b.private', PLANNING)]).toEqual([[false, false], 'old\n']);
+    expect(out).toHaveLength(1);
+    expect(out[0]).toContain(`keeps private from the sync repo folder: ${PLANNING}/b.private. `);
+    applyFiles(inRepo('.', PLANNING), files);
+    applyFiles(w.repo, { 'path-map.json': '{' });
     applyFiles(inRepo(), { ...HIDES, 'x/a.json': '1\n' });
     await expect(drop()).rejects.toThrow('could not parse path-map.json');
     expect(copies()).toEqual([true, true]);

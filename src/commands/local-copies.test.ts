@@ -970,6 +970,22 @@ it('holds by a rule here only what nobody has shared, and frees an older line fo
   expect(await held()).toEqual([]);
 });
 
+it('holds what a .gitignore in a clash hides, and nothing else, until the clash is over', async () => {
+  setUp('');
+  hideHere();
+  const planning = `${EXTRAS}/.planning`;
+  applyFiles(w.proj, { '.planning/n/.gitignore': '*\n', '.planning/n/x.md': 'x\n' });
+  // Push keeps this copy.
+  applyFiles(w.repo, { [`${planning}/n/.gitignore`]: '*\n' });
+  const clash = holdWhile({ [`${planning}/n/.gitignore`]: '*.log\n' });
+  await expect(clash).rejects.toThrow('a private file here');
+  const lines = ['x.md', '.gitignore'].map((name) => `${planning}/n/${name}`);
+  expect(await held()).toEqual(lines);
+  const { heldPlanning } = await import('./held-files.ts');
+  applyFiles(w.repo, { '.git/info/nomad-private': [...lines, 'shared/skills/x/'].join('\n') });
+  expect([heldPlanning(w.repo, false), heldPlanning(w.repo, true)]).toEqual([lines, []]);
+});
+
 it('takes a file a rule here still hides off the list, also in a renamed project', async () => {
   setUp('');
   hideHere();
