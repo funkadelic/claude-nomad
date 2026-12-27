@@ -46,7 +46,7 @@ push replaces.
 | Sessions | Push leaves it alone. Pull takes it. | Push sends yours and names it. Pull replaces yours. | Push deletes it. Other machines keep their copy. | Yours stays. Push sends it again only if you change it (1). |
 | Memory notes | Same as sessions. | Same as sessions. | Same as sessions. | Same as sessions. |
 | Your own skills | Push leaves it alone. Pull takes it. | Push sends yours and names it (2). Pull replaces yours. | Push deletes it. Other machines delete it when they pull. | Pull removes it, even if you edited it. Push sends it again if you edited it. |
-| Project files: `.claude` | Same as skills. | Push sends yours and names it. Pull replaces yours. | Same as skills. | Same as skills. |
+| Project files: `.claude` | Same as skills. | Push sends yours and names it (2). Pull replaces yours. | Same as skills. | Same as skills. |
 | Project files: `.planning` | Push leaves it alone. Pull takes it and names it. | Push sends yours and names it. Pull keeps yours. | Push does not delete it. Pull brings it back. | Nothing changes here (3). |
 | Project files: root `CLAUDE.md` | Same as `.planning`. | Same as `.planning`. | Same as `.planning`. | Nothing changes here. |
 | Shared folders on macOS, Linux and WSL2 | Push and pull both take it. | Push and pull stop (4). | Push deletes it. Other machines delete it when they pull or push. | Pull and push remove it. If you edited it, they stop (4). |
@@ -57,7 +57,7 @@ Shared folders are `commands/`, `rules/` and your own `sharedDirs` in `~/.claude
 back.
 
 1. A push with `--full-scan`, or without a record of the last push, also sends it again.
-2. If you or the other machine removed files from the skill, nomad
+2. If you or the other machine removed files from a skill, also one in `.claude/skills/`, nomad
    [handles it as a whole](/claude-nomad/commands/#skills-project-claude-and-shared-config).
 3. To delete a `.planning` file everywhere, delete it
    [in the sync repo](/claude-nomad/how-it-works/#path-remapping) too. A pull then removes it, unless

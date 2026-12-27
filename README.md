@@ -437,6 +437,8 @@ What this means for you:
 
 - [How it works](https://funkadelic.github.io/claude-nomad/how-it-works/): path remapping, settings
   merge, what syncs and what doesn't
+- [When copies differ](https://funkadelic.github.io/claude-nomad/when-copies-differ/): what push and
+  pull do when a file is not the same on two machines
 - [GSD-aware sync](https://funkadelic.github.io/claude-nomad/gsd-aware-sync/): what nomad does for
   GSD users out of the box
 - [Setup and migration](https://funkadelic.github.io/claude-nomad/quickstart/): full setup
