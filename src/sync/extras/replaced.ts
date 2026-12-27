@@ -10,7 +10,7 @@ import { join, relative, sep } from 'node:path';
 import { lexists } from '../../core/fs-presence.ts';
 import { eachExtrasTarget, extrasDenySet, loadValidatedExtras, type ExtrasTarget } from './core.ts';
 import type { ManifestEntry } from '../manifest.ts';
-import { looseKey } from '../remap.head.ts';
+import { isOneFile, looseKey } from '../remap.head.ts';
 import { parentsOf } from '../remap.mirror.ts';
 import { contentOf } from '../synced-decide.ts';
 import { blobsEver, sentFromHere } from '../synced-history.ts';
@@ -86,11 +86,19 @@ export function pairsOf(state: SyncedState, target: ExtrasTarget): Pair[] {
 
 /**
  * The files of one extra that the record has and the upstream commit does not. One that is there in
- * another case or accent form was only renamed.
+ * another case or accent form was only renamed, if a disk here takes both names for one file.
  */
 export function gonePairs(state: SyncedState, target: ExtrasTarget): Pair[] {
   const root = rootOf(target);
-  const upstream = new Set(treeFiles(root, state).map(looseKey));
+  const upstream = Map.groupBy(treeFiles(root, state), looseKey);
+  const isThere = (rel: string): boolean =>
+    (upstream.get(looseKey(rel)) ?? []).some(
+      (name) =>
+        name === rel ||
+        [root.local, join(state.repo, root.repo)].some((dir) =>
+          isOneFile(join(dir, rel), join(dir, name)),
+        ),
+    );
   const keys = Object.keys(state.record ?? {}).filter((key) => isIn(root, key));
   const rels = keys.flatMap((key) => {
     const rel = key
@@ -102,7 +110,7 @@ export function gonePairs(state: SyncedState, target: ExtrasTarget): Pair[] {
     const isPlain =
       (rel !== '' || target.dirname !== '.planning') && relative(root.local, abs) === rel;
     const isOwn = isPlain && key === recordKey({ repoPath: repoPathOf(root, rel), abs });
-    return isOwn && !upstream.has(looseKey(rel)) ? [rel] : [];
+    return isOwn && !isThere(rel) ? [rel] : [];
   });
   return toPairs(state, root, rels);
 }

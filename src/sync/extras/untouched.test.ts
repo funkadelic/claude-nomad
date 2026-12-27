@@ -2,6 +2,7 @@
 import {
   chmodSync,
   existsSync,
+  linkSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -31,6 +32,8 @@ import type { SyncedState } from '../synced-state.ts';
 const isWin = process.platform === 'win32';
 const EXTRAS = 'shared/extras/p';
 const BOTH = ['.planning/x.md', 'CLAUDE.md'];
+/** Name of a file a stopped pull leaves in `.planning`. */
+const LEFTOVER = '.nomad-link.01234567-89ab-4cde-8f01-23456789abcd';
 
 let tmp: string;
 let w: SyncedWorld;
@@ -509,14 +512,15 @@ describe('a push of files nobody edited here', () => {
       const { readPathMap } = await import('../../core/utils.json.ts');
       const map = readPathMap(join(w.repo, 'path-map.json'));
       expect(previewPushLeaks(map).verdictRow).toContain('nothing to scan');
-      here({ 'CLAUDE.md': 'edit\n', '.planning/y.md.nomad-tmp': 'half' });
+      const others = [`.planning/${LEFTOVER}`, '.planning/y.md.nomad-tmp'];
+      here({ 'CLAUDE.md': 'edit\n', [others[0]]: 'half', [others[1]]: 'mine' });
       let seen: boolean[] = [];
       scan.mockImplementation((tree) => {
-        seen = [...BOTH, '.planning/y.md.nomad-tmp'].map((f) => existsSync(join(tree, EXTRAS, f)));
+        seen = [...BOTH, ...others].map((f) => existsSync(join(tree, EXTRAS, f)));
         return [];
       });
       previewPushLeaks(map);
-      expect(seen).toEqual([false, true, false]);
+      expect(seen).toEqual([false, true, false, true]);
     } finally {
       vi.doUnmock('../../commands/push/gitleaks.ts');
     }
@@ -673,12 +677,68 @@ describe('a file another machine deleted from .planning', () => {
     expect(read(`.planning/${after}`)).toBe('2\n');
   });
 
-  it('is not one that was only renamed by case, nor one the record names in another form', async () => {
-    here({ '.planning/state.md': '1\n', 'keep.md': 'k\n' });
+  it('is one that was renamed by case only where the disk keeps case apart', async () => {
+    here({ '.planning/state.md': '1\n' });
     await push();
     theirs({ '.planning/state.md': null });
     theirs({ '.planning/STATE.md': '1\n' });
     w.rebase();
+    const { readSynced } = await import('../synced-state.ts');
+    const { gonePairs } = await import('./replaced.ts');
+    const target = { logical: 'p', localRoot: w.proj, dirname: '.planning' };
+    const gone = (): string[] => gonePairs(readSynced(w.repo), target).map((p) => p.rel);
+    const [local, synced] = [w.proj, join(w.repo, EXTRAS)].map((d) => join(d, '.planning'));
+    if (isThere(join(local, 'STATE.md'))) {
+      expect(gone()).toEqual([]);
+      return;
+    }
+    expect(gone()).toEqual(['state.md']);
+    // Two names of one file, as on a disk that ignores case: the project's, then the sync repo's.
+    linkSync(join(local, 'state.md'), join(local, 'STATE.md'));
+    expect(gone()).toEqual([]);
+    rmSync(join(local, 'STATE.md'));
+    linkSync(join(synced, 'STATE.md'), join(synced, 'state.md'));
+    expect(gone()).toEqual([]);
+    rmSync(join(synced, 'state.md'));
+    expect(await push()).toMatchObject({ left: 1 });
+    await pull();
+    await push();
+    expect(w.inOrigin(EXTRAS)).toEqual({ '.planning/STATE.md': '1' });
+  });
+
+  it('is removed each time it is deleted, also when the text was synced again before', async () => {
+    for (let i = 0; i < 2; i++) {
+      here({ '.planning/x.md': '1\n' });
+      await push();
+      expect(inOrigin('.planning/x.md')).toBe('1');
+      theirs({ '.planning/x.md': null });
+      expect(await push()).toMatchObject({ left: 1 });
+      await pull();
+      expect(read('.planning/x.md')).toBeUndefined();
+    }
+  });
+
+  it.skipIf(isWin)(
+    'is named when it is a link that leads nowhere, and kept when edited',
+    async () => {
+      const links = ['same', 'own'].map((n) => join(w.proj, `.planning/${n}.md`));
+      here({ '.planning/x.md': '1\n' });
+      for (const link of links) symlinkSync('nowhere', link);
+      await push();
+      theirs({ '.planning/same.md': null, '.planning/own.md': null });
+      rmSync(links[1]);
+      symlinkSync('elsewhere', links[1]);
+      await pull();
+      expect(links.map(isThere)).toEqual([false, true]);
+      expect(changes(0).at(-1)).toContain(`removed 1 file that was deleted`);
+      expect(changes(0).at(-1)).toContain(links[0]);
+      expect(said.join('\n')).toContain('keeping locally-edited .planning/own.md');
+    },
+  );
+
+  it('is not one the record names in another form', async () => {
+    here({ '.planning/x.md': '1\n', 'keep.md': 'k\n' });
+    await push();
     const { readSynced } = await import('../synced-state.ts');
     const { gonePairs } = await import('./replaced.ts');
     const synced = readSynced(w.repo);
@@ -777,6 +837,89 @@ describe('the record while a pull changes files', () => {
     await remapPull('blocked', { synced });
     expect(names.map(read)).toEqual(['1\n', '1\n', '1\n']);
     expect(said.join('\n')).toContain('could not update 3 files: ');
+  });
+
+  /** Let every write of the record fail, by a folder in place of the file that is written first. */
+  const block = async (): Promise<string> => {
+    const at = `${await recordPath()}.tmp.${process.pid}`;
+    mkdirSync(at);
+    return at;
+  };
+  /** Upstream deletes `file`; returns the commits before and after. */
+  function deleted(file: string): { pre: string; post: string } {
+    const pre = gitOut(['rev-parse', 'HEAD'], w.repo);
+    theirs({ [file]: null });
+    w.rebase();
+    return { pre, post: gitOut(['rev-parse', 'HEAD'], w.repo) };
+  }
+
+  it('keeps a deleted file when it cannot be written, and names it once', async () => {
+    here({ '.planning/x.md': '1\n', '.planning/y.md': '1\n' });
+    await push();
+    const prePostHeads = deleted('.planning/x.md');
+    const { readForPull } = await import('../synced-state.ts');
+    const synced = readForPull(w.repo);
+    const blocked = await block();
+    const x = join(w.proj, '.planning/x.md');
+    const named = (): number => said.filter((line) => line.includes(x)).length;
+    await remapPull('known', { synced, prePostHeads });
+    expect([read('.planning/x.md'), named()]).toEqual(['1\n', 1]);
+    // The step that goes by the commits alone.
+    const failed = { ...readForPull(join(tmp, 'no-repo')), repo: w.repo, isFailed: true };
+    await remapPull('unread', { synced: failed, prePostHeads });
+    expect([read('.planning/x.md'), named()]).toEqual(['1\n', 2]);
+    expect(changes(0)).toEqual([]);
+    rmSync(blocked, { recursive: true });
+    await pull();
+    expect(read('.planning/x.md')).toBeUndefined();
+  });
+
+  it('does not matter for a deleted file that it does not have', async () => {
+    here({ '.planning/x.md': '1\n', '.planning/y.md': '1\n' });
+    await push();
+    const { patchRecord } = await import('../synced-record.ts');
+    const { files } = JSON.parse(readFileSync(await recordPath(), 'utf8')) as { files: object };
+    const key = Object.keys(files).find((k) => k.startsWith(`${EXTRAS}/.planning/x.md`))!;
+    expect(patchRecord({ [key]: undefined })).toBe(true);
+    const prePostHeads = deleted('.planning/x.md');
+    const { readForPull } = await import('../synced-state.ts');
+    await block();
+    await remapPull('no-entry', { synced: readForPull(w.repo), prePostHeads });
+    expect(read('.planning/x.md')).toBeUndefined();
+  });
+
+  it('stops the copy of files deleted here when it cannot be written', async () => {
+    here(both('1\n'));
+    await push();
+    here({ '.planning/x.md': null, 'CLAUDE.md': null });
+    theirs(both('2\n'));
+    w.rebase();
+    const { readForPull } = await import('../synced-state.ts');
+    const synced = readForPull(w.repo);
+    const blocked = await block();
+    await remapPull('blocked', { synced });
+    expect(readBoth()).toEqual([undefined, undefined]);
+    for (const name of ['.planning', 'CLAUDE.md']) {
+      expect(said.join('\n')).toContain(
+        `did not copy synced changes into ${join(w.proj, name)}: nomad cannot write its record`,
+      );
+    }
+    rmSync(blocked, { recursive: true });
+    await pull();
+    expect(readBoth()).toEqual(['2\n', '2\n']);
+  });
+
+  it('keeps a file here when it was damaged in the meantime', async () => {
+    here({ 'CLAUDE.md': '1\n' });
+    await push();
+    theirs({ 'CLAUDE.md': '2\n' });
+    w.rebase();
+    const { readForPull } = await import('../synced-state.ts');
+    const synced = readForPull(w.repo);
+    writeFileSync(await recordPath(), '{');
+    await remapPull('damaged', { synced });
+    expect(read('CLAUDE.md')).toBe('1\n');
+    expect(said.join('\n')).toContain('could not update 1 file: ');
   });
 
   it('follows each file, and a file that fails stays while the pull goes on', async () => {
@@ -944,16 +1087,43 @@ describe('after a pull that was stopped', () => {
   it('does not send or keep a temporary file it left', async () => {
     here({ '.planning/x.md': '1\n', '.planning/d/y.md': '1\n' });
     await push();
-    const leftover = '.planning/d/y.md.nomad-tmp';
-    here({ [leftover]: 'half', '.planning/.nomad-link.0-1': 'half' });
+    here({ [`.planning/d/${LEFTOVER}`]: 'half', [`.planning/${LEFTOVER}`]: 'half' });
     await push();
     expect(Object.keys(w.inOrigin(EXTRAS)).sort()).toEqual(['.planning/d/y.md', '.planning/x.md']);
     theirs({ '.planning/d/y.md': null });
     theirs({ '.planning/d': '2\n' });
     expect(await push()).toMatchObject({ left: 1 });
     expect(w.inOrigin(EXTRAS)).toEqual({ '.planning/x.md': '1', '.planning/d': '2' });
-    here({ '.planning/z.md.nomad-tmp': 'half' });
+    here({ [`.planning/${LEFTOVER}`]: 'half' });
     await pull();
     expect(readdirSync(join(w.proj, '.planning')).sort()).toEqual(['d', 'x.md']);
+  });
+
+  it('syncs your own files with a similar name', async () => {
+    const own = {
+      '.planning/notes.nomad-tmp': 'mine\n',
+      '.planning/.nomad-link.notes': 'mine\n',
+      [`.planning/${LEFTOVER}.md`]: 'mine\n',
+    };
+    here(own);
+    await push();
+    expect(Object.keys(w.inOrigin(EXTRAS)).sort()).toEqual(Object.keys(own).sort());
+    await pull();
+    expect(Object.keys(own).map(read)).toEqual(Object.values(own));
+  });
+
+  it.skipIf(isWin)('writes nothing through a synced link with a temporary name', async () => {
+    here(both('1\n'));
+    await push();
+    applyFiles(tmp, { 'outside.md': 'other\n' });
+    w.upstreamEdit((clone) => {
+      applyFiles(join(clone, EXTRAS), both('2\n'));
+      symlinkSync(join(tmp, 'outside.md'), join(clone, EXTRAS, '.planning/x.md.nomad-tmp'));
+    });
+    symlinkSync(join(tmp, 'outside.md'), join(w.proj, 'CLAUDE.md.nomad-tmp'));
+    await pull();
+    expect(readFileSync(join(tmp, 'outside.md'), 'utf8')).toBe('other\n');
+    expect(BOTH.map((f) => lstatSync(join(w.proj, f)).isFile())).toEqual([true, true]);
+    expect(readBoth()).toEqual(['2\n', '2\n']);
   });
 });

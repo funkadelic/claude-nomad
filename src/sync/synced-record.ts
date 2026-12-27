@@ -343,17 +343,23 @@ export function recordSynced(
   }
 }
 
+/** Why files stay as they are after `patchRecord` failed. */
+export const recordProblem = (): string => `nomad cannot write its record in ${syncedRecordPath()}`;
+
 /**
  * Change these entries of the record at once and leave the rest. Returns `false` when it cannot be
- * written.
+ * read or written; the caller must then leave the files as they are.
  *
  * @param entries - By `recordKey`. `undefined` takes one out.
  */
 export function patchRecord(entries: Record<string, ManifestEntry | undefined>): boolean {
   try {
     const record = readManifest(syncedRecordPath());
-    // Then there is no entry either.
-    if (record === null) return true;
+    // Without a record there is no entry either, but one that cannot be read now may be good later.
+    if (record === null) return !isRecordDamaged();
+    if (Object.entries(entries).every(([key, e]) => e === undefined && !record.files[key])) {
+      return true;
+    }
     const files = Object.entries({ ...record.files, ...entries }).filter(
       (e): e is [string, ManifestEntry] => e[1] !== undefined,
     );

@@ -3,14 +3,14 @@
  * deleted them. A pull brings the synced version of these, and a push leaves it alone.
  */
 
-import { chmodSync, copyFileSync, lstatSync, rmSync } from 'node:fs';
+import { chmodSync, constants, copyFileSync, lstatSync, rmSync } from 'node:fs';
 import { basename, join } from 'node:path';
 
-import { syncedRecordPath } from '../../core/config.ts';
 import { lexists } from '../../core/fs-presence.ts';
 import { backupExtrasWrite, renameAtomicRetry } from '../../core/utils.fs.ts';
 import { errorText } from '../../core/error-text.ts';
 import { gitOrFatal, warn } from '../../core/utils.ts';
+import { temporaryFor } from './collision.ts';
 import type { ExtrasTarget } from './core.ts';
 import { deletePlanningTarget, isNoFolder } from './planning-deletes.ts';
 import { attempt, compare, gonePairs, isFile, isKnown, pairsOf, type Pair } from './replaced.ts';
@@ -19,9 +19,8 @@ import { TMP_SUFFIX } from '../remap.mirror.ts';
 import { obstruction } from '../remap.selective.ts';
 import { contentOf } from '../synced-decide.ts';
 import { standingOf, type Standing } from '../synced-history.ts';
-import { escapeUnsafe } from '../settings-classify.ts';
-import { fileCount, nameList, reportFromOthers } from '../synced-report.ts';
-import { patchRecord } from '../synced-record.ts';
+import { fileCount, nameList, reportFromOthers, reportStuck } from '../synced-report.ts';
+import { patchRecord, recordProblem } from '../synced-record.ts';
 import { recordKey } from '../synced-roots.ts';
 import { BATCH, idsOnDisk, type SyncedState } from '../synced-state.ts';
 
@@ -121,9 +120,11 @@ function modeOf(state: SyncedState, { abs, base, theirs }: Untouched): number {
 
 /** Put the synced version of one file here. Returns `false` when it was edited in the meantime. */
 function update(state: SyncedState, p: Untouched, backUp: () => void): boolean {
-  const tmp = `${p.abs}${TMP_SUFFIX}`;
+  // The pull of a root file removes this name first; it does not look for others in the project.
+  const tmp = p.rel === '' ? `${p.abs}${TMP_SUFFIX}` : temporaryFor(p.abs);
   try {
-    copyFileSync(join(state.repo, p.repoPath), tmp);
+    // Never through a link that has this name.
+    copyFileSync(join(state.repo, p.repoPath), tmp, constants.COPYFILE_EXCL);
     chmodSync(tmp, modeOf(state, p));
     backUp();
     if (idHere(state, p) !== p.seen) return false;
@@ -168,11 +169,7 @@ function apply(
 
 /** Warn about files that stay as they are here because of an error, or an edit made meanwhile. */
 function reportKept(failed: string[], why: string, edited: string[]): void {
-  if (failed.length > 0) {
-    warn(
-      `could not update ${fileCount(failed.length)}: ${nameList(failed)} (${escapeUnsafe(why)}). What you have there stays. Check the free disk space and the permissions, then run \`nomad pull\` again`,
-    );
-  }
+  reportStuck(failed, why);
   if (edited.length > 0) {
     warn(
       `kept ${fileCount(edited.length)} that changed here during the pull: ${nameList(edited)}. Push to send your version`,
@@ -183,14 +180,16 @@ function reportKept(failed: string[], why: string, edited: string[]): void {
 /**
  * Give this machine the synced version of `files`, each backed up and compared once more first. One
  * that fails stays as it is, and the pull goes on.
+ *
+ * @returns Local paths of the files that stay. They have been named.
  */
 export function applyUntouched(
   state: SyncedState,
   target: ExtrasTarget,
   files: Untouched[],
   ts: string,
-): void {
-  if (files.length === 0) return;
+): string[] {
+  if (files.length === 0) return [];
   const done: Untouched[] = [];
   const [edited, failed]: string[][] = [[], []];
   let why = '';
@@ -208,7 +207,7 @@ export function applyUntouched(
   for (let i = 0; i < files.length; i += size) {
     const batch = files.slice(i, i + size);
     const isSaved = save(batch);
-    if (!isSaved) why = `nomad cannot write its record in ${syncedRecordPath()}`;
+    if (!isSaved) why = recordProblem();
     for (const p of batch) {
       try {
         if (!isSaved) failed.push(p.abs);
@@ -223,6 +222,7 @@ export function applyUntouched(
   save([]);
   reportUntouched(done, ts);
   reportKept(failed, why, edited);
+  return [...failed, ...edited];
 }
 
 /** Put the upstream version of `files` back where a stopped push left another in the sync repo. */

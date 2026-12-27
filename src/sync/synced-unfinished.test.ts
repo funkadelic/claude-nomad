@@ -1409,11 +1409,15 @@ describe('a .planning folder whose mark cannot be saved', () => {
     expect(said()).toMatch(/could not save the record .* The pull goes on and copies into/);
     // Only saved marks make up for the note.
     expect(isThere(note)).toBe(true);
-    expect(listFiles(join(w.proj, '.planning'), () => false).sort()).toEqual(['n.md', 'o.md']);
+    const here = (): string[] => listFiles(join(w.proj, '.planning'), () => false).sort();
+    // The deleted file waits for a pull that can change the record.
+    expect(here()).toEqual(['k.md', 'n.md', 'o.md']);
+    expect(said()).toMatch(/could not update 1 file: .*k\.md/);
     rmSync(recordPath(), { recursive: true });
     writeFileSync(recordPath(), record);
     // What the message for a stopped pull says to do.
     await wholePull();
+    expect(here()).toEqual(['n.md', 'o.md']);
     await dotClaude.send();
     expect(Object.keys(w.inOrigin(PLANNING))).toEqual(['n.md', 'o.md']);
   });
