@@ -51,7 +51,7 @@ const VALID_SID = /^[A-Za-z0-9_-]+$/;
  *   neither session pattern, or the extracted id contains characters outside
  *   `[A-Za-z0-9_-]`.
  */
-export function sessionIdFromFinding(f: Finding): string | null {
+export function sessionIdFromFinding(f: Pick<Finding, 'File'>): string | null {
   if (isMemoryFindingPath(f)) return null;
   // Try the flat `<sid>.jsonl` form first, then any nested subtree file. Both
   // patterns capture the session id at group 1; a matched capture group is

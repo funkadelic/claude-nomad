@@ -1299,6 +1299,25 @@ describe('scanFile scratch-dir cleanup (real fs, real git)', () => {
     rmSync(testHome, { recursive: true, force: true });
   });
 
+  it('scans a given text in place of the file', async () => {
+    let staged = '';
+    vi.doMock('node:child_process', async (importOriginal) => {
+      const actual = await importOriginal<typeof cpModule>();
+      return {
+        ...actual,
+        execFileSync: vi.fn((bin: string, args: string[], opts: cpModule.ExecFileSyncOptions) => {
+          if (bin === 'git') return actual.execFileSync(bin, args, opts);
+          staged = actual.execFileSync('git', ['show', ':a/b.md'], opts).toString();
+          return Buffer.from('');
+        }),
+      };
+    });
+    const { scanFile } = await import('./gitleaks.scan.ts');
+    expect(scanFile(target, { stagedRel: 'a/b.md', content: 'other' })).toEqual([]);
+    expect(staged).toBe('other');
+    expect(readFileSync(target, 'utf8')).toBe('{"text":"hello"}\n');
+  });
+
   /**
    * Run real git, but throw on `failOn` (a git subcommand). gitleaks exits 0, or
    * writes a one-finding report and exits 1 when `findings` is set.

@@ -20,11 +20,12 @@ const MAX_PATHS = 50;
  * Every blob the commits in `range` had at `paths`, before or after each change, as pairs of repo
  * path and blob id.
  *
+ * @param range - A range, or several revision arguments.
  * @param folder - Read all of this folder instead when there are too many paths for one command.
  */
 export function blobsEver(
   repo: string,
-  range: string,
+  range: string | readonly string[],
   paths: string[],
   folder: string,
 ): [string, string][] {
@@ -33,12 +34,16 @@ export function blobsEver(
 }
 
 /** `blobsEver` for git pathspecs. */
-function readBlobs(repo: string, range: string, specs: string[]): [string, string][] {
+function readBlobs(
+  repo: string,
+  range: string | readonly string[],
+  specs: string[],
+): [string, string][] {
   // The user's git config must not add lines to the output, or leave the first commit out.
   const settings = ['log.showSignature=false', 'log.showRoot=true', 'log.diffMerges=separate'];
   const config = settings.flatMap((setting) => ['-c', setting]);
   const log = ['log', '--raw', '-z', '-m', '--full-history', '--no-renames', '--no-abbrev'];
-  const args = [...config, ...log, '--no-color', '--format=', range, '--', ...specs];
+  const args = [...config, ...log, '--no-color', '--format=', ...[range].flat(), '--', ...specs];
   const out = orStop(repo, () => gitCaptureRaw(args, repo));
   const blobs: [string, string][] = [];
   // Two fields per change: `:<old mode> <new mode> <old blob> <new blob> <status>`, then the path.

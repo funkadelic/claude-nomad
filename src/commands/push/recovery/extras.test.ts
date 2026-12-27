@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import {
   chmodSync,
   existsSync,
@@ -52,6 +53,7 @@ function scanText(text: string, file: string): Finding[] {
       EndColumn: String(before.at(-1)).length + m[0].length,
       Match: value,
       Secret: value,
+      Tags: m[1] === undefined ? [] : ['decoded:base64', 'decode-depth:1'],
       Fingerprint: `${file}:${rule}:${before.length}`,
     };
   });
@@ -515,7 +517,11 @@ describe('Redact for files outside a session', () => {
     const keyedVerdict = (): LeakVerdict => {
       git('add', '-A');
       const all = scanVerdict();
-      const findings = onlyKeyed(all.findings, (f) => readFileSync(join(repo, f.File), 'utf8'));
+      const read = (f: Finding): string => readFileSync(join(repo, f.File), 'utf8');
+      const findings = onlyKeyed(all.findings, read).map((f) => {
+        const line = `${f.File}\0${f.RuleID}\0${read(f).split('\n')[f.StartLine - 1]}\n`;
+        return { ...f, TextHash: createHash('sha256').update(line).digest('hex') };
+      });
       return { ...all, leak: findings.length > 0, findings };
     };
 
@@ -545,17 +551,225 @@ describe('Redact for files outside a session', () => {
       ['skill', true, 'then push again'],
       ['memory note', false, 'then run nomad push --full-scan'],
       ['session', true, 'then run nomad push --full-scan'],
-    ])('stops the push once for a %s (all: %s)', async (kind, redactAll, then) => {
-      const [local] = putKind(kind, `key=${SECRET}\nwas ${SECRET} ok\n`);
-      const stopped = await redactAndPush(redactAll).catch((err: unknown) => err);
-      expect(stopped).toMatchObject({ code: EXIT.LEAK_BLOCKED });
-      const { message } = stopped as Error;
-      expect(message).toContain(`${local}  line 2 [fake-rule]`);
-      expect(message).toContain(`Remove it there yourself, ${then}.`);
-      expect(message).not.toContain(SECRET);
-      expect(readFileSync(local, 'utf8')).toBe(`key=[REDACTED:fake-rule]\nwas ${SECRET} ok\n`);
-      // The next push has no leak to recover from, so it does not stop here again.
-      expect(keyedVerdict().leak).toBe(false);
+    ])(
+      'changes nothing for a %s, however often it is tried (all: %s)',
+      async (kind, redactAll, then) => {
+        const [local] = putKind(kind, `key=${SECRET}\nwas ${SECRET} ok\n`);
+        for (let run = 1; run <= 2; run++) {
+          const stopped = await redactAndPush(redactAll).catch((err: unknown) => err);
+          expect(stopped).toMatchObject({ code: EXIT.LEAK_BLOCKED });
+          const { message } = stopped as Error;
+          expect(message).toMatch(/^nothing was redacted or pushed: /);
+          expect(message).toContain(`${local}  line 2 [fake-rule]`);
+          expect(message).toContain(`Remove them there yourself, ${then}.`);
+          expect(message.includes('5 minutes')).toBe(then.includes('--full-scan'));
+          expect(message).not.toContain(SECRET);
+          expect(message).not.toContain('Also,');
+          expect(readFileSync(local, 'utf8')).toBe(`key=${SECRET}\nwas ${SECRET} ok\n`);
+        }
+        expect(keyedVerdict().leak).toBe(true);
+      },
+    );
+
+    /** Put the session with the only reported secret, and answer the menu with `keys` twice. */
+    async function expectHeld(keys: string, named: string, opts: RecoveryDeps = {}): Promise<void> {
+      for (let run = 1; run <= 2; run++) {
+        const stopped = await stopAfterRedact([...keys], {
+          nowMs: () => Date.now() + 3_600_000,
+          scanVerdict: keyedVerdict,
+          ...opts,
+        });
+        expect(stopped).toMatchObject({ code: EXIT.LEAK_BLOCKED });
+        expect((stopped as Error).message).toContain(named);
+        expect((stopped as Error).message).not.toMatch(/SECRET-/);
+      }
+    }
+
+    it('also looks in a session that is dropped in the same round', async () => {
+      const [note] = putKind('skill', `key=${SECRET}\n`);
+      const [session] = putKind('session', `key=SECRET-two\nwas ${SECRET}\n`);
+      git('add', '-A');
+      // Findings are asked about in the order of their files: the session first.
+      await expectHeld('dr', `${session}  line 2 [fake-rule]`);
+      expect(readFileSync(note, 'utf8')).toBe(`key=${SECRET}\n`);
+      expect(readFileSync(join(repo, 'shared/projects/p/sid1.jsonl'), 'utf8')).toContain('two');
+    });
+
+    /** `keyedScan` with the fingerprints gitleaks gives, which start with the path in the sync repo. */
+    const scanAsPushed: ScanFn = (path, opts) => {
+      const name = String(opts?.stagedRel).replaceAll('\\', '/');
+      return (keyedScan(path) ?? []).map((f) => ({
+        ...f,
+        Fingerprint: `${name}:${f.RuleID}:${f.StartLine}`,
+      }));
+    };
+
+    it('is not stopped by a copy that stays here with its secret, in a dropped session', async () => {
+      const [session, staged] = putKind(
+        'session',
+        `key=SECRET-two\nkey=${SECRET}\nwas ${SECRET}\n`,
+      );
+      git('add', '-A');
+      expect(await stopAfterRedact(['d', 'r'], { scan: scanAsPushed })).toMatchObject({
+        leak: false,
+      });
+      expect(existsSync(staged)).toBe(false);
+      expect(readFileSync(session, 'utf8')).toContain(SECRET);
+    });
+
+    it.each([
+      ['the session is redacted before it is dropped', 'rd', `key=${SECRET}\nkey=SECRET-two\n`, ''],
+      ['the copy is in another file', 'dr', `key=SECRET-two\nkey=${SECRET}\n`, 'was '],
+      ['the secret is also redacted elsewhere', 'drr', `key=SECRET-two\nkey=${SECRET}\n`, 'key='],
+    ])('is still stopped when %s', async (_name, keys, text, skill) => {
+      const isElsewhere = skill === 'was ';
+      const [session] = putKind('session', isElsewhere ? text : `${text}was ${SECRET}\n`);
+      const [other] = putKind('skill', skill === '' ? 'clean\n' : `${skill}${SECRET}\n`);
+      git('add', '-A');
+      const named = isElsewhere ? `${other}  line 1` : `${session}  line 3`;
+      await expectHeld(keys, named, { scan: scanAsPushed });
+    });
+
+    it('is stopped by a copy in an unsent commit of a dropped session', async () => {
+      const text = `key=SECRET-two\nkey=${SECRET}\n`;
+      putKind('session', `${text}was ${SECRET}\n`);
+      git('add', '-A');
+      git('-c', 'user.name=x', '-c', 'user.email=x@x', 'commit', '-qm', 'x');
+      putKind('session', text);
+      await expectHeld('dr', 'line 3 [fake-rule], in a commit that was not sent yet', {
+        scan: scanAsPushed,
+      });
+    });
+
+    it.each(['a folder', 'nothing', 'a link'])(
+      'looks in the sync repo when there is %s in place of the file here',
+      async (what) => {
+        putKind('session', `key=${SECRET}\n`);
+        const [local, staged] = putKind('skill', `was ${SECRET}\n`);
+        rmSync(local);
+        if (what === 'a folder') mkdirSync(local);
+        if (what === 'a link') {
+          if (!isPosix) return;
+          symlinkSync(put(join(root, 'elsewhere'), 'x'), local);
+        }
+        await expectHeld('r', `${staged}  line 1 [fake-rule]`);
+      },
+    );
+
+    it.skipIf(!hasModes)('changes nothing when a file here cannot be read', async () => {
+      const [session] = putKind('session', `key=${SECRET}\n`);
+      const [skill] = putKind('skill', 'clean\n');
+      chmodSync(skill, 0);
+      const stopped = await stopAfterRedact(['r'], {
+        nowMs: () => Date.now() + 3_600_000,
+        scanVerdict: keyedVerdict,
+      });
+      expect((stopped as Error).message).toMatch(/could not check the files.*EACCES.*SKILL\.md/);
+      expect(readFileSync(session, 'utf8')).toBe(`key=${SECRET}\n`);
+    });
+
+    it.each(['only in the sync repo', 'only here'])(
+      'looks in both versions of a file that differs, with the copy %s',
+      async (where) => {
+        const [local, staged] = putKind('skill', `key=${SECRET}\n`);
+        const path = where === 'only here' ? local : staged;
+        writeFileSync(path, `key=${SECRET}\nx${Buffer.from(SECRET).toString('hex')}\n`);
+        await expectHeld('r', `${path}  line 2 [fake-rule] in hex`);
+        expect(readFileSync(local, 'utf8')).toContain(SECRET);
+        expect(readFileSync(staged, 'utf8')).toContain(SECRET);
+      },
+    );
+
+    it('looks in a file of the session that this push leaves out', async () => {
+      const [output, staged] = putOutput(`key=SECRET-two\nwas SECRET-two\n`);
+      rmSync(staged);
+      const [session] = putKind('session', `key=${SECRET}\n`);
+      await expectHeld('r', `${output}  line 2 [fake-rule]`);
+      expect(readFileSync(session, 'utf8')).toBe(`key=${SECRET}\n`);
+    });
+
+    it('is not stopped by a copy of a secret that is allowed in the same round', async () => {
+      const [session] = putKind('session', `key=${SECRET}\nwas ${SECRET}\n`);
+      const [skill] = putKind('skill', 'key=SECRET-two\n');
+      expect(await stopAfterRedact(['a', 'r'])).toMatchObject({ leak: false });
+      expect(readFileSync(session, 'utf8')).toBe(`key=${SECRET}\nwas ${SECRET}\n`);
+      expect(readFileSync(skill, 'utf8')).toBe('key=[REDACTED:fake-rule]\n');
+    });
+
+    it('names one in a commit that was not sent by the file on this machine', async () => {
+      const [skill, staged] = putKind('skill', `was ${SECRET}\n`);
+      git('add', '-A');
+      git('-c', 'user.name=x', '-c', 'user.email=x@x', 'commit', '-qm', 'x');
+      for (const path of [skill, staged]) writeFileSync(path, 'clean\n');
+      putKind('session', `key=${SECRET}\n`);
+      await expectHeld('r', `${skill}  line 1 [fake-rule], in a commit that was not sent yet`);
+    });
+
+    it('can redact a secret in one file and allow it where it is seen in another', async () => {
+      const [session] = putKind('session', `key=${SECRET}\n`);
+      const [skill] = putKind('skill', `key=${SECRET}\n`);
+      expect(await stopAfterRedact(['a', 'r'])).toMatchObject({ leak: false });
+      expect(readFileSync(session, 'utf8')).toBe(`key=${SECRET}\n`);
+      expect(readFileSync(skill, 'utf8')).toBe('key=[REDACTED:fake-rule]\n');
+    });
+
+    it('changes nothing when it cannot read a file of the push', async () => {
+      const [local] = putKind('skill', `key=${SECRET}\n`);
+      const other = put(join(repo, 'hosts/h.json'), '{}');
+      // The file goes while the first one is scanned.
+      const scan: ScanFn = (path) => {
+        rmSync(other, { force: true });
+        return keyedScan(path);
+      };
+      const stopped = await stopAfterRedact(['r'], { scan });
+      expect((stopped as Error).message).toMatch(
+        /nomad could not check the files.*: .*ENOENT.*h\.json.*\. Try again$/,
+      );
+      expect(readFileSync(local, 'utf8')).toBe(`key=${SECRET}\n`);
+    });
+
+    it('does not repeat an error that is not about a file', async () => {
+      putKind('skill', `key=${SECRET}\n`);
+      const scan: ScanFn = () => {
+        throw new Error(SECRET);
+      };
+      const stopped = await stopAfterRedact(['r'], { scan });
+      expect((stopped as Error).message).toMatch(/other copies of the secrets\. Try again$/);
+    });
+
+    it('says so when gitleaks cannot scan a file with a copy', async () => {
+      const [local] = putKind('skill', `key=${SECRET}\n`);
+      put(join(repo, 'hosts/h.json'), JSON.stringify(SECRET));
+      const scan: ScanFn = (path) => (path.endsWith('h.json') ? null : keyedScan(path));
+      const stopped = await stopAfterRedact(['r'], { scan });
+      expect((stopped as Error).message).toMatch(/^gitleaks could not scan .*h\.json/);
+      expect(readFileSync(local, 'utf8')).toBe(`key=${SECRET}\n`);
+    });
+
+    it('does not check anything when nothing is to be redacted', async () => {
+      const { assertNoHiddenCopies } = await import('./hidden.ts');
+      vi.stubEnv('NOMAD_REPO', join(root, 'none'));
+      expect(() => assertNoHiddenCopies([], [], map, keyedScan)).not.toThrow();
+      const found = scanText(SECRET, 'shared/skills/s/SKILL.md');
+      expect(() => assertNoHiddenCopies(found, found, map, keyedScan)).toThrow('could not check');
+    });
+
+    it('passes on why the scan cannot run', async () => {
+      const { NomadFatal } = await import('../../../core/utils.ts');
+      putKind('skill', `key=${SECRET}\n`);
+      const reason = new NomadFatal('bad overlay');
+      const scan: ScanFn = () => {
+        throw reason;
+      };
+      expect(await stopAfterRedact(['r'], { scan })).toBe(reason);
+    });
+
+    it('leaves a session that is not on this machine to Redact, which refuses it', async () => {
+      const [local] = putKind('session', `key=${SECRET}\n`);
+      git('add', '-A');
+      rmSync(local);
+      const stopped = await stopAfterRedact(['r', 's'], { scanVerdict: keyedVerdict });
+      expect((stopped as Error).message).toMatch(/^gitleaks detected secrets/);
     });
 
     it('does not stop the push when there is none', async () => {
@@ -577,12 +791,21 @@ describe('Redact for files outside a session', () => {
         makePrompt: () => () => Promise.resolve(keys.shift() ?? ''),
         printLegend: () => undefined,
         scan: keyedScan,
-        scanVerdict: keyedVerdict,
         ...opts,
+        scanVerdict: (path) => {
+          addCopy();
+          return (opts.scanVerdict ?? keyedVerdict)(path);
+        },
       }).catch((err: unknown) => err);
     }
 
-    const left = `key=${SECRET}\nwas ${SECRET} ok\nkey= ${encoded('SECRET-two')}\n`;
+    const left = `key=${SECRET}\nlater\nkey= ${encoded('SECRET-two')}\n`;
+    /** Put a copy in both files after they were redacted, as another program could. */
+    function addCopy(): void {
+      const local = join(root, '.claude/skills/s/SKILL.md');
+      const text = existsSync(local) ? readFileSync(local, 'utf8') : '';
+      if (text.includes('later')) putKind('skill', text.replace('later', `was ${SECRET} ok`));
+    }
 
     it.each([
       ['Skip', false],

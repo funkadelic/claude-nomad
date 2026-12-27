@@ -202,6 +202,8 @@ describe('redact progress', () => {
       events.push(`err:${String(m)}`);
     });
     vi.resetModules();
+    // The sync repo here is no git repo.
+    vi.doMock('../../redact/stored.ts', () => ({ storedForms: () => () => undefined }));
     vi.doMock('../../../core/utils.ts', async (importOriginal) => {
       const actual = await importOriginal<typeof utilsModule>();
       return { ...actual, gitOrFatal: vi.fn(), gitCaptureRaw: () => '' };
@@ -216,6 +218,7 @@ describe('redact progress', () => {
     vi.restoreAllMocks();
     vi.doUnmock('../../../render/spinner.ts');
     vi.doUnmock('../../../core/utils.ts');
+    vi.doUnmock('../../redact/stored.ts');
     vi.doUnmock('../../../core/utils.fs.ts');
     rmSync(testHome, { recursive: true, force: true });
     for (const [k, v] of Object.entries(saved)) {

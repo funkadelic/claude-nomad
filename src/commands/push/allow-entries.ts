@@ -81,7 +81,7 @@ function eachWithLines(
 }
 
 /** The trimmed, nonempty lines of an ignore file, or none when it cannot be read: then every finding is asked about. */
-function readRows(path: string): string[] {
+export function readRows(path: string): string[] {
   try {
     return readFileSync(path, 'utf8')
       .split('\n')

@@ -12,7 +12,7 @@
  */
 
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 
@@ -73,6 +73,8 @@ export type Finding = {
    * when `Secret`/`Match` are redacted. Absent on older gitleaks reports.
    */
   Entropy?: number;
+  /** Tags of the rule, and for an encoded secret `decoded:<encoding>` and `decode-depth:<n>`. */
+  Tags?: readonly string[];
   /** Hash of the lines the finding is on, added by nomad (`allow-entries.ts`). Absent when they could not be read. */
   TextHash?: string;
 };
@@ -115,6 +117,7 @@ export function toFinding(entry: unknown): Finding | null {
     Description: typeof e.Description === 'string' ? e.Description : undefined,
     Secret: typeof e.Secret === 'string' ? e.Secret : undefined,
     Entropy: Number.isFinite(e.Entropy) ? (e.Entropy as number) : undefined,
+    Tags: Array.isArray(e.Tags) ? e.Tags.map(str) : undefined,
   };
 }
 
@@ -287,6 +290,8 @@ export type ScanFileOptions = {
    * the local path when absent.
    */
   stagedRel?: string;
+  /** Scan this text as if it were in the file. */
+  content?: string;
   /** Forward captured stderr/stdout on a scan crash (no parseable report). */
   forwardStreams?: boolean;
   /** Ceiling (ms) for the whole scan, shared by the git calls and gitleaks. Default `GITLEAKS_SCAN_TIMEOUT_MS`. */
@@ -361,7 +366,8 @@ export function scanFile(filePath: string, opts: ScanFileOptions = {}): Finding[
     const dest = resolve(repo, rel);
     if (!dest.startsWith(repo + sep)) return null;
     mkdirSync(dirname(dest), { recursive: true });
-    copyFileSync(filePath, dest);
+    if (opts.content === undefined) copyFileSync(filePath, dest);
+    else writeFileSync(dest, opts.content);
     const execOpts = scratchExecOpts(repo);
     stageScratchCopy(execOpts, relative(repo, dest), deadline);
     const args: string[] = [

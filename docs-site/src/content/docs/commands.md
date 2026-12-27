@@ -171,7 +171,7 @@ machines, see the table in [When copies differ](/claude-nomad/when-copies-differ
 | ---- | ----------- |
 | `--dry-run` | Run the checks and the secret scan on a temporary copy. Updates the sync repo first. Commits and pushes nothing and writes nothing to `~/.claude/`, apart from what that update changes in [linked shared folders](#private-files-in-shared-folders). Exits 5 if it finds a leak or the scan gives no readable report, and 1 if the scan cannot run or GitHub says the repo is not private. |
 | `--full-scan` | Scan every session again, not only the changed ones. Use it after a gitleaks upgrade or config change, after a push that stopped partway, or when in doubt. Works with all other flags. |
-| `--redact-all` | Redact every finding without asking, after a backup, then scan again. Stops if a finding is left. |
+| `--redact-all` | Redact every finding without asking, after a backup, then scan again. Changes nothing if it finds [a copy that gitleaks does not see](/claude-nomad/recovery/#nomad-redact). Stops if a finding is left; some files can then already be redacted, and the backup has their originals. |
 | `--allow <rule>` | Allow every finding of one gitleaks rule by adding it to `.gitleaksignore`, then scan again. Covers only the text found now. Stops if a finding is left. |
 | `--allow-all` | The same, for every current finding. |
 
@@ -661,8 +661,11 @@ and asks first. Pass `--yes` to skip the question; without a terminal, `--yes` i
 
 Replace secrets in a session's local transcripts, including its subagent transcripts, after backing
 them up. Refuses a session that changed in the last 5 minutes, because Claude Code may still be
-writing to it. Exits with an error if a secret it was to replace is still there afterwards; a dry run
-only warns. Safe to run again. See [Recovery flows](/claude-nomad/recovery/#nomad-redact).
+writing to it. Also refuses when the session, or another file your next push can send, has a copy of
+the secret that gitleaks does not see, plain or in base64 or hex. It does not search for very short
+values or possible Git commit hashes. Exits with an error if a secret it was to replace is still
+there afterwards. For such a copy or secret, a dry run only warns. Safe to run again. See
+[Recovery flows](/claude-nomad/recovery/#nomad-redact).
 
 | Flag | Description |
 | ---- | ----------- |

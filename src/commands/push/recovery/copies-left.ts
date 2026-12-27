@@ -26,6 +26,14 @@ export const notingScan =
 /** A staged file with copies, and the lines they are on. */
 type Copies = { name: string; found: RedactFinding[] };
 
+/** The regular files that the push changes, as repo paths. */
+export function stagedNames(repo: string): string[] {
+  const args = ['diff', '--cached', '--no-renames', '--name-only', '--diff-filter=d', '-z'];
+  return gitCaptureRaw(args, repo)
+    .split('\0')
+    .filter((name) => name !== '' && !isGsdDropped(name) && lstatSync(join(repo, name)).isFile());
+}
+
 /**
  * The copies in the staged files: in what git stored, which is what a push sends, and in the file on
  * disk where a Git filter makes the two differ.
@@ -33,10 +41,7 @@ type Copies = { name: string; found: RedactFinding[] };
  * @throws When git cannot list or read them.
  */
 function stagedCopies(repo: string, targets: readonly RedactFinding[]): Copies[] {
-  const args = ['diff', '--cached', '--no-renames', '--name-only', '--diff-filter=d', '-z'];
-  const names = gitCaptureRaw(args, repo)
-    .split('\0')
-    .filter((name) => name !== '' && !isGsdDropped(name) && lstatSync(join(repo, name)).isFile());
+  const names = stagedNames(repo);
   const byName = new Map<string, RedactFinding[]>();
   const check = (name: string, stored?: Buffer): void => {
     const onDisk = copiesLeft(readFileSync(join(repo, name)), name, targets);

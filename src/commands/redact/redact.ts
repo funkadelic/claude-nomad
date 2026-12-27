@@ -4,6 +4,8 @@ import { dirname, join } from 'node:path';
 import { backupBase, claudeHome, HOST, repoHome, type PathMap } from '../../core/config.ts';
 import { copiesIn, listPlaces, NEXT_PUSH, recheckSession } from './copies.ts';
 import { applyRedactions, isEachLocated } from './core.ts';
+import { scanOnce } from './hidden.ts';
+import { hiddenNote } from './outgoing.ts';
 import {
   applySubtreeRedactions,
   type DirtyFile,
@@ -146,13 +148,25 @@ function resolveRedactFindings(
 const listFindings = (files: readonly DirtyFile[]): string =>
   files.map((e) => listPlaces(e.path, e.findings)).join('\n');
 
+/** Refuse to redact a session when a copy is in the way, see {@link hiddenNote}. A dry run reports it later. */
+function assertNoneHidden(id: string, note: string, dryRun: boolean): void {
+  if (note !== '' && !dryRun) {
+    throw new NomadFatal(`did not redact session ${id}, so nothing was changed: ${note}`);
+  }
+}
+
 /** What a dry run would do, and the files where a secret can be left. */
 function reportDryRun(
   id: string,
   total: number,
   dirty: readonly DirtyFile[],
   files: readonly string[],
+  note: string,
 ): void {
+  if (note !== '') {
+    warn(`nomad would not redact session ${id}: ${note}`);
+    return;
+  }
   log(`dry-run: would redact ${total} finding(s) in session ${id}\n${listFindings(dirty)}`);
   const targets = dirty.flatMap((e) => e.findings);
   const unsure = files.filter((path) => {
@@ -219,24 +233,46 @@ function reportError(id: string, err: unknown, saved: string | undefined): void 
   );
 }
 
+/** Whether a session changed in the last minutes; says so, and sets the exit code. */
+function refuseActive(
+  id: string,
+  localPath: string,
+  subtreeFiles: string[],
+  nowMs: () => number,
+): boolean {
+  if (!isSubtreeActive(localPath, subtreeFiles, nowMs())) return false;
+  log(
+    `session ${id} was modified recently and may be active.\n` +
+      '  Refusing to rewrite a potentially live transcript.\n' +
+      '  To proceed: wait for the session to end, then re-run nomad redact.\n' +
+      `  Or drop from the staged tree: nomad drop-session ${id}\n` +
+      '  Or skip this finding during nomad push.',
+  );
+  process.exitCode = EXIT.GENERIC_FAILURE;
+  return true;
+}
+
 /**
  * Non-interactive redaction of a session transcript. Rewrites the main
  * `<id>.jsonl` and every file under `<id>/` (subagents/, tool-results/, etc.)
  * after backing each up. Refuses live sessions (mtime guard evaluated across
  * the whole subtree). Subtree files are always scanned; `opts.findings` drives
- * only the main file (push-time recovery path). Exits with an error unless a
- * new scan shows that every secret that was to go is gone.
+ * only the main file (push-time recovery path). Refuses, and changes nothing,
+ * while the session or the next push has a copy that gitleaks does not see.
+ * Exits with an error unless a new scan shows that every secret that was to go
+ * is gone.
  *
  * @param opts Session id, optional rule filter, optional dry-run, optional pre-supplied findings.
  * @param nowMs Injectable clock (default: `Date.now`).
- * @param scan Injectable scan function (default: `scanFile`).
+ * @param scanReal Injectable scan function (default: `scanFile`).
  */
 export function cmdRedact(
   opts: RedactOpts,
   nowMs: () => number = Date.now,
-  scan: ScanFn = scanFile,
+  scanReal: ScanFn = scanFile,
 ): void {
   const { id, rule, dryRun = false, findings: rawFindings } = opts;
+  const { look, scan } = scanOnce(scanReal);
 
   if (id.length === 0 || id.length > 128 || !/^[A-Za-z0-9_-]+$/.test(id)) {
     fail(`invalid session id: ${id}`);
@@ -261,17 +297,13 @@ export function cmdRedact(
     // Live-session guard: evaluate across the whole subtree (main + all files under <id>/).
     const sessionDir = join(dirname(localPath), id);
     const subtreeFiles = listSubtreeFiles(sessionDir);
-    if (isSubtreeActive(localPath, subtreeFiles, nowMs())) {
-      log(
-        `session ${id} was modified recently and may be active.\n` +
-          '  Refusing to rewrite a potentially live transcript.\n' +
-          '  To proceed: wait for the session to end, then re-run nomad redact.\n' +
-          `  Or drop from the staged tree: nomad drop-session ${id}\n` +
-          '  Or skip this finding during nomad push.',
-      );
-      process.exitCode = EXIT.GENERIC_FAILURE;
-      return;
-    }
+    if (refuseActive(id, localPath, subtreeFiles, nowMs)) return;
+
+    const files = [localPath, ...subtreeFiles];
+    const note = hiddenNote(id, files, stagedDir, look, rule);
+    assertNoneHidden(id, note, dryRun);
+    // Looking for copies takes a while, and what was written since was not looked at.
+    if (refuseActive(id, localPath, subtreeFiles, nowMs)) return;
 
     const mainRel = join(stagedDir, `${id}.jsonl`);
     const mainFindings = resolveRedactFindings(localPath, rawFindings, rule, scan, mainRel);
@@ -312,7 +344,7 @@ export function cmdRedact(
     }
 
     if (dryRun) {
-      reportDryRun(id, totalCount, dirty, [localPath, ...subtreeFiles]);
+      reportDryRun(id, totalCount, dirty, files, note);
       return;
     }
 

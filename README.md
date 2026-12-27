@@ -306,9 +306,9 @@ a recovery hint (non-TTY/CI). These non-interactive recovery paths are available
   resolution modes.
 - `nomad push --redact-all`: scrub every finding from the local file in place (a transcript, memory
   note, skill or synced project file), then push. If nomad sees up front that it cannot redact one
-  of them (for example an active session, or a settings file), nothing is changed and the push stops
-  so you can handle those yourself. If redacting fails later on, some files can already be redacted;
-  their backups have the originals.
+  of them (for example an active session, or a settings file), or finds a copy of a secret that
+  gitleaks does not see, nothing is changed and the push stops so you can handle those yourself. If
+  redacting fails later on, some files can already be redacted; their backups have the originals.
 - `nomad push --allow <rule>`: record findings matching one gitleaks rule id as false positives
   (appends their fingerprints to `.gitleaksignore`), then re-scan and push.
 - `nomad push --allow-all`: record every current finding as a false positive, then re-scan and push.
