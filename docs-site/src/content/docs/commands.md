@@ -454,7 +454,7 @@ rule hides one of them after that, the next push, pull or sync takes it out agai
 it. The same goes for a new file you staged there yourself, also with `git add -f`. The rule can also
 come from another machine, but in `.planning` your own `.gitignore` counts if you have one. If a pull
 changes a `.gitignore` that you already have, the push after it takes the file out. Nomad first
-saves the version you staged, and any copy without an identical file here, and names those files. A
+saves the version you staged, any copy without an identical file here, and a staged version that is the last one, and names those files. A
 pull can still put an older version from the sync repo folder over a file you edited, such as a memory
 file. Your edit is then in the backup folder of that pull, but no message names it.
 

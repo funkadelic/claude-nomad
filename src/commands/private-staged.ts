@@ -45,7 +45,7 @@ function placeOf({ roots, sessions }: ReturnType<typeof copiedRoots>, path: stri
 /** Which text of the `.gitignore` at a repo path counts. `here`: its place on this machine, `''` for none. */
 type RulesAt = (repo: string, path: string, here: string) => Buffer | undefined;
 
-/** Those in the sync repo folder. Once push has copied, the next commit has them. */
+/** Those in the sync repo folder. Once push has copied, `git add` goes by them for the next commit. */
 const rulesInRepo: RulesAt = (repo, path) => rulesOnDisk(join(repo, path));
 
 /** Those a pull leaves here: the ones here, and those only the sync repo has. */
@@ -152,7 +152,10 @@ function dropHidden(
   const isSaved = (): boolean => unusedStamp(stamp) !== stamp;
   const names = new Set<string>();
   try {
-    for (const path of saveByHand(repo, paths, dryRun ? undefined : root)) names.add(path);
+    const copied = copiedRoots(repo);
+    const isGone = (path: string): boolean => !lexists(placeOf(copied, path) || join(repo, path));
+    const gone = new Set(paths.filter(isGone));
+    for (const path of saveByHand(repo, paths, gone, dryRun ? undefined : root)) names.add(path);
     for (const path of dropCopies(repo, paths, stamp, dryRun)) names.add(path);
     if (!dryRun) {
       const fromStdin = ['--pathspec-from-file=-', '--pathspec-file-nul'];
@@ -171,19 +174,29 @@ function dropHidden(
         `Check that git works in ${escapeUnsafe(repo)}, that you may change the files in it, and that nomad can write to ${escapeUnsafe(backupBase())}. Then try again.`,
     );
   }
-  if (names.size > 0) report([...names], dryRun, isSaved() ? root : '', known !== undefined);
+  const others = paths.length - names.size;
+  if (names.size > 0) {
+    report([...names], others, dryRun, isSaved() ? root : '', known !== undefined);
+  }
   return new Set(paths);
 }
 
 /**
  * Name the files, and say how to share one.
  *
+ * @param others - How many more were taken out that needed no copy.
  * @param root - Where the copies are, `''` without any.
  * @param isTheirs - Whether only the sync repo has the rule, so that a pull must bring it first.
  */
-function report(names: string[], dryRun: boolean, root: string, isTheirs: boolean): void {
+function report(
+  names: string[],
+  others: number,
+  dryRun: boolean,
+  root: string,
+  isTheirs: boolean,
+): void {
   const which = `${fileCount(names.length)} that an ignore rule hides now out of what \`nomad push\` sends`;
-  const list = nameList(names);
+  const list = nameList(names) + (others === 0 ? '' : `, and ${others} more without a copy`);
   const copies = root === '' ? '' : ` Copies are in ${escapeUnsafe(root)}.`;
   const edit = isTheirs
     ? 'run `nomad pull` to get the rule that hides it, edit it'
@@ -191,7 +204,7 @@ function report(names: string[], dryRun: boolean, root: string, isTheirs: boolea
   warn(
     dryRun
       ? `would take ${which}, and first save the versions that are not on this machine: ${list}`
-      : `took ${which}: ${list}.${copies} To share one, ${edit} (in \`.planning\`, deleting the .gitignore is not enough), make sure the file is on this machine, then push`,
+      : `took ${which}: ${list}.${copies} To share one, ${edit} (in \`.planning\`, deleting the .gitignore is not enough), make sure the file is in your project or in ~/.claude and not only in the sync repo, then push`,
   );
 }
 

@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { g, gitOut, pushUpstreamChange } from '../test-support/git.ts';
 import { applyFiles } from '../test-support/synced.ts';
-import { asWindows, canPush } from '../test-support/two-hosts.ts';
+import { asWindows, canPush, runAsWindows } from '../test-support/two-hosts.ts';
 import { makeWorld, type Host } from '../test-support/world.ts';
 
 // Spawns real nomad, git and gitleaks: the word execFileSync keeps this file in the subprocess project.
@@ -88,5 +88,18 @@ describe.skipIf(!canPush)('a home folder that is a project, on two machines', ()
     expect(asWindows(b, 'push')).not.toContain('replaced');
     expect(inOrigin('rules/r.md')).toEqual(['2', '2']);
     expect(inOrigin('rules/own.md')).toEqual(['b', 'b']);
+  });
+
+  it('does not scan the copy of a staged file that is private now in a dry run', () => {
+    const token = `token = "${['ghp', 'aB3dE5fG7hJ9kL1mN2pQ4rS6tU8vW0xY2zA4'].join('_')}"\n`;
+    applyFiles(a.claudeHome, { 'skills/s/x.md': token });
+    expect(runAsWindows(a, ['push', '--dry-run'], 5)).toContain('gitleaks detected secrets');
+    runAsWindows(a, ['push'], 5);
+    rmSync(join(a.repo, 'shared', 'extras', 'home', '.claude', 'skills', 's', 'x.md'));
+    // The rule hides itself, so it is not sent, and only the clean-up can leave the file out.
+    applyFiles(a.claudeHome, { 'skills/s/.gitignore': '*\n' });
+    expect(asWindows(a, 'push', '--dry-run')).not.toContain('x.md');
+    asWindows(a, 'push');
+    expect(inOrigin('skills/s/x.md')).toEqual(['gone', 'gone']);
   });
 });

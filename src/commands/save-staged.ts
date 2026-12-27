@@ -181,19 +181,31 @@ export function unusedStamp(ts: string): string {
 }
 
 /**
- * Those of the staged `paths` that nomad did not stage, `git add -N` ones too, which have no version.
+ * Those of the staged `paths` whose version to save: what nomad did not stage, `git add -N` ones too,
+ * which have no version, and what it did stage where that can be the last copy.
  *
+ * @param gone - Those of `paths` that are not on this machine.
  * @param root - Backup folder of this run for their staged versions. When not set, nothing is saved.
  * @throws When git cannot list or write one.
  */
-export function saveByHand(repo: string, paths: string[], root?: string): string[] {
+export function saveByHand(
+  repo: string,
+  paths: string[],
+  gone: ReadonlySet<string>,
+  root?: string,
+): string[] {
   const [asked, own] = [new Set(paths), ownEntries(repo)];
   const pathIn = (entry: string): string => bytes(nameOf(entry)).toString();
   const found = entriesOf(repo, ['--cached']).filter((entry) => asked.has(pathIn(entry)));
-  const byHand = found.filter((entry) => !own.has(entry));
-  if (root !== undefined) saveEntries(repo, join(root, STAGED_FOLDERS[0]), undefined, byHand);
-  const nomads = new Set(found.filter((entry) => own.has(entry)).map(pathIn));
-  return paths.filter((path) => !nomads.has(path));
+  // Also gone or changed on disk in the sync repo.
+  const flags = ['--name-only', '-z', '--no-renames', '--ignore-submodules=all'];
+  const changed = new Set(gone.size > 0 ? listBytes(repo, ['diff', ...flags, '--']) : []);
+  const isSpare = (entry: string): boolean =>
+    own.has(entry) && !(gone.has(pathIn(entry)) && changed.has(nameOf(entry)));
+  const kept = found.filter((entry) => !isSpare(entry));
+  if (root !== undefined) saveEntries(repo, join(root, STAGED_FOLDERS[0]), undefined, kept);
+  const spare = new Set(found.filter(isSpare).map(pathIn));
+  return paths.filter((path) => !spare.has(path));
 }
 
 /**

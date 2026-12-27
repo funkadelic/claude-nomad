@@ -20,6 +20,7 @@ import type * as remapModule from '../../sync/remap.ts';
 import type * as configModule from '../../core/config.ts';
 import { EXIT } from '../../core/exit-codes.ts';
 import { encodePath } from '../../core/utils.json.ts';
+import { asOneFolder } from '../../test-support/synced.ts';
 
 /**
  * Probe for a usable gitleaks binary once at suite-load time. Real-binary
@@ -259,6 +260,30 @@ describe('previewPushLeaks: nothing staged (no mapped sessions, no extras)', () 
     previewPushLeaks({ projects: { p: { 'test-host': localPath } } }, { withheld });
     expect(scanMock).toHaveBeenCalledTimes(isWithheld ? 0 : 1);
   });
+
+  it.each([true, false])(
+    'a file push takes out is not staged in another spelling, if that is one file: %s',
+    async (isOneFile) => {
+      const localPath = join(env.testHome, 'proj');
+      const { sid } = plantSession(env, 'P', localPath, '{"a":1}\n');
+      const scanMock = vi.fn((): scanModule.Finding[] | null => []);
+      vi.doMock('./gitleaks.ts', async (importOriginal) => {
+        const actual = await importOriginal<typeof scanModule>();
+        return { ...actual, scanStagedTree: scanMock };
+      });
+      if (isOneFile) {
+        const git = join(env.repoUnderHome, '.git');
+        mkdirSync(git);
+        vi.doMock('node:fs', asOneFolder(join(env.repoUnderHome, '.GIT'), git));
+      }
+      const { previewPushLeaks } = await import('./preview.ts');
+      const { readSynced } = await import('../../sync/synced-state.ts');
+      const synced = { ...readSynced(env.testHome), repo: env.repoUnderHome };
+      const taken = new Set([`shared/projects/p/${sid.toUpperCase()}.jsonl`]);
+      previewPushLeaks({ projects: { P: { 'test-host': localPath } } }, { synced, taken });
+      expect(scanMock).toHaveBeenCalledTimes(isOneFile ? 0 : 1);
+    },
+  );
 
   it('returns a clean no-leaks verdict (not a nothing-to-scan row) when a session scans clean', async () => {
     // Covers the empty-findings branch of verdictFromFindings: a mapped session

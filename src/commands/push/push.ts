@@ -197,11 +197,15 @@ function toPushCoreResult(
  *      another branch or address, with files nomad does not compare with)
  *   2. `rebaseBeforePush` (surface remote conflicts against committed state,
  *      not against in-flight `remapPush` copies), then both again, the second
- *      only if it did not ask the remote before
+ *      only if it did not ask the remote before. In between, `dropPrivateFirst`
+ *      unstages the new files that an ignore rule here hides; what the user
+ *      staged, and any last copy, is saved to the backup folder first
  *   3. `remapPush` (copy host-encoded session dirs into shared logical names)
  *   4. `remapExtrasPush` (copy whitelisted per-project extras under
  *      `shared/extras/<logical>/<dirname>/`, between `remapPush` and the
- *      gitlink walk so produced paths reach both the walk and the allow-list)
+ *      gitlink walk so produced paths reach both the walk and the allow-list).
+ *      After the skills and shared files, `dropPrivateLast` does the same as
+ *      `dropPrivateFirst` by the rules that are in the sync repo folder now
  *   5. `findGitlinks` walk of `shared/` (refuse to push nested .git entries)
  *   6. allow-list enforcement on the resulting `git status` (runtime
  *      `shared/extras/<logical>/` prefix per declared logical added)

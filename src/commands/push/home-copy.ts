@@ -170,14 +170,21 @@ export function updateHomeCopies(map: PathMap | null, state: SyncedState, ts: st
 /**
  * For a dry run: do in the throwaway tree `tmpRoot` what `updateHomeCopies` would do in the sync
  * repo. Call it once `tmpRoot` has every other file push would send. Returns how many it added.
+ *
+ * @param taken - Staged files that push would take out first, by repo path.
  */
-export function stageHomeCopies(map: PathMap, state: SyncedState, tmpRoot: string): number {
+export function stageHomeCopies(
+  map: PathMap,
+  state: SyncedState,
+  tmpRoot: string,
+  taken: ReadonlySet<string> = new Set(),
+): number {
   const copies = homeCopies(map, state);
   if (copies.length === 0) return 0;
   const pending = new Map(
     listFiles(tmpRoot).map((rel) => [rel.split(sep).join('/'), join(tmpRoot, rel)]),
   );
-  const view = { state, held: new Set(readPushStatus(state.repo).paths), pending };
+  const view = { state, held: new Set([...readPushStatus(state.repo).paths, ...taken]), pending };
   let staged = 0;
   for (const { root, name } of copies) {
     const { remove, copy } = changesOf(root, name, view) ?? { remove: [], copy: [] };

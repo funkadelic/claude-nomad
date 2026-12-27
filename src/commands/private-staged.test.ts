@@ -138,6 +138,36 @@ describe.each([[PLANNING], [CLAUDE], [SKILL], [MEMORY]])('a private file of %s',
   });
 });
 
+it.each([
+  ['gone in the sync repo too', null, {}],
+  ['changed in the sync repo', 'disk\n', { 'repo/extras/p/.planning/n.md': 'disk\n' }],
+])(
+  'a version nomad staged is saved where it is the last one: gone here, %s',
+  async (_, text, disk) => {
+    await stagedByNomad(PLANNING, { 'n.md': 'x\n' });
+    inRepo(PLANNING, { 'n.md': text });
+    here(PLANNING, { '.gitignore': 'n.md\n' });
+    await run(true);
+    expect([saved(), out.length]).toEqual([{}, 1]);
+    await run();
+    expect([staged(), saved()]).toEqual([
+      [],
+      { ...disk, 'repo-staged/extras/p/.planning/n.md': 'x\n' },
+    ]);
+    expect(out[1]).toContain(`${PLANNING}/n.md. Copies are in`);
+  },
+);
+
+it('an older version nomad staged is not saved while the file is here, but counted', async () => {
+  await stagedByNomad(PLANNING, { 'n.md': 'x\n', 'gone.md': 'x\n' });
+  inRepo(PLANNING, { 'n.md': null });
+  here(PLANNING, { '.gitignore': '*.md\n', 'n.md': 'newer\n' });
+  await run();
+  expect(saved()).toEqual({ 'repo/extras/p/.planning/gone.md': 'x\n' });
+  expect(out[0]).toContain(`took 1 file`);
+  expect(out[0]).toContain(`${PLANNING}/gone.md, and 1 more without a copy. Copies are in`);
+});
+
 describe('a file that the user staged', () => {
   const PATH = `${PLANNING}/n.md`;
   const [INDEX, DISK] = ['repo-staged', 'repo'].map((dir) => `${dir}/extras/p/.planning/n.md`);
@@ -367,6 +397,14 @@ it('takes out a .gitignore that hides itself, and keeps its copy while it is her
   await run();
   expect(staged()).toEqual([]);
   expect([isCopied(`${PLANNING}/.gitignore`), isCopied(`${PLANNING}/n.md`)]).toEqual([true, false]);
+});
+
+it('says nothing about an edit to a file in a linked shared folder that nomad had staged', async () => {
+  await stagedByNomad('shared/rules', { 'n.md': 'x\n' });
+  inRepo('shared/rules', { '.gitignore': 'n.md\n', 'n.md': 'newer\n' });
+  await run();
+  expect([staged(), saved(), out]).toEqual([[], {}, []]);
+  expect(readFileSync(join(w.repo, 'shared/rules/n.md'), 'utf8')).toBe('newer\n');
 });
 
 it('leaves the only copy in a linked shared folder on disk', async () => {
