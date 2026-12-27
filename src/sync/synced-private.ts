@@ -109,7 +109,9 @@ function leftoverIn(root: SyncedRoot, state: SyncedState): (rel: string) => bool
   return (rel) => {
     if (state.isFailed || !lexists(join(base, rel))) return false;
     // A disk that ignores case has one file for two spellings.
-    const there = theirs.find((name) => isOneFile(join(base, name), join(base, rel)));
+    const there = theirs.find(
+      (name) => looseKey(name) === looseKey(rel) && isOneFile(join(base, name), join(base, rel)),
+    );
     if (there === undefined) return true;
     if (rulesAt(root.local, rel) === undefined) return false;
     const repoPath = repoPathOf(root, there);

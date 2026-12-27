@@ -338,6 +338,18 @@ describe.each(TESTED)('a pull of $name', ({ name, repo, local, step }) => {
     expect(w.inOrigin(repo)).not.toHaveProperty(['x/d/a.json']);
   });
 
+  // Hard links stand in for a disk that gives every file the same id.
+  it('knows a leftover .gitignore also where another one has the same file id', async () => {
+    mine({ 'x/k.md': 'k\n' });
+    await send();
+    theirs({ 'x/a/.gitignore': '*.tmp\n' });
+    w.rebase();
+    mkdirSync(join(w.repo, repo, 'x', 'b'));
+    linkSync(join(w.repo, repo, 'x/a/.gitignore'), join(w.repo, repo, 'x/b/.gitignore'));
+    await pull();
+    expect([here('x/a/.gitignore'), here('x/b/.gitignore')]).toEqual(['*.tmp\n', undefined]);
+  });
+
   it('leaves private files out of the way of incoming files and folders', async () => {
     mine({ 'x/.gitignore': 'p\nq/\n', 'x/p': 'mine\n', 'x/q/r.json': 'mine\n', 'x/q2': 'k\n' });
     await send();
