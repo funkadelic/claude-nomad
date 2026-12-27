@@ -13,13 +13,14 @@ on:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # A release push must not cancel the run for the commit before it, as it has none of its own.
+  cancel-in-progress: ${{ github.event_name != 'push' }}
 
 jobs:
   test:
     name: macos (${{ matrix.part }})
     # The code of a release commit has been tested already.
-    if: ${{ github.event_name != 'push' || !startsWith(github.event.head_commit.message, 'chore(main)') }}
+    if: ${{ github.event_name != 'push' || !startsWith(github.event.head_commit.message, 'chore(main): release') }}
     runs-on: macos-latest
     timeout-minutes: 30
     strategy:

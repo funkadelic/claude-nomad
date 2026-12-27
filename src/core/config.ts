@@ -181,10 +181,9 @@ export const NPM_REGISTRY_LATEST_URL = 'https://registry.npmjs.org/claude-nomad/
  * Pinned gitleaks version. Single source of truth for the gitleaks pin used by
  * `nomad doctor`'s version-drift check (`reportGitleaksVersionCheck`), which
  * WARNs when the host's installed gitleaks major.minor diverges from this
- * value. Mirrors the `GITLEAKS_VERSION` env in both `.github/workflows/tests.yml`
- * and `.github/workflows/gitleaks.yml`; `config.gitleaks-pin.test.ts` asserts
- * all three stay in lockstep so a CI bump that misses this constant (or vice
- * versa) fails the suite. Bump here and in both workflow YAMLs together.
+ * value. Mirrors the `GITLEAKS_VERSION` env in `tests.yml`, `gitleaks.yml` and
+ * `macos.yml` under `.github/workflows/`; `config.gitleaks-pin.test.ts` asserts
+ * that they stay in lockstep. Bump them all together.
  */
 export const GITLEAKS_PINNED_VERSION = '8.30.1';
 
