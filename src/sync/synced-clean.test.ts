@@ -17,7 +17,13 @@ import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { g, gitOut } from '../test-support/git.ts';
-import { applyFiles, isThere, makeSyncedWorld, type SyncedWorld } from '../test-support/synced.ts';
+import {
+  applyFiles,
+  asOneFolder,
+  isThere,
+  makeSyncedWorld,
+  type SyncedWorld,
+} from '../test-support/synced.ts';
 
 const SKILLS = 'shared/skills';
 const CLAUDE = 'shared/extras/p/.claude';
@@ -224,6 +230,17 @@ it.each([
   expect([isThere(inRepo('x/a.json')), saved('x/a.json')]).toEqual([true, undefined]);
 });
 
+it.skipIf(process.platform === 'win32')(
+  'stops before touching a copy when path-map.json is a link that leads nowhere',
+  async () => {
+    applyFiles(w.repo, { 'path-map.json': null });
+    symlinkSync('gone.json', join(w.repo, 'path-map.json'));
+    applyFiles(inRepo(), { ...HIDES, 'x/a.json': '1\n' });
+    await expect(drop()).rejects.toThrow(/could not read path-map\.json.* Then try again/);
+    expect([isThere(inRepo('x/a.json')), saved('x/a.json')]).toEqual([true, undefined]);
+  },
+);
+
 it('on native Windows, keeps a shared folder linked here with no path-map.json', async () => {
   vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
   vi.stubEnv('USERPROFILE', w.home);
@@ -253,12 +270,22 @@ it.runIf(process.platform === 'linux')(
     for (const name of ['AB', 'cd']) applyFiles(join(roots[name], '.claude'), files);
     for (const name of ['ab', 'Ab', 'CD'])
       applyFiles(inRepo('.', `shared/extras/${name}/.claude`), files);
+    applyFiles(inRepo('.', 'shared/extras/CD/.planning'), files);
+    applyFiles(w.repo, { 'shared/extras/cd': 'a file\n' });
     await drop();
-    // ab has no such file, Ab could be ab or AB, and CD can only be cd, which has the same file.
-    expect(saved('a.json', 'shared/extras/ab/.claude')).toBe('1\n');
-    expect(saved('a.json', 'shared/extras/Ab/.claude')).toBe('1\n');
-    expect(isThere(inRepo('a.json', 'shared/extras/CD/.claude'))).toBe(false);
-    expect(saved('a.json', 'shared/extras/CD/.claude')).toBeUndefined();
+    // ab has no such file, and Ab and CD are no project here, so CD's `.planning` can be in use.
+    for (const name of ['ab', 'Ab', 'CD']) {
+      expect(saved('a.json', `shared/extras/${name}/.claude`)).toBe('1\n');
+    }
+    expect(isThere(inRepo('a.json', 'shared/extras/CD/.planning'))).toBe(true);
+    // Where the disk has one folder for both, it is cd, which has the same file.
+    applyFiles(inRepo('.', 'shared/extras/CD/.claude'), { 'b.json': '1\n', '.gitignore': '*\n' });
+    applyFiles(join(roots.cd, '.claude'), { 'b.json': '1\n' });
+    vi.doMock('node:fs', asOneFolder(inRepo('cd', 'shared/extras'), inRepo('CD', 'shared/extras')));
+    vi.resetModules();
+    await drop();
+    expect(isThere(inRepo('b.json', 'shared/extras/CD/.claude'))).toBe(false);
+    expect(saved('b.json', 'shared/extras/CD/.claude')).toBeUndefined();
   },
 );
 

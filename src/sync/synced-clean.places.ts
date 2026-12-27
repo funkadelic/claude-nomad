@@ -1,12 +1,13 @@
 /** Finds the folders of the sync repo that hold copies, and where each lives on this machine. */
 
-import { existsSync, lstatSync, readdirSync } from 'node:fs';
+import { lstatSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { HOST, type PathMap } from '../core/config.ts';
+import { lexists } from '../core/fs-presence.ts';
 import { readPathMap } from '../core/utils.json.ts';
 import { planningRoots } from './extras/core.ts';
-import { looseKey } from './remap.head.ts';
+import { isOneFile, looseKey } from './remap.head.ts';
 import { obstruction } from './remap.selective.ts';
 import { recordedRoots } from './synced-record.ts';
 
@@ -66,7 +67,7 @@ const planningPlaces = (map: PathMap): [string, Place][] =>
  */
 export function localPlaces(repo: string): (folder: string) => Place | undefined {
   const path = join(repo, 'path-map.json');
-  const map: PathMap = existsSync(path) ? readPathMap(path) : { projects: {} };
+  const map: PathMap = lexists(path) ? readPathMap(path) : { projects: {} };
   const synced = [...recordedRoots(map).map(({ root }) => root), ...planningRoots()];
   // The synced ones last, so that they replace the others.
   const places = [
@@ -74,14 +75,14 @@ export function localPlaces(repo: string): (folder: string) => Place | undefined
     ...synced.map((root): [string, Place] => [root.repo, { local: root.local, isSynced: true }]),
   ];
   const exact = new Map(places);
-  const loose = new Map<string, Map<string, Place>>();
-  for (const [name, place] of places) {
-    const key = looseKey(name);
-    loose.set(key, (loose.get(key) ?? new Map<string, Place>()).set(place.local, place));
-  }
+  const loose = Map.groupBy(places, ([name]) => looseKey(name));
+  /** Whether the disk has one folder for both. */
+  const isOne = (name: string, folder: string): boolean =>
+    lexists(join(repo, name)) && isOneFile(join(repo, name), join(repo, folder));
   return (folder) => {
-    // Another spelling counts only when it leads to one folder.
-    const spelled = [...(loose.get(looseKey(folder)) ?? new Map<string, Place>()).values()];
+    const near = (loose.get(looseKey(folder)) ?? []).filter(([name]) => isOne(name, folder));
+    // Another spelling counts only when it leads to one place here.
+    const spelled = [...new Map(near.map(([, place]) => [place.local, place])).values()];
     const found = exact.get(folder) ?? (spelled.length === 1 ? spelled[0] : undefined);
     return found ?? (isPlanning(folder) ? undefined : { local: '', isSynced: false });
   };
