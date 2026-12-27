@@ -255,6 +255,19 @@ it('goes by a rule that only the sync repo has, but not by one right in a sessio
   ]);
 });
 
+it.each([[SKILL], [CLAUDE], [MEMORY]])(
+  'push takes out what a rule here hides in %s before it copies, and says to edit that rule',
+  async (folder) => {
+    here(folder, { '.gitignore': 'n.md\n' });
+    inRepo(folder, { 'n.md': 'mine\n' });
+    g(['add', '-f', `${folder}/n.md`], w.repo);
+    expect(await runFirst()).toEqual([`${folder}/n.md`]);
+    expect(saved()).toHaveProperty([`repo-staged${folder.slice(6)}/n.md`], 'mine\n');
+    expect(out[0]).toContain(`sends: ${folder}/n.md. Copies are in`);
+    expect(out[0]).toContain('To share one, edit the rule that hides it');
+  },
+);
+
 describe('a rule that push finds in the sync repo', () => {
   const FILE = `${MEMORY}/n.md`;
   const local = (name: string): string => join(localOf[MEMORY], name);
