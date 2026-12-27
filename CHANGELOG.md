@@ -11,7 +11,7 @@ There have been several releases in the past week, and they mostly closed cases 
 **More likely to come up**
 
 * If you change a file in your skills or a project's `.claude` and pull before you push, `nomad pull` and `nomad sync` now name the files they replaced or removed. The message says where the copies are.
-* If a push stops on a secret in a new session or memory file and you remove the secret, the next pull no longer brings it back.
+* If a push stops, for example on a secret, the next pull no longer puts an older copy over a session or memory file that was never synced before. Lines added to an open session since then stay, and so does your fix if you removed a secret.
 * If a push stops and you then hide one of its new files with a `.gitignore`, the next push no longer sends that file. This also works if you deleted the file, or if the rule came from another machine.
 
 **Edge cases**
