@@ -8,6 +8,7 @@ import {
   realpathSync,
   rmSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -113,6 +114,23 @@ describe('nomad redact checks the files again', () => {
     expect(said).toContain('redacted 2 finding(s) in session s1; the originals are in');
     expect(said).toContain(join(root, '.cache', 'claude-nomad', 'backup'));
     expect(readFileSync(tool, 'utf8')).toBe('b [REDACTED:fake-rule]\n');
+  });
+
+  it('changes nothing when the session was written to while it looked for copies', async () => {
+    put('', 'a SECRET-one\n');
+    const tool = put('tool-results/o.txt', 'clean\n');
+    const now = `a SECRET-one\n0x${Buffer.from('SECRET-one').toString('hex')}\n`;
+    const said = await redact({}, (path) => {
+      if (path === tool) {
+        const later = new Date(Date.now() + 3_600_000);
+        put('', now);
+        utimesSync(main, later, later);
+      }
+      return scan(path);
+    });
+    expect(process.exitCode).toBe(EXIT.GENERIC_FAILURE);
+    expect(said).toContain('was modified recently');
+    expect(readFileSync(main, 'utf8')).toBe(now);
   });
 
   it('fails when nothing could be replaced', async () => {
