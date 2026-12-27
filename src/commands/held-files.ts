@@ -23,9 +23,10 @@ import {
   NomadFatal,
   warn,
 } from '../core/utils.ts';
+import { inGitForm } from '../sync/remap.head.ts';
 import { escapeUnsafe } from '../sync/settings-classify.ts';
 import { nameList } from '../sync/synced-report.ts';
-import { heldFiles, inGitForm, type LocalFile, trackedFiles } from './local-copies.ts';
+import { heldFiles, type LocalFile, trackedFiles } from './local-copies.ts';
 import { pathKey } from './path-key.ts';
 import { notingStaged } from './save-staged.ts';
 

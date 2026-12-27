@@ -1,5 +1,5 @@
 // Runs real git through the fixtures (execFileSync), so it belongs in the bounded project.
-import { mkdtempSync, rmSync, symlinkSync } from 'node:fs';
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -67,6 +67,25 @@ it('does not leave out a hidden file that git has, in any spelling', async () =>
   w.commit();
   here({ '.gitignore': '*.private\n', 'a.private': '2' });
   expect(await left()).toEqual([]);
+});
+
+it('compares names on macOS with the accents in the form Git uses', async () => {
+  here({ '.gitignore': 'caf\u00e9.md\n', 'cafe\u0301.md': 'x', 'open\u0301.md': 'x' });
+  vi.spyOn(process, 'platform', 'get').mockReturnValue('darwin');
+  expect(await left()).toEqual(['cafe\u0301.md']);
+  const [{ planningRoot }, { unsharedPlanning }, { readSynced }] = await Promise.all([
+    import('./core.ts'),
+    import('./planning-private.ts'),
+    import('../synced-state.ts'),
+  ]);
+  const hidden = unsharedPlanning(planningRoot('p', w.proj), readSynced(w.repo));
+  expect([...hidden]).toEqual(['cafe\u0301.md']);
+});
+
+it('stops with a message when git cannot list what it tracks', async () => {
+  here({ '.gitignore': '*.private\n', 'a.private': 'x' });
+  writeFileSync(join(w.repo, '.git', 'index'), 'damaged');
+  await expect(left()).rejects.toThrow('could not read what the other machines synced');
 });
 
 it('leaves out nothing without rules or without a git folder', async () => {

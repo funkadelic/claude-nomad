@@ -9,7 +9,7 @@ import { join, relative, sep } from 'node:path';
 
 import { lexists } from '../../core/fs-presence.ts';
 import { eachExtrasTarget, extrasDenySet, loadValidatedExtras, type ExtrasTarget } from './core.ts';
-import { unsharedPlanning } from './planning-private.ts';
+import { finderOf, unsharedPlanning } from './planning-private.ts';
 import type { ManifestEntry } from '../manifest.ts';
 import { isOneFile, looseKey } from '../remap.head.ts';
 import { parentsOf } from '../remap.mirror.ts';
@@ -115,8 +115,11 @@ export function gonePairs(state: SyncedState, target: ExtrasTarget): Pair[] {
     return isOwn && !isThere(rel) ? [rel] : [];
   });
   if (rels.length === 0 || target.dirname !== '.planning') return toPairs(state, root, rels);
-  const hidden = unsharedPlanning(root, state);
-  return toPairs(state, root, rels).filter(({ rel }) => !hidden.has(rel));
+  // A folder that cannot be read tells nothing about what is private, so nothing in it goes.
+  const hidden = attempt(() => unsharedPlanning(root, state), undefined);
+  if (hidden === undefined) return [];
+  const isHidden = finderOf(new Set([...hidden].map((rel) => join(root.local, rel))));
+  return toPairs(state, root, rels).filter(({ abs }) => !isHidden(abs));
 }
 
 /** Whether the record says that this machine had the upstream version. */

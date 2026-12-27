@@ -20,6 +20,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { g, gitOut } from '../../test-support/git.ts';
 import {
   applyFiles,
+  asOneFolder,
   isThere,
   makeSyncedWorld,
   type SyncedWorld,
@@ -139,6 +140,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.doUnmock('../../core/utils.fs.ts');
+  vi.doUnmock('node:fs');
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
   rmSync(tmp, { recursive: true, force: true });
@@ -643,6 +645,60 @@ describe('a file another machine deleted from .planning', () => {
     await pull();
     expect([read('.planning/x.md'), inOrigin('.planning/x.md')]).toEqual(['first\n', undefined]);
   });
+
+  it.each([[true], [false]])(
+    'stays when a disk that ignores case has it in another spelling, record: %s',
+    async (hasRecord) => {
+      here({ '.planning/x.md': 'first\n', '.planning/y.md': 'y\n' });
+      await push();
+      theirs({ '.planning/x.md': null, '.planning/y.md': null });
+      here({ '.planning/x.md': null });
+      here({ '.planning/X.md': 'first\n', '.planning/.gitignore': '[Xx].md\n' });
+      if (!hasRecord) rmSync(await recordPath());
+      const [alias, real] = ['x.md', 'X.md'].map((name) => join(w.proj, '.planning', name));
+      vi.doMock('node:fs', asOneFolder(alias, real));
+      vi.resetModules();
+      await pull();
+      expect([read('.planning/X.md'), read('.planning/y.md')]).toEqual(['first\n', undefined]);
+    },
+  );
+
+  // Names that differ only in case are two files only where the disk tells them apart.
+  it.runIf(process.platform === 'linux').each([[true], [false]])(
+    'goes when a private file differs from it only in case, record: %s',
+    async (hasRecord) => {
+      here({ '.planning/x.md': 'first\n', '.planning/d/x.md': 'first\n', '.planning/y.md': 'y\n' });
+      await push();
+      theirs({ '.planning/x.md': null, '.planning/d/x.md': null });
+      here({ '.planning/d': 'a file\n', '.planning/D/x.md': 'mine\n', '.planning/X.md': 'mine\n' });
+      here({ '.planning/.gitignore': 'X.md\nD/\n' });
+      if (!hasRecord) rmSync(await recordPath());
+      await pull();
+      expect(['x.md', 'X.md', 'D/x.md'].map((name) => read(`.planning/${name}`))).toEqual([
+        undefined,
+        'mine\n',
+        'mine\n',
+      ]);
+    },
+  );
+
+  it.skipIf(isWin || process.getuid?.() === 0)(
+    'stays, without an error from a comparison, when a folder beside it cannot be read',
+    async () => {
+      here({ '.planning/x.md': 'first\n', '.planning/d/y.md': 'y\n' });
+      await push();
+      theirs({ '.planning/x.md': null });
+      w.rebase();
+      chmodSync(join(w.proj, '.planning', 'd'), 0);
+      const { divergenceCheckExtras } = await import('./extras.ts');
+      try {
+        expect(divergenceCheckExtras('ts', undefined, true)).toEqual({ keptLocal: 0, replaced: 0 });
+      } finally {
+        chmodSync(join(w.proj, '.planning', 'd'), 0o700);
+      }
+      expect(divergenceCheckExtras('ts', undefined, true)).toEqual({ keptLocal: 0, replaced: 1 });
+    },
+  );
 
   it.each([[true], [false]])('goes when its rule only comes with it, record: %s', async (is) => {
     here({ '.planning/x.md': 'first\n', '.planning/y.md': 'y\n' });

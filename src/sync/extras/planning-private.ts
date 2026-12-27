@@ -6,37 +6,37 @@ import { join } from 'node:path';
 import { planningRoots } from './core.ts';
 import { lexists } from '../../core/fs-presence.ts';
 import { gitCaptureRaw } from '../../core/utils.ts';
-import { looseKey } from '../remap.head.ts';
+import { inGitForm, isOneFile, looseKey } from '../remap.head.ts';
 import { parentsOf } from '../remap.mirror.ts';
 import { listFiles } from '../remap.size.ts';
 import { ignoredIn, rulesFrom, rulesOnDisk } from '../synced-ignore.ts';
 import { relOf, repoPathOf, treeFiles, type SyncedRoot } from '../synced-roots.ts';
-import type { SyncedState } from '../synced-state.ts';
+import { orStop, type SyncedState } from '../synced-state.ts';
 
 /**
- * The private files in `root`, and the folders with nothing else in them, as relative paths. Not
- * copied, they cannot go out later, when the file here and its rule are both gone.
- *
- * Goes by the `.gitignore` files as push leaves them in the sync repo: those here, and the ones only
- * the sync repo has. A hidden file that git already tracks is shared, so it is not among them. Nor is
- * a `.gitignore` that hides itself: by its copy, push and pull see a clash with another machine's.
+ * The private files in `root`, and the folders with nothing else in them, as relative paths. Goes by
+ * the `.gitignore` files here and those only the sync repo has. Without what git tracks, and without a
+ * `.gitignore` that hides itself: by its copy, push and pull see a clash with another machine's.
  */
 export function privatePlanning(root: SyncedRoot, repo: string): Set<string> {
   if (!existsSync(join(repo, '.git'))) return new Set();
   const list = ['--literal-pathspecs', 'ls-files', '-z', '--', root.repo];
-  const tracked = new Set(gitCaptureRaw(list, repo).split('\0').map(looseKey));
+  const tracked = new Set(
+    orStop(repo, () => gitCaptureRaw(list, repo))
+      .split('\0')
+      .map(looseKey),
+  );
   const files = listFiles(root.local, root.isExcluded);
-  const unsent = files
-    .map((rel) => repoPathOf(root, rel))
-    .filter((path) => !tracked.has(looseKey(path)));
+  const pathOf = (rel: string): string => repoPathOf(root, inGitForm(rel));
+  const unsent = files.map(pathOf).filter((path) => !tracked.has(looseKey(path)));
   const hiding = rulesFrom(repo, unsent, (path) => {
     const here = path.startsWith(`${root.repo}/`) ? join(root.local, relOf(root, path)) : '';
     return rulesOnDisk(lexists(here) ? here : join(repo, path));
   });
   const isHidden = (rel: string): boolean => {
-    const rule = hiding.get(repoPathOf(root, rel));
+    const rule = hiding.get(pathOf(rel));
     // Git names the file that hides it, which for a `.gitignore` can be the file itself.
-    return rule !== undefined && rule !== repoPathOf(root, rel);
+    return rule !== undefined && rule !== pathOf(rel);
   };
   const hidden = files.filter(isHidden);
   const open = new Set(files.filter((rel) => !isHidden(rel)).flatMap(parentsOf));
@@ -52,9 +52,17 @@ export function unsharedPlanning(root: SyncedRoot, state: SyncedState): Set<stri
   if (!existsSync(root.local)) return new Set();
   const theirs = new Set(treeFiles(root, state).map(looseKey));
   const own = listFiles(root.local, root.isExcluded).filter((rel) => !theirs.has(looseKey(rel)));
-  return own.length === 0
-    ? new Set()
-    : (ignoredIn(state.repo, root.local, own, true) ?? new Set(own));
+  if (own.length === 0) return new Set();
+  const hidden = ignoredIn(state.repo, root.local, own.map(inGitForm), true);
+  return new Set(own.filter((rel) => hidden?.has(inGitForm(rel)) !== false));
+}
+
+/** Tells whether a path is one of `files`, also in another spelling that the disk takes for it. */
+export function finderOf(files: ReadonlySet<string>): (path: string) => boolean {
+  const near = Map.groupBy(files, looseKey);
+  return (path) =>
+    files.has(path) ||
+    (lexists(path) && (near.get(looseKey(path)) ?? []).some((file) => isOneFile(file, path)));
 }
 
 /** Local paths of `unsharedPlanning` in all of this machine's projects, which a pull keeps. */

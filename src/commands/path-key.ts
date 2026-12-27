@@ -2,8 +2,7 @@
 
 import { join } from 'node:path';
 
-import { foldCase, isOneFile } from '../sync/remap.head.ts';
-import { inGitForm } from './local-copies.ts';
+import { foldCase, inGitForm, isOneFile } from '../sync/remap.head.ts';
 
 /** Whether the disk of the sync repo ignores case: it then also finds `.git` as `.GIT`. */
 const ignoresCase = (repo: string): boolean => isOneFile(join(repo, '.git'), join(repo, '.GIT'));

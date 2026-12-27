@@ -14,7 +14,7 @@ import { encodePath, readPathMap } from '../core/utils.json.ts';
 import { die, gitCaptureBuffer, gitCaptureRaw } from '../core/utils.ts';
 import { eachExtrasTarget, extrasDenySet, loadValidatedExtras } from '../sync/extras/core.ts';
 import type { Manifest, ManifestEntry } from '../sync/manifest.ts';
-import { isOneFile, looseKey } from '../sync/remap.head.ts';
+import { inGitForm, isOneFile, looseKey } from '../sync/remap.head.ts';
 import { parentsOf } from '../sync/remap.mirror.ts';
 import { isAtOrAbove, isDeadLink, listFiles } from '../sync/remap.size.ts';
 import { escapeUnsafe } from '../sync/settings-classify.ts';
@@ -30,13 +30,6 @@ import {
 } from '../sync/synced-roots.ts';
 import { lsTree, readSynced } from '../sync/synced-state.ts';
 import { rename, respelledFolders } from '../sync/synced-spelling.ts';
-
-/**
- * A repo path in the form git has. macOS takes both forms of an accent for one name, and can store the
- * one git does not use. Elsewhere they are two files.
- */
-export const inGitForm = (path: string): string =>
-  process.platform === 'darwin' ? path.normalize('NFC') : path;
 
 /** Every folder above a repo path, the outermost first. */
 export const foldersOf = (path: string): string[] =>
@@ -386,7 +379,7 @@ function recordedRules(repo: string, entry: ManifestEntry | undefined): Buffer |
 
 /**
  * The `.gitignore` files of skills, project `.claude` folders and native Windows shared folders, as the
- * record has them for this machine. `dropHiddenCopies` returns paths from no other folder.
+ * record has them for this machine. A path in `.planning` counts as not hidden here, so it stays private.
  */
 function rulesAtLastSync(repo: string): Rules {
   const state = readSynced(repo);
