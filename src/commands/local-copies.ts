@@ -281,10 +281,10 @@ export function rulesNow(repo: string): Rules {
 }
 
 /** Whether a repo path is a `.gitignore`. */
-const isRule = (path: string): boolean => /(^|\/)\.gitignore$/.test(path);
+export const isRule = (path: string): boolean => /(^|\/)\.gitignore$/.test(path);
 
 /** The folders whose hidden files push copies into the sync repo, and pull compares by itself. */
-const COPIED_WHOLE = /^shared\/(projects\/|extras\/[^/]+\/\.planning\/)/;
+export const COPIED_WHOLE = /^shared\/(projects\/|extras\/[^/]+\/\.planning\/)/;
 
 /** `rulesOnDisk`, but stops at a file that is there and cannot be read: it may hide private files. */
 function rulesHere(abs: string): Buffer | undefined {

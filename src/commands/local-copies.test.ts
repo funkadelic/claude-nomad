@@ -1017,7 +1017,7 @@ it('takes the files off the list in the run after a damaged path-map.json was re
   expect(await held()).toEqual([]);
 });
 
-it('keeps the line of a copy in the sync repo until a rule there hides it', async () => {
+it('keeps the line of a copy in the sync repo until a committed rule there hides it', async () => {
   setUp('');
   hideHere();
   const { rebaseHolding } = await import('./held-rebase.ts');
@@ -1029,8 +1029,34 @@ it('keeps the line of a copy in the sync repo until a rule there hides it', asyn
   expect(await held()).toEqual([OWN[1]]);
   applyFiles(w.repo, { [`${EXTRAS}/.planning/.gitignore`]: '*.own\n' });
   releaseOwn(w.repo, own);
+  expect(await held()).toEqual([OWN[1]]);
+  g(['add', '-A'], w.repo);
+  releaseOwn(w.repo, own);
+  expect(await held()).toEqual([OWN[1]]);
+  g(['commit', '-q', '-m', 'sync'], w.repo);
+  releaseOwn(w.repo, own);
   expect(await held()).toEqual([]);
 });
+
+it.each([undefined, '*.log\n'])(
+  'holds a copy a failed push left, also once the file and its rule are gone here (%j)',
+  async (shared) => {
+    const [planning, rules] = [join(w.proj, '.planning'), `${EXTRAS}/.planning/.gitignore`];
+    setUp('', shared === undefined ? {} : { [rules]: shared });
+    hideHere();
+    const { rebaseHolding } = await import('./held-rebase.ts');
+    const { releaseOwn } = await import('./held-own.ts');
+    const { readPushStatus } = await import('./held-files.ts');
+    const own = rebaseHolding(w.repo, [], w.rebase);
+    applyFiles(w.repo, { [OWN[1]]: 'x\n', [rules]: '*.own\n' });
+    releaseOwn(w.repo, own);
+    applyFiles(planning, { '.gitignore': shared ?? null, 'm.own': null, 'n.own': null });
+    expect(await holdWhile({ 'shared/a.md': 'x\n' })).toEqual([OWN[1]]);
+    // As the next push does, or the user who tidies up the sync repo folder.
+    applyFiles(w.repo, { [rules]: shared ?? null });
+    expect(readPushStatus(w.repo)).toMatchObject({ status: '', paths: [OWN[1]] });
+  },
+);
 
 it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
   'stops before the rebase when a .gitignore here cannot be read',

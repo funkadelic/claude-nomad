@@ -15,7 +15,7 @@ import { escapeUnsafe } from '../sync/settings-classify.ts';
 import { fileCount, nameList } from '../sync/synced-report.ts';
 import { compareHeld, stopAtClash } from './held-clash.ts';
 import { bare, finder, listPath, orStop, readList, writeList } from './held-files.ts';
-import { holdOwn, ownPrivate, releaseOwn } from './held-own.ts';
+import { hiddenForGood, holdOwn, ownPrivate, releaseOwn } from './held-own.ts';
 import {
   asInGit,
   commitOf,
@@ -226,7 +226,7 @@ function settle(repo: string, before: Before, isPush: boolean): void {
   );
   const same = sameIn(repo, taken, tree);
   const open = entries.filter((entry) => !tracked.has(entry));
-  const hidden = hiddenPaths(repo, open);
+  const hidden = hiddenForGood(repo, open);
   const shown = [
     ...open.filter((entry) => !hidden.has(entry)),
     ...taken.filter((path) => !same.has(path)),
