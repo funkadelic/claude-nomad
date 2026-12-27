@@ -36,6 +36,7 @@ import { assertSafeLogical } from '../../core/config.sharedDirs.guard.ts';
 import { isTemporary } from '../../sync/extras/collision.ts';
 import { claudeExtraRoot, planningRoot, type ExtrasTarget } from '../../sync/extras/core.ts';
 import { copyExtras } from '../../sync/extras/extras.ts';
+import { privatePlanning } from '../../sync/extras/planning-private.ts';
 import { leadsTo } from '../../sync/extras/root-file.ts';
 import { untouchedFiles } from '../../sync/extras/untouched.ts';
 import { sharedNameRoot } from '../../sync/links.mirror.ts';
@@ -187,11 +188,13 @@ function stageWhole(target: ExtrasTarget, synced: SyncedState, tmpRoot: string):
   copyExtras(from, dst);
   if (from !== src) return 1;
   const isPlanning = dirname === '.planning';
-  const cut = isPlanning ? cutFiles(planningRoot(logical, localRoot), synced, true) : [];
+  const root = planningRoot(logical, localRoot);
+  const cut = isPlanning ? cutFiles(root, synced, true) : [];
+  const hidden = isPlanning ? privatePlanning(root, synced.repo) : [];
   const temporary = isPlanning ? listFiles(dst).filter(isTemporary) : [];
   const untouched = untouchedFiles(synced, target).map(({ rel }) => rel);
-  const left = [...cut, ...temporary, ...untouched];
-  for (const rel of left) rmSync(join(dst, rel), { force: true });
+  const left = [...cut, ...hidden, ...temporary, ...untouched];
+  for (const rel of left) rmSync(join(dst, rel), { recursive: true, force: true });
   return left.length > 0 && !hasAnyFile(dst) ? 0 : 1;
 }
 

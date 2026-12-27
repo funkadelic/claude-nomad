@@ -516,11 +516,17 @@ describe('a push of files nobody edited here', () => {
       here({ 'CLAUDE.md': 'edit\n', [others[0]]: 'half', [others[1]]: 'mine' });
       let seen: boolean[] = [];
       scan.mockImplementation((tree) => {
-        seen = [...BOTH, ...others].map((f) => existsSync(join(tree, EXTRAS, f)));
+        seen = [...BOTH, ...others, ...hidden].map((f) => existsSync(join(tree, EXTRAS, f)));
         return [];
       });
+      const hidden = ['.planning/mine.md', '.planning/own'];
+      here({
+        '.planning/.gitignore': 'mine.md\nown/\n',
+        [hidden[0]]: 'x',
+        [`${hidden[1]}/f`]: 'x',
+      });
       previewPushLeaks(map);
-      expect(seen).toEqual([false, true, false, true]);
+      expect(seen).toEqual([false, true, false, true, false, false]);
     } finally {
       vi.doUnmock('../../commands/push/gitleaks.ts');
     }
