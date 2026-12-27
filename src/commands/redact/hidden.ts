@@ -35,7 +35,8 @@ export type Hidden = Pick<Place, 'path' | 'stagedRel'> &
 
 /**
  * Split a scan in two, so that a file is not scanned again when it is redacted right after the check:
- * `look` always scans, and `scan` uses up what `look` found for the same content.
+ * `look` always scans, and `scan` uses up what `look` found for the same content. Not for a text that
+ * is not in the file yet: once it is, it is scanned again.
  */
 export function scanOnce(real: ScanFn): { look: ScanFn; scan: ScanFn } {
   const kept = new Map<string, Finding[] | null>();
@@ -49,7 +50,7 @@ export function scanOnce(real: ScanFn): { look: ScanFn; scan: ScanFn } {
   };
   return {
     look: (path, opts) => {
-      const key = keyOf(path, opts?.stagedRel);
+      const key = opts?.content === undefined ? keyOf(path, opts?.stagedRel) : undefined;
       const found = real(path, opts);
       if (key !== undefined) kept.set(key, found);
       return found;
@@ -145,17 +146,18 @@ export function hiddenCopies(
 ): Hidden[] {
   const read = (path: string): string => readFileSync(path, 'utf8');
   const targets: Finding[] = [];
-  const known = new Map<Place, { own: Finding[]; after: string }>();
+  // The files to redact as they would be afterwards.
+  const known = new Map<Place, string>();
   for (const place of places.filter((p) => p.isRedacted)) {
     const { path, stagedRel } = place;
     const own = scan(path, { stagedRel });
-    // Not scanned again below: with `scanOnce`, Redact then sees that it failed and leaves the file.
-    if (own === null) known.set(place, { own: [], after: read(path) });
+    // With `scanOnce`, Redact sees that it failed too, and leaves the file as it is.
+    if (own === null) known.set(place, read(path));
     if (own === null || own.length === 0) continue;
     const mine = own.filter((f) => rule === undefined || f.RuleID === rule);
     const after = applyRedactions(read(path), mine, path.endsWith('.jsonl'));
     targets.push(...targetsIn(own, after, rule));
-    known.set(place, { own, after });
+    known.set(place, after);
   }
   if (targets.length === 0) return [];
   const hiddenIn = (
@@ -171,25 +173,15 @@ export function hiddenCopies(
     return [{ path, stagedRel, findings, isUnsent, seenAs: [...new Set(seenAs)] }];
   };
   const inFiles = [...places, ...others()].flatMap((place) => {
-    const text = read(place.path);
-    const before = hitsIn(text, targets);
-    if (before.length === 0) return [];
     const { path, stagedRel, isAsked = () => true } = place;
-    const { own, after } = known.get(place) ?? {
-      own: scan(path, { stagedRel }) ?? [],
-      after: text,
-    };
-    const seen = own.filter(isAsked);
-    const hidden = hitsIn(after, targets).filter((hit) => {
-      const all = before.find(
-        (b) =>
-          b.StartLine === hit.StartLine &&
-          b.Encoding === hit.Encoding &&
-          secretOf(b) === secretOf(hit),
-      );
-      return all === undefined || all.times > timesSeen(hit, seen);
-    });
-    return hiddenIn(place, hidden, Buffer.from(after), false);
+    const after = known.get(place);
+    const text = after ?? read(path);
+    const hits = hitsIn(text, targets);
+    if (hits.length === 0) return [];
+    // What gitleaks reports for a copy depends on the text around it, so scan the text as it would be.
+    const seen = (scan(path, { stagedRel, content: after }) ?? []).filter(isAsked);
+    const hidden = hits.filter((hit) => hit.times > timesSeen(hit, seen));
+    return hiddenIn(place, hidden, Buffer.from(text), false);
   });
   // Nothing scans these commits again, so in them every copy counts.
   const inCommits: Hidden[] = [];

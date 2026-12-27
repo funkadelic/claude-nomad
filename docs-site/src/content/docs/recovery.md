@@ -90,8 +90,16 @@ Good to know:
   real one, allow it instead: run `nomad push`, and when it stops, the `nomad allow` command that
   redact printed.
 - A copy can also be in a commit that an earlier push made but could not send. Editing the file does
-  not change that commit, so nomad prints a `git reset --soft` command that takes it back and keeps
-  your files. Run it, remove the copy from the file if it is still there, then try again.
+  not change that commit, so nomad says what to do first. That depends on the sync repo:
+  - Usually it prints a `git reset --soft` command. If nothing was ever pushed, it prints
+    `git update-ref -d HEAD` instead. Both take back what was not sent and keep your files. Run the
+    command as printed, remove the copy from the file if it is still there, then try again.
+  - In the middle of a rebase or merge, with files in conflict, or with no branch checked out, it
+    prints no command. Finish or abort the rebase or merge, resolve the conflict, or switch back to
+    your branch. Then try again.
+  - If your branch does not follow a branch of the remote, it prints the `git config` commands that
+    fix that, or asks you to run `nomad pull` and fix what it stops on. Then try again, and it prints
+    the command that takes the commit back.
 - A copy on a line with a `gitleaks:allow` comment counts as one that gitleaks does not see.
 - If nomad cannot open a file that the next push can send, redact changes nothing and names it.
 - **Copies in another encoding are not found**, such as percent encoding, base64 in base64, base64

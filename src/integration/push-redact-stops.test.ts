@@ -201,6 +201,16 @@ describe.skipIf(!canPush)('a push that stops after Redact', () => {
       expectRefused(['push', '--redact-all'], EXIT.LEAK_BLOCKED, s1, `${s1}  ${line} [github-pat]`);
     });
 
+    it.each(['_', '-', '.', ''])('finds one joined to the name of the key by "%s"', (joint) => {
+      const value = ['x8Kq2Lm9Zr4', 'Tn7Vb1Wc6Yd3Ef5Gh0Jp'].join('');
+      const hex = Buffer.from(value).toString('hex');
+      const s1 = put('s1.jsonl', `{"t":"id ${hex}${joint}api_key=${value}\\n"}\n`);
+      const names = `${s1}  line 1 [generic-api-key] in hex`;
+      expectRefused(['push', '--redact-all'], EXIT.LEAK_BLOCKED, s1, names);
+      expectRefused(['redact', 's1'], EXIT.GENERIC_FAILURE, s1, names);
+      expect(gitOut(['log', '-p', 'main'], origin)).not.toContain(hex);
+    });
+
     it.each([
       ['a plain secret', plain],
       ['an encoded one that is also an API key', apiKey],

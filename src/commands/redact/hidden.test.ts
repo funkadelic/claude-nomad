@@ -1,6 +1,6 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -100,6 +100,24 @@ describe('hiddenCopies', () => {
     expect(look([below], { own: [found(1), found(2, inHex)] })).toEqual([]);
   });
 
+  it('counts what gitleaks reports once the secret is gone, not what it reports now', () => {
+    const inHex = { Tags: ['decoded:hex', 'decode-depth:1'] };
+    const hex = Buffer.from(VALUE).toString('hex');
+    const own = put('own', `${hex}_key=${VALUE}`);
+    // Now the plain secret is reported as decoded too, from the start of the text before the key.
+    const now = [found(1, { StartColumn: hex.length + 1 }), found(1, inHex)];
+    const texts: (string | undefined)[] = [];
+    const lookAt = (after: Finding[]): number =>
+      hiddenCopies([own], (_path, opts) => {
+        texts.push(opts?.content);
+        return opts?.content === undefined ? now : after;
+      }).length;
+    expect(lookAt([])).toBe(1);
+    expect(lookAt([found(1, inHex)])).toBe(0);
+    expect(texts[1]).toBe(`${hex}_key=[REDACTED:r]`);
+    expect(readFileSync(own.path, 'utf8')).toBe(`${hex}_key=${VALUE}`);
+  });
+
   describe('with a secret on the line after its key', () => {
     const key = { Match: `key =\n${VALUE}`, EndLine: 2 };
 
@@ -159,6 +177,13 @@ describe('hiddenCopies', () => {
     const command = allowCommand(hidden);
     expect(command).toContain('nomad allow "one 0" "one 1"');
     expect(command).toMatch(/"one 9"$/);
+  });
+
+  it('names a finding in the command by the bytes of its name, also those that do not show', () => {
+    const name = 'a\u200db.md:r:1';
+    const own = put('own', `${VALUE} x${b64(VALUE)}`);
+    const command = allowCommand(hiddenCopies([own], () => [found(1, { Fingerprint: name })]));
+    expect(command).toMatch(/nomad allow \$'a\\342\\200\\215b\.md:r:1'$/);
   });
 
   it('does not take a scan that failed for a file without secrets', () => {
@@ -223,6 +248,138 @@ describe('hiddenCopies', () => {
       const [, base] = / reset --soft (\w+)\n$/.exec(undoUnsent(hiddenHere()))!;
       expect(sent.startsWith(base)).toBe(true);
       expect(undoUnsent([])).toBe('');
+    });
+
+    describe('says what to do first', () => {
+      const note = (): string =>
+        undoUnsent(hiddenCopies([put('own', VALUE)], () => [found(1)])).trimEnd();
+      /** Run the git commands of `said`, as a user would. */
+      const obey = (said: string): void => {
+        const commands = said.split('\n').filter((line) => line.startsWith('  git -C '));
+        expect(commands).not.toEqual([]);
+        for (const line of commands) {
+          const args = [...line.slice('  git '.length).matchAll(/"([^"]*)"|(\S+)/g)];
+          execFileSync(
+            'git',
+            args.map((m) => m[1] ?? m[2]),
+            { stdio: 'ignore' },
+          );
+        }
+      };
+      const branch = (): string => git('symbolic-ref', '--short', 'HEAD').trim();
+      const unfollow = (): string => git('config', '--remove-section', `branch.${branch()}`);
+      const isClean = (): boolean => git('status', '--porcelain', '--', 'first', 'second') === '';
+
+      beforeEach(() => {
+        commit('first', 'x');
+        git('branch', '-M', 'main');
+      });
+
+      it('goes back to the last commit both sides have, not to the newest one there', () => {
+        const both = git('rev-parse', 'HEAD').trim();
+        commit('theirs', 'y');
+        follow();
+        git('reset', '-q', '--hard', both);
+        commit('second', VALUE);
+        obey(note());
+        expect(git('rev-parse', 'HEAD').trim()).toBe(both);
+        expect(git('status', '--porcelain', '-uno')).toBe('A  second\n');
+      });
+
+      it('undoes the first commits when there is no remote, or it is empty', () => {
+        commit('second', VALUE);
+        expect(note()).toContain('update-ref -d HEAD');
+        const origin = join(root, 'o.git');
+        git('init', '-q', '--bare', origin);
+        git('remote', 'add', 'origin', origin);
+        git('update-ref', 'refs/remotes/old/main', 'HEAD~1');
+        expect(note()).not.toContain('update-ref');
+        git('update-ref', '-d', 'refs/remotes/old/main');
+        obey(note());
+        expect(lookHere()).toEqual([]);
+        expect(git('ls-files')).toBe('first\nsecond\n');
+      });
+
+      it('gives no command when the remote has branches, or cannot be asked', () => {
+        const origin = join(root, 'o.git');
+        git('init', '-q', '--bare', origin);
+        git('push', '-q', origin, 'main');
+        commit('second', VALUE);
+        for (const url of [origin, join(root, 'gone')]) {
+          git('config', 'remote.origin.url', url);
+          expect(note()).toMatch(/Run nomad pull, fix what it stops on, then try again\.$/);
+        }
+      });
+
+      it.each(['none', '.'])('makes the branch follow its remote branch (now: %s)', (now) => {
+        follow();
+        commit('second', VALUE);
+        unfollow();
+        if (now === '.') {
+          git('config', 'branch.main.remote', '.');
+          git('config', 'branch.main.merge', 'refs/heads/main');
+        }
+        const said = note();
+        expect(said).not.toMatch(/update-ref|reset/);
+        obey(said);
+        expect(note()).toMatch(/ reset --soft \w+$/);
+        obey(note());
+        expect(lookHere()).toEqual([]);
+        expect(git('ls-files')).toBe('first\nsecond\n');
+      });
+
+      it('does not choose between two remotes', () => {
+        follow();
+        commit('second', VALUE);
+        unfollow();
+        git('config', 'remote.other.url', 'x');
+        git('update-ref', 'refs/remotes/other/main', 'refs/remotes/origin/main');
+        expect(note()).toMatch(/Run nomad pull, fix what it stops on, then try again\.$/);
+      });
+
+      it('leaves out what a remote has when the branch follows none', () => {
+        commit('second', VALUE);
+        follow();
+        unfollow();
+        expect(lookHere()).toEqual([]);
+        git('checkout', '-q', '--detach');
+        expect(lookHere()).toEqual([]);
+      });
+
+      it('asks for a branch when there is none, and finds what is on the other branches', () => {
+        follow();
+        commit('second', VALUE);
+        git('checkout', '-q', '--detach', 'HEAD~1');
+        expect(lookHere()).toEqual(['second:1']);
+        expect(note()).toContain('is not on a branch. Switch back to your branch first');
+        expect(note()).not.toContain('git -C');
+      });
+
+      it.each([
+        ['rebase', 'in the middle of a rebase. Finish or abort it first'],
+        ['merge', 'in the middle of a merge. Finish or abort it first'],
+        ['stash', 'left with files in conflict. Resolve them first'],
+      ])('gives no command while a %s stopped on a conflict', (how, expected) => {
+        commit('first', 'theirs');
+        follow();
+        git('reset', '-q', '--hard', 'HEAD~1');
+        commit('second', VALUE);
+        if (how === 'stash') {
+          put('first', 'mine');
+          git('stash', 'push', '-q');
+          git('reset', '-q', '--hard', 'HEAD~1');
+          git('merge', '-q', 'origin/main');
+          commit('second', VALUE);
+        } else {
+          commit('first', 'mine');
+        }
+        const args = how === 'stash' ? ['stash', 'pop', '-q'] : [how, 'origin/main'];
+        const user = ['-c', 'user.name=x', '-c', 'user.email=x@x'];
+        expect(spawnSync('git', [...user, ...args], { cwd: root }).status).not.toBe(0);
+        expect(isClean()).toBe(false);
+        expect(note()).toContain(expected);
+        expect(note()).not.toContain('git -C');
+      });
     });
 
     it('does not trust an entry without a hash for more than one line', () => {
@@ -379,5 +536,10 @@ describe('hiddenCopies', () => {
     check(path);
     scan(path);
     expect(real).toHaveBeenCalledTimes(6);
+    // A text that was not in the file yet is scanned again once it is.
+    check(path, { content: 'new' });
+    writeFileSync(path, 'new');
+    scan(path);
+    expect(real).toHaveBeenCalledTimes(8);
   });
 });
