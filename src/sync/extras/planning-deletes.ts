@@ -199,7 +199,7 @@ function linkedRootWarnLines(planningRoot: string, pairs: DeletePair[]): string[
  * What `propagatePlanningDeletes` would do: the files it would delete, and the WARN lines for those
  * it would keep. A git failure yields nothing rather than throwing.
  *
- * @param named - Host paths the pull has removed by then (`applyUntouched`).
+ * @param named - Host paths the pull has removed by then (`applyUntouched`), and private ones.
  */
 export function keptDeletePreview(
   v: ValidatedExtras,
@@ -289,7 +289,7 @@ function applyPlanningDeletes(
  * WARN (push to reconcile); unmodified files are deleted. Nothing is deleted
  * when the project's `.planning` is a symlink.
  *
- * @param named - Host paths that stay, as the pull has said (`applyUntouched`).
+ * @param named - Host paths that stay: private ones, and those the pull has named (`applyUntouched`).
  */
 export function propagatePlanningDeletes(
   v: ValidatedExtras,

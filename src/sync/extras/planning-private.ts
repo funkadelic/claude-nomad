@@ -1,15 +1,17 @@
-/** Finds what push leaves out of its copy of a project's `.planning`, as git would not send it. */
+/** Finds the private files of a project's `.planning`, which push does not copy and pull does not remove. */
 
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { planningRoots } from './core.ts';
 import { lexists } from '../../core/fs-presence.ts';
 import { gitCaptureRaw } from '../../core/utils.ts';
 import { looseKey } from '../remap.head.ts';
 import { parentsOf } from '../remap.mirror.ts';
 import { listFiles } from '../remap.size.ts';
-import { rulesFrom, rulesOnDisk } from '../synced-ignore.ts';
-import { relOf, repoPathOf, type SyncedRoot } from '../synced-roots.ts';
+import { ignoredIn, rulesFrom, rulesOnDisk } from '../synced-ignore.ts';
+import { relOf, repoPathOf, treeFiles, type SyncedRoot } from '../synced-roots.ts';
+import type { SyncedState } from '../synced-state.ts';
 
 /**
  * The private files in `root`, and the folders with nothing else in them, as relative paths. Not
@@ -40,3 +42,23 @@ export function privatePlanning(root: SyncedRoot, repo: string): Set<string> {
   const open = new Set(files.filter((rel) => !isHidden(rel)).flatMap(parentsOf));
   return new Set([...hidden, ...hidden.flatMap(parentsOf).filter((dir) => !open.has(dir))]);
 }
+
+/**
+ * The files in `root` that a `.gitignore` here hides and the upstream commit does not have, as relative
+ * paths. When another machine deletes a file, it is no longer shared, so a rule here makes it private.
+ * All files that commit does not have when git cannot say.
+ */
+export function unsharedPlanning(root: SyncedRoot, state: SyncedState): Set<string> {
+  if (!existsSync(root.local)) return new Set();
+  const theirs = new Set(treeFiles(root, state).map(looseKey));
+  const own = listFiles(root.local, root.isExcluded).filter((rel) => !theirs.has(looseKey(rel)));
+  return own.length === 0
+    ? new Set()
+    : (ignoredIn(state.repo, root.local, own, true) ?? new Set(own));
+}
+
+/** Local paths of `unsharedPlanning` in all of this machine's projects, which a pull keeps. */
+export const keptPlanning = (state: SyncedState): string[] =>
+  planningRoots().flatMap((root) =>
+    [...unsharedPlanning(root, state)].map((rel) => join(root.local, rel)),
+  );

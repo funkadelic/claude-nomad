@@ -5,6 +5,7 @@ import { join } from 'node:path';
 
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
+import { g } from '../../test-support/git.ts';
 import { applyFiles, makeSyncedWorld, type SyncedWorld } from '../../test-support/synced.ts';
 
 const PLANNING = 'shared/extras/p/.planning';
@@ -81,6 +82,26 @@ it.skipIf(process.platform === 'win32')('takes no rules from a linked .gitignore
   symlinkSync('real', join(w.proj, '.planning', '.gitignore'));
   inRepo({ '.gitignore': '*.private\n' });
   expect(await left()).toEqual([]);
+});
+
+it('takes for private what is not upstream and hidden here, or all of it without git', async () => {
+  w.upstream({ [`${PLANNING}/A.private`]: '1', [`${PLANNING}/.gitignore`]: '*.md\n' });
+  w.rebase();
+  const [{ planningRoot }, { unsharedPlanning }, { readSynced }] = await Promise.all([
+    import('./core.ts'),
+    import('./planning-private.ts'),
+    import('../synced-state.ts'),
+  ]);
+  const root = planningRoot('p', w.proj);
+  const state = readSynced(w.repo);
+  expect([...unsharedPlanning(root, state)]).toEqual([]);
+  here({ '.gitignore': '*.private\n', 'a.private': '2', 'b.private': 'x', 'c.md': 'x' });
+  // The user's own ignore file is no rule of the folder, as for a project's `.claude`.
+  applyFiles(tmp, { 'own-ignore': '*.md\n' });
+  g(['config', 'core.excludesFile', join(tmp, 'own-ignore')], w.repo);
+  expect([...unsharedPlanning(root, state)]).toEqual(['b.private']);
+  rmSync(join(w.repo, '.git'), { recursive: true });
+  expect([...unsharedPlanning(root, state)].sort()).toEqual(['b.private', 'c.md']);
 });
 
 it('counts an edited hidden file as a difference only if it is a synced one', async () => {

@@ -48,7 +48,7 @@ Pull keeps your local copy of:
 
 If you did not edit such a `.planning/` file or root `CLAUDE.md` since it was last in sync here, pull
 takes the version of the other machine. It also removes a `.planning/` file that was deleted from the
-sync repo. It names these files, up to ten and a count of the rest, and saves the old ones in the
+sync repo, unless a `.gitignore` in your `.planning/` hides it. It names these files, up to ten and a count of the rest, and saves the old ones in the
 backup folder first. `--dry-run` names them too, and so does `nomad diff` for changes this machine
 has already fetched. It does not take an older version that is in the sync repo again; see
 [push](/claude-nomad/commands/#planning-files-and-a-root-claudemd).
@@ -377,9 +377,10 @@ replace.
   that copy if you did not touch the file there since its last sync. The text it had is then in its
   backup folder and in the sync repo's history. See
   [how to get it back](/claude-nomad/faq/#i-have-local-changes-to-push-and-remote-changes-to-pull-what-order-do-i-run-them-in).
-- To stop syncing a `.planning/` file but keep it here, copy it to a place outside the project first.
-  Add a rule for it to `.planning/.gitignore`, push, then delete the file from the sync repo with Git
-  and push that too. Copy the file back after the next pull.
+- To stop syncing a `.planning/` file but keep it here, add a rule for it to `.planning/.gitignore`
+  and push. Then delete the file from the sync repo with Git and push that too. It stays on every
+  machine where a `.gitignore` in `.planning/` hides it, and pulls remove it on the others. Until it
+  is deleted there, it is still synced.
 - A root `CLAUDE.md` that was deleted from the sync repo stays here, and the next push sends it again.
 - If someone rewrote the history of the sync repo, nomad may not find the version this machine last
   had. It then treats your copy as edited.

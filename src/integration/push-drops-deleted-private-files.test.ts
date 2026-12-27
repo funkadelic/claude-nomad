@@ -53,6 +53,28 @@ describe.skipIf(!canPush)('a private .planning file that is deleted here with it
     expect(sent()).not.toContain(`${PLANNING}/n/f.md`);
   });
 
+  it.each([['pull'], ['push'], ['sync']])(
+    'keeps one here that was shared until another machine deleted it: %s first',
+    (cmd) => {
+      const read = (): string => readFileSync(join(dir(), 'open.md'), 'utf8');
+      here({ '.gitignore': `${RULES['.gitignore']}open.md\n` });
+      nomad(a, ['push']);
+      const clone = join(tmp, 'clone');
+      g(['clone', '-q', origin, clone], tmp);
+      g(['rm', '-q', `${PLANNING}/open.md`], clone);
+      g(['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'delete'], clone);
+      g(['push', '-q'], clone);
+      g(['pull', '-q', '--rebase'], a.repo);
+      leaveCopies({ 'open.md': 'x\n' });
+      for (const next of [cmd, 'pull', 'push', 'sync']) {
+        expect(nomad(a, [next, '--dry-run'])).not.toContain('open.md');
+        expect(nomad(a, [next])).not.toContain('open.md');
+        expect([read(), isCopied('open.md')]).toEqual(['x\n', false]);
+      }
+      expect(sent()).toEqual([`${PLANNING}/.gitignore`]);
+    },
+  );
+
   describe('with a copy from an older version', () => {
     beforeEach(() => leaveCopies({ 'n.private': 'x\n', 'own/d/f.md': 'x\n' }));
 

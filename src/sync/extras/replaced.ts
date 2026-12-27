@@ -9,6 +9,7 @@ import { join, relative, sep } from 'node:path';
 
 import { lexists } from '../../core/fs-presence.ts';
 import { eachExtrasTarget, extrasDenySet, loadValidatedExtras, type ExtrasTarget } from './core.ts';
+import { unsharedPlanning } from './planning-private.ts';
 import type { ManifestEntry } from '../manifest.ts';
 import { isOneFile, looseKey } from '../remap.head.ts';
 import { parentsOf } from '../remap.mirror.ts';
@@ -86,7 +87,8 @@ export function pairsOf(state: SyncedState, target: ExtrasTarget): Pair[] {
 
 /**
  * The files of one extra that the record has and the upstream commit does not. One that is there in
- * another case or accent form was only renamed, if a disk here takes both names for one file.
+ * another case or accent form was only renamed, if a disk here takes both names for one file. Without
+ * the private ones: those stay here, and must not look untouched once they are shared again.
  */
 export function gonePairs(state: SyncedState, target: ExtrasTarget): Pair[] {
   const root = rootOf(target);
@@ -112,7 +114,9 @@ export function gonePairs(state: SyncedState, target: ExtrasTarget): Pair[] {
     const isOwn = isPlain && key === recordKey({ repoPath: repoPathOf(root, rel), abs });
     return isOwn && !isThere(rel) ? [rel] : [];
   });
-  return toPairs(state, root, rels);
+  if (rels.length === 0 || target.dirname !== '.planning') return toPairs(state, root, rels);
+  const hidden = unsharedPlanning(root, state);
+  return toPairs(state, root, rels).filter(({ rel }) => !hidden.has(rel));
 }
 
 /** Whether the record says that this machine had the upstream version. */

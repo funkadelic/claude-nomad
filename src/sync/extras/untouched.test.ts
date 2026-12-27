@@ -600,6 +600,65 @@ describe('a file another machine deleted from .planning', () => {
     expect(['last', 'new'].map((n) => read(`.planning/d/${n}.md`))).toEqual([undefined, 'new\n']);
   });
 
+  it.each([
+    ['pull', true],
+    ['pull', false],
+    ['push', true],
+    ['push', false],
+  ])('stays when a rule here hides it: %s first, with a record: %s', async (first, hasRecord) => {
+    here({ '.planning/x.md': 'first\n', '.planning/d/x.md': 'first\n' });
+    await push();
+    theirs({ '.planning/x.md': null, '.planning/d/x.md': null });
+    here({ '.planning/.gitignore': 'x.md\n' });
+    if (!hasRecord) rmSync(await recordPath());
+    if (first === 'push') expect((await push()).left).toBe(0);
+    const from = said.length;
+    await pull();
+    expect(said.slice(from)).toEqual([]);
+    await push();
+    expect([read('.planning/x.md'), read('.planning/d/x.md')]).toEqual(['first\n', 'first\n']);
+    expect(Object.keys(w.inOrigin(EXTRAS))).toEqual(['.planning/.gitignore']);
+    // Shared again, it is a new file and not one that another machine deleted.
+    expect(await recorded()).toEqual(['.planning/.gitignore']);
+    here({ '.planning/.gitignore': '# none\n' });
+    await push();
+    await pull();
+    expect([read('.planning/x.md'), inOrigin('.planning/x.md')]).toEqual(['first\n', 'first']);
+  });
+
+  it('stays when it was edited, made private and set back to the synced text', async () => {
+    here({ '.planning/x.md': 'first\n', '.planning/y.md': 'y\n' });
+    await push();
+    theirs({ '.planning/x.md': null });
+    here({ '.planning/.gitignore': 'x.md\n', '.planning/x.md': 'mine\n' });
+    await pull();
+    here({ '.planning/x.md': 'first\n' });
+    await push();
+    await pull();
+    expect([read('.planning/x.md'), inOrigin('.planning/x.md')]).toEqual(['first\n', undefined]);
+  });
+
+  it.each([[true], [false]])('goes when its rule only comes with it, record: %s', async (is) => {
+    here({ '.planning/x.md': 'first\n', '.planning/y.md': 'y\n' });
+    await push();
+    theirs({ '.planning/x.md': null, '.planning/.gitignore': 'x.md\n' });
+    if (!is) rmSync(await recordPath());
+    await pull();
+    expect([read('.planning/x.md'), read('.planning/.gitignore')]).toEqual([undefined, 'x.md\n']);
+  });
+
+  it('is taken when it was only changed, as a rule does not hide what is synced', async () => {
+    here({ '.planning/x.md': 'first\n' });
+    await push();
+    theirs({ '.planning/x.md': 'newer\n' });
+    here({ '.planning/.gitignore': 'x.md\n' });
+    expect((await push()).left).toBe(1);
+    const { divergenceCheckExtras } = await import('./extras.ts');
+    expect(divergenceCheckExtras('ts')).toEqual({ keptLocal: 0, replaced: 1 });
+    await pull();
+    expect([read('.planning/x.md'), inOrigin('.planning/x.md')]).toEqual(['newer\n', 'newer']);
+  });
+
   it('stays when it was deleted here too and then put back', async () => {
     here({ '.planning/x.md': '1\n', '.planning/y.md': '1\n' });
     await push();

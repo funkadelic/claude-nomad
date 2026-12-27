@@ -23,7 +23,7 @@ import {
 import { isTemporary } from './collision.ts';
 import { listDivergingModified } from './diff.ts';
 import { propagatePlanningDeletes } from './planning-deletes.ts';
-import { privatePlanning } from './planning-private.ts';
+import { keptPlanning, privatePlanning } from './planning-private.ts';
 import { attempt, isKnown, pairsOf, replacedExtras, wereSynced } from './replaced.ts';
 import { assertNotLost, leadsTo, replaceWhole, strayRootCopies } from './root-file.ts';
 import {
@@ -434,7 +434,8 @@ export function remapExtrasPull(
 
   const repo = repoHome();
   const synced = opts.synced ?? readForPull(repo);
-  const named = new Set<string>();
+  // Before the copy, which can bring another `.gitignore`.
+  const named = new Set(dryRun || prePostHeads === undefined ? [] : keptPlanning(synced));
   const { unmapped, skipped, done, would } = runExtrasOp(
     v,
     dryRun,

@@ -34,7 +34,7 @@ deleted from the sync repo.
 - **Deletions:** deleting a file in your project does not delete it from the sync repo, and the next
   pull brings it back. If it was deleted from the sync repo itself and you did not edit it, the pull
   deletes it here too, and a push does not send it again. If you edited it, it stays and the next
-  push sends it. A `--dry-run` only names it. Nothing is deleted on a fresh clone, or when
+  push sends it. If a `.gitignore` in your `.planning/` hides it, it stays and is not sent. A `--dry-run` only names it. Nothing is deleted on a fresh clone, or when
   `.planning` is a symlink.
 
 So plans you have not pushed yet survive a pull. On the first run after an install or upgrade, nomad

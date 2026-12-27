@@ -25,6 +25,7 @@ import { fileCount, reportFromOthers, reportOlder } from '../synced-report.ts';
 import { pullRoot, repoPathOf } from '../synced-roots.ts';
 import { readForPull, type SyncedState } from '../synced-state.ts';
 import { cutFiles } from '../synced-unfinished.ts';
+import { keptPlanning } from './planning-private.ts';
 import { isGone, pullable, reportUntouched, untouchedFiles, type Untouched } from './untouched.ts';
 import { encodePath } from '../../core/utils.json.ts';
 
@@ -259,7 +260,7 @@ export function divergenceCheckExtras(
 
   // Delete-vs-edit keep-local preview (dry-run only; see the JSDoc note above).
   if (prePostHeads !== undefined) {
-    previewDeletes(v, prePostHeads, dryRun, named);
+    previewDeletes(v, prePostHeads, dryRun, new Set([...named, ...keptPlanning(synced)]));
   }
   return total;
 }
