@@ -467,13 +467,18 @@ async function pushSteps(
     remap.reportReplaced?.(false);
     return emptyStatusResult(st, compose, repo);
   }
-  const { withheld, linked } = remap;
-  const preview = { selection, synced, withheld, linked };
+  const preview = (): void =>
+    runDryRunPreview(st, map, repo, {
+      selection,
+      synced,
+      withheld: remap.withheld,
+      linked: remap.linked,
+    });
   // A dry-run with no map cannot enforce nor scan: render the no-scan tree and
   // return without dying. A real push with a non-empty status still dies.
   if (map === null) {
     if (dryRun) {
-      runDryRunPreview(st, null, repo, preview);
+      preview();
       return { tag: 'dry' };
     }
     return die('path-map.json missing, cannot enforce push allow-list');
@@ -485,7 +490,7 @@ async function pushSteps(
   // which prints any recovery below the rendered tree. The manifest is never
   // written on a dry-run.
   if (dryRun) {
-    runDryRunPreview(st, map, repo, preview);
+    preview();
     return { tag: 'dry' };
   }
   // commitAndPush reports whether it actually committed and pushed: the
