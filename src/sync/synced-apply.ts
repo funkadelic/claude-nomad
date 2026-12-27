@@ -24,7 +24,6 @@ import { isStarterContent } from './starter-content.ts';
 import type { SyncedRow } from './synced-decide.ts';
 import { planFiles } from './synced-files.ts';
 import {
-  hasRealFolder,
   isWithin,
   recordKey,
   relOnDisk,
@@ -305,27 +304,4 @@ export function stageFiles(root: SyncedRoot, state: SyncedState, tmpRoot: string
   const sent = rows.filter((r) => copy.includes(r.rel) && !ignored.has(r.rel));
   for (const { abs, rel } of sent) copyEntry(abs, target, join(target, rel));
   return sent.length;
-}
-
-/**
- * Skills with changes never sent that a pull is about to remove, as the sync repo lacks them:
- * the changed files of each. Only for a message, so a folder that cannot be read has none.
- *
- * @param isRemoved - Whether the pull removes a local file the sync repo lacks.
- */
-export function unsentRemovals(
-  root: SyncedRoot,
-  state: SyncedState,
-  isRemoved: (rel: string) => boolean = () => true,
-): string[][] {
-  if (state.isFailed) return [];
-  try {
-    if (!hasRealFolder(root)) return [];
-    const { resent, added, dropped } = planFiles(root, state, true);
-    return [...resent, ...added, ...dropped]
-      .filter((files) => isRemoved(files[0]))
-      .map((files) => files.map((rel) => join(root.local, rel)));
-  } catch {
-    return [];
-  }
 }

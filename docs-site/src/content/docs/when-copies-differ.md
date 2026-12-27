@@ -46,8 +46,8 @@ push replaces.
 | --------- | ------------------------------- | --------------- | ------------ | -------------------------- |
 | Sessions | Push leaves it alone. Pull takes it. | Push sends yours and names it. Pull replaces yours. | Push deletes it. Other machines keep their copy. | Yours stays. Push sends it again only if you change it (1). |
 | Memory notes | Same as sessions. | Same as sessions. | Same as sessions. | Same as sessions. |
-| Your own skills | Push leaves it alone. Pull takes it. | Push sends yours and names it (2). Pull replaces yours. | Push deletes it. Other machines delete it when they pull. | Pull removes it, even if you edited it. Push sends it again if you edited it. |
-| Project files: `.claude` | Same as skills. | Push sends yours and names it (2). Pull replaces yours. | Same as skills. | Same as skills. |
+| Your own skills | Push leaves it alone. Pull takes it. | Push sends yours and names it (2). Pull replaces yours and names it. | Push deletes it. Other machines delete it when they pull. | Pull removes it, even if you edited it, and then names it. Push sends it again if you edited it. |
+| Project files: `.claude` | Same as skills. | Push sends yours and names it (2). Pull replaces yours and names it. | Same as skills. | Same as skills. |
 | Project files: `.planning` | Push leaves it alone. Pull takes it and names it. | Push sends yours and names it. Pull keeps yours. | Push does not delete it. Pull brings it back. | Nothing changes here (3). |
 | Project files: root `CLAUDE.md` | Same as `.planning`. | Same as `.planning`. | Same as `.planning`. | Nothing changes here. |
 | Shared folders on macOS, Linux and WSL2 | Push and pull both take it. | Push and pull stop (4). | Push deletes it. Other machines delete it when they pull or push. | Pull and push remove it. If you edited it, they stop (4). |
@@ -81,13 +81,26 @@ More cases:
 
 ## What nomad does not name
 
-Push names the first ten files it replaced and counts the rest. Pull is less complete. It says
+Push names the first ten files it replaced and counts the rest. Pull does the same for a file in a
+skill or a project's `.claude` that it replaced or removed, if you changed or added the file here and
+never sent that version. For each whole skill it removes with such changes, it names one of the
+changed files. If it cannot check a folder for such changes, it says so and gives the backup folder.
+
+Pull also lists every `.claude` file whose content differs from the sync repo before it replaces it,
+if it is still a file there. If you pushed before you pulled, and another machine deleted a whole
+skill or everything in a project's `.claude`, it names the files it removes. Apart from that, it says
 nothing when it:
 
-- replaces a session, a memory note or a file in a skill
-- removes a file from a skill or a project's `.claude` because the sync repo does not have it, even
-  if you only just added it (it does name a whole skill it removes if you had changes in it)
+- replaces a session or a memory note
+- replaces or removes a file in a skill or a project's `.claude` that you did not change, or whose
+  content was synced before
+- replaces or removes a file in a skill or a project's `.claude` that is in `__pycache__`
+- removes a file that is not in the sync repo and that a Git ignore rule outside your skills folder
+  or the project's `.claude` hides
+- removes a file that nomad never syncs, such as `settings.local.json`, together with the skill or the
+  folder it is in
 - leaves out a root `CLAUDE.md` that is a link in the sync repo
 
-`nomad pull --dry-run` does not show these either. It lists each project and skill, also when nothing
-in it changed. If something is missing after a pull, look in the newest backup folder.
+Of the files in skills and `.claude`, `nomad pull --dry-run` names only the `.claude` files whose
+content differs from the sync repo. It lists each project and skill, also when nothing in it changed.
+If something is missing after a pull, look in the newest backup folder.

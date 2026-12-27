@@ -156,20 +156,36 @@ export function compare<T extends Pair>(
   return here;
 }
 
-/** The local paths of `files` with content that the sync repo once had. None when git cannot tell. */
+/**
+ * The local paths of `files` with content that the sync repo once had. None when git cannot tell.
+ *
+ * @param folder - See `blobsEver`.
+ * @param more - More content that counts, as pairs of repo path and blob.
+ */
 export function wereSynced(
   state: SyncedState,
   files: { repoPath: string; abs: string }[],
+  folder = 'shared/extras',
+  more: [string, string][] = [],
 ): Set<string> {
   if (files.length === 0) return new Set();
   const paths = files.map(({ repoPath }) => repoPath);
-  const past = attempt(() => blobsEver(state.repo, '@{u}', paths, 'shared/extras'), []);
-  const found = files.filter(({ repoPath, abs }) => {
-    const blobs = past.filter(([path]) => path === repoPath).map(([, blob]) => blob);
-    const wanted = blobs.flatMap((blob) => [`100644 ${blob}`, `100755 ${blob}`]);
-    const [ids] = attempt(() => idsOnDisk(state, [{ abs, repoPath, wanted }]), [[]]);
-    return ids.some((id) => blobs.includes(contentOf(id)!));
+  const ever = attempt(() => blobsEver(state.repo, '@{u}', paths, folder), []);
+  const past = new Map<string, Set<string>>();
+  for (const [path, blob] of [...ever, ...more]) {
+    past.set(path, (past.get(path) ?? new Set()).add(blob));
+  }
+  const asked = files.map(({ repoPath, abs }) => {
+    const blobs = [...(past.get(repoPath) ?? [])];
+    return { abs, repoPath, wanted: blobs.flatMap((b) => [`100644 ${b}`, `100755 ${b}`]) };
   });
+  // All at once, as each call can start git. One by one if a file cannot be read.
+  const ids =
+    attempt(() => idsOnDisk(state, asked), undefined) ??
+    asked.map((file) => attempt(() => idsOnDisk(state, [file])[0], []));
+  const isPast = (id: string, repoPath: string): boolean =>
+    past.get(repoPath)?.has(contentOf(id)!) === true;
+  const found = files.filter(({ repoPath }, i) => ids[i].some((id) => isPast(id, repoPath)));
   return new Set(found.map(({ abs }) => abs));
 }
 

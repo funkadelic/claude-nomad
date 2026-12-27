@@ -65,7 +65,7 @@ export type SyncedPlan = {
   undecided: string[];
   /** How many files stay in the sync repo because this folder has nothing left (`isEmptied`). */
   emptied: number;
-  /** Every file git will not commit. */
+  /** Every file git will not commit. For a pull, not those another machine's `.gitignore` hides. */
   ignored: Set<string>;
   /** Links to their own copy in the sync repo. What is there is this machine's, so push leaves it. */
   linked: Set<string>;
@@ -329,9 +329,8 @@ function planOnce(
   // Those the user deleted from the sync repo folder as well should go.
   for (const r of gone) r.verdict = lexists(join(state.repo, r.repoPath)) ? 'keep' : 'delete';
   const kept = gone.filter((r) => r.verdict === 'keep');
-  const counted = isEmpty
-    ? []
-    : rows.filter((r) => r.verdict !== 'hold' && !(isPull ? dropped.has(r) : isIgnored(r)));
+  const isLeftOut = (r: SyncedRow): boolean => (isPull ? dropped.has(r) : isIgnored(r));
+  const counted = isEmpty ? [] : rows.filter((r) => r.verdict !== 'hold' && !isLeftOut(r));
   const notes = decideSkills(
     root,
     state,
@@ -373,7 +372,7 @@ function planOnce(
     ...notes,
     unsent: [...notes.unsent, ...keptRules, ...blocked.map((r) => r.rel)],
     hidden: notSent.map((r) => r.rel),
-    ignored: new Set(rows.filter(isIgnored).map((r) => r.rel)),
+    ignored: new Set(rows.filter(isLeftOut).map((r) => r.rel)),
     linked,
   };
   return { plan, asked };

@@ -42,8 +42,7 @@ import { parentsOf, TMP_SUFFIX } from '../remap.mirror.ts';
 import { obstruction } from '../remap.selective.ts';
 import { listFiles } from '../remap.size.ts';
 import { escapeUnsafe } from '../settings-classify.ts';
-import { isLiveLink, keepUpstream, pushFiles, unsentRemovals } from '../synced-apply.ts';
-import { reportRemovals } from '../synced-report.ts';
+import { isLiveLink, keepUpstream, pushFiles } from '../synced-apply.ts';
 import { patchRecord, recordApplied, recordProblem } from '../synced-record.ts';
 import {
   folderKey,
@@ -58,6 +57,7 @@ import {
 import { keepPrivate } from '../synced-private.ts';
 import { readForPull, readSynced, type SyncedState } from '../synced-state.ts';
 import { cutFiles, startPlanning } from '../synced-unfinished.ts';
+import { namingUnsent } from '../synced-unsent.ts';
 
 export { keptDeletePreview } from './planning-deletes.ts';
 
@@ -481,11 +481,9 @@ export function remapExtrasPull(
       backupExtrasWrite(dst, ts, localRoot, isRootExcluded);
       if (root !== undefined) {
         const keep = keepPrivate(pullRoot(root), synced);
-        const removals = unsentRemovals(root, synced);
-        recordApplied(root, synced, () =>
-          copyExtrasFilteredPreserving(src, dst, extrasDenySet(dirname), isRootExcluded, keep),
-        );
-        reportRemovals(removals, ts);
+        const copy = (): void =>
+          copyExtrasFilteredPreserving(src, dst, extrasDenySet(dirname), isRootExcluded, keep);
+        recordApplied(root, synced, () => namingUnsent(root, synced, ts, copy));
         return true;
       }
       if (dirname === '.planning') return pullPlanning(src, dst, target, synced, updates, ts);
