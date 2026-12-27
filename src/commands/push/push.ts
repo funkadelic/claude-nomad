@@ -7,7 +7,8 @@ import { updateHomeCopies } from './home-copy.ts';
 import { computeConfigHash, type Manifest, readManifest } from './manifest.ts';
 import { type PushStatus, readPushStatus, reportHeld } from '../held-files.ts';
 import { dropHeldCopies } from '../held-clash.ts';
-import { forgetHeld } from '../local-copies.ts';
+import { forgetHeld, type LocalFile } from '../local-copies.ts';
+import { releaseOwn } from '../held-own.ts';
 import { checkAtStart, rebaseHolding } from '../held-rebase.ts';
 import { assertPushPrivate } from './privacy-gate.ts';
 import { loadSelectionForPush } from './selection.ts';
@@ -295,29 +296,44 @@ export async function runPushCore(
     isPulledFirst?: boolean;
   } = {},
 ): Promise<PushCoreResult> {
-  const staged = { report: (): void => undefined };
+  const atEnd: AtEnd = { report: () => undefined, own: [] };
   try {
-    return await pushSteps(opts, staged);
+    return await pushSteps(opts, atEnd);
   } finally {
-    staged.report();
+    releaseOwn(repoHome(), atEnd.own);
+    atEnd.report();
   }
 }
 
+/** What is left to do when a push ends, also when it fails. */
+type AtEnd = {
+  /** Name dropped staged versions, see `savingStaged`. */
+  report: () => void;
+  /** See `releaseOwn`. */
+  own: LocalFile[];
+};
+
 /** Name the private files this push holds, and leave nothing that would send one later. */
-function settleHeld(repo: string, held: PushStatus, manifest: Manifest, dryRun: boolean): void {
-  reportHeld(repo, held, dryRun);
+function settleHeld(
+  repo: string,
+  held: PushStatus,
+  own: LocalFile[],
+  manifest: Manifest,
+  dryRun: boolean,
+): void {
+  reportHeld(repo, held, dryRun, own);
   forgetHeld(repo, held.entries, manifest);
   if (!dryRun) dropHeldCopies(repo, held);
 }
 
 /**
- * The push itself. Split out so that {@link runPushCore} can name dropped staged versions at the end.
+ * The steps of {@link runPushCore}.
  *
- * @param staged - Gets the `report` to run at the end, see `savingStaged`.
+ * @param atEnd - What to do once they are over.
  */
 async function pushSteps(
   opts: NonNullable<Parameters<typeof runPushCore>[0]>,
-  staged: { report: () => void },
+  atEnd: AtEnd,
 ): Promise<PushCoreResult> {
   const dryRun = opts.dryRun === true;
   const redactAll = opts.redactAll === true;
@@ -359,12 +375,9 @@ async function pushSteps(
   const configHash = computeConfigHash();
   const old = readManifest(manifestPath());
   const mapPath = join(repo, 'path-map.json');
-  const { map, selection, deleted, lost, newManifest } = loadSelectionForPush(
-    mapPath,
-    old,
-    scannerVersion,
-    configHash,
-    fullScan,
+  // Nothing is copied yet, so the message for a dry run is right.
+  const { map, selection, deleted, lost, newManifest } = copyStep('sessions', true, () =>
+    loadSelectionForPush(mapPath, old, scannerVersion, configHash, fullScan),
   );
   // Collision-resistant ts for the snapshots of repo-side state below.
   const ts = freshBackupTs(backup);
@@ -372,12 +385,12 @@ async function pushSteps(
   // Rebase BEFORE any file is copied in (only old private copies are gone by
   // now): surfaces remote conflicts against the user's committed state, not
   // against in-flight remapPush copies. Runs under dryRun too so the network round-trip mirrors a real push.
-  withSpinner('Rebasing onto origin', () =>
+  atEnd.own = withSpinner('Rebasing onto origin', () =>
     rebaseHolding(repo, left, () => rebaseBeforePush(repo, dryRun, ts), true),
   );
   dropUnmappedCopies(repo, left, ts);
   // Before the copies below, so that only what the user staged can differ from the file on disk.
-  staged.report = savingStaged(repo, ts, dryRun);
+  atEnd.report = savingStaged(repo, ts, dryRun);
   // What the other machines have, and what was last in sync here. After the rebase, so it is
   // current, and before any copy, so a git failure stops the push with nothing written.
   assertTracked(repo, true);
@@ -438,7 +451,7 @@ async function pushSteps(
   // lets the existing allow-list accept them while keeping the gate order.
   const found = readPushStatus(repo);
   const { status } = found;
-  settleHeld(repo, found, newManifest, dryRun);
+  settleHeld(repo, found, atEnd.own, newManifest, dryRun);
   // REAL-PUSH-ONLY early return: a dry-run copies nothing into shared/, so an
   // empty status is the normal headline case (clean repo, new mapped
   // sessions) and must still reach the dry-run preview below.

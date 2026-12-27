@@ -32,7 +32,7 @@ describe('held files', () => {
   };
   const expose = (rules: string | null = null): void =>
     w.upstream({ [`${DIR}/.gitignore`]: rules });
-  const rebase = (): void => rebaseHolding(w.repo, [], w.rebase);
+  const rebase = (): void => void rebaseHolding(w.repo, [], w.rebase);
   const staged = (): string[] => {
     const out = gitOut(['diff', '--cached', '--name-only', '-z', '--no-renames'], w.repo);
     return out.split('\0').filter(Boolean);

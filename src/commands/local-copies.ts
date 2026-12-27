@@ -3,7 +3,7 @@
  * what is in the repo folder, so it does not name them before another machine's `.gitignore` comes in.
  */
 
-import { existsSync, readdirSync, realpathSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { join, sep } from 'node:path';
 
 import { claudeHome, HOST, type PathMap } from '../core/config.ts';
@@ -280,9 +280,40 @@ export function rulesNow(repo: string): Rules {
   return (path) => texts.get(path);
 }
 
+/** Whether a repo path is a `.gitignore`. */
+export const isRule = (path: string): boolean => /(^|\/)\.gitignore$/.test(path);
+
+/** The folders whose hidden files push copies into the sync repo, and pull compares by itself. */
+export const COPIED_WHOLE = /^shared\/(projects\/|extras\/[^/]+\/\.planning\/)/;
+
+/** `rulesOnDisk`, but stops at a file that is there and cannot be read: it may hide private files. */
+function rulesHere(abs: string): Buffer | undefined {
+  const text = rulesOnDisk(abs);
+  if (text === undefined && lstatSync(abs, { throwIfNoEntry: false })?.isFile()) {
+    die(
+      `could not read ${escapeUnsafe(abs)}, so nomad cannot tell which files it hides. Nothing was copied or sent. Make the file readable, then try again.`,
+    );
+  }
+  return text;
+}
+
+/**
+ * Those of `files` in `.planning` and session folders that a `.gitignore` there on this machine hides.
+ * The sync repo may not have that rule yet. In the other folders, push and pull go by it themselves.
+ */
+export function hiddenByOwnRule(repo: string, files: LocalFile[]): LocalFile[] {
+  const own = files.filter(({ path }) => COPIED_WHOLE.test(path));
+  const rules = own.filter(({ path }) => isRule(path));
+  if (rules.length === 0) return [];
+  const texts = new Map(rules.map(({ path, abs }) => [path, rulesHere(abs)]));
+  const others = own.filter(({ path }) => !isRule(path));
+  const paths = others.map(({ path }) => path);
+  const hidden = hiddenPaths(repo, paths, (path) => texts.get(path));
+  return others.filter(({ path }) => hidden.has(path));
+}
+
 /** The `.gitignore` files of a commit. */
 export function rulesIn(repo: string, commit: string): Rules {
-  const isRule = (path: string): boolean => /(^|\/)\.gitignore$/.test(path);
   const names = gitCaptureRaw(['ls-tree', '-r', '-z', '--name-only', commit], repo).split('\0');
   const texts = new Map(
     names

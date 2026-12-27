@@ -277,6 +277,92 @@ describe.each(TESTED)('a pull of $name', ({ name, repo, local, step }) => {
     expect(here('x/a.json')).toBe('mine\n');
   });
 
+  it('does not take a .gitignore that a stopped push left for an incoming one', async () => {
+    mine({ 'x/.gitignore': 'a.json\n', 'x/a.json': 'mine\n', 'x/k.md': 'k\n' });
+    await send();
+    theirs({ 'x/.gitignore': null });
+    w.rebase();
+    applyFiles(join(w.repo, repo), { 'x/.gitignore': 'a.json\n' });
+    expect(kept(await pull())).toEqual({ 'x/.gitignore': 1 });
+    expect([here('x/a.json'), here('x/.gitignore')]).toEqual(['mine\n', 'a.json\n']);
+    await send();
+    expect(w.inOrigin(repo)).toEqual({ 'x/k.md': 'k' });
+  });
+
+  it('does not take the edit of a .gitignore that a stopped push left for an incoming one', async () => {
+    mine({ 'x/.gitignore': 'a.json\n', 'x/k.md': 'k\n' });
+    await send();
+    applyFiles(join(w.repo, repo), { 'x/.gitignore': 'none\n' });
+    await pull();
+    expect(here('x/.gitignore')).toBe('a.json\n');
+    mine({ 'x/a.json': 'mine\n' });
+    await send();
+    expect(w.inOrigin(repo)).toEqual({ 'x/.gitignore': 'a.json', 'x/k.md': 'k' });
+    // Another machine's edit still comes in.
+    theirs({ 'x/.gitignore': 'a.json\nb\n' });
+    await pull();
+    expect(here('x/.gitignore')).toBe('a.json\nb\n');
+  });
+
+  it('takes what git merged into the edit of a .gitignore that a stopped push left', async () => {
+    mine({ 'x/.gitignore': 'a\nb\nc\nd\ne\n', 'x/k.md': 'k\n' });
+    await send();
+    mine({ 'x/.gitignore': '1\nb\nc\nd\ne\n' });
+    applyFiles(join(w.repo, repo), { 'x/.gitignore': '1\nb\nc\nd\ne\n' });
+    theirs({ 'x/.gitignore': 'a\nb\nc\nd\n2\n' });
+    await pull();
+    expect(here('x/.gitignore')).toBe('1\nb\nc\nd\n2\n');
+  });
+
+  it('takes a new folder with a .gitignore where a file of that name is here', async () => {
+    mine({ 'x/k.md': 'k\n' });
+    await send();
+    mine({ 'x/d': 'mine\n' });
+    theirs({ 'x/d/.gitignore': 'a.json\n' });
+    await pull();
+    expect(here('x/d/.gitignore')).toBe('a.json\n');
+  });
+
+  it('does not write a leftover .gitignore that would show a hidden file', async () => {
+    mine({ 'x/.gitignore': 'a.json\n', 'x/d/.gitignore': 'b\n', 'x/d/k.md': 'k\n' });
+    await send();
+    mine({ 'x/d/a.json': 'mine\n' });
+    theirs({ 'x/d/.gitignore': null });
+    w.rebase();
+    applyFiles(join(w.repo, repo), { 'x/d/.gitignore': '!a.json\n', 'x/d/n.md': 'n\n' });
+    await pull();
+    expect(here('x/d/n.md')).toBe('n\n');
+    expect(here('x/d/a.json')).toBe('mine\n');
+    expect(here('x/d/.gitignore')).not.toBe('!a.json\n');
+    await send();
+    expect(w.inOrigin(repo)).not.toHaveProperty(['x/d/a.json']);
+  });
+
+  // Hard links stand in for a disk that gives every file the same id.
+  it('knows a leftover .gitignore also where another one has the same file id', async () => {
+    mine({ 'x/k.md': 'k\n' });
+    await send();
+    theirs({ 'x/a/.gitignore': '*.tmp\n' });
+    w.rebase();
+    mkdirSync(join(w.repo, repo, 'x', 'b'));
+    linkSync(join(w.repo, repo, 'x/a/.gitignore'), join(w.repo, repo, 'x/b/.gitignore'));
+    await pull();
+    expect([here('x/a/.gitignore'), here('x/b/.gitignore')]).toEqual(['*.tmp\n', undefined]);
+  });
+
+  it.runIf(process.platform === 'linux')(
+    'knows a leftover .gitignore in a folder whose name differs only in case',
+    async () => {
+      mine({ 'x/k.md': 'k\n' });
+      await send();
+      theirs({ 'x/a/.gitignore': '*.tmp\n' });
+      w.rebase();
+      applyFiles(join(w.repo, repo), { 'x/A/.gitignore': '*.log\n' });
+      await pull();
+      expect([here('x/a/.gitignore'), here('x/A/.gitignore')]).toEqual(['*.tmp\n', undefined]);
+    },
+  );
+
   it('leaves private files out of the way of incoming files and folders', async () => {
     mine({ 'x/.gitignore': 'p\nq/\n', 'x/p': 'mine\n', 'x/q/r.json': 'mine\n', 'x/q2': 'k\n' });
     await send();
@@ -362,6 +448,18 @@ describe.each(TESTED)('a pull of $name', ({ name, repo, local, step }) => {
     expect([here('x/a.json'), here('x/.gitignore')]).toEqual(['1\n', 'a.json\n']);
   });
 
+  it('still takes a new .gitignore when the sync repo cannot be read', async () => {
+    mine({ 'x/S.md': 's\n' });
+    await send();
+    theirs({ 'x/.gitignore': 'b.json\n' });
+    w.rebase();
+    g(['branch', '--unset-upstream'], w.repo);
+    const { readForPull } = await import('./synced-state.ts');
+    const head = gitOut(['rev-parse', 'HEAD'], w.repo);
+    await step('pull-x', readForPull(w.repo), head, head);
+    expect(here('x/.gitignore')).toBe('b.json\n');
+  });
+
   it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
     'stops with a clear message when a .gitignore in the sync repo cannot be read',
     async () => {
@@ -432,6 +530,27 @@ describe.each(TESTED)('a pull of $name', ({ name, repo, local, step }) => {
         const keep = keepPrivate(syncedRoot(local(), repo, new Set()), readForPull(w.repo));
         expect([...keep.files].sort()).toEqual(['X/.gitignore', 'X/p', 'x/.gitignore', 'x/p']);
         expect(keep.dirs).toContain('x');
+      } finally {
+        vi.doUnmock('node:fs');
+      }
+    },
+  );
+
+  it.runIf(process.platform === 'linux')(
+    'sees an incoming .gitignore that shows a file under another spelling of its folder',
+    async () => {
+      mine({ '.gitignore': 'p\n', 'X/.gitignore': 'o\n', 'X/p': 'private\n' });
+      theirs({ '.gitignore': 'p\n', 'x/.gitignore': '!p\n' });
+      w.rebase();
+      vi.resetModules();
+      // The disk of the sync repo ignores case too.
+      vi.doMock('node:fs', asOneFolder(join(w.repo, repo, 'X'), join(w.repo, repo, 'x')));
+      try {
+        const { keepPrivate } = await import('./synced-private.ts');
+        const { readForPull } = await import('./synced-state.ts');
+        const { syncedRoot } = await import('./synced-roots.ts');
+        const keep = keepPrivate(syncedRoot(local(), repo, new Set()), readForPull(w.repo));
+        expect([...keep.files].sort()).toEqual(['X/.gitignore', 'X/p']);
       } finally {
         vi.doUnmock('node:fs');
       }

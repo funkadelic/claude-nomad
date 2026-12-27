@@ -25,7 +25,7 @@ import {
 } from '../core/utils.ts';
 import { escapeUnsafe } from '../sync/settings-classify.ts';
 import { nameList } from '../sync/synced-report.ts';
-import { heldFiles, inGitForm, trackedFiles } from './local-copies.ts';
+import { heldFiles, inGitForm, type LocalFile, trackedFiles } from './local-copies.ts';
 import { pathKey } from './path-key.ts';
 import { notingStaged } from './save-staged.ts';
 
@@ -241,18 +241,37 @@ export function wouldHold(repo: string, paths: string[]): string[] {
   return paths.filter((path) => find(path) !== undefined && !tracked.has(key(path)));
 }
 
-/** The list entries that hold files here which push has not copied into the sync repo yet. */
+/** The files here that the list holds and push has not copied into the sync repo yet. */
 function heldHere(repo: string): string[] {
   const list = readList(repo);
   if (list.length === 0) return [];
-  const find = finder(repo, list);
   const paths = orStop(repo, () => heldFiles(repo, list)).map(({ path }) => path);
-  return wouldHold(repo, paths).map((path) => find(path)!);
+  return wouldHold(repo, paths);
 }
 
-/** Name the held files and say how to share them. A dry run copies nothing, so it looks here too. */
-export function reportHeld(repo: string, held: PushStatus, dryRun: boolean): void {
-  const entries = [...new Set([...held.entries, ...(dryRun ? heldHere(repo) : [])])];
+/**
+ * Name the held files and say how to share them. A dry run copies nothing, so it looks here too.
+ *
+ * @param own - Files a rule on this machine still hides, which need no message.
+ */
+export function reportHeld(
+  repo: string,
+  held: PushStatus,
+  dryRun: boolean,
+  own: LocalFile[] = [],
+): void {
+  const silent = new Set(own.map(({ path }) => path));
+  const here = dryRun ? heldHere(repo) : [];
+  const find = finder(repo, readList(repo));
+  const all = new Set([...held.entries, ...here.map((path) => find(path)!)]);
+  // A line can stand for a whole folder: silent only if that goes for all it holds.
+  const [quiet, open] = [true, false].map((is) => {
+    const paths = [...held.paths, ...here].filter((path) => silent.has(path) === is);
+    return new Set(paths.map(find));
+  });
+  const isSilent = (entry: string): boolean =>
+    silent.has(entry) || (quiet.has(entry) && !open.has(entry));
+  const entries = [...all].filter((entry) => !isSilent(entry));
   if (entries.length === 0) return;
   const what =
     entries.length === 1
@@ -260,6 +279,6 @@ export function reportHeld(repo: string, held: PushStatus, dryRun: boolean): voi
       : `${entries.length} private files or folders`;
   warn(
     `${dryRun ? 'would not send' : 'did not send'} ${what} that a .gitignore no longer hides: ${nameList(entries)}. ` +
-      `Another machine changed the rule, so nomad keeps them out of every push. To share one, delete its line in ${escapeUnsafe(listPath(repo))}, then push again`,
+      `Another machine changed the rule, or an earlier run did not finish, so nomad keeps them out of every push. To share one, delete its line in ${escapeUnsafe(listPath(repo))}, then push again`,
   );
 }

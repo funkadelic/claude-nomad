@@ -8,11 +8,13 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, sep } from 'node:path';
 
 import { errorText } from '../core/error-text.ts';
+import { lexists } from '../core/fs-presence.ts';
 import { die } from '../core/utils.ts';
 import { type KeptPaths } from './extras/collision.ts';
 import { parentsOf } from './remap.mirror.ts';
 import { obstruction } from './remap.selective.ts';
-import { looseKey } from './remap.head.ts';
+import { isOneFile, looseKey } from './remap.head.ts';
+import { listFiles } from './remap.size.ts';
 import { localFiles, repoPathOf, treeFiles, type SyncedRoot } from './synced-roots.ts';
 import { rename, respelledFolders } from './synced-spelling.ts';
 import { idsOnDisk, type SyncedState } from './synced-state.ts';
@@ -96,6 +98,33 @@ function hiddenBy(
   }
 }
 
+/**
+ * Tells whether a `.gitignore` in the sync repo folder is no incoming one: a stopped push left it, or
+ * the native Windows mirror copied it there. That is so if the upstream commit has none, or another
+ * one that is here already. Never so when that commit was not read.
+ */
+function leftoverIn(root: SyncedRoot, state: SyncedState): (rel: string) => boolean {
+  const base = join(state.repo, root.repo);
+  const theirs = treeFiles(root, state).filter(isIgnoreFile);
+  return (rel) => {
+    if (state.isFailed || !lexists(join(base, rel))) return false;
+    // A disk that ignores case has one file for two spellings.
+    const there = theirs.find(
+      (name) => looseKey(name) === looseKey(rel) && isOneFile(join(base, name), join(base, rel)),
+    );
+    if (there === undefined) return true;
+    if (rulesAt(root.local, rel) === undefined) return false;
+    const repoPath = repoPathOf(root, there);
+    const wanted = [state.theirs.get(repoPath)!];
+    const places = [join(root.local, rel), join(base, rel)];
+    const [here, inFolder] = idsOnDisk(
+      state,
+      places.map((abs) => ({ abs, repoPath, wanted })),
+    );
+    return here.includes(wanted[0]) && !inFolder.includes(wanted[0]);
+  };
+}
+
 /** The `.gitignore` texts above `files`: as they are here, and as the pull would leave them. */
 function rulesAbove(
   root: SyncedRoot,
@@ -105,9 +134,10 @@ function rulesAbove(
 ): { now: Map<string, string | undefined>; next: Map<string, string | undefined> } {
   const now = new Map<string, string | undefined>();
   const next = new Map<string, string | undefined>();
+  const isLeftover = leftoverIn(root, state);
   for (const dir of new Set(files.flatMap(parentsOf))) {
     const rel = ignoreIn(dir);
-    const incoming = rulesAt(join(state.repo, root.repo), rel);
+    const incoming = isLeftover(rel) ? undefined : rulesAt(join(state.repo, root.repo), rel);
     now.set(rel, rulesAt(root.local, rel));
     next.set(rel, stays(rel, incoming) ? now.get(rel) : incoming);
   }
@@ -197,11 +227,15 @@ export function keepPrivate(...args: Parameters<typeof planPrivate>): KeptPaths 
 export function planPrivate(
   root: SyncedRoot,
   state: SyncedState,
-  isRemoved?: (rel: string) => boolean,
+  isRemoved: (rel: string) => boolean = () => true,
 ): KeptPaths {
-  const kept = planKept(root, state, isRemoved);
+  // The copy step leaves these as they are here. What upstream deleted goes later, in `removeGone`.
+  const isLeftover = leftoverIn(root, state);
+  const isLeft = (rel: string): boolean => isIgnoreFile(rel) && isLeftover(rel);
+  const left = listFiles(join(state.repo, root.repo)).filter(isLeft);
+  const kept = planKept(root, state, (rel) => !isLeftover(rel) && isRemoved(rel));
   noteKept(root, state, kept);
-  const { files, dirs } = keptPaths(kept);
+  const { files, dirs } = keptPaths({ ...kept, files: new Set([...kept.files, ...left]) });
   if (files.size === 0) return { files, dirs };
   // The copy step goes by the sync repo's spelling, which on a disk that ignores case may differ.
   const respelled = respelledFolders(root, files, treeFiles(root, state));
