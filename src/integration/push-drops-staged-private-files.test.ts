@@ -195,7 +195,7 @@ describe.skipIf(!canPush)('a file that a stopped push left staged and that is pr
     asWindows(a, 'adopt', 'rules');
     rules({ '.gitignore': 'late.md\n' });
     asWindows(a, 'push');
-    expect(gitOut(['ls-files', '--', 'shared/rules'], a.repo)).toBe('');
+    expect(gitOut(['ls-files', '--', 'shared/rules'], a.repo)).toBe('shared/rules/.gitignore');
     rules({ 'open.md': 'x\n' });
     asWindows(a, 'push');
     expect([sent('shared/rules/late.md'), sent('shared/rules/open.md')]).toEqual([
