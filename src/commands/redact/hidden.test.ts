@@ -39,7 +39,7 @@ describe('hiddenCopies', () => {
     rmSync(root, { recursive: true, force: true });
   });
 
-  const put = (name: string, text: string, over: Partial<Place> = {}): Place => {
+  const put = (name: string, text: string | Buffer, over: Partial<Place> = {}): Place => {
     writeFileSync(join(root, name), text);
     return { path: join(root, name), stagedRel: name, isRedacted: name === 'own', ...over };
   };
@@ -203,6 +203,38 @@ describe('hiddenCopies', () => {
     expect(scan(both.path, { stagedRel: both.stagedRel })).toBeNull();
   });
 
+  describe('in a file that git stores in another encoding', () => {
+    beforeEach(() => {
+      put('.gitattributes', '*.txt working-tree-encoding=UTF-16LE');
+    });
+    const utf16 = (text: string): Buffer => Buffer.from(text, 'utf16le');
+    const lookBeside = (name: string, text: Buffer): string[] =>
+      look([put('own', VALUE), put(name, text)], { own: [found(1)], [name]: [] });
+
+    it.each([
+      ['a plain copy', VALUE],
+      ['a copy in base64', `x${b64(VALUE)}`],
+    ])('finds %s as git stores it, and leaves nothing in the repo', (_name, copy) => {
+      expect(lookBeside('a.txt', utf16(`\n${copy}`))).toEqual(['a.txt:2']);
+      const count = execFileSync('git', ['count-objects'], { cwd: root }).toString();
+      expect(count).toMatch(/^0 objects/);
+    });
+
+    it('is empty without a copy, or when gitleaks sees it there', () => {
+      expect(lookBeside('a.txt', utf16('clean'))).toEqual([]);
+      const other = put('a.txt', utf16(VALUE));
+      const scan: ScanFn = (_path, o) => (o?.content === '' ? [] : [found(1)]);
+      expect(hiddenCopies([put('own', VALUE), other], scan)).toEqual([]);
+    });
+
+    it('stops when git cannot tell how it stores a file', () => {
+      const odd = Buffer.concat([utf16('text'), Buffer.from('x')]);
+      expect(() => lookBeside('a.txt', odd)).toThrow('how it stores a.txt, so nothing was changed');
+      rmSync(join(root, '.git'), { recursive: true });
+      expect(() => lookBeside('b.md', utf16('x'))).toThrow('how it stores the files');
+    });
+  });
+
   describe('in commits that were not sent yet', () => {
     const git = (...args: string[]): string =>
       execFileSync('git', ['-c', 'user.name=x', '-c', 'user.email=x@x', ...args], {
@@ -235,6 +267,12 @@ describe('hiddenCopies', () => {
       git('rm', '-q', 'second');
       git('commit', '-qm', 'gone');
       expect(lookHere()).toEqual(['second:2']);
+    });
+
+    it('names every file with the same content', () => {
+      commit('first', VALUE);
+      commit('second', VALUE);
+      expect(lookHere().sort()).toEqual(['first:1', 'second:1']);
     });
 
     it('says which ones they are, and how to take back the commits', () => {

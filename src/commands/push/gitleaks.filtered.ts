@@ -71,25 +71,30 @@ function utf8Path(raw: Buffer): string {
 }
 
 /**
- * Changed regular files whose `filter` or `working-tree-encoding` attribute is
- * active. Throws on any git failure so the caller can fail closed.
+ * Those of `paths` whose `filter` or `working-tree-encoding` attribute is active, so git stores
+ * something else than what is on disk. Throws on any git failure so the caller can fail closed.
  */
-function filteredPaths(repoDir: string): string[] {
+export function transformedPaths(repoDir: string, paths: readonly Buffer[]): string[] {
+  if (paths.length === 0) return [];
   const opts = { ...repoExecOpts(repoDir), maxBuffer: 64 * 1024 * 1024 };
-  const changed = changedRegularFiles(opts);
-  if (changed.length === 0) return [];
   const attrs = execFileSync(
     'git',
     ['check-attr', '--stdin', '-z', 'filter', 'working-tree-encoding'],
-    { ...opts, stdio: PIPED, input: Buffer.concat(changed.flatMap((p) => [p, Buffer.from([0])])) },
+    { ...opts, stdio: PIPED, input: Buffer.concat(paths.flatMap((p) => [p, Buffer.from([0])])) },
   ) as Buffer;
   // Output is `path NUL attr NUL value NUL`, once per path and attribute.
   const parts = splitNul(attrs);
-  const paths = new Set<string>();
+  const found = new Set<string>();
   for (let i = 0; i + 2 < parts.length; i += 3) {
-    if (!INACTIVE.has(parts[i + 2].toString('utf8'))) paths.add(utf8Path(parts[i]));
+    if (!INACTIVE.has(parts[i + 2].toString('utf8'))) found.add(utf8Path(parts[i]));
   }
-  return [...paths];
+  return [...found];
+}
+
+/** The {@link transformedPaths} among the changed regular files. */
+function filteredPaths(repoDir: string): string[] {
+  const opts = { ...repoExecOpts(repoDir), maxBuffer: 64 * 1024 * 1024 };
+  return transformedPaths(repoDir, changedRegularFiles(opts));
 }
 
 /** Files whose working-tree content is not what is staged, comparing after the clean filter. */

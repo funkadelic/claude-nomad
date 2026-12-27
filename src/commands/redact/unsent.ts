@@ -48,13 +48,13 @@ export function unsentFiles(repo: string, use: (file: UnsentFile, bytes: Buffer)
   const listed = orStop(repo, () => gitCaptureRaw(['rev-list', '--objects', ...revs], repo));
   // Of what those commits changed, a merge can have brought what the other machines already have.
   const isNew = new Set(listed.split('\n').map((line) => line.split(' ')[0]));
-  const names = new Map(
-    blobsEver(repo, revs, [], '').flatMap(([name, id]) => (isNew.has(id) ? [[id, name]] : [])),
-  );
+  const names = new Map<string, Set<string>>();
+  for (const [name, id] of blobsEver(repo, revs, [], '')) {
+    if (isNew.has(id)) names.set(id, (names.get(id) ?? new Set()).add(name));
+  }
   eachBlob([...names.keys()], repoExecOpts(repo), (id, bytes) => {
-    const stagedRel = names.get(id)!;
+    for (const stagedRel of names.get(id)!) use({ path: join(repo, stagedRel), stagedRel }, bytes);
     names.delete(id);
-    use({ path: join(repo, stagedRel), stagedRel }, bytes);
   });
   if (names.size > 0) die('could not read the commits that were not sent yet. Try again');
 }

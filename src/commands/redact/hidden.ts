@@ -8,6 +8,7 @@ import { readFileSync } from 'node:fs';
 
 import { hitsIn, type Hit, notAllowed, plainForms } from './copies.ts';
 import { applyRedactions, type RedactFinding, secretOf } from './core.ts';
+import { storedForms } from './stored.ts';
 import type { DirtyFile } from './subtree.ts';
 import { unsentFiles } from './unsent.ts';
 import { repoHome } from '../../core/config.ts';
@@ -174,14 +175,12 @@ export function hiddenCopies(
     const seenAs = targets.filter((t) => values.has(secretOf(t))).map((t) => t.Fingerprint);
     return [{ path, stagedRel, findings, isUnsent, seenAs: [...new Set(seenAs)] }];
   };
-  const inFiles = [...places, ...others()].flatMap((place) => {
+  const lookIn = (place: Place, text: string, content: string | undefined): Hidden[] => {
     const { path, stagedRel, isAsked = () => true } = place;
-    const after = known.get(place);
-    const text = after ?? read(path);
     const hits = hitsIn(text, targets);
     if (hits.length === 0) return [];
     // What gitleaks reports for a copy depends on the text around it, so scan the text as it would be.
-    const seen = scan(path, { stagedRel, content: after });
+    const seen = scan(path, { stagedRel, content });
     if (seen === null) {
       const where = escapeUnsafe(path);
       return die(
@@ -191,6 +190,16 @@ export function hiddenCopies(
     const asked = seen.filter(isAsked);
     const hidden = hits.filter((hit) => hit.times > timesSeen(hit, asked));
     return hiddenIn(place, hidden, Buffer.from(text), false);
+  };
+  const all = [...places, ...others()];
+  const nameOf = ({ stagedRel }: Place): string => stagedRel.replaceAll('\\', '/');
+  const storedAs = storedForms(repoHome(), all.map(nameOf));
+  const inFiles = all.flatMap((place) => {
+    const after = known.get(place);
+    const bytes = after === undefined ? readFileSync(place.path) : Buffer.from(after);
+    const onDisk = lookIn(place, bytes.toString(), after);
+    const stored = onDisk.length > 0 ? undefined : storedAs(nameOf(place), bytes);
+    return stored === undefined ? onDisk : lookIn(place, stored, stored);
   });
   // Nothing scans these commits again, so in them every copy counts.
   const inCommits: Hidden[] = [];
