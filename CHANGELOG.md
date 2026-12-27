@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.71.1](https://github.com/funkadelic/claude-nomad/compare/v0.71.0...v0.71.1) (2026-12-27)
+
+
+### Fixed
+
+* keep private files private when only one machine has their .gitignore ([#859](https://github.com/funkadelic/claude-nomad/issues/859)) ([396561d](https://github.com/funkadelic/claude-nomad/commit/396561d69434ba6baea3558379913d3830af6a03))
+* protect private files whose names differ only in case ([#856](https://github.com/funkadelic/claude-nomad/issues/856)) ([dc458e3](https://github.com/funkadelic/claude-nomad/commit/dc458e3314c5c3a0efcee36ee99477180f28b12b))
+* **pull:** keep synced files safe after a pull that did not finish ([#857](https://github.com/funkadelic/claude-nomad/issues/857)) ([ac56d5b](https://github.com/funkadelic/claude-nomad/commit/ac56d5b7d1b80694bfeb9200ce0f8f017229fbcb))
+* **push:** do not send a private planning file after it is deleted here ([#862](https://github.com/funkadelic/claude-nomad/issues/862)) ([72b1cff](https://github.com/funkadelic/claude-nomad/commit/72b1cff12d690a96b9c658a3b1d4ca0ecb41a4d8))
+* **push:** stop when a push would go to the wrong branch or repo ([#854](https://github.com/funkadelic/claude-nomad/issues/854)) ([83e7d4b](https://github.com/funkadelic/claude-nomad/commit/83e7d4be4472a6cacabbecdd789dcd5ee707d5bc))
+* **redact:** stop when a hidden copy of a secret would be left ([#860](https://github.com/funkadelic/claude-nomad/issues/860)) ([12783c7](https://github.com/funkadelic/claude-nomad/commit/12783c7099d666396a96f66cae259b8fd8182463))
+* **sync:** take newer planning files that were not edited here ([#858](https://github.com/funkadelic/claude-nomad/issues/858)) ([1947f3f](https://github.com/funkadelic/claude-nomad/commit/1947f3f50ae76b72a70e6c16f95eb05edaf146c1))
+
+
+### Documentation
+
+* add a page on what nomad does when copies differ ([#861](https://github.com/funkadelic/claude-nomad/issues/861)) ([3342628](https://github.com/funkadelic/claude-nomad/commit/3342628bc06ae72d9af66a0770e1ad2b79c0c059))
+
 ## [0.71.0](https://github.com/funkadelic/claude-nomad/compare/v0.70.5...v0.71.0) (2026-12-26)
 
 ### What's new
