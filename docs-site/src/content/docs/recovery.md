@@ -84,7 +84,7 @@ Good to know:
   keep their numbers, so your allow entries for them still work.
 - Before it changes anything, redact searches the session, and the other files your next push can
   send, for copies of the secret that gitleaks does not see: an API key without its name next to it,
-  or the secret in base64 or hex with other text right before it. If there is one, redact changes
+  or the secret in base64 or hex with other text joined to it. If there is one, redact changes
   nothing, exits with an error and lists the file, line and rule, so that push keeps stopping on the
   secret. Remove those copies yourself, wait 5 minutes, then redact again. If the secret is not a
   real one, allow it instead: run `nomad push`, and when it stops, the `nomad allow` command that
