@@ -59,14 +59,14 @@ export function unsentFiles(repo: string, use: (file: UnsentFile, bytes: Buffer)
   if (names.size > 0) die('could not read the commits that were not sent yet. Try again');
 }
 
-/** Commands that make the branch follow the one with its name, when exactly one remote has that. */
+/** Commands that make the branch follow the one with its name, when the only remote has that. */
 function followSameName(repo: string, ref: string): string | undefined {
   const branch = ref.replace('refs/heads/', '');
-  const names = namedRemotes(repo).filter(
-    (name) =>
-      gitProbe(['rev-parse', '--verify', '-q', `refs/remotes/${name}/${branch}`], repo) !== null,
-  );
-  return names.length === 1 ? followCommands(repo, branch, names[0], branch) : undefined;
+  // With more remotes, this machine may not have fetched the right one yet.
+  const [name, ...others] = namedRemotes(repo);
+  if (name === undefined || others.length > 0) return undefined;
+  const sent = gitProbe(['rev-parse', '--verify', '-q', `refs/remotes/${name}/${branch}`], repo);
+  return sent === null ? undefined : followCommands(repo, branch, name, branch);
 }
 
 /** Whether nothing was ever sent from `repo`, as far as git and the remote can tell. */

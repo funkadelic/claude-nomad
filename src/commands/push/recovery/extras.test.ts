@@ -649,7 +649,18 @@ describe('Redact for files outside a session', () => {
         return keyedScan(path);
       };
       const stopped = await stopAfterRedact(['r'], { scan });
-      expect((stopped as Error).message).toMatch(/nomad could not check the files.*Try again$/);
+      expect((stopped as Error).message).toMatch(
+        /nomad could not check the files.*: .*ENOENT.*h\.json.*\. Try again$/,
+      );
+      expect(readFileSync(local, 'utf8')).toBe(`key=${SECRET}\n`);
+    });
+
+    it('says so when gitleaks cannot scan a file with a copy', async () => {
+      const [local] = putKind('skill', `key=${SECRET}\n`);
+      put(join(repo, 'hosts/h.json'), JSON.stringify(SECRET));
+      const scan: ScanFn = (path) => (path.endsWith('h.json') ? null : keyedScan(path));
+      const stopped = await stopAfterRedact(['r'], { scan });
+      expect((stopped as Error).message).toMatch(/^gitleaks could not scan .*h\.json/);
       expect(readFileSync(local, 'utf8')).toBe(`key=${SECRET}\n`);
     });
 

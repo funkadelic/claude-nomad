@@ -337,6 +337,14 @@ describe('hiddenCopies', () => {
         expect(note()).toMatch(/Run nomad pull, fix what it stops on, then try again\.$/);
       });
 
+      it('does not choose the only remote with the branch when there is another one', () => {
+        follow();
+        commit('second', VALUE);
+        unfollow();
+        git('config', 'remote.other.url', 'x');
+        expect(note()).toMatch(/Run nomad pull, fix what it stops on, then try again\.$/);
+      });
+
       it('leaves out what a remote has when the branch follows none', () => {
         commit('second', VALUE);
         follow();
@@ -460,9 +468,11 @@ describe('hiddenCopies', () => {
     expect(look([own, other], { own: [found(1, plain)], other: [] })).toEqual(['other:1']);
   });
 
-  it('counts all copies as hidden when the scan of a file fails, and none to redact', () => {
+  it('stops when the scan of a file with a copy fails, and finds nothing without a secret', () => {
     const other = put('other', VALUE);
-    expect(look([put('own', VALUE), other], { own: [found(1)] })).toEqual(['other:1']);
+    expect(() => look([put('own', VALUE), other], { own: [found(1)] })).toThrow(
+      /^gitleaks could not scan .*other for copies of the secrets\. Nothing was changed\. Try again$/,
+    );
     expect(look([put('own', VALUE), other], {})).toEqual([]);
   });
 

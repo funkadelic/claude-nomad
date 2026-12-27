@@ -4,12 +4,15 @@ import { lstatSync, readFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 
 import { claudeHome, type PathMap, repoHome } from '../../../core/config.ts';
+import { errorText } from '../../../core/error-text.ts';
+import { escapeUnsafe } from '../../../core/escape-unsafe.ts';
 import { EXIT } from '../../../core/exit-codes.ts';
 import { NomadFatal } from '../../../core/utils.ts';
 import { allowCommand, listHidden, undoUnsent } from '../../redact/hidden-note.ts';
 import { hiddenCopies, type Place } from '../../redact/hidden.ts';
 import { resolveLiveTranscript } from '../../redact/redact.ts';
 import { listSubtreeFiles } from '../../redact/subtree.ts';
+import { isSystemError } from '../copy-step.ts';
 import type { Finding, ScanFn } from '../gitleaks.scan.ts';
 import { fileToEdit, thenPush } from '../source-file.ts';
 import { stagedNames } from './copies-left.ts';
@@ -80,7 +83,10 @@ export function assertNoHiddenCopies(
     found = hiddenCopies(placesOf(toRedact, asked, map), scan);
   } catch (err) {
     if (err instanceof NomadFatal) throw err;
-    throw refuse('nomad could not check the files for other copies of the secrets. Try again');
+    const why = isSystemError(err) ? `: ${escapeUnsafe(errorText(err))}` : '';
+    throw refuse(
+      `nomad could not check the files for other copies of the secrets${why}. Try again`,
+    );
   }
   if (found.length === 0) return;
   // Push copies the version here again, so where both have a copy, that is the one to edit.

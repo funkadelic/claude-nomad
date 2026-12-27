@@ -11,6 +11,8 @@ import { applyRedactions, type RedactFinding, secretOf } from './core.ts';
 import type { DirtyFile } from './subtree.ts';
 import { unsentFiles } from './unsent.ts';
 import { repoHome } from '../../core/config.ts';
+import { escapeUnsafe } from '../../core/escape-unsafe.ts';
+import { die } from '../../core/utils.ts';
 import type { Finding, ScanFn } from '../push/gitleaks.scan.ts';
 
 /** A file that a push can send. */
@@ -137,7 +139,7 @@ function targetsIn(own: readonly Finding[], after: string, rule: string | undefi
  * @param opts.rule The only rule to redact, if there is one.
  * @param opts.others More files that can hold a copy, listed only when there is something to redact.
  * @returns The files with such copies, those in commits that were not sent yet last.
- * @throws When a file or commit cannot be read.
+ * @throws When a file or commit cannot be read or scanned.
  */
 export function hiddenCopies(
   places: readonly Place[],
@@ -179,8 +181,15 @@ export function hiddenCopies(
     const hits = hitsIn(text, targets);
     if (hits.length === 0) return [];
     // What gitleaks reports for a copy depends on the text around it, so scan the text as it would be.
-    const seen = (scan(path, { stagedRel, content: after }) ?? []).filter(isAsked);
-    const hidden = hits.filter((hit) => hit.times > timesSeen(hit, seen));
+    const seen = scan(path, { stagedRel, content: after });
+    if (seen === null) {
+      const where = escapeUnsafe(path);
+      return die(
+        `gitleaks could not scan ${where} for copies of the secrets. Nothing was changed. Try again`,
+      );
+    }
+    const asked = seen.filter(isAsked);
+    const hidden = hits.filter((hit) => hit.times > timesSeen(hit, asked));
     return hiddenIn(place, hidden, Buffer.from(text), false);
   });
   // Nothing scans these commits again, so in them every copy counts.
