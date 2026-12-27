@@ -268,6 +268,44 @@ it('says once that it cannot tell when the sync repo cannot be read', async () =
   expect(named()).toEqual([]);
 });
 
+it('does not call a file removed or replaced when it cannot be read after the copy', async () => {
+  applyFiles(join(skills, 'x'), { 'a.md': 'mine\n', 'b.md': 'mine\n' });
+  const [target, closed] = [skills, join(skills, 'x', 'a.md')];
+  vi.doMock('node:fs', async (importOriginal) => {
+    const actual = await importOriginal<typeof nodeFs>();
+    let isCopied = false;
+    const cpSync = (...args: Parameters<typeof actual.cpSync>): void => {
+      actual.cpSync(...args);
+      isCopied ||= args[1] === target;
+    };
+    const lstatSync = (...args: Parameters<typeof actual.lstatSync>): unknown => {
+      if (isCopied && args[0] === closed) {
+        throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });
+      }
+      return actual.lstatSync(...args);
+    };
+    return { ...actual, cpSync, lstatSync };
+  });
+  await pull();
+  expect(named()).toEqual(['home/.claude/skills/x/b.md']);
+  expect(unchecked()).toHaveLength(1);
+  expect(unchecked()[0]).toContain(`could not check ${skills} for`);
+});
+
+it('names an edited file although the record has damaged entries for it', async () => {
+  const mine = join(claude, 'commands', 'new.md');
+  writeFileSync(mine, 'mine\n');
+  const record = JSON.parse(readFileSync(recordFile(), 'utf8')) as { files: object };
+  const damaged = { null: null, number: { hash: 5 }, empty: {} };
+  for (const [name, entry] of Object.entries(damaged)) {
+    Object.assign(record.files, { [`shared/extras/${name}/new.md\0${mine}`]: entry });
+  }
+  writeFileSync(recordFile(), JSON.stringify(record));
+  await pull();
+  expect(named()).toEqual(['proj/.claude/commands/new.md']);
+  expect(unchecked()).toEqual([]);
+});
+
 onPosix('says that it cannot tell when the synced folder is below a link', async () => {
   writeFileSync(join(claude, 'commands', 'a.md'), 'mine\n');
   w.upstreamEdit((clone) => {

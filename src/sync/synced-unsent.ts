@@ -3,6 +3,7 @@
 import { join } from 'node:path';
 
 import { attempt, wereSynced } from './extras/replaced.ts';
+import { obstruction } from './remap.selective.ts';
 import { contentOf, isCache, isChangedHere, type SyncedRow } from './synced-decide.ts';
 import { planFiles } from './synced-files.ts';
 import { reportRemovals, reportReplaced, reportUnchecked } from './synced-report.ts';
@@ -50,16 +51,29 @@ export function findUnsent(root: SyncedRoot, state: SyncedState): Unsent | undef
   }, undefined);
 }
 
+/** Whether a change is no longer here, or `undefined` when that cannot be read. */
+function isLost(root: SyncedRoot, state: SyncedState, r: SyncedRow): boolean | undefined {
+  const isOther = (): boolean => idsOnDisk(state, [{ ...r, wanted: [] }])[0][0] !== r.ids[0];
+  // A link or a file took the place of a folder above, wherever that link leads.
+  const isBlocked = (): true | undefined =>
+    obstruction(root.local, r.abs) === undefined ? undefined : true;
+  return attempt(isOther, undefined) ?? attempt(isBlocked, undefined);
+}
+
 /** Name those of the changes that are no longer here. Never throws. */
-function reportLost(state: SyncedState, { skills, files }: Unsent, ts: string): void {
-  // A path that now leads nowhere has lost its file too.
-  const idOf = (r: SyncedRow): string | undefined =>
-    attempt(() => idsOnDisk(state, [{ ...r, wanted: [] }])[0][0], undefined);
+function reportLost(
+  root: SyncedRoot,
+  state: SyncedState,
+  { skills, files }: Unsent,
+  ts: string,
+): void {
+  const lost = files.map((r) => isLost(root, state, r));
   reportRemovals(skills, ts);
   reportReplaced(
-    files.filter((r) => idOf(r) !== r.ids[0]).map((r) => r.abs),
+    files.filter((_, i) => lost[i]).map((r) => r.abs),
     ts,
   );
+  if (lost.includes(undefined)) reportUnchecked(root.local, ts);
 }
 
 /**
@@ -78,6 +92,6 @@ export function namingUnsent(
     copy();
   } finally {
     if (unsent === undefined) reportUnchecked(root.local, ts);
-    else reportLost(state, unsent, ts);
+    else reportLost(root, state, unsent, ts);
   }
 }
