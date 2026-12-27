@@ -1058,6 +1058,27 @@ it.each([undefined, '*.log\n'])(
   },
 );
 
+it('names a folder on the list only if it holds a file that no rule here hides', async () => {
+  const folder = `${PROJECT}/memory/priv/`;
+  const memory = join(sessions, 'memory');
+  setUp('');
+  applyFiles(memory, { '.gitignore': 'priv/\n', 'priv/a.md': 'x\n', 'priv/b.md': 'x\n' });
+  applyFiles(w.repo, { '.git/info/nomad-private': `${folder}\n` });
+  const { rebaseHolding } = await import('./held-rebase.ts');
+  const { readPushStatus, reportHeld } = await import('./held-files.ts');
+  const report = (dryRun: boolean): string => {
+    const own = rebaseHolding(w.repo, [], w.rebase);
+    said = [];
+    reportHeld(w.repo, readPushStatus(w.repo), dryRun, own);
+    return said.join();
+  };
+  expect(report(true)).toBe('');
+  applyFiles(w.repo, { [`${folder}a.md`]: 'x\n' });
+  expect(report(false)).toBe('');
+  applyFiles(memory, { '.gitignore': 'a.md\n' });
+  expect(report(true)).toContain(folder);
+});
+
 it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
   'stops before the rebase when a .gitignore here cannot be read',
   async () => {

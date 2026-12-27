@@ -241,13 +241,12 @@ export function wouldHold(repo: string, paths: string[]): string[] {
   return paths.filter((path) => find(path) !== undefined && !tracked.has(key(path)));
 }
 
-/** The list entries that hold files here which push has not copied into the sync repo yet. */
+/** The files here that the list holds and push has not copied into the sync repo yet. */
 function heldHere(repo: string): string[] {
   const list = readList(repo);
   if (list.length === 0) return [];
-  const find = finder(repo, list);
   const paths = orStop(repo, () => heldFiles(repo, list)).map(({ path }) => path);
-  return wouldHold(repo, paths).map((path) => find(path)!);
+  return wouldHold(repo, paths);
 }
 
 /**
@@ -262,8 +261,17 @@ export function reportHeld(
   own: LocalFile[] = [],
 ): void {
   const silent = new Set(own.map(({ path }) => path));
-  const all = new Set([...held.entries, ...(dryRun ? heldHere(repo) : [])]);
-  const entries = [...all].filter((entry) => !silent.has(entry));
+  const here = dryRun ? heldHere(repo) : [];
+  const find = finder(repo, readList(repo));
+  const all = new Set([...held.entries, ...here.map((path) => find(path)!)]);
+  // A line can stand for a whole folder: silent only if that goes for all it holds.
+  const [quiet, open] = [true, false].map((is) => {
+    const paths = [...held.paths, ...here].filter((path) => silent.has(path) === is);
+    return new Set(paths.map(find));
+  });
+  const isSilent = (entry: string): boolean =>
+    silent.has(entry) || (quiet.has(entry) && !open.has(entry));
+  const entries = [...all].filter((entry) => !isSilent(entry));
   if (entries.length === 0) return;
   const what =
     entries.length === 1
