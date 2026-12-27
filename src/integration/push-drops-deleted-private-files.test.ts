@@ -3,7 +3,7 @@ import { join } from 'node:path';
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { gitOut, pushUpstreamChange } from '../test-support/git.ts';
+import { g, gitOut, pushUpstreamChange } from '../test-support/git.ts';
 import { applyFiles } from '../test-support/synced.ts';
 import { a, canPush, nomad, origin, projOf, tmp, useTwoHosts } from '../test-support/two-hosts.ts';
 
@@ -100,6 +100,35 @@ describe.skipIf(!canPush)('a private .planning file that is deleted here with it
       here({ '.gitignore': '*.log\nown/\n', 'n.private': 'now\n' });
       expect(nomad(a, ['push'])).not.toContain('sync repo folder');
       expect(gitOut(['show', `main:${COPY}`], origin)).toBe('now');
+    });
+
+    it.each([
+      ['pull', 'the rule is gone here too', { '.gitignore': '*.log\n' }, undefined],
+      ['sync', 'the rule is gone here too', { '.gitignore': '*.log\n' }, undefined],
+      ['sync', 'the same change removes the rule', {}, '*.log\n'],
+    ])('does not come back by a %s that repairs path-map.json, when %s', (cmd, _, mine, rule) => {
+      const map = gitOut(['show', 'main:path-map.json'], origin);
+      pushUpstreamChange(origin, tmp, 'path-map.json', '{', 'damage');
+      g(['pull', '-q', '--rebase'], a.repo);
+      here({ ...mine, 'n.private': null, own: null });
+      if (rule !== undefined) {
+        pushUpstreamChange(origin, tmp, `${PLANNING}/.gitignore`, rule, 'rule');
+      }
+      expect(nomad(a, ['push'], 1)).toContain('could not parse path-map.json');
+      pushUpstreamChange(origin, tmp, 'path-map.json', map, 'repair');
+      expect(nomad(a, [cmd])).toContain('removed 2 files that nomad keeps private');
+      expect([existsSync(join(dir(), 'n.private')), isCopied()]).toEqual([false, false]);
+      nomad(a, ['push']);
+      expect(sent()).toEqual([`${PLANNING}/.gitignore`, `${PLANNING}/open.md`]);
+    });
+
+    it('does not come back after a dry run took in the removal of its rule', () => {
+      here({ 'n.private': null });
+      pushUpstreamChange(origin, tmp, `${PLANNING}/.gitignore`, '*.log\nown/\n', 'rule');
+      nomad(a, ['pull', '--dry-run']);
+      expect(isCopied()).toBe(true);
+      expect(nomad(a, ['pull'])).toContain(`sync repo folder: ${COPY}. This machine`);
+      expect([existsSync(join(dir(), 'n.private')), isCopied()]).toEqual([false, false]);
     });
 
     it('is only named by a dry run, once', () => {

@@ -37,6 +37,6 @@ export function privatePlanning(root: SyncedRoot, repo: string): Set<string> {
     return rule !== undefined && rule !== repoPathOf(root, rel);
   };
   const hidden = files.filter(isHidden);
-  const open = new Set(['', ...files.filter((rel) => !isHidden(rel)).flatMap(parentsOf)]);
+  const open = new Set(files.filter((rel) => !isHidden(rel)).flatMap(parentsOf));
   return new Set([...hidden, ...hidden.flatMap(parentsOf).filter((dir) => !open.has(dir))]);
 }

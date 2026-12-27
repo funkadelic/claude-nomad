@@ -138,7 +138,8 @@ const toRepoPath = (folder: string, rel: string): string => `${folder}/${rel.spl
 
 /**
  * Remove the copies in one folder. Returns the `saved` ones, with no such file here or another
- * version, and those `left`, as this machine has the file and it is not private here.
+ * version, and those `left`, as this machine has the file and it is not private here. After the
+ * message, call `prune` for a folder that `isCleaned`.
  *
  * @param isPreview - Remove and save nothing.
  */
@@ -149,7 +150,7 @@ function cleanFolder(
   local: string,
   ts: string,
   isPreview: boolean,
-): { saved: string[]; left: string[] } {
+): { saved: string[]; left: string[]; isCleaned: boolean } {
   const base = join(repo, folder);
   const isHere = (rel: string): boolean =>
     local !== '' && classifyPresence(join(local, rel)) !== 'absent';
@@ -168,11 +169,14 @@ function cleanFolder(
     (rel) => !isHere(rel) || !isSameContent(join(base, rel), join(local, rel)),
   );
   const paths = saved.map((rel) => toRepoPath(folder, rel));
-  if (isPreview) return { saved: paths, left: [] };
+  if (isPreview) return { saved: paths, left: [], isCleaned: false };
   for (const rel of saved) backUp(join(base, rel), ts, repo);
   for (const rel of copies) rmSync(join(base, rel), { recursive: true, force: true });
-  if (copies.length > 0) pruneEmptyDirs(base);
-  return { saved: paths, left: found.filter(isOpen).map((rel) => toRepoPath(folder, rel)) };
+  return {
+    saved: paths,
+    left: found.filter(isOpen).map((rel) => toRepoPath(folder, rel)),
+    isCleaned: copies.length > 0,
+  };
 }
 
 /** Run a step of the cleanup. Any failure stops the command, before the rebase. */
@@ -214,7 +218,7 @@ function listHidden(repo: string, folders: string[]): { folder: string; found: s
  *
  * @param ts - Backup timestamp, for copies without an identical file on this machine.
  * @param opts.isPulledFirst - The push half of a sync dry run, whose pull half named them already.
- * @returns Repo paths of the copies left there, for `rebaseHolding` and `dropUnmappedCopies`.
+ * @returns Repo paths of the copies left there, for `rebaseHolding` and `dropLeftCopies`.
  */
 export function dropHiddenCopies(
   repo: string,
@@ -229,13 +233,15 @@ export function dropHiddenCopies(
   try {
     localOf = localFolders(repo);
   } catch (err) {
-    // Those in `.planning` can wait until the rebase repaired the map: what it exposes is held.
-    if (hidden.every(({ folder }) => isPlanning(folder))) return [];
-    throw err;
+    // Those in `.planning` can wait for `dropLeftCopies`, as the rebase may repair the map.
+    if (!hidden.every(({ folder }) => isPlanning(folder))) throw err;
+    if (opts.dryRun === true) return [];
+    return hidden.flatMap(({ folder, found }) => found.map((rel) => toRepoPath(folder, rel)));
   }
   const isPreview = (folder: string): boolean => opts.dryRun === true && isPlanning(folder);
   const cleaned = orStop(repo, () =>
     hidden.map(({ folder, found }) => ({
+      folder,
       ...cleanFolder(repo, folder, found, localOf(folder), ts, isPreview(folder)),
       isPreview: isPreview(folder),
     })),
@@ -255,8 +261,16 @@ export function dropHiddenCopies(
         'This machine has no such file, or a different one',
     );
   }
+  // After the messages, which a failure here would otherwise hide.
+  prune(repo, cleaned);
   return cleaned.flatMap((c) => c.left);
 }
+
+/** Remove the empty folders where `cleanFolder` removed something. */
+const prune = (repo: string, cleaned: { folder: string; isCleaned: boolean }[]): void =>
+  orStop(repo, () => {
+    for (const { folder } of cleaned.filter((c) => c.isCleaned)) pruneEmptyDirs(join(repo, folder));
+  });
 
 /** Those of `paths` that are in the sync repo folder and that git does not track, ignored or not. */
 function untracked(repo: string, paths: string[]): string[] {
@@ -270,28 +284,39 @@ function untracked(repo: string, paths: string[]): string[] {
 }
 
 /**
- * Remove copies of files whose folder this machine no longer syncs, each saved first. Call it right
- * after a rebase: it can bring both a map without the project and a `.gitignore` that shows the
- * copy, which the next commit would then publish.
+ * Clean again right after a rebase, before anything is copied or committed. It can bring a map without
+ * the project, or the repaired map `dropHiddenCopies` had to wait for, and a `.gitignore` that shows
+ * the copies.
  *
- * @param left - What `dropHiddenCopies` returned before the rebase.
+ * @param left - What `dropHiddenCopies` returned before the rebase, and other private copies, as repo
+ *   paths. What git tracks now is shared and stays.
  */
-export function dropUnmappedCopies(repo: string, left: string[], ts: string): void {
-  if (left.length === 0) return;
-  const localOf = localFolders(repo);
-  const { folders, copies } = orStop(repo, () => {
-    const folders = copyFolders(repo).filter((folder) => localOf(folder) === '');
-    const gone = left.filter((path) => folders.some((folder) => path.startsWith(`${folder}/`)));
-    const old = untracked(repo, gone);
-    for (const path of old) backUp(join(repo, path), ts, repo);
-    for (const path of old) rmSync(join(repo, path), { force: true });
-    return { folders, copies: old };
-  });
+export function dropLeftCopies(repo: string, left: string[], ts: string): void {
+  const copies = orStop(repo, () => untracked(repo, left)).map((path) => path.replace(/\/$/, ''));
   if (copies.length === 0) return;
-  log(
-    `removed ${fileCount(copies.length)} from the sync repo folder that this machine no longer syncs: ${nameList(copies)}. ` +
-      `Copies are in ${escapeUnsafe(join(backupBase(), ts, 'repo'))}`,
+  const localOf = localFolders(repo);
+  const cleaned = orStop(repo, () =>
+    copyFolders(repo).map((folder) => {
+      const found = copies
+        .filter((path) => path.startsWith(`${folder}/`))
+        .map((path) => path.slice(folder.length + 1).replaceAll('/', sep));
+      const local = localOf(folder);
+      return { folder, local, ...cleanFolder(repo, folder, found, local, ts, false) };
+    }),
   );
-  // After the message, which a failure here would otherwise hide.
-  orStop(repo, () => folders.forEach((folder) => pruneEmptyDirs(join(repo, folder))));
+  const [unmapped, others] = [true, false].map((is) =>
+    cleaned.filter(({ local }) => (local === '') === is).flatMap(({ saved }) => saved),
+  );
+  const where = `Copies are in ${escapeUnsafe(join(backupBase(), ts, 'repo'))}`;
+  if (unmapped.length > 0) {
+    log(
+      `removed ${fileCount(unmapped.length)} from the sync repo folder that this machine no longer syncs: ${nameList(unmapped)}. ${where}`,
+    );
+  }
+  if (others.length > 0) {
+    log(
+      `removed ${fileCount(others.length)} that nomad keeps private from the sync repo folder: ${nameList(others)}. This machine has no such file, or a different one. ${where}`,
+    );
+  }
+  prune(repo, cleaned);
 }

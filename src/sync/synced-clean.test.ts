@@ -167,6 +167,13 @@ it('leaves what only a .gitignore above the folder hides, or one this machine re
   for (const rel of ['x/n.log', 'x/gone.log', 'x/a.json']) expect(isThere(inRepo(rel))).toBe(true);
 });
 
+it('removes the copy of a private .gitignore that hides itself in .claude', async () => {
+  for (const dir of [join(w.proj, '.claude'), inRepo('.', CLAUDE)])
+    applyFiles(dir, { '.gitignore': '*\n' });
+  await drop();
+  expect([isThere(inRepo('.gitignore', CLAUDE)), out]).toEqual([false, []]);
+});
+
 it.each<[string, string | null]>([
   [
     'a project listed twice',
@@ -302,12 +309,12 @@ describe('a copy of a file that only the .gitignore of another machine hides', (
     w.rebase();
     applyFiles(join(w.proj, '.claude'), { '.secret': 'private\n' });
     applyFiles(inRepo('.', CLAUDE), { '.secret': 'private\n' });
-    const { dropHiddenCopies, dropUnmappedCopies } = await import('./synced-clean.ts');
+    const { dropHiddenCopies, dropLeftCopies } = await import('./synced-clean.ts');
     const left = dropHiddenCopies(w.repo, 'ts');
     expect(left).toEqual([secret]);
     w.upstream(there);
     w.rebase();
-    dropUnmappedCopies(w.repo, left, 'ts');
+    dropLeftCopies(w.repo, left, 'ts');
   };
   const NO_MAP = { 'path-map.json': '{"projects":{}}\n' };
 
@@ -423,9 +430,13 @@ describe('a copy of a private .planning file', () => {
     expect([there(), saved('n/.gitignore', PLANNING)]).toEqual([[false, false], '*\n']);
   });
 
-  it('does not stop the rebase that can repair path-map.json, unlike a copy elsewhere', async () => {
+  it('waits for the rebase when path-map.json is damaged, unlike a copy elsewhere', async () => {
     applyFiles(w.repo, { 'path-map.json': '{' });
-    await expect(drop()).resolves.toBeUndefined();
+    const { dropHiddenCopies, dropLeftCopies } = await import('./synced-clean.ts');
+    const left = dropHiddenCopies(w.repo, 'ts');
+    expect(left).toEqual(['a.private', 'b.private'].map((rel) => `${PLANNING}/${rel}`));
+    expect(dropHiddenCopies(w.repo, 'ts', { dryRun: true })).toEqual([]);
+    expect(() => dropLeftCopies(w.repo, left, 'ts')).toThrow('could not parse path-map.json');
     expect([copies(), out]).toEqual([[true, true], []]);
     applyFiles(inRepo(), { ...HIDES, 'x/a.json': '1\n' });
     await expect(drop()).rejects.toThrow('could not parse path-map.json');

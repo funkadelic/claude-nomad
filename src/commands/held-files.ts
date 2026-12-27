@@ -114,6 +114,15 @@ export function readList(repo: string, env?: Env): string[] {
 }
 
 /**
+ * The list entries in `.planning`, for `dropLeftCopies`: there, a pull needs no copy of them. None on a
+ * dry run, which removes no copies in `.planning`.
+ */
+export const heldPlanning = (repo: string, dryRun: boolean): string[] =>
+  dryRun
+    ? []
+    : readList(repo).filter((entry) => /^shared\/extras\/[^/]+\/\.planning\//.test(entry));
+
+/**
  * Replace the list in one step, so a stopped run leaves the old or the new one. An entry inside
  * another is left out, as deleting the line of one would not share the file. One in git is not:
  * the line of its folder does not hold it.
