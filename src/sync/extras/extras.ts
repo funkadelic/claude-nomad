@@ -197,9 +197,9 @@ function previewDeletes(
  * @param dryRun - `true` for `pull --dry-run` and `nomad diff`, which write no
  *   backup, so the WARN does not name a backup path.
  * @param synced - State to share with the other pull steps; read here when absent.
- * @returns Both-sides-modified (M) file counts across every diverging extra,
- *   split into files the pull keeps local and files it replaces with the repo copy
- *   or, in `.planning`, removes. Callers that only need the WARN output may ignore it.
+ * @returns How many files across all extras the pull keeps local although they differ, and how many
+ *   it replaces with the repo copy or, in `.planning`, removes. The second includes files that only
+ *   another machine changed or deleted. Callers that only need the WARN output may ignore it.
  */
 export function divergenceCheckExtras(
   ts: string,

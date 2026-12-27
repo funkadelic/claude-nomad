@@ -163,7 +163,7 @@ function assertSomethingToPull(repo: string): void {
  * `localOnly` (retained-but-unpushed local-only session files),
  * `divergedKeptLocal` (both-sides-modified extras files the pull kept local
  * on conflict), `divergedReplaced` (files whose copy here it replaced or
- * removed), `incomingChanges` (whether the rebase actually moved
+ * removed, also those nobody edited here), `incomingChanges` (whether the rebase actually moved
  * `REPO_HOME`'s HEAD, i.e. `pre !== post`, or `true` when the pre-rebase HEAD
  * could not be captured at all, an unborn HEAD on a fresh clone), and four
  * fields a composing caller's own summary needs without inspecting
@@ -420,8 +420,8 @@ function runPullWithBackupTs(
   // function itself silently skips when no `extras` key is declared. Only the
   // dry-run gets prePostHeads for the delete-vs-edit keep-local preview; the
   // wet pull emits that WARN from remapExtrasPull, so passing heads here too
-  // would double it. The return value splits the both-sides-modified files
-  // into kept-local and replaced, carried into the wet result.
+  // would double it. The return value counts the files the pull keeps here
+  // although they differ, and those it replaces or removes, carried into the wet result.
   // What the sync repo has now, for every step that must keep private files.
   const synced = readForPull(repo);
   const diverged = divergenceCheckExtras(ts, dryRun ? prePostHeads : undefined, dryRun, synced);

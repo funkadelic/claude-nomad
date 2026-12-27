@@ -49,8 +49,8 @@ Pull keeps your local copy of:
 If you did not edit such a `.planning/` file or root `CLAUDE.md` since it was last in sync here, pull
 takes the version of the other machine. It also removes a `.planning/` file that was deleted from the
 sync repo. It names these files, up to ten and a count of the rest, and saves the old ones in the
-backup folder first. `--dry-run` and `nomad diff` name them too. It does not take an older version
-that is in the sync repo again; see
+backup folder first. `--dry-run` names them too, and so does `nomad diff` for changes this machine
+has already fetched. It does not take an older version that is in the sync repo again; see
 [push](/claude-nomad/commands/#planning-files-and-a-root-claudemd).
 
 Your own skills, a project's `.claude` and project memory files work differently: pull takes the
@@ -300,7 +300,8 @@ is damaged or cannot be read:
 - If no pull ever finished on this machine, nomad cannot tell an edit from an old file. For project
   `.claude` files and shared config, push then sends no file that differs from the synced one. For
   skills it can tell.
-- In a project's `.planning`, push only holds back files that are cut off.
+- In a project's `.planning`, push only holds back files that are cut off, and those another machine
+  changed and you did not edit.
 
 Each push names, up to ten and with a count of the rest, the files that may hold a change of yours:
 files that are cut off, files that were still here when that pull began and are missing now, and files
