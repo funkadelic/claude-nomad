@@ -1,6 +1,7 @@
 import {
   linkSync,
   lstatSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   readlinkSync,
@@ -18,7 +19,9 @@ import { encodePath } from '../core/utils.json.ts';
 import { applyFiles, makeSyncedWorld, type SyncedWorld } from '../test-support/synced.ts';
 import { buildManifest } from './manifest.ts';
 import { headReader } from './remap.head.ts';
+import { applyMirror } from './remap.mirror.ts';
 import { ownCopies, staleCopies } from './remap.own.ts';
+import { applySelective } from './remap.selective.ts';
 
 // Runs real git; the word execFileSync keeps this file in the subprocess project.
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
@@ -162,5 +165,27 @@ describe('staleCopies', () => {
   it('names none when git cannot tell', () => {
     writeFileSync(join(w.repo, '.git', 'HEAD'), 'broken\n');
     expect(ask()).toEqual([]);
+  });
+});
+
+describe('removing copies', () => {
+  it('leaves no private one open when a push stops partway', () => {
+    // A folder in place of a file: removing it fails.
+    copies({ 'memory/x.md': null });
+    mkdirSync(join(synced, 'memory', 'x.md', 'in'), { recursive: true });
+    const [rule, file] = ['.gitignore', 'x.md'].map((rel) => join('memory', rel));
+    const deleted = [rule, file].map((rel) => join(local, rel));
+    expect(() => applySelective({ changed: new Set(), deleted }, local, synced)).toThrow();
+    expect(read(rule, synced)).toBe('*\n');
+
+    here({ 'memory/.gitignore': 'other\n' });
+    const sel = { changed: new Set([deleted[0]]), deleted: [deleted[1]] };
+    expect(() => applySelective(sel, local, synced)).toThrow();
+    expect(read(rule, synced)).toBe('*\n');
+
+    const plan = { staged: true, restore: [], keep: new Set<string>(), kept: 0 };
+    const remove = [rule, file];
+    expect(() => applyMirror({ ...plan, remove }, w.repo, synced, () => undefined)).toThrow();
+    expect(read(rule, synced)).toBe('*\n');
   });
 });

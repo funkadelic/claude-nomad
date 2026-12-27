@@ -14,6 +14,7 @@ import { die } from '../core/utils.ts';
 import { renameAtomicRetry } from '../core/utils.fs.ts';
 import { escapeUnsafe } from './settings-classify.ts';
 import { type ManifestDiff } from './manifest.ts';
+import { isIgnoreFile } from './remap.head.ts';
 import { isOversize, skipOversize } from './remap.size.ts';
 
 /**
@@ -182,6 +183,12 @@ export function applySelective(
 ): number {
   const target = (src: string): string | undefined => repoPath(localDir, repoDst, src);
   let changed = 0;
+  const remove = (src: string): void => {
+    const dst = target(src);
+    if (dst !== undefined) changed += removeIfPresent(dst);
+  };
+  // A push can stop in between. So what a `.gitignore` hides goes before that file changes or goes.
+  for (const src of sel.deleted.filter((path) => !isIgnoreFile(path))) remove(src);
   for (const src of sel.changed) {
     const dst = target(src);
     if (dst === undefined) continue;
@@ -192,10 +199,7 @@ export function applySelective(
     copyFileAtomic(src, dst, localDir);
     changed++;
   }
-  for (const src of sel.deleted) {
-    const dst = target(src);
-    if (dst !== undefined) changed += removeIfPresent(dst);
-  }
+  for (const src of sel.deleted.filter(isIgnoreFile)) remove(src);
   return changed;
 }
 

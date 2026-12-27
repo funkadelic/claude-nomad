@@ -7,14 +7,15 @@ import { cpSync, realpathSync } from 'node:fs';
 import { basename, dirname, join, relative } from 'node:path';
 
 import { classifyPresence, lexists } from '../core/fs-presence.ts';
-import { headReader, type CompareWithHead } from './remap.head.ts';
+import { headReader, isIgnoreFile, type CompareWithHead } from './remap.head.ts';
 import { listFiles } from './remap.size.ts';
 import { blobsHere } from './remap.theirs.ts';
-import { isIgnoreFile, isSameFile } from './synced-clean.ts';
+import { isSameFile } from './synced-clean.ts';
 
 /**
  * The copies in one project's folder of the sync repo, relative to it. `undefined` when git cannot tell.
- * Without the `.gitignore` files: one here can hide less than its copy, and open private files.
+ * Without the `.gitignore` files: one here can hide less than its copy, as in another checkout that the
+ * project now leads to, and would open private files.
  */
 export function ownCopies(repoDst: string, compareWithHead: CompareWithHead): string[] | undefined {
   const { leftover, isUnknown } = compareWithHead(repoDst, listFiles(repoDst));
