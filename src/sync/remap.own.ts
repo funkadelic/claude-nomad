@@ -62,12 +62,11 @@ export function putBackKept(kept: Map<string, string>, src: string, dst: string)
 
 /** Whether a file cannot be opened. Of a link, only its text is compared. */
 function isUnreadable(abs: string): boolean {
-  if (lstatSync(abs).isSymbolicLink()) return false;
   try {
     closeSync(openSync(abs, 'r'));
     return false;
   } catch {
-    return true;
+    return !lstatSync(abs).isSymbolicLink();
   }
 }
 
