@@ -4,12 +4,11 @@
 
 ### What's new
 
-**Update every machine, then check your sync repo.** Versions up to 0.71.0 could send some private files and hidden copies of secrets to it.
+This release fixes several cases where nomad could send private files, or hidden copies of secrets, to your sync repo. A machine is only protected once it has this version, so run `nomad update` on all of them.
 
-* If nomad ever found a real secret, replace it with a new one, even if you redacted it. An encoded copy could go out after Redact reported success.
-* If you use a `.gitignore` to keep files private, look for those files in your sync repo, first in `.planning` and memory folders.
-* Updating doesn't remove what was already sent. It stays in the sync repo's Git history, and your other machines may have it too.
-* A few rare cases are not fixed yet. Keep replacing every real secret nomad finds, and check the sync repo now and then if you keep private files next to synced ones.
+* If nomad found a real secret in the past, replace it with a new one, even if you redacted it. An encoded copy may have been sent.
+* If you use a `.gitignore` to keep files private, check that they aren't in your sync repo. Updating doesn't remove what was already sent.
+* A few rare cases are still open.
 
 **Private files and secrets**
 
