@@ -449,8 +449,15 @@ folder:
   that ends with `/` stands for a whole folder.
 - **To keep a file private without the message,** add a rule for it to a `.gitignore` again.
 
+A push that stops, for example on a secret, leaves its new files staged in the sync repo. If a
+`.gitignore` hides one of them after that, the next push, pull or sync takes it out again and does not
+send it. The same goes for a new file you staged there yourself, also with `git add -f`. Nomad first
+saves the version you staged, and any copy without an identical file here, and names those files. Your
+own file stays where it is. To share it, change the rule that hides it, then push. With `--dry-run`,
+nomad changes nothing and only names those files. A file that is already in a commit stays shared.
+
 Push does not copy a file that a `.gitignore` in `.planning` hides into the sync repo folder, unless
-Git already tracks it there or it is a `.gitignore` that hides itself. Older versions copied them all,
+it is in a commit there or it is a `.gitignore` that hides itself. Older versions copied them all,
 and could send such a copy after you deleted both your file and its rule. Push and pull now remove
 these copies, and first save and name those without an identical file here. Your own files stay as
 they are. If a project has no path on this machine, its copies stay too, as nomad cannot tell whether
