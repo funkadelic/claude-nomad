@@ -1,4 +1,5 @@
 import {
+  chmodSync,
   linkSync,
   lstatSync,
   mkdirSync,
@@ -7,6 +8,7 @@ import {
   readlinkSync,
   renameSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
@@ -17,7 +19,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { encodePath } from '../core/utils.json.ts';
 import { applyFiles, makeSyncedWorld, type SyncedWorld } from '../test-support/synced.ts';
-import { buildManifest } from './manifest.ts';
+import { buildManifest, hashFile, type ManifestEntry } from './manifest.ts';
 import { headReader } from './remap.head.ts';
 import { applyMirror } from './remap.mirror.ts';
 import { ownCopies, staleCopies } from './remap.own.ts';
@@ -128,18 +130,62 @@ describe('a pull and the copies no commit has', () => {
 
 describe('staleCopies', () => {
   const X = join('memory', 'x.md');
-  const ask = (isRecorded = true): string[] =>
-    staleCopies(w.repo, dirname(synced), new Map([[local, 'p']]), () => isRecorded);
+  const entry = (hash = '', mtime = 0): ManifestEntry => ({ size: 5, mtime, hash });
+  const ask = (record: ManifestEntry | undefined = entry()): string[] =>
+    staleCopies(w.repo, dirname(synced), new Map([[local, 'p']]), () => record);
 
   it('names a recorded file whose copy is another version, but no `.gitignore`', () => {
     here({ 'memory/.gitignore': 'z\n', 'memory/same.md': 'same\n', 'memory/n.md': 'edit\n' });
     copies({ 'memory/same.md': 'same\n' });
     expect(ask()).toEqual([join(local, X)]);
-    expect(ask(false)).toEqual([]);
+    expect(staleCopies(w.repo, dirname(synced), new Map([[local, 'p']]), () => undefined)).toEqual(
+      [],
+    );
     rmSync(join(local, X));
     linkSync(join(synced, X), join(local, X));
     expect(ask()).toEqual([]);
   });
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'stops at a file it cannot read only if push would send another version',
+    () => {
+      const abs = join(local, X);
+      const { mtimeMs } = statSync(abs);
+      const copy = join(synced, X);
+      const unchanged = entry(hashFile(copy), mtimeMs);
+      const other = entry('other', mtimeMs);
+      chmodSync(abs, 0);
+      try {
+        expect(ask(unchanged)).toEqual([]);
+        expect(() => ask(other)).toThrow(/^could not read .*x\.md, and the sync repo folder has/);
+        // Directly in the session folder, a rule has no effect.
+        here({ '.gitignore': '*\n' });
+        expect(() => ask(other)).toThrow(/^could not read/);
+        here({ 'memory/.gitignore': 'x.md\n' });
+        expect(ask(other)).toEqual([]);
+        here({ 'memory/.gitignore': null });
+        // Push finds these changed by itself, and reads them.
+        expect(ask(entry('other', 1))).toEqual([]);
+        expect(ask({ ...other, size: 4 })).toEqual([]);
+        rmSync(copy);
+        symlinkSync('nowhere', copy);
+        expect(() => ask(unchanged)).toThrow(/^could not read/);
+        // Of a link, only the text counts.
+        for (const path of [abs, copy]) rmSync(path);
+        writeFileSync(join(tmp, 'locked.md'), 'mine\n', { mode: 0 });
+        for (const path of [abs, copy]) symlinkSync(join(tmp, 'locked.md'), path);
+        expect(ask(entry('other', statSync(abs).mtimeMs))).toEqual([]);
+      } finally {
+        rmSync(abs, { force: true });
+      }
+      here({ 'top.jsonl': 'mine\n' });
+      copies({ 'top.jsonl': 'old\n', 'memory/x.md': null });
+      const top = join(local, 'top.jsonl');
+      const record = entry('other', statSync(top).mtimeMs);
+      chmodSync(top, 0);
+      expect(() => ask(record)).toThrow(/^could not read .*top\.jsonl/);
+    },
+  );
 
   it.skipIf(process.platform === 'win32')('knows the link that push makes of a link here', () => {
     writeFileSync(join(tmp, 'notes.md'), 'linked\n');

@@ -3,13 +3,17 @@
  * of them private. The file here always counts more than such a copy.
  */
 
-import { cpSync, realpathSync } from 'node:fs';
-import { basename, dirname, join, relative } from 'node:path';
+import { closeSync, cpSync, lstatSync, openSync, realpathSync, statSync } from 'node:fs';
+import { basename, dirname, join, relative, sep } from 'node:path';
 
 import { classifyPresence, lexists } from '../core/fs-presence.ts';
+import { die } from '../core/utils.ts';
+import { hashFile, type ManifestEntry } from './manifest.ts';
 import { headReader, isIgnoreFile, type CompareWithHead } from './remap.head.ts';
 import { listFiles } from './remap.size.ts';
 import { blobsHere } from './remap.theirs.ts';
+import { escapeUnsafe } from './settings-classify.ts';
+import { hiddenIn } from './synced-clean.list.ts';
 import { isSameFile } from './synced-clean.ts';
 
 /**
@@ -44,27 +48,71 @@ export function putBackKept(kept: Map<string, string>, src: string, dst: string)
   }
 }
 
+/** Whether a file cannot be opened. Of a link, only its text is compared. */
+function isUnreadable(abs: string): boolean {
+  if (lstatSync(abs).isSymbolicLink()) return false;
+  try {
+    closeSync(openSync(abs, 'r'));
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+/** Whether a file looks as recorded, but its copy does not have the recorded content. */
+function isCopyOlder(abs: string, copy: string, { size, mtime, hash }: ManifestEntry): boolean {
+  const st = statSync(abs);
+  // Push reads a file that looks changed, and stops there.
+  if (st.size !== size || st.mtimeMs !== mtime) return false;
+  return !lstatSync(copy).isFile() || hashFile(copy) !== hash;
+}
+
+/** Whether a `.gitignore` here hides a session file. One directly in the session folder has no effect. */
+function isHidden(repo: string, localDir: string, rel: string): boolean {
+  const [top, ...rest] = rel.split(sep);
+  return rest.length > 0 && hiddenIn(repo, join(localDir, top), [join(...rest)]).size > 0;
+}
+
 /**
  * The local files whose copy is another version. Push must copy these again, whatever it recorded: a
- * push that sends nothing records nothing, and a pull no longer takes the copy.
+ * push that sends nothing records nothing, and a pull no longer takes the copy. An unchanged file that
+ * cannot be read only stops the push if it would send another version of it.
  *
  * @param projects - The sync repo's `shared/projects`.
  * @param dirs - Logical project names by local session folder.
- * @param isRecorded - Whether push has a record of a local file.
+ * @param recordOf - What push recorded of a local file it looks at.
  */
 export function staleCopies(
   repo: string,
   projects: string,
   dirs: ReadonlyMap<string, string>,
-  isRecorded: (abs: string) => boolean,
+  recordOf: (abs: string) => ManifestEntry | undefined,
 ): string[] {
   const compareWithHead = headReader(repo);
   return [...dirs].flatMap(([localDir, logical]) => {
-    const rels = ownCopies(join(projects, logical), compareWithHead) ?? [];
-    const own = rels.filter((rel) => isRecorded(join(localDir, rel)));
-    const files = own.map((rel) => join(localDir, rel));
-    const copies = own.map((rel) => join(projects, logical, rel));
-    const [here, there] = [blobsHere(repo, files, localDir), blobsHere(repo, copies)];
-    return files.filter((abs, i) => here.get(abs) !== there.get(copies[i]));
+    const own = (ownCopies(join(projects, logical), compareWithHead) ?? []).flatMap((rel) => {
+      const [abs, copy] = [join(localDir, rel), join(projects, logical, rel)];
+      const entry = recordOf(abs);
+      return entry === undefined ? [] : [{ rel, abs, copy, entry }];
+    });
+    const [locked, open] = [true, false].map((is) =>
+      own.filter(({ abs }) => isUnreadable(abs) === is),
+    );
+    for (const { rel, abs, copy, entry } of locked) {
+      if (!isCopyOlder(abs, copy, entry) || isHidden(repo, localDir, rel)) continue;
+      die(
+        `could not read ${escapeUnsafe(abs)}, and the sync repo folder has another version of it, which push would send instead. Make the file readable, then push again.`,
+      );
+    }
+    const here = blobsHere(
+      repo,
+      open.map(({ abs }) => abs),
+      localDir,
+    );
+    const there = blobsHere(
+      repo,
+      open.map(({ copy }) => copy),
+    );
+    return open.filter((f) => here.get(f.abs) !== there.get(f.copy)).map(({ abs }) => abs);
   });
 }

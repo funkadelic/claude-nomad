@@ -172,8 +172,9 @@ function computePushSelection(
   };
   const known = knownFiles(old);
   const projects = join(repoHome(), 'shared', 'projects');
-  const isRecorded = (key: string): boolean => key in current && Object.hasOwn(known, key);
-  for (const key of staleCopies(repoHome(), projects, dirs, isRecorded)) {
+  const recordOf = (key: string): ManifestEntry | undefined =>
+    key in current ? known[key] : undefined;
+  for (const key of staleCopies(repoHome(), projects, dirs, recordOf)) {
     known[key] = { ...known[key], size: -1 };
   }
   const fullRescan = shouldFullRescan(old, scannerVersion, configHash, fullScan);
