@@ -1058,16 +1058,20 @@ it.each([undefined, '*.log\n'])(
   },
 );
 
-it('does not count a rule that is only staged, but counts one in a linked shared folder', async () => {
-  const folders = [`${PROJECT}/memory`, 'shared/commands', `${EXTRAS}/.planning`];
-  const [memory, commands, planning] = folders.map((folder) => `${folder}/n.own`);
-  setUp('', { [`${PROJECT}/memory/.gitignore`]: '*.own\n' });
-  const rules = folders.map((folder): [string, string] => [`${folder}/.gitignore`, '*.own\n']);
-  applyFiles(w.repo, Object.fromEntries(rules));
-  g(['add', '-A'], w.repo);
-  const { hiddenForGood } = await import('./held-own.ts');
-  expect([...hiddenForGood(w.repo, [memory, commands, planning])]).toEqual([memory, commands]);
-});
+it.each(['-A', '-N'])(
+  'counts a rule only as committed, or in a linked shared folder (git add %s)',
+  async (how) => {
+    const folders = [`${PROJECT}/memory`, 'shared/commands', `${EXTRAS}/.planning`];
+    const [memory, commands, planning] = folders.map((folder) => `${folder}/n.own`);
+    setUp('', { [`${PROJECT}/memory/.gitignore`]: '*.own\n' });
+    const rules = folders.map((folder): [string, string] => [`${folder}/.gitignore`, '*.own\n']);
+    applyFiles(w.repo, Object.fromEntries(rules));
+    applyFiles(w.repo, { [`${PROJECT}/memory/.gitignore`]: 'edited\n*.own\n' });
+    g(['add', how, '.'], w.repo);
+    const { hiddenForGood } = await import('./held-own.ts');
+    expect([...hiddenForGood(w.repo, [memory, commands, planning])]).toEqual([memory, commands]);
+  },
+);
 
 it('names a folder on the list only if it holds a file that no rule here hides', async () => {
   const folder = `${PROJECT}/memory/priv/`;

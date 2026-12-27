@@ -383,9 +383,9 @@ In `.planning` and in a project's memory folder, a `.gitignore` that is only on 
 a file in the same way. For memory files it must be in `memory/` or another subfolder of the
 project's session folder: directly in the session folder, it has no effect. Push says nothing about
 such a file while the rule is here. A pull can replace a memory `.gitignore` with the one from the
-sync repo. If your file is no longer hidden after that, push keeps it out and names it. If nomad
-cannot read one of these `.gitignore` files, push, pull and sync stop and name it. As in Git, a
-`.gitignore` that is a link has no effect.
+sync repo. If your file is no longer hidden after that, push keeps it out, and names it at the latest
+when you change it. If nomad cannot read one of these `.gitignore` files, push, pull and sync stop
+and name it. As in Git, a `.gitignore` that is a link has no effect.
 
 The rule does not protect a file if the last commit of the sync repo on this machine already had a
 file of that name when you made yours or its rule. That can be a file another machine shared and a

@@ -47,7 +47,8 @@ export function hiddenForGood(repo: string, paths: string[]): Set<string> {
   const records = gitStatusPorcelainZ(repo, { untrackedAll: true, noRenames: true }).split('\0');
   const changed = new Map(
     records
-      .map((record) => [record.slice(3), /^(\?\?|A)/.test(record)] as const)
+      // ` A` is from `git add -N`.
+      .map((record) => [record.slice(3), /^(\?\?|A| A)/.test(record)] as const)
       .filter(([path]) => COPIED_WHOLE.test(path) && isRule(path)),
   );
   if (changed.size === 0) return new Set(hidden);
