@@ -278,6 +278,15 @@ it.runIf(process.platform === 'linux')(
       expect(saved('a.json', `shared/extras/${name}/.claude`)).toBe('1\n');
     }
     expect(isThere(inRepo('a.json', 'shared/extras/CD/.planning'))).toBe(true);
+    // Where ab and AB both lead to Ab, nobody can tell which project it is.
+    for (const name of ['ab', 'AB']) {
+      rmSync(inRepo(name, 'shared/extras'), { recursive: true, force: true });
+      symlinkSync('Ab', inRepo(name, 'shared/extras'));
+      applyFiles(join(roots[name], '.claude'), { 'c.json': '1\n' });
+    }
+    applyFiles(inRepo('.', 'shared/extras/Ab/.claude'), { '.gitignore': '*\n', 'c.json': '1\n' });
+    await drop();
+    expect(saved('c.json', 'shared/extras/Ab/.claude')).toBe('1\n');
     // Where the disk has one folder for both, it is cd, which has the same file.
     applyFiles(inRepo('.', 'shared/extras/CD/.claude'), { 'b.json': '1\n', '.gitignore': '*\n' });
     applyFiles(join(roots.cd, '.claude'), { 'b.json': '1\n' });
