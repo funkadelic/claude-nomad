@@ -18,6 +18,7 @@ import {
 import { heldFiles, type LocalFile } from '../local-copies.ts';
 import { heldPlanning, readList } from '../held-files.ts';
 import { releaseOwn } from '../held-own.ts';
+import { dropPrivateStaged } from '../private-staged.ts';
 import { checkAtStart, finishPull, rebaseHolding } from '../held-rebase.ts';
 import { isSystemError } from '../push/copy-step.ts';
 import { pullWithCollisionRunbook } from './collision.ts';
@@ -414,6 +415,7 @@ function runPullWithBackupTs(
   };
   const prePostHeads = capturePrePostHeads(repo, () => notingPull(repo, dryRun, rebase));
   dropLeftCopies(repo, [...left, ...heldPlanning(repo, dryRun)], ts);
+  dropPrivateStaged(repo, ts, dryRun);
   // Read path-map.json for sharedDirs/symlink threading. Falls back to a
   // no-sharedDirs map when the file is absent (fresh-clone before init).
   // A parse failure dies fatally, which propagates to the caller's

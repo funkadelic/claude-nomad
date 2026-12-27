@@ -13,7 +13,7 @@ import { join } from 'node:path';
 import { backupBase } from '../core/config.ts';
 import { errorText } from '../core/error-text.ts';
 import { gitProbe } from '../core/git-probe.ts';
-import { backUp, discardEmptyBackupDir, freshBackupTs } from '../core/utils.fs.ts';
+import { backUp, discardEmptyBackupDir } from '../core/utils.fs.ts';
 import { die, warn } from '../core/utils.ts';
 import { looseKey } from '../sync/remap.head.ts';
 import { pruneEmptyDirs } from '../sync/remap.mirror.ts';
@@ -27,8 +27,8 @@ import {
   attempt,
   notingStaged,
   saveStaged,
-  STAGED_FOLDERS,
   stillStaged,
+  unusedStamp,
   type Recovery,
   type SavedFiles,
 } from './save-staged.ts';
@@ -163,10 +163,7 @@ export function saveFirst(
 ): Saved {
   const withEdits = recovery === 'stuck';
   // A backup never overwrites an earlier one, so a later version gets a folder of its own.
-  const isUsed = ['repo', ...STAGED_FOLDERS].some((name) =>
-    existsSync(join(backupBase(), ts, name)),
-  );
-  const stamp = isUsed ? freshBackupTs(backupBase()) : ts;
+  const stamp = unusedStamp(ts);
   const root = join(backupBase(), stamp);
   try {
     const own = inTheWay(repo, refs);
