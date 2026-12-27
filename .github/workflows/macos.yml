@@ -7,7 +7,7 @@ permissions:
 # look at its result before you merge a release PR.
 on:
   push:
-    branches: [main, test/run-on-macos]
+    branches: [main]
     paths-ignore: ['**.md', 'LICENSE', 'docs-site/**']
   workflow_dispatch:
 
