@@ -39,12 +39,19 @@ Fetch the sync repo and apply it to this machine: symlinks (real copies on nativ
 Pull keeps your local copy of:
 
 - sessions that exist only on this machine, and sessions that grew here since your last push
-- a `.planning/` file or a project's root `CLAUDE.md` that differs from the synced copy (it warns
-  you; push to reconcile)
+- a `.planning/` file or a project's root `CLAUDE.md` that you edited here and that differs from the
+  synced copy (it warns you; push to reconcile)
 - a `.planning/` file with changes you never sent that is a link or a folder in the sync repo (it
   warns you and says what to do)
 - a session or memory file that is a link or a folder in the sync repo, and a folder that is a file or
   a link there (it warns you and says how to take the synced version)
+
+If you did not edit such a `.planning/` file or root `CLAUDE.md` since it was last in sync here, pull
+takes the version of the other machine. It also removes a `.planning/` file that was deleted from the
+sync repo. It names these files, up to ten and a count of the rest, and saves the old ones in the
+backup folder first. `--dry-run` names them too, and so does `nomad diff` for changes this machine
+has already fetched. It does not take an older version that is in the sync repo again; see
+[push](/claude-nomad/commands/#planning-files-and-a-root-claudemd).
 
 Your own skills, a project's `.claude` and project memory files work differently: pull takes the
 synced version. A file you changed here is replaced, and in skills and `.claude`, a file the sync
@@ -293,7 +300,8 @@ is damaged or cannot be read:
 - If no pull ever finished on this machine, nomad cannot tell an edit from an old file. For project
   `.claude` files and shared config, push then sends no file that differs from the synced one. For
   skills it can tell.
-- In a project's `.planning`, push only holds back files that are cut off.
+- In a project's `.planning`, push only holds back files that are cut off, and those another machine
+  changed and you did not edit.
 
 Each push names, up to ten and with a count of the rest, the files that may hold a change of yours:
 files that are cut off, files that were still here when that pull began and are missing now, and files
@@ -338,17 +346,45 @@ name and warns you. If a file inside a shared folder here cannot be read, push s
 
 ### `.planning/` files and a root `CLAUDE.md`
 
-Push sends every `.planning/` file and root `CLAUDE.md` that differs from the synced copy, even if
-yours is the older one. If that replaces a version another machine may have changed since this
-machine last had it, push names the file. It names up to ten files and counts the rest, and the
-message has a Git command that shows the earlier versions. `nomad sync` does the same, and
-`--dry-run` says which files push would replace.
+Push sends every `.planning/` file and root `CLAUDE.md` that you edited since it was last in sync
+here. If you did not edit one and another machine changed it, push leaves the newer version alone,
+says how many there are, and the next pull brings them. A `.planning/` file that was deleted from the
+sync repo is not sent again unless you edited it.
 
-- A pull keeps your copy of such a file if it differs, so the next push still names the version the
-  pull left aside.
+If your edit replaces a version another machine may have changed since this machine last had it, push
+names the file. It names up to ten files and counts the rest, and the message has a Git command that
+shows the earlier versions. `nomad sync` does the same, and `--dry-run` says which files push would
+replace.
+
+- A pull keeps your copy of a file you edited, so the next push still names the version the pull left
+  aside.
+- If another machine changed a `.gitignore` inside `.planning/`, a pull keeps yours and the next push
+  sends it, even if you did not edit it. The other version could send files that are private here.
+- If the sync repo has an older version again, the newer one here stays: a pull keeps it, the next
+  push sends it again, and both name the file. This happens when a machine without a record sends its
+  old copy, as on its first run after an install or upgrade. Nomad cannot tell that from someone who
+  goes back to an older text on purpose, so that is undone too. To go back for good, save the older
+  text with a small change.
+- After that, the two machines can replace each other's version in the sync repo on every push, and
+  each says that the sync repo went back to an earlier version. To end this, upgrade nomad on all
+  machines, make a small change to the file on the machine whose text you want to keep, and push
+  there.
+- If two machines edited the same file, the last push wins on both. The machine that pushed first
+  takes the other version on its next pull, unless you touched the file there again. The same happens
+  when a machine sends an old copy that was edited or never synced: a machine with newer text takes
+  that copy if you did not touch the file there since its last sync. The text it had is then in its
+  backup folder and in the sync repo's history. See
+  [how to get it back](/claude-nomad/faq/#i-have-local-changes-to-push-and-remote-changes-to-pull-what-order-do-i-run-them-in).
+- To stop syncing a `.planning/` file but keep it here, copy it to a place outside the project first.
+  Add a rule for it to `.planning/.gitignore`, push, then delete the file from the sync repo with Git
+  and push that too. Copy the file back after the next pull.
+- A root `CLAUDE.md` that was deleted from the sync repo stays here, and the next push sends it again.
+- If someone rewrote the history of the sync repo, nomad may not find the version this machine last
+  had. It then treats your copy as edited.
 - Push names a version only once, and says nothing about a file that only you changed.
 - On the first push after an install or upgrade, nomad does not know yet which versions this machine
-  had. It then names every version it replaces that this machine did not send itself.
+  had. It then sends every file that differs, even an older one, and names every version it replaces
+  that this machine did not send itself.
 
 ### When nothing is left in a folder
 
@@ -460,8 +496,8 @@ before this version of nomad first ran here is not on the list, so it is sent li
 
 The everyday command: pull, then push, under one lock.
 
-The pull half keeps your local-only sessions and your copies of `.planning/` files and root
-`CLAUDE.md` files, and the push half then sends them. **It replaces unpushed edits to your own
+The pull half keeps your local-only sessions and the `.planning/` files and root `CLAUDE.md` files you
+edited, and the push half then sends them. **It replaces unpushed edits to your own
 skills, a project's `.claude` and project memory files** with the synced version, after backing them
 up. The same goes for a session that you and another machine both continued. In those cases, run
 `nomad push` first.

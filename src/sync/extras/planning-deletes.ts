@@ -3,11 +3,20 @@
  * `remap.ts` runs this after its extras copy loop, on the pull side only.
  */
 
-import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import {
+  existsSync,
+  lstatSync,
+  readFileSync,
+  readlinkSync,
+  realpathSync,
+  rmdirSync,
+  rmSync,
+} from 'node:fs';
 import { dirname, join, sep } from 'node:path';
 
 import { eachExtrasTarget, type ExtrasTarget, type ValidatedExtras } from './core.ts';
 import { planningDeleteTargets } from './planning-diff.ts';
+import { lexists } from '../../core/fs-presence.ts';
 import { backupExtrasWrite } from '../../core/utils.fs.ts';
 import {
   forwardGitStderr,
@@ -17,6 +26,9 @@ import {
   warn,
 } from '../../core/utils.ts';
 import { escapeUnsafe } from '../settings-classify.ts';
+import { patchRecord, recordProblem } from '../synced-record.ts';
+import { reportFromOthers, reportStuck } from '../synced-report.ts';
+import { recordKey } from '../synced-roots.ts';
 
 /**
  * Remove now-empty parent directories of `target` up to but not including
@@ -27,13 +39,10 @@ function pruneEmptyAncestors(target: string, planningRoot: string): void {
   let dir = dirname(target);
   while (dir !== planningRoot && dir.startsWith(planningRoot + sep)) {
     try {
-      if (readdirSync(dir).length > 0) break;
-      // rmSync requires recursive:true to remove a directory (rmSync with
-      // recursive:false maps to unlink(), which fails with EISDIR on dirs).
-      rmSync(dir, { recursive: true, force: true });
+      // Not one that got a file in the meantime.
+      rmdirSync(dir);
     } catch {
-      /* c8 ignore next */
-      break; // ENOENT or other I/O error; stop pruning
+      break;
     }
     dir = dirname(dir);
   }
@@ -64,7 +73,7 @@ function isInsidePlanningRoot(parentReal: string, rootReal: string): boolean {
  * Delete one resolved target after the safety checks pass, then prune empty
  * ancestors up to `planningRoot`.
  */
-function deletePlanningTarget(target: string, planningRoot: string): void {
+export function deletePlanningTarget(target: string, planningRoot: string): void {
   // Verify the parent's real path is inside the planning root,
   // guarding against deletion through an intermediate symlink.
   const parentReal = tryRealpath(dirname(target));
@@ -85,7 +94,8 @@ function deletePlanningTarget(target: string, planningRoot: string): void {
  * Whether the host file at `target` differs from the pre-rebase repo blob at
  * `repoRel`, i.e. a delete-vs-edit conflict that keeps the local copy. Fails
  * safe: a missing local file is `false`, an unreadable one `true`, so an
- * ambiguous read never deletes. Compares bytes, never mtime.
+ * ambiguous read never deletes. Compares bytes, never mtime. A link that leads nowhere is compared by
+ * its target, as git stores it.
  */
 function localDivergesFromPreDelete(
   target: string,
@@ -93,10 +103,11 @@ function localDivergesFromPreDelete(
   repoRel: string,
   repo: string,
 ): boolean {
-  if (!existsSync(target)) return false; // local file gone; nothing to keep
+  if (!lexists(target)) return false; // local file gone; nothing to keep
   try {
     const preBlob = gitCaptureBuffer(['show', `${pre}:${repoRel}`], repo);
-    return !readFileSync(target).equals(preBlob);
+    const own = existsSync(target) ? readFileSync(target) : Buffer.from(readlinkSync(target));
+    return !own.equals(preBlob);
   } catch {
     // The local path changed type (EISDIR) or is unreadable, or the pre blob is
     // missing. Treat as diverged so a delete never proceeds on uncertainty.
@@ -112,6 +123,13 @@ function planningDiffArgs(pre: string, post: string, logical: string): string[] 
   return ['diff', '--name-status', '-z', pre, post, '--', `shared/extras/${logical}/.planning/`];
 }
 
+/**
+ * Whether the synced `.planning` at `path` is a file or a link. Its files then count as not deleted,
+ * as the pull can stop there and would leave nothing in their place.
+ */
+export const isNoFolder = (path: string): boolean =>
+  lstatSync(path, { throwIfNoEntry: false })?.isDirectory() === false;
+
 /** One upstream-deleted `.planning` file: host path, host-relative, and repo-relative forms. */
 type DeletePair = { target: string; relToLocal: string; repoRel: string };
 
@@ -122,6 +140,7 @@ type DeletePair = { target: string; relToLocal: string; repoRel: string };
  * preview so the two never drift on path derivation.
  */
 function deletePairsFor(t: ExtrasTarget, raw: string, repo: string): DeletePair[] {
+  if (isNoFolder(join(repo, 'shared', 'extras', t.logical, t.dirname))) return [];
   return (
     planningDeleteTargets({ raw, logical: t.logical, localRoot: t.localRoot })
       .map((target) => {
@@ -177,18 +196,20 @@ function linkedRootWarnLines(planningRoot: string, pairs: DeletePair[]): string[
 }
 
 /**
- * Read-only companion to `propagatePlanningDeletes`: one WARN line per file a
- * pull would KEEP rather than delete because the host edited it since the last
- * sync, or one per symlinked `.planning`. Mirrors the wet skip decision without
- * mutating, and a git failure yields no lines rather than throwing.
+ * What `propagatePlanningDeletes` would do: the files it would delete, and the WARN lines for those
+ * it would keep. A git failure yields nothing rather than throwing.
+ *
+ * @param named - Host paths the pull has removed by then (`applyUntouched`).
  */
 export function keptDeletePreview(
   v: ValidatedExtras,
   prePostHeads: { pre: string; post: string },
   repo: string,
   dryRun: boolean,
-): string[] {
+  named: ReadonlySet<string>,
+): { kept: string[]; removed: string[] } {
   const kept: string[] = [];
+  const removed: string[] = [];
   for (const t of eachExtrasTarget(v, { unmapped: 0, skipped: 0 })) {
     if (t.dirname !== '.planning') continue;
     let raw: string;
@@ -197,7 +218,7 @@ export function keptDeletePreview(
     } catch {
       continue; // tolerant preview: a git failure surfaces nothing rather than throwing
     }
-    const pairs = deletePairsFor(t, raw, repo);
+    const pairs = deletePairsFor(t, raw, repo).filter(({ target }) => !named.has(target));
     const planningRoot = join(t.localRoot, t.dirname);
     if (isLinkedRoot(planningRoot)) {
       kept.push(...linkedRootWarnLines(planningRoot, pairs));
@@ -206,13 +227,16 @@ export function keptDeletePreview(
     for (const { target, relToLocal, repoRel } of pairs) {
       if (localDivergesFromPreDelete(target, prePostHeads.pre, repoRel, repo)) {
         kept.push(keptDeleteWarnLine(t.logical, relToLocal, dryRun));
-      }
+      } else if (lexists(target)) removed.push(target);
     }
   }
-  return kept;
+  return { kept, removed };
 }
 
-/** Apply one project's non-empty delete set: back up, then delete each file the host has not edited. */
+/**
+ * Apply one project's non-empty delete set: back up, then delete each file the host has not edited.
+ * Without a record that can be changed nothing is deleted; the next pull does it.
+ */
 function applyPlanningDeletes(
   t: ExtrasTarget,
   pairs: DeletePair[],
@@ -233,6 +257,11 @@ function applyPlanningDeletes(
     backupExtrasWrite(planningRoot, ts, t.localRoot);
   }
 
+  // A pull that could not read the sync repo records nothing at its end, and with an old entry a file
+  // that is put back later would look untouched.
+  const keys = pairs.map((p) => recordKey({ repoPath: p.repoRel, abs: p.target }));
+  const isSaved = patchRecord(Object.fromEntries(keys.map((key) => [key, undefined])));
+  const [removed, stuck]: string[][] = [[], []];
   for (const { target, relToLocal, repoRel } of pairs) {
     // Delete-vs-edit conflict: keep a file the host edited locally since the
     // last sync. The dry-run preview emits the same WARN via
@@ -241,8 +270,16 @@ function applyPlanningDeletes(
       warn(keptDeleteWarnLine(t.logical, relToLocal));
       continue;
     }
+    if (!lexists(target)) continue;
+    if (!isSaved) {
+      stuck.push(target);
+      continue;
+    }
     deletePlanningTarget(target, planningRoot);
+    if (!lexists(target)) removed.push(target);
   }
+  reportFromOthers([], removed, ts);
+  reportStuck(stuck, recordProblem());
 }
 
 /**
@@ -251,12 +288,15 @@ function applyPlanningDeletes(
  * first deletion. A file edited locally since the last sync is KEPT with a
  * WARN (push to reconcile); unmodified files are deleted. Nothing is deleted
  * when the project's `.planning` is a symlink.
+ *
+ * @param named - Host paths that stay, as the pull has said (`applyUntouched`).
  */
 export function propagatePlanningDeletes(
   v: ValidatedExtras,
   ts: string,
   prePostHeads: { pre: string; post: string },
   repo: string,
+  named: ReadonlySet<string> = new Set(),
 ): void {
   for (const t of eachExtrasTarget(v, { unmapped: 0, skipped: 0 })) {
     if (t.dirname !== '.planning') continue;
@@ -273,7 +313,7 @@ export function propagatePlanningDeletes(
           `run nomad pull --force-remote to recover`,
       );
     }
-    const pairs = deletePairsFor(t, raw, repo);
+    const pairs = deletePairsFor(t, raw, repo).filter(({ target }) => !named.has(target));
     if (pairs.length > 0) applyPlanningDeletes(t, pairs, ts, prePostHeads.pre, repo);
   }
 }

@@ -82,12 +82,15 @@ describe('what push names of .planning and root files', () => {
     }
   });
 
-  it('names a version from another machine once, also when nothing changed here', async () => {
+  it('names a version from another machine once, and replaces none when nothing changed here', async () => {
     edit('1\n');
     await push();
     theirs('2\n');
+    expect(await push()).toEqual([]);
+    expect(w.inOrigin(EXTRAS)).toEqual({ '.planning/x.md': '2', 'CLAUDE.md': '2' });
+    edit('own\n');
     expect(await push()).toEqual([PLAN, DOC]);
-    expect(w.inOrigin(EXTRAS)).toEqual({ '.planning/x.md': '1', 'CLAUDE.md': '1' });
+    expect(w.inOrigin(EXTRAS)).toEqual({ '.planning/x.md': 'own', 'CLAUDE.md': 'own' });
     edit('3\n');
     expect(await push()).toEqual([]);
   });
@@ -98,6 +101,7 @@ describe('what push names of .planning and root files', () => {
     edit('2\n');
     expect(await push()).toEqual([]);
     theirs('3\n');
+    edit('4\n');
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     await pull();
     expect(await push()).toEqual([PLAN, DOC]);
@@ -249,6 +253,7 @@ describe('what push names of .planning and root files', () => {
     edit('1\n');
     await push();
     theirs('2\n');
+    edit('3\n');
     expect(await push()).toEqual([PLAN, DOC]);
   });
 
@@ -335,6 +340,7 @@ describe('what push names of .planning and root files', () => {
     symlinkSync('old.md', join(w.proj, '.planning/link.md'));
     await push();
     w.upstream({ [at('file.md')]: '2\n', [at('t.md')]: '1\n' });
+    here({ '.planning/file.md': '3\n' });
     expect(await previewSync()).toEqual([at('file.md')]);
     w.upstreamEdit((clone) => {
       for (const name of ['old.md', 'new.md', 'link.md']) {

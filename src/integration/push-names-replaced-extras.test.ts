@@ -61,11 +61,12 @@ describe.skipIf(!canPush)('another version of .planning files and CLAUDE.md', ()
     expect(isNaming(nomad(a, ['push']))).toBe(false);
   });
 
-  it('is named by a sync, whose pull keeps an old copy here', () => {
+  it('is named by a sync, whose pull keeps an edited copy here', () => {
+    edit(a, 'a\n');
     nomad(a, ['pull']);
     expect(nomad(a, ['sync', '--dry-run'])).toContain(named('would replace'));
     expect(nomad(a, ['sync'])).toContain(named('replaced'));
-    expect(inOrigin()).toEqual(['1', '1']);
+    expect(inOrigin()).toEqual(['a', 'a']);
     expect(isNaming(nomad(a, ['sync']))).toBe(false);
   });
 

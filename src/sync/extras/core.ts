@@ -57,24 +57,17 @@ export type ExtrasCounts = { unmapped: number; skipped: number };
  * Load and validate `path-map.json` for an extras op, owning the guard order
  * so the "FATAL before any filesystem mutation" contract holds for every
  * caller. Returns the parsed map plus its `extras` block, or `null` on a clean
- * early-exit (missing `path-map.json`, a missing repo extras dir when
- * `requireRepoExtras`, or an empty/absent `extras` key). THE VALIDATION PASS
+ * early-exit (missing `path-map.json`, or an empty/absent `extras` key). THE VALIDATION PASS
  * runs here, up-front over the whole map (`assertSafeLogical` per logical,
  * `assertSafeLocalRoot` per mapped non-`'TBD'` path) so a clean entry ahead of
  * a poisoned one cannot let a `mkdirSync`/`cpSync` land before the FATAL fires.
  *
- * @param opts.requireRepoExtras - Also require `shared/extras/` (pull side).
  * @param opts.missingMsg - `log()` line on the missing-prereq exit (omitted for
  *   the divergence check, which skips silently).
  */
-export function loadValidatedExtras(opts: {
-  requireRepoExtras?: boolean;
-  missingMsg?: string;
-}): ValidatedExtras | null {
-  const repo = repoHome();
-  const mapPath = join(repo, 'path-map.json');
-  const repoExtras = join(repo, 'shared', 'extras');
-  if (!existsSync(mapPath) || (opts.requireRepoExtras === true && !existsSync(repoExtras))) {
+export function loadValidatedExtras(opts: { missingMsg?: string }): ValidatedExtras | null {
+  const mapPath = join(repoHome(), 'path-map.json');
+  if (!existsSync(mapPath)) {
     if (opts.missingMsg !== undefined) log(opts.missingMsg);
     return null;
   }

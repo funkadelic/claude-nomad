@@ -24,19 +24,25 @@ updates files in both directions. It does not delete a file that only one side h
 deleted from the sync repo.
 
 - **On push,** your `.planning/` is copied to `shared/extras/<logical>/.planning/`. Credential files
-  are left out; `todos/` and `plans/` are included. If your copy replaces a version another machine
+  are left out; `todos/` and `plans/` are included. A file that another machine changed and you did
+  not edit is left alone. If your copy replaces a version another machine
   may have changed, push names the file (up to ten, and it counts the rest).
-- **On pull,** new and updated files are added. A file here that differs from the synced copy is
-  kept, and nomad warns you to push.
+- **On pull,** new and updated files are added. A file you edited here that differs from the synced
+  copy is kept, and nomad warns you to push. One you did not edit since it was last in sync takes
+  the synced version, and nomad names it. If another machine changed a `.gitignore`, yours stays
+  instead and the next push sends it.
 - **Deletions:** deleting a file in your project does not delete it from the sync repo, and the next
-  pull brings it back. If it was deleted from the sync repo itself, the pull deletes it here too,
-  unless you edited it. This is skipped with `--dry-run`, on a fresh clone, and when `.planning` is
-  a symlink.
+  pull brings it back. If it was deleted from the sync repo itself and you did not edit it, the pull
+  deletes it here too, and a push does not send it again. If you edited it, it stays and the next
+  push sends it. A `--dry-run` only names it. Nothing is deleted on a fresh clone, or when
+  `.planning` is a symlink.
 
-So plans you have not pushed yet survive a pull. Nomad cannot tell an edit from an older copy,
-though: see
+So plans you have not pushed yet survive a pull. On the first run after an install or upgrade, nomad
+cannot tell an edit from an older copy yet: see
 [the FAQ](/claude-nomad/faq/#i-have-local-changes-to-push-and-remote-changes-to-pull-what-order-do-i-run-them-in)
-if another machine updated a file you already have. This works for any project, with or without GSD.
+if another machine updated a file you already have. If two machines edited the same file, the last
+push wins on both; the same FAQ answer says how to get the other text back. This works for any
+project, with or without GSD.
 
 ## gsd-owned hooks and agents are not synced
 

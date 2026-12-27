@@ -67,29 +67,91 @@ export function pastBlobs(state: SyncedState, folder: string): Map<string, Set<s
 /** Subject of every commit a push makes. */
 export const pushSubject = (): string => `chore: sync from ${HOST}`;
 
+/** One file that a commit of the upstream branch changed. */
+type Change = {
+  path: string;
+  /** Blob the file had after it, all zeros for a deletion. */
+  blob: string;
+  /** Whether a push from this machine made the commit. */
+  isOwn: boolean;
+  /** Whether the commit has no parent. */
+  isFirst: boolean;
+};
+
 /**
- * Those of `paths` whose upstream version a push from this machine put there, going by the newest
- * commit that changed each. What a merge brought counts as the merge's own change. May also return
- * other paths of `folder`. Throws when git fails.
+ * What the upstream commits changed in `paths`, newest first. What a merge brought counts as the
+ * merge's own change. May also return other paths of `folder`. Throws when git fails.
  *
  * @param folder - Read all of this folder instead when there are too many paths for one command.
  */
-export function sentFromHere(repo: string, paths: string[], folder: string): Set<string> {
+function changesOf(repo: string, paths: string[], folder: string): Change[] {
   const specs = paths.length > MAX_PATHS ? [folder] : paths.map((path) => `:(literal)${path}`);
-  const settings = ['log.showSignature=false', 'log.showRoot=true', 'log.follow=false'];
-  const config = settings.flatMap((setting) => ['-c', setting]);
+  // The user's git config must not change the output, such as leave out what a merge brought.
+  const settings = ['log.showSignature=false', 'log.showRoot=true', 'log.diffMerges=separate'];
+  const config = [...settings, 'log.follow=false'].flatMap((setting) => ['-c', setting]);
   // Not `none`, which gives the character set of the system, as on native Windows.
-  const log = ['log', '--first-parent', '-m', '--name-only', '-z', '--no-renames'];
+  const log = ['log', '--first-parent', '-m', '--raw', '-z', '--no-renames', '--no-abbrev'];
   const format = ['--no-color', '--encoding=UTF-8', '--format=%x01%P%x01%s'];
   const out = gitCaptureRaw([...config, ...log, ...format, '@{u}', '--', ...specs], repo);
   const own = pushSubject().trim();
-  const newest = new Map<string, { isOwn: boolean; isFirst: boolean }>();
+  const changes: Change[] = [];
   let commit = { isOwn: false, isFirst: false };
-  for (const field of out.split('\0')) {
-    // Each commit is one field, `\x01<parents>\x01<subject>`. The files it changed follow.
-    const [start, parents, subject] = field.split('\x01', 3);
+  const fields = out.split('\0').values();
+  for (const field of fields) {
+    // Each commit is one field, `\x01<parents>\x01<subject>`. Two follow for each file it changed:
+    // `:<old mode> <new mode> <old blob> <new blob> <status>`, then the path.
+    const [, parents, subject] = field.split('\x01', 3);
+    const [, , , blob] = field.split(' ');
     if (parents !== undefined) commit = { isOwn: subject === own, isFirst: parents === '' };
-    else if (!newest.has(start.trimStart())) newest.set(start.trimStart(), commit);
+    else if (blob !== undefined) changes.push({ ...commit, blob, path: fields.next().value! });
+  }
+  return changes;
+}
+
+/**
+ * What the upstream history says of a file here: `old` when the branch had the upstream version before
+ * the one here, `edited` when a push from here changed the file after this version, or else `new`.
+ */
+export type Standing = 'edited' | 'new' | 'old';
+
+/**
+ * The standing of `files`. One whose version here the branch never had is left out. Throws when git
+ * fails.
+ *
+ * @param files - Blob of the version here and of the upstream one, by repo path.
+ * @param folder - See `changesOf`.
+ */
+export function standingOf(
+  repo: string,
+  files: ReadonlyMap<string, { mine: string; theirs?: string }>,
+  folder: string,
+): Map<string, Standing> {
+  const found = new Map<string, Standing>();
+  // What pushes from here left a file as, while going back in time.
+  const own = new Map<string, string>();
+  for (const { path, blob, isOwn } of changesOf(repo, [...files.keys()], folder)) {
+    const { mine, theirs } = files.get(path) ?? {};
+    const sent = own.get(path);
+    if (found.has(path)) {
+      if (blob === theirs) found.set(path, 'old');
+    } else if (blob === mine) found.set(path, sent === undefined ? 'new' : 'edited');
+    else if (isOwn) own.set(path, sent ?? blob);
+    // Pushes from here that ended with the version before them changed nothing.
+    else if (sent === blob) own.delete(path);
+  }
+  return found;
+}
+
+/**
+ * Those of `paths` whose upstream version a push from this machine put there, going by the newest
+ * commit that changed each. May also return other paths of `folder`. Throws when git fails.
+ *
+ * @param folder - See `changesOf`.
+ */
+export function sentFromHere(repo: string, paths: string[], folder: string): Set<string> {
+  const newest = new Map<string, Change>();
+  for (const change of changesOf(repo, paths, folder)) {
+    if (!newest.has(change.path)) newest.set(change.path, change);
   }
   const sent = [...newest].filter(([, { isOwn }]) => isOwn);
   // The oldest commit of a shallow clone seems to add every file, whoever did.

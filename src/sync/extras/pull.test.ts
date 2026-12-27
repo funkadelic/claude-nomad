@@ -787,7 +787,7 @@ describe('remapExtrasPull: prePostHeads delete-propagation (TDD acceptance)', ()
     // When a file in a sub-directory is deleted upstream, pruneEmptyAncestors
     // should remove the now-empty parent up to the planning root. An anchor
     // file at the .planning root level keeps the planning dir (and shared/extras/)
-    // alive after the git rm so requireRepoExtras still passes.
+    // alive after the git rm.
     mkdirSync(join(sharedExtras, 'foo', '.planning', 'sub'), { recursive: true });
     writeFileSync(join(sharedExtras, 'foo', '.planning', 'PLAN.md'), '# plan\n');
     writeFileSync(join(sharedExtras, 'foo', '.planning', 'sub', 'FILE.md'), '# file\n');

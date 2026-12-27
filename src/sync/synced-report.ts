@@ -95,6 +95,7 @@ export function reportPush(state: SyncedState, dryRun = false): void {
     );
   }
   reportUndecided(state, dryRun);
+  reportOlder(state, dryRun ? 'would send' : 'sent');
   reportEmptied(state, dryRun);
   reportNotSent(state, dryRun);
   reportSkills(state, dryRun);
@@ -123,6 +124,51 @@ export function reportRemovals(found: string[][], ts: string): void {
   warn(
     `removed ${files.length} ${files.length === 1 ? 'skill' : 'skills'} the sync repo does not have, with changes here that were never sent: ${nameList(files)}. ` +
       `Copies are in ${escapeUnsafe(join(backupBase(), ts))}. To keep such a skill, push before you pull`,
+  );
+}
+
+/**
+ * Tell the user which `.planning` and root files a pull updated or removed here.
+ *
+ * @param ts - The pull's backup timestamp. Absent for a dry run.
+ */
+export function reportFromOthers(updated: string[], removed: string[], ts?: string): void {
+  const copies =
+    ts === undefined ? '' : `. Copies are in ${escapeUnsafe(join(backupBase(), ts, 'extras'))}`;
+  const say = (verb: string, paths: string[], what: string): void => {
+    if (paths.length === 0) return;
+    const did = ts === undefined ? `would ${verb}` : `${verb}d`;
+    log(
+      `${did} ${fileCount(paths.length)} ${what} and you did not edit: ${nameList(paths)}${copies}`,
+    );
+  };
+  say('update', updated, 'another machine changed');
+  const were = removed.length === 1 ? 'was' : 'were';
+  say('remove', removed, `that ${were} deleted from the sync repo`);
+}
+
+/** Warn about `.planning` and root files that a pull could not update or remove because of `why`. */
+export function reportStuck(files: string[], why: string): void {
+  if (files.length === 0) return;
+  warn(
+    `could not update ${fileCount(files.length)}: ${nameList(files)} (${escapeUnsafe(why)}). What you have there stays. Check the free disk space and the permissions, then run \`nomad pull\` again`,
+  );
+}
+
+/**
+ * Tell the user which `.planning` and root files the sync repo has in an earlier version again, on
+ * either of the two machines: each sees the version of the other as the earlier one.
+ *
+ * @param verb - What push does with the version here. Absent for a pull.
+ */
+export function reportOlder({ older }: SyncedState, verb?: string): void {
+  if (older.size === 0) return;
+  const next =
+    verb === undefined
+      ? 'What you have here stays, and your next push sends it'
+      : `Push ${verb} the version here`;
+  warn(
+    `the sync repo went back from the version here to an earlier one for ${fileCount(older.size)}: ${nameList([...older])}. Two machines probably have different versions, which replace each other in the sync repo. ${next}. To end this, make a small change to such a file on the machine whose text you want to keep, and run \`nomad push\` there. All your machines need this version of nomad or a newer one for that`,
   );
 }
 

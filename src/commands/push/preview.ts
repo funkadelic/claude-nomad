@@ -33,9 +33,11 @@ import {
   type PathMap,
 } from '../../core/config.ts';
 import { assertSafeLogical } from '../../core/config.sharedDirs.guard.ts';
+import { isTemporary } from '../../sync/extras/collision.ts';
 import { claudeExtraRoot, planningRoot, type ExtrasTarget } from '../../sync/extras/core.ts';
 import { copyExtras } from '../../sync/extras/extras.ts';
 import { leadsTo } from '../../sync/extras/root-file.ts';
+import { untouchedFiles } from '../../sync/extras/untouched.ts';
 import { sharedNameRoot } from '../../sync/links.mirror.ts';
 import { wouldHold } from '../held-files.ts';
 import { stageHomeCopies } from './home-copy.ts';
@@ -176,15 +178,21 @@ function stageShared(tmpRoot: string, map: PathMap, synced: SyncedState): number
 /** What push sends for `src`: a link to its own synced copy sends that copy, not the link. */
 const sentFrom = (src: string, own: string): string => (leadsTo(src, own) ? own : src);
 
-/** Stage a root file or a `.planning`, without the cut-off files that push does not send. */
-function stageCopy(t: ExtrasTarget, synced: SyncedState, tmpRoot: string): void {
-  const src = join(t.localRoot, t.dirname);
-  const repoPath = join('shared', 'extras', t.logical, t.dirname);
+/** Stage `.planning` or a root file, without what push leaves out. Returns 0 if nothing is left. */
+function stageWhole(target: ExtrasTarget, synced: SyncedState, tmpRoot: string): number {
+  const { logical, localRoot, dirname } = target;
+  const src = join(localRoot, dirname);
+  const repoPath = join('shared', 'extras', logical, dirname);
   const [from, dst] = [sentFrom(src, join(repoHome(), repoPath)), join(tmpRoot, repoPath)];
   copyExtras(from, dst);
-  if (t.dirname !== '.planning' || from !== src) return;
-  const cut = cutFiles(planningRoot(t.logical, t.localRoot), synced, true);
-  for (const rel of cut) rmSync(join(dst, rel));
+  if (from !== src) return 1;
+  const isPlanning = dirname === '.planning';
+  const cut = isPlanning ? cutFiles(planningRoot(logical, localRoot), synced, true) : [];
+  const temporary = isPlanning ? listFiles(dst).filter(isTemporary) : [];
+  const untouched = untouchedFiles(synced, target).map(({ rel }) => rel);
+  const left = [...cut, ...temporary, ...untouched];
+  for (const rel of left) rmSync(join(dst, rel), { force: true });
+  return left.length > 0 && !hasAnyFile(dst) ? 0 : 1;
 }
 
 /**
@@ -197,7 +205,8 @@ function stageCopy(t: ExtrasTarget, synced: SyncedState, tmpRoot: string): void 
  * Guards a non-object or missing `map.projects` defensively (mirroring
  * `stageSessions`): a malformed map with an `extras` block but no usable
  * `projects` stages nothing rather than throwing on the `map.projects[logical]`
- * read. Only the files push would send are staged for `.claude` (`stageChanged`).
+ * read. Only the files push would send are staged for `.claude` (`stageChanged`), and all but the
+ * ones it leaves as they are for the others (`untouchedFiles`).
  *
  * @param tmpRoot - Root of the throwaway staging tree.
  * @param map - Parsed `path-map.json`.
@@ -221,8 +230,7 @@ function stageExtras(tmpRoot: string, map: PathMap, synced: SyncedState): number
         staged += stageChanged(claudeExtraRoot(logical, localRoot, map), synced, tmpRoot);
         continue;
       }
-      stageCopy({ logical, localRoot, dirname: name }, synced, tmpRoot);
-      staged++;
+      staged += stageWhole({ logical, localRoot, dirname: name }, synced, tmpRoot);
     }
   }
   return staged;

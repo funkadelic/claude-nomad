@@ -31,6 +31,8 @@ export type SyncedState = {
   commit: string;
   /** Git ids of the upstream commit's files, by repo path. */
   theirs: Map<string, string>;
+  /** Repo paths in `theirs` that are links. */
+  links: Set<string>;
   /** Git blobs of the upstream commit's session files, by repo path. */
   sessions: Map<string, string>;
   /** The record's entries, by `recordKey`; `undefined` without a usable record. */
@@ -43,6 +45,8 @@ export type SyncedState = {
   replaced: string[];
   /** How many files another machine changed and push left alone. */
   left: number;
+  /** Files here nobody edited, where the sync repo has an older version again. They stay. */
+  older: Set<string>;
   /** How many files only the sync repo has and push left there. */
   kept: number;
   /** Repo paths not sent because git could not say whether a local `.gitignore` covers them. */
@@ -287,14 +291,16 @@ function readTheirs(
   repo: string,
   commit: string,
   modes: boolean,
-): Pick<SyncedState, 'theirs' | 'sessions'> {
+): Pick<SyncedState, 'theirs' | 'links' | 'sessions'> {
   const theirs = new Map<string, string>();
+  const links = new Set<string>();
   const sessions = new Map<string, string>();
   for (const { path, mode, blob } of lsTree(repo, commit, 'shared/')) {
     if (path.startsWith('shared/projects/')) sessions.set(path, blob);
     else theirs.set(path, `${modes ? mode : '100644'} ${blob}`);
+    if (mode === '120000') links.add(path);
   }
-  return { theirs, sessions };
+  return { theirs, links, sessions };
 }
 
 /** This machine's record, unless it is missing, damaged or about another sync repo. */
@@ -347,12 +353,14 @@ const emptyState = (repo: string): SyncedState => ({
   firstCommit: '',
   commit: '',
   theirs: new Map(),
+  links: new Set(),
   sessions: new Map(),
   record: undefined,
   autocrlf: 'false',
   modes: process.platform !== 'win32',
   replaced: [],
   left: 0,
+  older: new Set(),
   kept: 0,
   unchecked: [],
   resent: [],

@@ -108,29 +108,6 @@ describe('loadValidatedExtras early-exit guards (L36/L37/L43)', () => {
     expect(env.logSpy.mock.calls as unknown[]).toHaveLength(0);
   });
 
-  it('returns null when requireRepoExtras is true and shared/extras/ is absent (kills L36 BooleanLiteral/LogicalOperator)', async () => {
-    // L36: `opts.requireRepoExtras === true && !existsSync(repoExtras)` sub-condition.
-    // LogicalOperator mutation changes || to && (requires BOTH conditions for early exit).
-    // BooleanLiteral forces requireRepoExtras check to false (never triggers for repoExtras absent).
-    // Write a valid map with extras, but remove shared/extras/ so the guard fires.
-    writeFileSync(
-      env.mapPath,
-      JSON.stringify({
-        projects: { foo: { 'test-host': env.projectRoot } },
-        extras: { foo: ['.planning'] },
-      }) + '\n',
-    );
-    rmSync(env.sharedExtras, { recursive: true, force: true });
-    const { loadValidatedExtras } = await import('./core.ts');
-    // With requireRepoExtras=true and shared/extras/ absent, must return null.
-    expect(loadValidatedExtras({ requireRepoExtras: true })).toBeNull();
-    // Without requireRepoExtras=true, the repoExtras check is skipped; must proceed.
-    vi.resetModules();
-    const { loadValidatedExtras: load2 } = await import('./core.ts');
-    // Re-create the map (module reload re-reads HOME from env).
-    expect(load2({ requireRepoExtras: false })).not.toBeNull();
-  });
-
   it('returns null when extras block is empty (kills L43 ConditionalExpression false)', async () => {
     // L43 `if (Object.keys(extrasMap).length === 0) return null` forced to `false`
     // would proceed past the empty-extras guard into the validation loop with no

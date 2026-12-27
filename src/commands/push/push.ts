@@ -447,8 +447,8 @@ async function pushSteps(
     recordSynced(map);
     // The new manifest, which does without them, is only saved after a push.
     if (lost > 0) forgetMissingSessions();
-    // Nothing new went out, so nothing was replaced or sent again.
-    reportPush({ ...synced, replaced: [], resent: [] });
+    // Nothing new went out, so nothing was replaced or sent.
+    reportPush({ ...synced, replaced: [], resent: [], older: new Set() });
     // Only where an earlier push made the commit but could not send it.
     remap.reportReplaced?.(false);
     return emptyStatusResult(st, compose, repo);
