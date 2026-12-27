@@ -5,6 +5,7 @@
  * remembers those versions.
  */
 
+import { isUtf8 } from 'node:buffer';
 import {
   existsSync,
   lstatSync,
@@ -123,6 +124,12 @@ function stagedOnly(repo: string, trees: string[], env: NodeJS.ProcessEnv): Set<
   return new Set([...diff([])].filter((path) => lists.every((paths) => paths.has(path))));
 }
 
+/** Where the copy of a file is. As text if it can be: Node handles long paths on native Windows only so. */
+const copyAt = (copies: string, name: string): string | Buffer =>
+  isUtf8(bytes(name))
+    ? join(copies, bytes(name).toString())
+    : Buffer.concat([Buffer.from(`${copies}/`), bytes(name)]);
+
 /**
  * Write those of the `found` versions that need a copy to the new folder `copies`, as git would
  * write them in the repo.
@@ -158,7 +165,7 @@ function saveEntries(
     const write = [...LONG_PATHS, 'checkout-index', '-z', '--stdin', `--prefix=${prefix}`];
     gitCaptureRaw(write, repo, env, bytes(names.map((name) => `${name}\0`).join('')));
     // Older versions of git exit 0 when they could not write a file.
-    for (const name of names) lstatSync(Buffer.concat([Buffer.from(`${copies}/`), bytes(name)]));
+    for (const name of names) lstatSync(copyAt(copies, name));
     return [{ copies, paths, entries }];
   } finally {
     rmSync(tmp, { recursive: true, force: true });
