@@ -104,11 +104,14 @@ function isOnDisk(repo: string, path: string): boolean {
   return isClear && lstatSync(abs, { throwIfNoEntry: false }) !== undefined;
 }
 
-/** Remove the folders in `base` that `rels` left empty. No other empty one: a link here can lead to it. */
+/**
+ * Remove the folders in `base` that `rels` left empty. No other empty one: a link here can lead to it.
+ * `base` stays: on native Windows, push only sends a shared folder that the sync repo has.
+ */
 function dropEmptyParents(base: string, rels: string[]): void {
   for (const rel of rels) {
     try {
-      for (const dir of parentsOf(rel).reverse()) rmdirSync(join(base, dir));
+      for (const dir of parentsOf(rel).slice(1).reverse()) rmdirSync(join(base, dir));
     } catch {
       // The first one that is not empty, or that is gone already.
     }

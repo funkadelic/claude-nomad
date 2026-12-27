@@ -6,7 +6,16 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { encodePath } from '../core/utils.json.ts';
 import { g, gitOut, pushUpstreamChange } from '../test-support/git.ts';
 import { applyFiles } from '../test-support/synced.ts';
-import { a, canPush, nomad, origin, projOf, tmp, useTwoHosts } from '../test-support/two-hosts.ts';
+import {
+  a,
+  asWindows,
+  canPush,
+  nomad,
+  origin,
+  projOf,
+  tmp,
+  useTwoHosts,
+} from '../test-support/two-hosts.ts';
 
 // Each case chains several real nomad, git and gitleaks subprocesses (as with execFileSync).
 vi.setConfig({ testTimeout: 90_000, hookTimeout: 90_000 });
@@ -177,6 +186,22 @@ describe.skipIf(!canPush)('a file that a stopped push left staged and that is pr
       expect(nomad(a, ['push'])).not.toContain(TOOK);
       expect(sent(FILE)).toContain('+mine');
     });
+  });
+
+  it('does not end the sharing of a folder on native Windows that has nothing else yet', () => {
+    const rules = (files: Record<string, string>): void =>
+      applyFiles(join(a.claudeHome, 'rules'), files);
+    rules({ 'late.md': 'x\n' });
+    asWindows(a, 'adopt', 'rules');
+    rules({ '.gitignore': 'late.md\n' });
+    asWindows(a, 'push');
+    expect(gitOut(['ls-files', '--', 'shared/rules'], a.repo)).toBe('');
+    rules({ 'open.md': 'x\n' });
+    asWindows(a, 'push');
+    expect([sent('shared/rules/late.md'), sent('shared/rules/open.md')]).toEqual([
+      '',
+      expect.stringContaining('+x'),
+    ]);
   });
 
   it('is scanned by a dry run when the user deleted the rule in .claude here', () => {
