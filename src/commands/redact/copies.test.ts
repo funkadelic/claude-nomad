@@ -65,9 +65,26 @@ describe('hitsIn', () => {
     ['two bytes into a text', b64(`--${value} and more`), 'base64'],
     ['in base64url', `x${Buffer.from(value).toString('base64url')}`, 'base64'],
     ['in hex', `a${hex}`, 'hex'],
+    ['in hex with mixed case', `x${hex.replace(/[a-f]/, (c) => c.toUpperCase())}`, 'hex'],
     ['in upper case hex', `A${hex.toUpperCase()}`, 'hex'],
   ])('finds a copy %s', (_name, text, as) => {
     expect(hits(`first\n${text}\n`, value)).toEqual([`2 ${as} 1`]);
+  });
+
+  it.each([
+    ['\r\n', '\n'],
+    ['\n', '\r\n'],
+  ])('finds a value of several lines that has other line endings: %j', (own, other) => {
+    const [text, copy] = [own, other].map((end) => `BEGIN${end}key${end}END`);
+    expect(hits(`${copy}\n${JSON.stringify(copy)}\n${text}`, text)).toEqual([
+      '1 plain 1',
+      '4 plain 1',
+      '5 plain 1',
+    ]);
+  });
+
+  it('tells apart upper and lower case in a plain copy', () => {
+    expect(hits(value.toLowerCase(), value)).toEqual([]);
   });
 
   it('finds a value in base64 of its JSON form', () => {

@@ -40,15 +40,22 @@ export function listPlaces(path: string, findings: readonly RedactFinding[]): st
   return [...rows, ...(more > 0 ? [`  ${name}  and ${more} more`] : [])].join('\n');
 }
 
-/** The plain forms of a value: as reported, and with one level of JSON escapes more or less. */
+/**
+ * The plain forms of a value: as reported, and with one level of JSON escapes more or less, each with
+ * both kinds of line endings.
+ */
 export function plainForms(value: string): Set<string> {
-  const forms = new Set([value, JSON.stringify(value).slice(1, -1)]);
+  const values = [value];
   try {
-    forms.add(String(JSON.parse(`"${value}"`)));
+    values.push(String(JSON.parse(`"${value}"`)));
   } catch {
     // Not a value with JSON escapes.
   }
-  return forms;
+  const forms = values.flatMap((text) => {
+    const lf = text.replaceAll('\r\n', '\n');
+    return [text, lf, lf.replaceAll('\n', '\r\n')];
+  });
+  return new Set(forms.flatMap((form) => [form, JSON.stringify(form).slice(1, -1)]));
 }
 
 /**
@@ -76,9 +83,34 @@ function formsOf(value: string): Map<string, Encoding> {
   const hex = forms.map((form) => Buffer.from(form).toString('hex'));
   return new Map<string, Encoding>([
     ...forms.flatMap(base64Of).map((form) => [form, 'base64'] as const),
-    ...[...hex, ...hex.map((form) => form.toUpperCase())].map((form) => [form, 'hex'] as const),
+    ...hex.map((form) => [form, 'hex'] as const),
     ...forms.map((form) => [form, undefined] as const),
   ]);
+}
+
+/** A pattern for the start of any of `forms`, in upper or lower case for those in `hexForms`. */
+function startOf(forms: readonly string[], hexForms: ReadonlySet<string>): RegExp {
+  const code = (c: string): string =>
+    String.raw`\u${Number(c.codePointAt(0)).toString(16).padStart(4, '0')}`;
+  const starts = forms.map((form) => {
+    const start = form.slice(0, 32).replace(/[^A-Za-z0-9]/g, code);
+    return hexForms.has(form) ? start.replace(/[a-f]/g, (c) => `[${c}${c.toUpperCase()}]`) : start;
+  });
+  return new RegExp([...new Set(starts)].join('|'), 'g');
+}
+
+/** The forms to look for, each with the findings it is a form of. */
+function usesOf(
+  targets: readonly RedactFinding[],
+): Map<string, { f: RedactFinding; Encoding: Encoding }[]> {
+  const byForm = new Map<string, { f: RedactFinding; Encoding: Encoding }[]>();
+  const byValue = new Map(targets.filter((f) => !isMaybeCommit(f)).map((f) => [secretOf(f), f]));
+  for (const [value, f] of byValue) {
+    for (const [form, Encoding] of formsOf(value)) {
+      byForm.set(form, [...(byForm.get(form) ?? []), { f, Encoding }]);
+    }
+  }
+  return byForm;
 }
 
 /** Copies of one value on one line in one encoding, and how many there are. */
@@ -92,22 +124,16 @@ export type Hit = RedactFinding & { times: number };
  * @param targets The findings whose values to look for.
  */
 export function hitsIn(text: string, targets: readonly RedactFinding[]): Hit[] {
-  const byForm = new Map<string, { f: RedactFinding; Encoding: Encoding }[]>();
-  const byValue = new Map(targets.filter((f) => !isMaybeCommit(f)).map((f) => [secretOf(f), f]));
-  for (const [value, f] of byValue) {
-    for (const [form, Encoding] of formsOf(value)) {
-      byForm.set(form, [...(byForm.get(form) ?? []), { f, Encoding }]);
-    }
-  }
+  const byForm = usesOf(targets);
   if (byForm.size === 0) return [];
+  // Hex digits can be in upper and lower case, also mixed.
+  const hexForms = new Set(
+    [...byForm].flatMap(([form, uses]) => (uses.some((u) => u.Encoding === 'hex') ? [form] : [])),
+  );
+  const longest = Math.max(...[...byForm.keys()].map((form) => form.length));
   const plain = text.replace(/\[REDACTED:[^\]\r\n]*\]/g, (token) => '\0'.repeat(token.length));
   // One pass for all forms, as there can be many. Their starts only: a pattern can get too large.
-  const starts = new Set([...byForm.keys()].map((form) => form.slice(0, 32)));
-  const code = (c: string): string => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`;
-  const anyStart = new RegExp(
-    [...starts].map((form) => form.replace(/[^A-Za-z0-9]/g, code)).join('|'),
-    'g',
-  );
+  const anyStart = startOf([...byForm.keys()], hexForms);
   const hits = new Map<string, Hit>();
   let line = 1;
   let from = 0;
@@ -116,8 +142,10 @@ export function hitsIn(text: string, targets: readonly RedactFinding[]): Hit[] {
     anyStart.lastIndex = at + 1;
     line += plain.slice(from, at).split('\n').length - 1;
     from = at;
+    const here = plain.slice(at, at + longest);
+    const lower = here.toLowerCase();
     for (const [form, uses] of byForm) {
-      if (!plain.startsWith(form, at)) continue;
+      if (!(hexForms.has(form) ? lower : here).startsWith(form)) continue;
       for (const { f, Encoding } of uses) {
         const key = `${line}\0${Encoding}\0${secretOf(f)}`;
         const times = (hits.get(key)?.times ?? 0) + 1;
@@ -150,7 +178,13 @@ export function notAllowed<T extends RedactFinding>(
 ): T[] {
   const file = stagedRel.replaceAll('\\', '/');
   const at = (of: T, StartLine: number, EndLine: number): Finding & { of: T } => ({
-    ...{ ...of, of, File: file, StartLine, EndLine, StartColumn: 1, EndColumn: 1 },
+    ...of,
+    of,
+    File: file,
+    StartLine,
+    EndLine,
+    StartColumn: 1,
+    EndColumn: 1,
     Fingerprint: `${file}:${of.RuleID}:${StartLine}`,
   });
   const repo = repoHome();
