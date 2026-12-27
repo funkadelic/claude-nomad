@@ -35,6 +35,7 @@ export const MINUTES: Record<string, number> = {
   'src/integration/flows.test.ts': 1.8,
   'src/integration/home-claude.test.ts': 1.8,
   'src/integration/push-names-replaced-extras.test.ts': 1.7,
+  'src/sync/remap.links.test.ts': 1.7,
   'src/sync/synced-state.test.ts': 1.4,
   'src/commands/held-files.test.ts': 1.3,
   'src/commands/save-replaced.test.ts': 1.2,

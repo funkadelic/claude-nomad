@@ -144,3 +144,13 @@ it('stops the pull when it cannot write', async () => {
   mkdirSync(`${recordPath()}.tmp.${process.pid}`);
   await expect(forget()).rejects.toThrow('Check the free disk space');
 });
+
+it('forgets only the missing sessions it is asked about', async () => {
+  const [one, other] = ['one.md', 'other.md'].map((name) =>
+    join(w.home, '.claude', 'projects', 'enc', 'memory', name),
+  );
+  const keys = await plant('manifestPath', [one, other]);
+  const { forgetMissingSessions } = await import('./forget-missing.ts');
+  expect(Object.keys(forgetMissingSessions((abs) => abs === one))).toEqual([one]);
+  expect(keys()).toEqual([other]);
+});

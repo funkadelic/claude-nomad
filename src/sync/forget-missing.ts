@@ -72,13 +72,18 @@ function dropMissing(path: string, placeOf: (key: string) => Place | undefined):
   return dropped;
 }
 
-/** Forget the sessions missing here. Returns their entries, for `remapPull`. */
-export function forgetMissingSessions(): Manifest['files'] {
+/**
+ * Forget the sessions missing here. Returns their entries, for `remapPull`.
+ *
+ * @param isMeant - Which local paths to look at.
+ */
+export function forgetMissingSessions(
+  isMeant: (abs: string) => boolean = () => true,
+): Manifest['files'] {
   const projects = join(claudeHome(), 'projects');
-  return dropMissing(manifestPath(), (abs) => ({
-    abs,
-    root: join(projects, relative(projects, abs).split(sep)[0]),
-  }));
+  return dropMissing(manifestPath(), (abs) =>
+    isMeant(abs) ? { abs, root: join(projects, relative(projects, abs).split(sep)[0]) } : undefined,
+  );
 }
 
 /**

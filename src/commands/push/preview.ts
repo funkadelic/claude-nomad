@@ -19,7 +19,16 @@
  */
 
 import { randomBytes } from 'node:crypto';
-import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
+import {
+  copyFileSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readlinkSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, sep } from 'node:path';
 
@@ -33,6 +42,7 @@ import {
   type PathMap,
 } from '../../core/config.ts';
 import { assertSafeLogical } from '../../core/config.sharedDirs.guard.ts';
+import { lexists } from '../../core/fs-presence.ts';
 import { isTemporary } from '../../sync/extras/collision.ts';
 import { claudeExtraRoot, planningRoot, type ExtrasTarget } from '../../sync/extras/core.ts';
 import { copyExtras } from '../../sync/extras/extras.ts';
@@ -43,6 +53,7 @@ import { sharedNameRoot } from '../../sync/links.mirror.ts';
 import { wouldHold } from '../held-files.ts';
 import { stageHomeCopies } from './home-copy.ts';
 import { type ManifestDiff } from './manifest.ts';
+import { assertStagedUnderCap } from './size-gate.ts';
 import { copyDirJsonlOnly } from '../../sync/remap.ts';
 import { hasAnyFile, listFiles } from '../../sync/remap.size.ts';
 import {
@@ -69,8 +80,10 @@ export type PreviewOpts = {
   selection: ManifestDiff | undefined;
   /** What push compares files with. */
   synced: SyncedState;
-  /** Local session files push does not send, by absolute path. */
+  /** Local session files and links push does not copy, by absolute path. */
   withheld: ReadonlySet<string> | undefined;
+  /** Repo paths of session files push sends as they are in the sync repo (`changedBehind`). */
+  linked: readonly string[] | undefined;
 };
 
 /** Rendered neutral Leak scan row when there was nothing to scan. */
@@ -103,7 +116,7 @@ function stageSessionDir(
   if (selection !== undefined && !selectionNeedsMirror(selection, localDir, repoDst)) {
     applySelective({ changed: selection.changed, deleted: [] }, localDir, dstDir);
   } else {
-    copyDirJsonlOnly(localDir, dstDir);
+    copyDirJsonlOnly(localDir, dstDir, undefined, withheld);
   }
   for (const rel of listFiles(dstDir)) {
     if (withheld.has(join(localDir, rel))) rmSync(join(dstDir, rel));
@@ -157,6 +170,19 @@ function stageSessions(
     if (stageSessionDir(localDir, dstDir, repoDst, selection, withheld)) staged++;
   }
   return staged;
+}
+
+/** Stage the session files that were changed in the sync repo itself, through a link. */
+function stageLinked(tmpRoot: string, linked: readonly string[] = []): number {
+  const files = linked.filter((path) => lexists(join(repoHome(), path)));
+  for (const path of files) {
+    const [from, to] = [join(repoHome(), path), join(tmpRoot, path)];
+    mkdirSync(dirname(to), { recursive: true });
+    // What git sends of a link is its text.
+    if (lstatSync(from).isSymbolicLink()) writeFileSync(to, readlinkSync(from));
+    else copyFileSync(from, to);
+  }
+  return files.length;
 }
 
 /**
@@ -250,6 +276,7 @@ function stageAll(tmpRoot: string, map: PathMap, opts: Partial<PreviewOpts>): nu
   const synced = opts.synced ?? readSynced(repoHome());
   const staged =
     stageSessions(tmpRoot, map, opts) +
+    stageLinked(tmpRoot, opts.linked) +
     stageExtras(tmpRoot, map, synced) +
     stageChanged(skillsRoot(), synced, tmpRoot) +
     stageShared(tmpRoot, map, synced);
@@ -334,7 +361,15 @@ export function previewPushLeaks(map: PathMap, opts: Partial<PreviewOpts> = {}):
       }
       return verdictScanError(`scan error: ${escapeUnsafe((err as Error).message)}`);
     }
-    return verdictFromFindings(findings);
+    const verdict = verdictFromFindings(findings);
+    // The pull of a sync puts a real folder there first, and push leaves big files in that out.
+    if (findings?.length !== 0 || opts.synced?.isPulledFirst) return verdict;
+    // Those left out of the preview, as push holds them back, are gone from it by now.
+    const sizes = (opts.linked ?? [])
+      .filter((path) => existsSync(join(tmpRoot, path)))
+      .map((path) => ({ path, size: lstatSync(join(tmpRoot, path)).size }));
+    assertStagedUnderCap(repoHome(), undefined, () => sizes);
+    return verdict;
   } finally {
     try {
       rmSync(tmpRoot, { recursive: true, force: true });

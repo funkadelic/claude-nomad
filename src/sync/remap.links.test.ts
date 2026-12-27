@@ -1,6 +1,8 @@
+import type * as nodeFs from 'node:fs';
 import {
   appendFileSync,
   existsSync,
+  linkSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -10,6 +12,8 @@ import {
   renameSync,
   rmSync,
   symlinkSync,
+  truncateSync,
+  writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
@@ -20,10 +24,14 @@ import { loadSelectionForPush } from '../commands/push/selection.ts';
 import { HOST, manifestPath } from '../core/config.ts';
 import { encodePath } from '../core/utils.json.ts';
 import { g, gitInit, gitOut, makeBareOrigin } from '../test-support/git.ts';
-import { applyFiles } from '../test-support/synced.ts';
+import { tmpIgnoresCase } from '../test-support/ignores-case.ts';
+import { applyFiles, asOneFolder } from '../test-support/synced.ts';
 import { knownFiles, readManifest, writeManifest } from './manifest.ts';
+import { isBehind } from './remap.head.ts';
+import { ownLinks } from './remap.linked.ts';
 import { scanLocalOnly } from './remap.scan.ts';
 import { remapPull, remapPush } from './remap.ts';
+import { readSynced } from './synced-state.ts';
 
 // Runs real git; the word execFileSync keeps this file in the subprocess project.
 
@@ -103,6 +111,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.doUnmock('node:fs');
+  vi.doUnmock('../commands/push/gitleaks.ts');
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
   rmSync(root, { recursive: true, force: true });
@@ -385,5 +395,269 @@ describe.skipIf(process.platform === 'win32')('links in session folders', () => 
       expect(readFileSync(join(root, 'outside.md'), 'utf8')).toBe('mine\n');
       expect(existsSync(join(local, 's.jsonl'))).toBe(true);
     });
+  });
+});
+
+describe('a link to its own synced copy', () => {
+  const own = (rel: string): string => join(repo, P, rel);
+  /** Put a link to `target` at `rel`. A junction needs no extra rights on native Windows. */
+  const linkTo = (rel: string, target = own(rel)): void => {
+    rmSync(join(local, rel), { recursive: true, force: true });
+    symlinkSync(target, join(local, rel), 'junction');
+  };
+  const isLink = (rel: string): boolean => lstatSync(join(local, rel)).isSymbolicLink();
+  const text = (rel: string): string => readFileSync(join(local, rel), 'utf8');
+  const forget = (): void => rmSync(manifestPath());
+
+  describe.each([
+    ['ordinary', false, () => undefined],
+    ['full scan', true, () => undefined],
+    ['first', false, forget],
+  ])('%s push', (_what, full, prepare) => {
+    it('keeps a linked folder and sends what changed through it', () => {
+      linkTo('memory');
+      prepare();
+      push(full);
+      expect([isLink('memory'), text('memory/a.md')]).toEqual([true, 'a\n']);
+      here({ 'memory/a.md': 'edit\n', 'memory/new/n.md': 'n\n', 'memory/f.md': null });
+      expect(push(full)).toEqual(['p']);
+      const paths = ['memory/a.md', 'memory/new/n.md', 'memory/f.md', 'memory/d/x.md'];
+      expect(paths.map(sent)).toEqual(['edit', 'n', undefined, 'x']);
+      expect([isLink('memory'), text('memory/a.md')]).toEqual([true, 'edit\n']);
+      expect(said).not.toMatch(/may have changed too|different here|found in the sync repo/);
+      // The link is not in the way of the other sessions.
+      here({ 's.jsonl': '1\n2\n' });
+      expect(push(full)).toEqual(['p']);
+      expect(sent('s.jsonl')).toBe('1\n2');
+    });
+
+    it('sends a deletion that leaves the linked folder empty, and keeps the folder', () => {
+      linkTo('memory');
+      here({ 'memory/a.md': null, 'memory/f.md': null, 'memory/d': null });
+      prepare();
+      expect(push(full)).toEqual(['p']);
+      expect(sent('memory/a.md')).toBeUndefined();
+      expect(existsSync(join(local, 'memory'))).toBe(true);
+    });
+
+    it('keeps a folder in a folder, and one linked over other links', () => {
+      symlinkSync(own('memory/d'), join(root, 'hop'), 'junction');
+      linkTo('memory/d', join(root, 'hop'));
+      here({ 'memory/a.md': 'edit\n', 'memory/d/x.md': 'edit\n' });
+      prepare();
+      expect(push(full)).toEqual(['p']);
+      expect(['memory/a.md', 'memory/d/x.md'].map(sent)).toEqual(['edit', 'edit']);
+      expect(isLink('memory/d')).toBe(true);
+    });
+
+    // A link to a file needs extra rights on native Windows.
+    it.skipIf(process.platform === 'win32')('keeps a linked file', () => {
+      linkTo('memory/a.md');
+      appendFileSync(join(local, 'memory/a.md'), 'more\n');
+      prepare();
+      expect(push(full)).toEqual(['p']);
+      expect(['memory/a.md', 'memory/f.md'].map(sent)).toEqual(['a\nmore', 'file']);
+      expect(isLink('memory/a.md')).toBe(true);
+      rmSync(own('memory/a.md'));
+      expect(push(full)).toEqual(['p']);
+      expect(sent('memory/a.md')).toBeUndefined();
+    });
+
+    it('takes no old version made through the link for one that did not change', () => {
+      here({ 'memory/a.md': 'second\n' });
+      push();
+      linkTo('memory');
+      here({ 'memory/a.md': 'a\n', 's.jsonl': '1\n2\n' });
+      prepare();
+      push(full);
+      expect([sent('memory/a.md'), text('memory/a.md')]).toEqual(['a', 'a\n']);
+    });
+
+    it('deletes nothing once the link is gone', () => {
+      linkTo('memory');
+      here({ 's.jsonl': '1\n2\n' });
+      prepare();
+      push(full);
+      rmSync(join(local, 'memory'), { recursive: true });
+      here({ 'memory/f.md': 'mine\n', 's.jsonl': '1\n2\n3\n' });
+      push(full);
+      expect(['memory/a.md', 'memory/f.md', 'memory/d/x.md'].map(sent)).toEqual(['a', 'mine', 'x']);
+    });
+  });
+
+  it('still sends the deletion of a session when only linked files are left', () => {
+    linkTo('memory');
+    here({ 's.jsonl': null });
+    push();
+    expect([sent('s.jsonl'), sent('memory/a.md')]).toEqual([undefined, 'a']);
+  });
+
+  it('is not a hard link, of which a deletion still goes out', () => {
+    rmSync(join(local, 'memory/a.md'));
+    linkSync(own('memory/a.md'), join(local, 'memory/a.md'));
+    push();
+    here({ 'memory/a.md': null });
+    push();
+    expect(sent('memory/a.md')).toBeUndefined();
+  });
+
+  it('is not made anew anywhere, as native Windows can refuse links', async () => {
+    linkTo('memory');
+    here({ 'memory/a.md': 'edit\n' });
+    symlinkSync(own('memory/d'), own('memory/ref'), 'junction');
+    symlinkSync(join(root, 'nowhere'), own('memory/dead'), 'junction');
+    vi.resetModules();
+    vi.doMock('node:fs', async (importOriginal) => ({
+      ...(await importOriginal<typeof nodeFs>()),
+      symlinkSync: () => {
+        throw Object.assign(new Error('EPERM: operation not permitted'), { code: 'EPERM' });
+      },
+    }));
+    const scanned: string[][] = [];
+    let report: [] | null = [];
+    vi.doMock('../commands/push/gitleaks.ts', () => ({
+      scanStagedTree: (dir: string) => {
+        const found = ['s.jsonl', 'memory/a.md', 'memory/f.md', 'memory/ref', 'memory/dead'];
+        scanned.push(found.filter((rel) => existsSync(join(dir, P, rel))));
+        return report;
+      },
+    }));
+    const { remapPush: refused } = await import('./remap.ts');
+    const { withheld, linked } = refused(freshTs(), {
+      dryRun: true,
+      deleted: [],
+    });
+    const { previewPushLeaks } = await import('../commands/push/preview.ts');
+    const map = { projects: { p: { [HOST]: join(root, 'proj') } } };
+    expect(previewPushLeaks(map, { withheld, linked }).verdictRow).toContain('no leaks');
+    // Of the linked files, only what changed is new to the other machines.
+    expect(scanned).toEqual([['s.jsonl', 'memory/a.md', 'memory/ref', 'memory/dead']]);
+    writeFileSync(own('memory/big.bin'), '');
+    truncateSync(own('memory/big.bin'), 101 * 1024 * 1024);
+    const big = { withheld, linked: [`${P}/memory/big.bin`] };
+    expect(() => previewPushLeaks(map, big)).toThrow(`Too big:\n  ${big.linked[0]} (101 MiB)`);
+    // What the scan says comes first, as in the push.
+    const { exitCode } = process;
+    report = null;
+    expect(previewPushLeaks(map, big).verdictRow).toContain('scan failed');
+    process.exitCode = exitCode;
+    report = [];
+    // The pull of a sync replaces the link first.
+    const synced = { ...readSynced(repo), isPulledFirst: true };
+    expect(previewPushLeaks(map, { ...big, synced }).leak).toBe(false);
+    expect(refused(freshTs(), { deleted: [] }).pushed).toEqual(['p']);
+    expect(text('memory/a.md')).toBe('edit\n');
+  });
+
+  it('keeps edits when the link is spelled differently on a disk that ignores case', async () => {
+    linkTo('memory');
+    renameSync(join(local, 'memory'), join(local, 'Memory'));
+    applyFiles(own('memory'), { 'a.md': 'edit\n', 'new.md': 'new\n' });
+    mkdirSync(own('memory/empty'));
+    if (!tmpIgnoresCase) {
+      vi.resetModules();
+      vi.doMock('node:fs', async (importOriginal) => {
+        const inRepo = await asOneFolder(own('Memory'), own('memory'))(importOriginal);
+        const all = <T>(): Promise<T> => Promise.resolve(inRepo as T);
+        return asOneFolder(join(local, 'memory'), join(local, 'Memory'))(all);
+      });
+    }
+    const { remapPush: fresh } = await import('./remap.ts');
+    expect(fresh(freshTs(), { deleted: [] }).linked).toEqual([
+      `${P}/memory/a.md`,
+      `${P}/memory/new.md`,
+    ]);
+    expect(readFileSync(own('memory/a.md'), 'utf8')).toBe('edit\n');
+    expect(['memory/new.md', 'memory/empty'].map((rel) => existsSync(own(rel)))).toEqual([
+      true,
+      true,
+    ]);
+  });
+
+  it('gets no record, and an ordinary push of an unchanged one sends nothing', () => {
+    linkTo('memory');
+    expect(push()).toEqual([]);
+    expect(Object.keys(readManifest(manifestPath())!.files)).toEqual([join(local, 's.jsonl')]);
+  });
+
+  it('counts only in the memory folder, as sessions can be dropped', () => {
+    here({ 'subagents/x.md': 'x\n', 'memory/a.md': 'edit\n' });
+    push();
+    // Another folder, where the disk tells the two names apart.
+    const rest = tmpIgnoresCase ? ['subagents'] : ['subagents', 'Memory'];
+    for (const rel of [...rest, 'memory/d']) linkTo(rel);
+    expect(ownLinks(local, own(''))).toEqual([join('memory', 'd')]);
+    linkTo('');
+    expect(ownLinks(local, own(''))).toEqual([]);
+  });
+
+  it('counts only in the memory folder on a drive that has no file numbers', async () => {
+    here({ 'subagents/x.md': 'x\n' });
+    push();
+    for (const rel of ['subagents', 'memory']) linkTo(rel);
+    vi.resetModules();
+    vi.doMock('node:fs', async (importOriginal) => {
+      const actual = await importOriginal<typeof nodeFs>();
+      const lstatSync = (...args: Parameters<typeof actual.lstatSync>): unknown => {
+        const st = actual.lstatSync(...args);
+        return st && Object.assign(st, { ino: typeof st.ino === 'bigint' ? 0n : 0 });
+      };
+      return { ...actual, lstatSync };
+    });
+    const { ownLinks: found } = await import('./remap.linked.ts');
+    expect(found(local, own(''))).toEqual(['memory']);
+  });
+
+  it('is replaced by a pull, and a deletion after that goes out', () => {
+    linkTo('memory');
+    here({ 'memory/a.md': 'edit\n' });
+    push();
+    there((dir) => applyFiles(dir, { 'memory/f.md': 'theirs\n' }));
+    pull();
+    expect([isLink('memory'), text('memory/a.md')]).toEqual([false, 'edit\n']);
+    here({ 'memory/d/x.md': null, 's.jsonl': '1\n2\n' });
+    push();
+    expect(['memory/a.md', 'memory/f.md', 'memory/d/x.md'].map(sent)).toEqual([
+      'edit',
+      'theirs',
+      undefined,
+    ]);
+  });
+
+  it('sends an earlier version put back through it, also after a pull', () => {
+    here({ 'memory/a.md': 'second\n' });
+    push();
+    linkTo('memory');
+    push();
+    here({ 'memory/a.md': 'a\n' });
+    pull();
+    expect(isLink('memory')).toBe(false);
+    push();
+    expect([sent('memory/a.md'), text('memory/a.md')]).toEqual(['a', 'a\n']);
+  });
+
+  it('is not named for a file that git ignores, but for one staged before', () => {
+    linkTo('memory');
+    here({ 'memory/.gitignore': '*.priv\n', 'memory/x.priv': 'x\n', 'memory/y.priv': 'y\n' });
+    push();
+    here({ 's.jsonl': '1\n2\n' });
+    // What a stopped push left beside the linked folder is not behind the link either.
+    applyFiles(own(''), { 'left.jsonl': '1\n' });
+    const { linked } = remapPush(freshTs(), { dryRun: true });
+    expect(linked).toEqual([]);
+    g(['add', '-f', '--', `${P}/memory/y.priv`], repo);
+    expect(remapPush(freshTs(), { dryRun: true }).linked).toEqual([`${P}/memory/y.priv`]);
+  });
+
+  it('counts for a file recorded in another spelling only if the disk says so', () => {
+    const [one, other] = [join(root, 'l.md'), join(root, 'L.md')];
+    applyFiles(root, { 'l.md': '' });
+    if (!tmpIgnoresCase) {
+      expect(isBehind(join(other, 'x'), [one])).toBe(false);
+      linkSync(one, other);
+    }
+    expect(isBehind(join(other, 'x'), [one])).toBe(true);
+    linkSync(one, join(root, 'other.md'));
+    expect(isBehind(join(root, 'other.md', 'x'), [one])).toBe(false);
   });
 });

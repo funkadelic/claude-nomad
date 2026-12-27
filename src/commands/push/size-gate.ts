@@ -53,11 +53,16 @@ function stagedSizes(repo: string): { path: string; size: number }[] {
  * whole push), or if sizes cannot be read. The index is left as is.
  * @param repo - Sync repo root.
  * @param cap - Per-file byte limit; overridable for tests.
+ * @param read - Gives the sizes; a dry run stages nothing and has its own.
  */
-export function assertStagedUnderCap(repo: string, cap = MAX_SESSION_FILE_BYTES): void {
+export function assertStagedUnderCap(
+  repo: string,
+  cap = MAX_SESSION_FILE_BYTES,
+  read: typeof stagedSizes = stagedSizes,
+): void {
   let sizes: { path: string; size: number }[];
   try {
-    sizes = stagedSizes(repo);
+    sizes = read(repo);
   } catch (err) {
     throw new NomadFatal(
       `could not check staged file sizes, so nothing was committed: ${String(err)}`,

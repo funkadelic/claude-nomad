@@ -376,7 +376,7 @@ async function pushSteps(
   const old = readManifest(manifestPath());
   const mapPath = join(repo, 'path-map.json');
   // Nothing is copied yet, so the message for a dry run is right.
-  const { map, selection, deleted, lost, newManifest } = copyStep('sessions', true, () =>
+  const { map, selection, deleted, lost, newManifest, isLinked } = copyStep('sessions', true, () =>
     loadSelectionForPush(mapPath, old, scannerVersion, configHash, fullScan),
   );
   // Collision-resistant ts for the snapshots of repo-side state below.
@@ -460,18 +460,25 @@ async function pushSteps(
   else if (!status) {
     recordSynced(map);
     // The new manifest, which does without them, is only saved after a push.
-    if (lost > 0) forgetMissingSessions();
+    forgetMissingSessions(lost > 0 ? undefined : isLinked);
     // Nothing new went out, so nothing was replaced or sent.
     reportPush({ ...synced, replaced: [], resent: [], older: new Set() });
     // Only where an earlier push made the commit but could not send it.
     remap.reportReplaced?.(false);
     return emptyStatusResult(st, compose, repo);
   }
+  const preview = (): void =>
+    runDryRunPreview(st, map, repo, {
+      selection,
+      synced,
+      withheld: remap.withheld,
+      linked: remap.linked,
+    });
   // A dry-run with no map cannot enforce nor scan: render the no-scan tree and
   // return without dying. A real push with a non-empty status still dies.
   if (map === null) {
     if (dryRun) {
-      runDryRunPreview(st, null, repo, { selection, synced, withheld: remap.withheld });
+      preview();
       return { tag: 'dry' };
     }
     return die('path-map.json missing, cannot enforce push allow-list');
@@ -483,7 +490,7 @@ async function pushSteps(
   // which prints any recovery below the rendered tree. The manifest is never
   // written on a dry-run.
   if (dryRun) {
-    runDryRunPreview(st, map, repo, { selection, synced, withheld: remap.withheld });
+    preview();
     return { tag: 'dry' };
   }
   // commitAndPush reports whether it actually committed and pushed: the

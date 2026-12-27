@@ -13,6 +13,7 @@ import { recordPulled, settleManifest, type Look, type Rewrites } from './remap.
 import { recordRedacted } from './remap.redacted.ts';
 import { isGrownEntry, listGrownLocally } from './remap.grown.ts';
 import { headReader } from './remap.head.ts';
+import { changedBehind, ownLinks } from './remap.linked.ts';
 import {
   clearStrayCopies,
   planProject,
@@ -141,15 +142,24 @@ function overlaySessionDir(
  * `relative(src, ...)` so it is unaffected by the staging destination.
  * Files over `cap` at any depth are skipped with a warn line, and dead links without one, as push
  * names those.
+ *
+ * @param leave - Absolute paths not to copy.
  */
-export function copyDirJsonlOnly(src: string, dst: string, cap?: number): void {
+export function copyDirJsonlOnly(
+  src: string,
+  dst: string,
+  cap?: number,
+  leave: ReadonlySet<string> = new Set(),
+): void {
   atomicMirror(src, dst, {
     recursive: true,
     force: true,
     filter: (srcPath, dstPath) => {
       const rel = relative(src, srcPath);
       if (rel === '') return true;
-      if (isDeadLink(srcPath) || skipOversize(srcPath, cap)) return false;
+      if (isDeadLink(srcPath) || skipOversize(srcPath, cap) || leave.has(join(src, rel))) {
+        return false;
+      }
       const isRoot = !rel.includes(sep);
       if (isRoot && !srcPath.endsWith('.jsonl') && !statSync(srcPath).isDirectory()) {
         item(`skip ${escapeUnsafe(rel)}: extension not in allowlist`);
@@ -243,6 +253,7 @@ export function remapPull(
 
   const dirs = new Map<string, string>();
   const looks = new Map<string, Look>();
+  const linked: string[] = [];
   const known = knownFiles(readManifest(manifestPath()));
   const isGrown = (srcEntry: string, dstEntry: string): boolean => {
     const path = relative(repo, srcEntry).split(sep).join('/');
@@ -283,6 +294,7 @@ export function remapPull(
       // repo-tracked file (defense-in-depth; retain-merge means local-only
       // entries survive, so this backup is a safety net, not the primary guard).
       backupBeforeWrite(dst, ts);
+      linked.push(...ownLinks(dst, src).map((rel) => join(dst, rel)));
       // Retain-merge overlay (never mirror-replace): local-only transcripts,
       // subagents/ dirs, and memory/ files absent from the repo survive the pull.
       overlaySessionDir(src, dst, kept, looks, isGrown);
@@ -292,7 +304,7 @@ export function remapPull(
     isComplete = true;
   } finally {
     // Also after a failure: the projects before it have their files.
-    if (!dryRun) recordPulled(repo, { dirs, looks, kept, isComplete }, opts.missing);
+    if (!dryRun) recordPulled(repo, { dirs, looks, kept, linked, isComplete }, opts.missing);
   }
   return { unmapped, pulled, wouldPull, grownKept: grownKept + kept.length };
 }
@@ -360,8 +372,10 @@ type RemapPushResult = {
   collisions: number;
   pushed: string[];
   wouldPush: string[];
-  /** Absolute local paths that are not sent, as the sync repo has a newer version. */
+  /** Absolute local paths that are not copied: the sync repo has a newer version, or they link to it. */
   withheld?: ReadonlySet<string>;
+  /** Repo paths of what changed in the sync repo through such links (`changedBehind`). */
+  linked?: readonly string[];
   /** Make the new manifest say what really went out (`settleManifest`). */
   settle?: (next: Manifest, rewrites: Rewrites) => void;
   /** Remember what Redact changed when the push stops after it (`recordRedacted`). */
@@ -398,11 +412,12 @@ type RemapPushResult = {
  * Other files only the repo has stay with HEAD's content (another machine may
  * have added them), and are counted in a log line when there is no record.
  * A project dir that is a link or a file refuses a full copy.
+ * A memory folder that links to its own synced copy stays as it is on both sides (`ownLinks`).
  * A `shared/` or `shared/projects/` that is not a real directory refuses the
  * push (`assertPlainProjectsRoot`), in dry runs too.
  *
- * Returns `pushed` (logical names actually copied, wet mode) and `wouldPush`
- * (logical names under `dryRun`) alongside the counts so cmdPush can render a
+ * Returns `pushed` (logical names of projects that were copied, or changed in the
+ * sync repo itself through a link, wet mode) and `wouldPush` (the same under `dryRun`) alongside the counts so cmdPush can render a
  * grouped tree. Both lists leave out a project the size cap leaves nothing to
  * stage. A fully copied project is listed when any file is copied or removed,
  * even if the bytes come out identical (git status decides what commits).
@@ -456,6 +471,8 @@ export function remapPush(
   const theirs = openTheirs(synced, opts.old);
   try {
     const projects: ProjectPush[] = [];
+    const links: string[] = [];
+    const linked: string[] = [];
     const ctx: PushContext = {
       repo,
       map,
@@ -463,7 +480,7 @@ export function remapPush(
       deleted,
       compareWithHead: headReader(repo),
       theirs,
-      copyLocal: copyDirJsonlOnly,
+      copyLocal: (from, to, leave) => copyDirJsonlOnly(from, to, undefined, leave),
     };
     for (const dir of readdirSync(localProjects)) {
       // Ignore staging dirs left by a copy interrupted before its rename swap;
@@ -476,17 +493,23 @@ export function remapPush(
       }
       const localDir = join(localProjects, dir);
       const repoDst = join(repoProjects, logical);
+      const own = ownLinks(localDir, repoDst);
+      links.push(...own.map((rel) => join(localDir, rel)));
+      linked.push(...changedBehind(theirs, `shared/projects/${logical}`, own));
       // With a selection, skip logicals that have no changed or deleted files.
       if (skipForSelection(opts.selection, localDir)) continue;
-      projects.push(planProject(logical, localDir, repoDst, ctx));
+      projects.push(planProject(logical, localDir, repoDst, ctx, own));
     }
+    const edited = linked.map((path) => path.split('/')[2]);
     if (dryRun) {
-      wouldPush.push(...projects.filter((p) => p.wouldStage()).map((p) => p.logical));
+      const staged = projects.filter((p) => p.wouldStage()).map((p) => p.logical);
+      wouldPush.push(...new Set([...staged, ...edited]));
     } else {
       // Created only now, so a refused push leaves no empty shared/projects/ behind.
       mkdirSync(repoProjects, { recursive: true });
       clearStrayCopies(repoProjects, map);
-      pushed.push(...writeProjects(projects, (dst) => backupRepoWrite(dst, ts, repo)));
+      const staged = writeProjects(projects, (dst) => backupRepoWrite(dst, ts, repo));
+      pushed.push(...new Set([...staged, ...edited]));
     }
     reportSessions(projects, deleted === undefined, dryRun);
     const reportReplaced = replacedReporter(repo, projects, dryRun);
@@ -496,9 +519,11 @@ export function remapPush(
       collisions: 0,
       pushed,
       wouldPush,
-      withheld: new Set(
-        projects.flatMap((p) => [...p.judged.keep.keys()].map((rel) => join(p.localDir, rel))),
-      ),
+      withheld: new Set([
+        ...links,
+        ...projects.flatMap((p) => [...p.judged.keep.keys()].map((rel) => join(p.localDir, rel))),
+      ]),
+      linked,
       settle: (next, rewrites) => settleManifest(next, projects, theirs, rewrites),
       recordRedacted: (rewrites, at) => recordRedacted(projects, theirs, rewrites, at),
       reportReplaced,

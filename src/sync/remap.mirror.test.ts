@@ -458,9 +458,9 @@ describe('full re-copy of one project', () => {
           deleted: undefined,
           compareWithHead: headReader(repo),
           theirs: openTheirs(readSynced(repo)),
-          copyLocal: copyDirJsonlOnly,
+          copyLocal: (from: string, to: string) => copyDirJsonlOnly(from, to),
         };
-        expect(() => planProject('p', local, dst, ctx)).toThrow(
+        expect(() => planProject('p', local, dst, ctx, [])).toThrow(
           /has a project named p\.nomad-tmp, the name push uses/,
         );
       },
