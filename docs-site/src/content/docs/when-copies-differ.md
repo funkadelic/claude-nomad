@@ -87,8 +87,9 @@ never sent that version. For each whole skill it removes with such changes, it n
 changed files. If it cannot check a folder for such changes, it says so and gives the backup folder.
 
 Pull also lists every `.claude` file whose content differs from the sync repo before it replaces it,
-if it is still a file there. If you pushed before you pulled, it names the files that another machine
-deleted. Apart from that, it says nothing when it:
+if it is still a file there. If you pushed before you pulled, and another machine deleted a whole
+skill or everything in a project's `.claude`, it names the files it removes. Apart from that, it says
+nothing when it:
 
 - replaces a session or a memory note
 - replaces or removes a file in a skill or a project's `.claude` that you did not change, or whose
