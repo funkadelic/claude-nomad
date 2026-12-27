@@ -97,6 +97,10 @@ describe('a pull and the copies no commit has', () => {
     rows.length = 0;
     remapPull('ts', { dryRun: true, onPreview });
     expect(rows).toEqual(['overwrite']);
+    // `nomad diff` shows what it can.
+    writeFileSync(join(w.repo, '.git', 'HEAD'), 'broken\n');
+    remapPull('ts', { dryRun: true, onPreview });
+    expect(rows).toEqual(['overwrite', 'overwrite']);
   });
 
   it('stops when git cannot say what is in a commit', async () => {
@@ -107,6 +111,18 @@ describe('a pull and the copies no commit has', () => {
     rmSync(join(w.repo, '.git'), { recursive: true, force: true });
     expect(ownCopies(synced, headReader(w.repo))).toEqual([]);
   });
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'also names a file it cannot read in a dry run',
+    async () => {
+      copies({ 'memory/x.md': 'olds\n' });
+      chmodSync(join(local, 'memory', 'x.md'), 0);
+      const { remapPull } = await import('./remap.ts');
+      const rows: RemapPullPreviewEvent['kind'][] = [];
+      remapPull('ts', { dryRun: true, onPreview: (e) => rows.push(e.kind) });
+      expect(rows).toEqual(['overwrite', 'note']);
+    },
+  );
 
   // Git on native Windows may not be allowed to make links.
   describe.skipIf(process.platform === 'win32')('with links here', () => {
@@ -243,22 +259,36 @@ describe('staleCopies', () => {
     expect(() => ask()).toThrow(/^git could not say which files .* are in a commit/);
   });
 
-  it('finds a file whose copy is spelled in another case, where the disk has one name for both', async () => {
-    copies({ 'memory/x.md': null, 'Memory/x.md': 'old\n' });
-    const abs = join(local, X);
-    if (!tmpIgnoresCase) {
-      vi.resetModules();
-      vi.doMock('node:fs', asOneFolder(join(local, 'Memory'), join(local, 'memory')));
-    }
-    try {
-      const { loadSelectionForPush } = await import('../commands/push/selection.ts');
+  describe('names in another case', () => {
+    /** Whether push copies `rel` again though it did not change, with `copy` in the sync repo. */
+    const isCopied = async (rel: string, copy: string, content = 'old\n'): Promise<boolean> => {
+      copies({ 'memory/x.md': null, [copy]: content });
+      const abs = join(local, ...rel.split('/'));
       const old = buildManifest({ [abs]: entry(hashFile(abs), statSync(abs).mtimeMs) }, 'v', 'c');
+      const { loadSelectionForPush } = await import('../commands/push/selection.ts');
       const map = join(w.repo, 'path-map.json');
-      const { selection } = loadSelectionForPush(map, old, 'v', 'c', false);
-      expect(selection!.changed.has(abs)).toBe(true);
-    } finally {
-      vi.doUnmock('node:fs');
-    }
+      return loadSelectionForPush(map, old, 'v', 'c', false).selection!.changed.has(abs);
+    };
+
+    it('finds the file where the disk has one name for both', async () => {
+      if (!tmpIgnoresCase) {
+        vi.resetModules();
+        vi.doMock('node:fs', asOneFolder(join(local, 'Memory'), join(local, 'memory')));
+      }
+      try {
+        expect(await isCopied('memory/x.md', 'Memory/x.md')).toBe(true);
+        expect(await isCopied('memory/x.md', 'Memory/x.md', 'mine\n')).toBe(false);
+      } finally {
+        vi.doUnmock('node:fs');
+      }
+    });
+
+    it.skipIf(tmpIgnoresCase)('takes them for two files elsewhere', async () => {
+      expect(await isCopied('memory/x.md', 'memory/X.md')).toBe(false);
+      here({ 'memory/X.md': 'mine\n', 'memory/a.md': 'mine\n', 'memory/A.md': 'mine\n' });
+      expect(await isCopied('memory/X.md', 'memory/X.md')).toBe(true);
+      expect(await isCopied('memory/x.md', 'memory/x.md')).toBe(true);
+    });
   });
 });
 
