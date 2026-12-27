@@ -21,14 +21,15 @@ when a file changed, or is gone, on one of them.
    `.claude` or a memory note, push first. A pull puts the synced version back, even if no other
    machine changed the file. Also push first if you continued a session on two machines.
 3. **If a pull fails, fix what the message names and pull again.** Until a pull finishes, some files
-   here can be old. Push leaves out files it is not sure about.
+   here can be old. Push then [holds back files it is not sure about](/claude-nomad/commands/#skills-project-claude-and-shared-config),
+   also where the table below says it sends or deletes them.
 
 ## How nomad decides
 
 | Question | How nomad decides | Good to know |
 | -------- | ----------------- | ------------ |
 | Who changed the file? | It remembers the version this machine last had in sync. | Without that record, as after a new install, push can [send an old copy](/claude-nomad/faq/#i-have-local-changes-to-push-and-remote-changes-to-pull-what-order-do-i-run-them-in). It names the newer file it replaced. |
-| Is a missing file really deleted? | Push deletes a file only if this machine had it at its last sync. | If nomad is not sure, or [nothing is left in the folder](/claude-nomad/commands/#when-nothing-is-left-in-a-folder), the file stays in the sync repo. |
+| Is a missing file really deleted? | Push deletes a file only if nomad has a record that this machine had it at its last sync. | Without that record, as after a new install, or if [nothing is left in the folder](/claude-nomad/commands/#when-nothing-is-left-in-a-folder), the file stays in the sync repo. |
 | Was it meant to be shared? | A file that a `.gitignore` hides stays on this machine, also when another machine removes that rule. Files named like a credential, such as `.env`, are never sent. | See [private files](/claude-nomad/commands/#private-files-in-shared-folders) for the exceptions and how to share one. |
 | Is a secret really gone? | Push scans what it sends, and sends nothing if the scan finds a secret. | The scan can miss a secret, and one that was sent before stays in the Git history. [Replace every real secret](/claude-nomad/recovery/) with a new one at its provider. |
 | Is it a real file or a link? | Push sends a link as a link, not the file it leads to. | In `.planning`, push does not send a link that took the place of a synced file, and names it. |
@@ -69,6 +70,9 @@ back.
 More cases:
 
 - **A session only grew here since its last push:** a pull keeps yours.
+- **Another machine deleted a whole skill that you changed here:** push sends the whole skill again. If
+  you pull first, pull removes the skill and names your changes. A skill in `~/.claude/skills` stays if
+  you changed it only after a push that already found it deleted. The next push then sends it again.
 - **You deleted a file and pull before you push:** it comes back, except in shared folders.
 - **You deleted a file that another machine changed:** push keeps the other version, and the next pull
   brings it here. In shared folders on macOS, Linux and WSL2, push and pull stop (4). On native

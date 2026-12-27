@@ -342,9 +342,10 @@ Run `nomad sync`. It pulls first, keeps your local sessions and the `.planning/`
 continued a session that another machine continued too.** The pull half of `sync` replaces those
 with the synced version. Your copy is then only in the backup folder.
 
-**If the same file changed on two machines, the last push wins,** except in shared folders such as
-`commands/`, where nomad can stop and let you choose. Push names the file it replaced and prints a
-command to see the other version. [When copies differ](/claude-nomad/when-copies-differ/) shows what
+**If the same file changed on two machines, the last push wins.** There are two exceptions: a skill can
+be [decided as a whole](/claude-nomad/commands/#skills-project-claude-and-shared-config), and in shared
+folders such as `commands/` nomad can stop and let you choose. When a push replaces a file, it names
+the file and prints a command to see the other version. [When copies differ](/claude-nomad/when-copies-differ/) shows what
 push and pull do for each type of file. To get an older version back, see the end of this answer.
 
 **Watch out for older copies on the first run.** Nomad keeps a record of the version of each file
