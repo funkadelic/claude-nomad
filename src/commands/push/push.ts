@@ -383,8 +383,9 @@ async function pushSteps(
   const ts = freshBackupTs(backup);
   const left = dropHiddenCopies(repo, ts, { dryRun, isPulledFirst: opts.isPulledFirst });
   // Rebase BEFORE any file is copied in (only old private copies are gone by
-  // now): surfaces remote conflicts against the user's committed state, not
-  // against in-flight remapPush copies. Runs under dryRun too so the network round-trip mirrors a real push.
+  // now, and dropLeftCopies removes the rest): surfaces remote conflicts against the user's
+  // committed state, not against in-flight remapPush copies. Runs under dryRun too so the network
+  // round-trip mirrors a real push.
   atEnd.own = withSpinner('Rebasing onto origin', () =>
     rebaseHolding(repo, left, () => rebaseBeforePush(repo, dryRun, ts), true),
   );

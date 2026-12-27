@@ -43,8 +43,8 @@ export const foldCase = (path: string): string =>
       }).join('');
 
 /**
- * A repo path in the form git has. macOS takes both forms of an accent for one name, and can store the
- * one git does not use. Elsewhere they are two files.
+ * A repo path in the form git has, with its default settings on macOS. That takes both forms of an
+ * accent for one name, and can store the one git does not use. Elsewhere they are two files.
  */
 export const inGitForm = (path: string): string =>
   process.platform === 'darwin' ? path.normalize('NFC') : path;

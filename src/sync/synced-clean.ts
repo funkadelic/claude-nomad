@@ -164,7 +164,7 @@ function orStop<T>(repo: string, step: () => T, when: When = 'before'): T {
 /**
  * Remove the copies of private files from the sync repo folder: those a `.gitignore` there hides.
  * Call it right before a rebase, also on a dry run: with another `.gitignore`, a copy looks like any
- * new file. A dry run only names those in `.planning`.
+ * new file. A dry run removes them too, but only names those in `.planning`.
  *
  * @param ts - Backup timestamp, for copies without an identical file on this machine.
  * @param opts.isPulledFirst - The push half of a sync dry run, whose pull half named them already.
