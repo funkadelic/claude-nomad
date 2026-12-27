@@ -80,7 +80,7 @@ export function memoryFileFromFinding(f: Finding): { logical: string; relPath: s
  * @param f The gitleaks finding.
  * @returns true when the path is under a project-level `memory/` directory.
  */
-export function isMemoryFindingPath(f: Finding): boolean {
+export function isMemoryFindingPath(f: Pick<Finding, 'File'>): boolean {
   return MEMORY_DIR_PATH.test(f.File);
 }
 

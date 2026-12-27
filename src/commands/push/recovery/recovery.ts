@@ -33,6 +33,7 @@ import {
   collectActions,
   dispatchActions,
   findingKey,
+  onlyDropped,
 } from './actions.ts';
 import { noteScanned } from './allow-gate.ts';
 import { redactBlocker } from './by-hand.ts';
@@ -353,9 +354,10 @@ async function recoverFromLeak(
       });
     }
 
-    // Before any choice is carried out: a dropped session is not in the push any more.
+    // Before any choice is carried out: nothing can be looked up in what a Drop takes out.
     const toRedact = current.findings.filter((f) => actions.get(findingKey(f)) === 'redact');
-    assertNoHiddenCopies(toRedact, current.findings, map, look);
+    const dropped = onlyDropped(current.findings, actions);
+    assertNoHiddenCopies(toRedact, current.findings, map, look, dropped);
     const opts = { ts, map, nowMs, repo, scan, rewrites, changedFiles };
     dispatchActions(current.findings, actions, opts);
     current = restageAndScan(scanVerdict, repo);

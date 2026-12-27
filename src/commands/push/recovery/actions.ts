@@ -291,6 +291,26 @@ function dispatchOne(f: Finding, ctx: DispatchCtx): void {
 }
 
 /**
+ * The sessions that `dispatchActions` drops without redacting them first.
+ *
+ * @param findings Full findings list from the current verdict.
+ * @param actions The action map returned by `collectActions`.
+ */
+export function onlyDropped(
+  findings: readonly Finding[],
+  actions: ReadonlyMap<string, FindingAction>,
+): Set<string> {
+  const first = new Map<string, FindingAction>();
+  for (const f of findings) {
+    const sid = sessionIdFromFinding(f);
+    const action = actions.get(findingKey(f));
+    if (sid === null || first.has(sid)) continue;
+    if (action === 'drop' || action === 'redact') first.set(sid, action);
+  }
+  return new Set([...first].flatMap(([sid, action]) => (action === 'drop' ? [sid] : [])));
+}
+
+/**
  * Dispatch all non-skip actions from the triage map against local state.
  * Redacted sessions are de-duplicated: the first finding for a given session
  * triggers the in-place rewrite; subsequent findings for the same session are
