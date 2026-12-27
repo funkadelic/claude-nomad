@@ -268,7 +268,10 @@ it('says once that it cannot tell when the sync repo cannot be read', async () =
   expect(named()).toEqual([]);
 });
 
-it('does not call a file removed or replaced when it cannot be read after the copy', async () => {
+it.each([
+  { what: 'its folder', call: 'lstatSync' as const },
+  { what: 'the file', call: 'readFileSync' as const },
+])('does not call a file replaced when $what cannot be read after the copy', async ({ call }) => {
   applyFiles(join(skills, 'x'), { 'a.md': 'mine\n', 'b.md': 'mine\n' });
   const [target, closed] = [skills, join(skills, 'x', 'a.md')];
   vi.doMock('node:fs', async (importOriginal) => {
@@ -278,13 +281,14 @@ it('does not call a file removed or replaced when it cannot be read after the co
       actual.cpSync(...args);
       isCopied ||= args[1] === target;
     };
-    const lstatSync = (...args: Parameters<typeof actual.lstatSync>): unknown => {
+    const read = actual[call] as (...args: unknown[]) => unknown;
+    const failing = (...args: unknown[]): unknown => {
       if (isCopied && args[0] === closed) {
         throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });
       }
-      return actual.lstatSync(...args);
+      return read(...args);
     };
-    return { ...actual, cpSync, lstatSync };
+    return { ...actual, cpSync, [call]: failing };
   });
   await pull();
   expect(named()).toEqual(['home/.claude/skills/x/b.md']);
