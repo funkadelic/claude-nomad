@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -98,8 +98,9 @@ describe.skipIf(!canPush)('a file that a stopped push left staged and that is pr
   describe('with a rule in a memory folder', () => {
     const MEMORY = 'shared/projects/p/memory';
     const FILE = `${MEMORY}/late.md`;
+    const sessions = (): string => join(a.claudeHome, 'projects', encodePath(projOf(a)));
     const mine = (files: Record<string, string | null>): void =>
-      applyFiles(join(a.claudeHome, 'projects', encodePath(projOf(a)), 'memory'), files);
+      applyFiles(join(sessions(), 'memory'), files);
     const now = (path: string): string => gitOut(['show', `main:${path}`], origin);
 
     beforeEach(() => {
@@ -124,6 +125,31 @@ describe.skipIf(!canPush)('a file that a stopped push left staged and that is pr
         'now',
         '*.log\nlate.md',
       ]);
+    });
+
+    it.each([
+      ['push', 'x\n'],
+      ['pull', 'x\n'],
+      ['sync', 'x\n'],
+      ['push', 'staged by hand\n'],
+    ])('is not deleted where the folder links to the sync repo: %s first, %j', (cmd, text) => {
+      const [local, copy] = [join(sessions(), 'memory'), join(a.repo, MEMORY)];
+      rmSync(local, { recursive: true });
+      symlinkSync(copy, local, 'junction');
+      mine({ 'late.md': 'x\n', 'new.md': TOKEN });
+      nomad(a, ['push'], 5);
+      expect(gitOut(['ls-files', '--', FILE], a.repo)).toBe(FILE);
+      // Through the link, this is the file in the sync repo, and there is no other one.
+      mine({ '.gitignore': 'late.md\n', 'late.md': text, 'new.md': 'now\n' });
+      g(['add', '-f', FILE], a.repo);
+      const read = (): string => readFileSync(join(local, 'late.md'), 'utf8');
+      nomad(a, [cmd, '--dry-run']);
+      expect([read(), gitOut(['ls-files', '--', FILE], a.repo)]).toEqual([text, FILE]);
+      const said = nomad(a, [cmd]);
+      expect([read(), gitOut(['ls-files', '--', FILE], a.repo)]).toEqual([text, '']);
+      expect(said.includes(`took 1 file ${TOOK}: ${FILE}`)).toBe(text !== 'x\n');
+      nomad(a, ['push']);
+      expect([read(), sent(FILE), now(`${MEMORY}/new.md`)]).toEqual([text, '', 'now']);
     });
 
     it('is saved when the user staged it, and can be shared as the message says', () => {
