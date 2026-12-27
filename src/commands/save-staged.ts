@@ -5,10 +5,20 @@
  * remembers those versions.
  */
 
-import { lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, sep } from 'node:path';
 
+import { backupBase } from '../core/config.ts';
+import { freshBackupTs } from '../core/utils.fs.ts';
 import { gitCaptureRaw } from '../core/utils.ts';
 import { bytes, commitsOf, gitPath, listBytes, LONG_PATHS, textOf } from './repo-names.ts';
 
@@ -116,8 +126,15 @@ function stagedOnly(repo: string, trees: string[], env: NodeJS.ProcessEnv): Set<
 /**
  * Write those of the `found` versions that need a copy to the new folder `copies`, as git would
  * write them in the repo.
+ *
+ * @param trees - See {@link saveStaged}. When not set, each version gets a copy, also one on disk.
  */
-function saveEntries(repo: string, copies: string, trees: string[], found: string[]): SavedFiles[] {
+function saveEntries(
+  repo: string,
+  copies: string,
+  trees: string[] | undefined,
+  found: string[],
+): SavedFiles[] {
   if (found.length === 0) return [];
   const tmp = mkdtempSync(join(tmpdir(), 'nomad-index-'));
   try {
@@ -127,8 +144,8 @@ function saveEntries(repo: string, copies: string, trees: string[], found: strin
     const lines = bytes(found.map((entry) => `${entry}\0`).join(''));
     const fill = ['-c', 'core.ignoreStat=false', 'update-index', '-z', '--index-info'];
     gitCaptureRaw(fill, repo, env, lines);
-    const needed = stagedOnly(repo, trees, env);
-    const entries = found.filter((entry) => needed.has(nameOf(entry)));
+    const needed = trees && stagedOnly(repo, trees, env);
+    const entries = found.filter((entry) => needed?.has(nameOf(entry)) !== false);
     if (entries.length === 0) return [];
     const paths = entries.map((entry) => textOf(nameOf(entry)));
     mkdirSync(dirname(copies), { recursive: true });
@@ -145,6 +162,30 @@ function saveEntries(repo: string, copies: string, trees: string[], found: strin
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
+}
+
+/** The backup folder name `ts`, or a new one if this run saved files of the sync repo there already. */
+export function unusedStamp(ts: string): string {
+  const isUsed = ['repo', ...STAGED_FOLDERS].some((name) =>
+    existsSync(join(backupBase(), ts, name)),
+  );
+  return isUsed ? freshBackupTs(backupBase()) : ts;
+}
+
+/**
+ * Those of the staged `paths` that nomad did not stage, `git add -N` ones too, which have no version.
+ *
+ * @param root - Backup folder of this run for their staged versions. When not set, nothing is saved.
+ * @throws When git cannot list or write one.
+ */
+export function saveByHand(repo: string, paths: string[], root?: string): string[] {
+  const [asked, own] = [new Set(paths), ownEntries(repo)];
+  const pathIn = (entry: string): string => bytes(nameOf(entry)).toString();
+  const found = entriesOf(repo, ['--cached']).filter((entry) => asked.has(pathIn(entry)));
+  const byHand = found.filter((entry) => !own.has(entry));
+  if (root !== undefined) saveEntries(repo, join(root, STAGED_FOLDERS[0]), undefined, byHand);
+  const nomads = new Set(found.filter((entry) => own.has(entry)).map(pathIn));
+  return paths.filter((path) => !nomads.has(path));
 }
 
 /**

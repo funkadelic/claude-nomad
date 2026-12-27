@@ -95,7 +95,7 @@ const isBeside = (rule: string, rel: string): boolean =>
  *
  * @param isPreview - Remove and save nothing.
  */
-function cleanFolder(
+export function cleanFolder(
   repo: string,
   folder: string,
   found: string[],

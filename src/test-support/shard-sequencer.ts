@@ -26,6 +26,7 @@ export const MINUTES: Record<string, number> = {
   'src/sync/synced-private.test.ts': 3.2,
   'src/integration/keeps-staged-versions.test.ts': 2.7,
   'src/integration/push-keeps-lost-files.test.ts': 2.7,
+  'src/integration/push-drops-staged-private-files.test.ts': 2.5,
   'src/sync/synced-commits.test.ts': 2.5,
   'src/sync/links.mirror.stale.test.ts': 2.4,
   'src/sync/extras/replaced.test.ts': 2.3,
@@ -46,6 +47,7 @@ export const MINUTES: Record<string, number> = {
   'src/commands/push/gitleaks-beta-header.test.ts': 0.9,
   'src/commands/push/recovery/extras.test.ts': 0.9,
   'src/integration/first-push.test.ts': 0.8,
+  'src/commands/private-staged.test.ts': 0.8,
   'src/integration/push-saves-hand-edits.test.ts': 0.8,
 };
 /** Average of all other files. */

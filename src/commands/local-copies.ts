@@ -137,7 +137,7 @@ function filesBelow(base: string, from: string, skip: (rel: string) => boolean):
 }
 
 /** The folders push copies from this machine, or those known without a usable path-map.json. */
-function copiedRoots(repo: string): {
+export function copiedRoots(repo: string): {
   roots: SyncedRoot[];
   sessions: SyncedRoot[];
   problem?: string;
@@ -280,7 +280,7 @@ export const isRule = (path: string): boolean => /(^|\/)\.gitignore$/.test(path)
 export const COPIED_WHOLE = /^shared\/(projects\/|extras\/[^/]+\/\.planning\/)/;
 
 /** `rulesOnDisk`, but stops at a file that is there and cannot be read: it may hide private files. */
-function rulesHere(abs: string): Buffer | undefined {
+export function rulesHere(abs: string): Buffer | undefined {
   const text = rulesOnDisk(abs);
   if (text === undefined && lstatSync(abs, { throwIfNoEntry: false })?.isFile()) {
     die(

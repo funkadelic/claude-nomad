@@ -28,6 +28,7 @@ import { assertPushTarget } from './push-target.ts';
 import { dropHiddenCopies, dropLeftCopies } from '../../sync/synced-clean.ts';
 import { recordSynced } from '../../sync/synced-record.ts';
 import { assertNotWedged, probeGitleaks, rebaseBeforePush } from './checks.ts';
+import { dropPrivateStaged } from '../private-staged.ts';
 import { savingStaged } from '../save-replaced.ts';
 import { remapPush } from '../../sync/remap.ts';
 import { shQuotePrintable } from '../../sync/resume.ts';
@@ -390,6 +391,7 @@ async function pushSteps(
     rebaseHolding(repo, left, () => rebaseBeforePush(repo, dryRun, ts), true),
   );
   dropLeftCopies(repo, [...left, ...heldPlanning(repo, dryRun)], ts);
+  dropPrivateStaged(repo, ts, opts);
   // Before the copies below, so that only what the user staged can differ from the file on disk.
   atEnd.report = savingStaged(repo, ts, dryRun);
   // What the other machines have, and what was last in sync here. After the rebase, so it is
