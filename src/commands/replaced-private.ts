@@ -4,7 +4,7 @@
  */
 
 import { lstatSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, isAbsolute, join } from 'node:path';
 
 import { manifestPath } from '../core/config.ts';
 import { lexists } from '../core/fs-presence.ts';
@@ -88,7 +88,8 @@ export function replacedPrivate(repo: string, files: LocalFile[], ref: string): 
   const record = knownFiles(readManifest(manifestPath()));
   return found.flatMap(({ file, place }, i) => {
     const rule = hiding.get(file.path);
-    if (rule !== undefined) return [{ file, place, rules: [hereOf(rule)] }];
+    // Not the user's own ignore file outside the repo: that also hides a `.DS_Store`.
+    if (rule !== undefined && !isAbsolute(rule)) return [{ file, place, rules: [hereOf(rule)] }];
     const missing = foldersOf(file.path)
       .filter((dir) => `${dir}/`.startsWith(`${folders[i]}/`))
       .map((dir) => ({ path: `${dir}/.gitignore`, abs: join(above(file, dir), '.gitignore') }))

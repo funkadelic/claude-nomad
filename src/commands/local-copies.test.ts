@@ -297,6 +297,8 @@ describe('private files in a memory folder that another machine replaced', () =>
   it('goes by the rules here, and by one above that only the sync repo has', async () => {
     replace({}, { z: 'file\n', '.gitignore': 'b.md\n' }, { [`${PROJECT}/.gitignore`]: 'top.md\n' });
     here({ ...files, 'z/top.md': 'x\n', 'z/c.md': 'x\n', 'z/.gitignore': 'a.md\n' });
+    // The user's own ignore file does not count: it is about files like `.DS_Store`.
+    applyFiles(w.repo, { '.git/info/exclude': 'c.md\n' });
     applyFiles(w.proj, { '.planning/.gitignore': '*\n', '.planning/z/a.md': 'x\n' });
     w.upstream({ [`${EXTRAS}/.planning/z`]: 'file\n', [`${EXTRAS}/.planning/.gitignore`]: '*\n' });
     w.rebase();
