@@ -298,7 +298,7 @@ describe('private files in a memory folder that another machine replaced', () =>
     replace({}, { z: 'file\n', '.gitignore': 'b.md\n' }, { [`${PROJECT}/.gitignore`]: 'top.md\n' });
     here({ ...files, 'z/top.md': 'x\n', 'z/c.md': 'x\n', 'z/.gitignore': 'a.md\n' });
     applyFiles(w.proj, { '.planning/.gitignore': '*\n', '.planning/z/a.md': 'x\n' });
-    w.upstream({ [`${EXTRAS}/.planning/z`]: 'file\n' });
+    w.upstream({ [`${EXTRAS}/.planning/z`]: 'file\n', [`${EXTRAS}/.planning/.gitignore`]: '*\n' });
     w.rebase();
     expect(await found()).toEqual({
       'z: z/a.md': ['z/.gitignore'],
@@ -325,6 +325,15 @@ describe('private files in a memory folder that another machine replaced', () =>
       'z: z/s/n/a.md': ['z/s/.gitignore'],
       'y: y/a.md': ['y/.gitignore'],
     });
+    // The way out differs, so a replaced folder comes first.
+    w.upstream({ [`${M}/y`]: null, [`${M}/y/.gitignore/k`]: 'k\n' });
+    w.rebase();
+    expect(Object.keys(await found())).toContain('y/.gitignore: y/a.md');
+    const { stopAtReplaced } = await import('./replaced-private.ts');
+    expect(() => stopAtReplaced(w.repo, 'HEAD')).toThrow(`in place of ${M}/z in the sync repo`);
+    // An empty one shares the files. One that hides only itself has nothing private.
+    here({ 'z/s/.gitignore': '', 'y/.gitignore': '.gitignore\n' });
+    expect(await found()).toEqual({});
   });
 
   it('counts a rule that only the push record has', async () => {
@@ -371,7 +380,8 @@ describe('private files in a memory folder that another machine replaced', () =>
     // As git on native Windows does it.
     g(['config', 'core.symlinks', 'false'], w.repo);
     w.rebase();
-    here({ ...files, 'z/n.md': 'edit\n', 'y/a.md': 'x\n' });
+    // Git goes by no rule for `z/n.md`, which is in a commit.
+    here({ ...files, '.gitignore': 'n.md\n', 'z/n.md': 'edit\n', 'y/a.md': 'x\n' });
     expect(await found()).toEqual({
       'z/.gitignore: z/a.md': ['z/.gitignore'],
       'z/.gitignore: z/s/a.md': ['z/.gitignore'],
