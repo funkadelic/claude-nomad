@@ -11,6 +11,7 @@ import {
   rmSync,
   statSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -252,6 +253,23 @@ describe('staleCopies', () => {
     const map = join(w.repo, 'path-map.json');
     // With no recorded file left, none counts as deleted.
     expect(loadSelectionForPush(map, old, 'v', 'c', false)).toMatchObject({ deleted: [], lost: 1 });
+  });
+
+  it('does not take a missing `.gitignore` for deleted, but sends one that is back', async () => {
+    const { loadSelectionForPush } = await import('../commands/push/selection.ts');
+    const map = join(w.repo, 'path-map.json');
+    here({ 'memory/.gitignore': 'x.md\n' });
+    const [rule, file] = ['.gitignore', 'x.md'].map((name) => join(local, 'memory', name));
+    const { newManifest } = loadSelectionForPush(map, null, 'v', 'c', false);
+    here({ 'memory/.gitignore': null });
+    const next = loadSelectionForPush(map, newManifest, 'v', 'c', false);
+    expect(next.deleted).toEqual([]);
+    expect(Object.keys(next.newManifest.files)).toEqual(expect.arrayContaining([rule, file]));
+    here({ 'memory/.gitignore': 'x.md\n' });
+    const { mtime } = newManifest.files[rule];
+    utimesSync(rule, new Date(mtime), new Date(mtime));
+    const { selection } = loadSelectionForPush(map, next.newManifest, 'v', 'c', false);
+    expect(selection!.changed.has(rule)).toBe(true);
   });
 
   it('stops when git cannot tell', () => {

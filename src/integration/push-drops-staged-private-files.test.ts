@@ -175,12 +175,12 @@ describe.skipIf(!canPush)('a file that a stopped push left staged and that is pr
       expect(sent(FILE)).toContain('+mine');
     });
 
-    it('is sent, scanned first and not named, when the user deleted the rule here', () => {
+    it('is sent, scanned first and not named, when the user emptied the rule here', () => {
       mine({ '.gitignore': 'late.md\n' });
       nomad(a, ['push']);
       applyFiles(a.repo, { [FILE]: 'mine\n' });
       g(['add', '-f', FILE], a.repo);
-      mine({ '.gitignore': null, 'late.md': TOKEN });
+      mine({ '.gitignore': '', 'late.md': TOKEN });
       expect(nomad(a, ['push', '--dry-run'], 5)).not.toContain(TOOK);
       mine({ 'late.md': 'mine\n' });
       expect(nomad(a, ['push'])).not.toContain(TOOK);

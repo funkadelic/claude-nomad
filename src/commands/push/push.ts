@@ -29,6 +29,7 @@ import { dropHiddenCopies, dropLeftCopies } from '../../sync/synced-clean.ts';
 import { recordSynced } from '../../sync/synced-record.ts';
 import { assertNotWedged, probeGitleaks, rebaseBeforePush } from './checks.ts';
 import { dropPrivateFirst, dropPrivateLast } from '../private-staged.ts';
+import { reportUnsent } from '../private-unsent.ts';
 import { savingStaged } from '../save-replaced.ts';
 import { remapPush } from '../../sync/remap.ts';
 import { shQuotePrintable } from '../../sync/resume.ts';
@@ -447,7 +448,9 @@ async function pushSteps(
     // Last, as these copies follow what the steps above left in shared/.
     updateHomeCopies(map, synced, ts);
   });
-  const taken = dropPrivateLast(repo, ts, opts, first, { ...remap, selection });
+  const would = { ...remap, selection };
+  const last = dropPrivateLast(repo, ts, opts, first, would);
+  const unsent = reportUnsent(repo, would, opts);
   const st: PushState = { dryRun, remap, extras, globalConfig: [] };
   guardGitlinks(repo);
   // Untrimmed: `sh` would .trim() the leading status-space and shift parsePorcelainZ's offsets.
@@ -459,7 +462,7 @@ async function pushSteps(
   // lets the existing allow-list accept them while keeping the gate order.
   const found = readPushStatus(repo);
   const { status } = found;
-  settleHeld(repo, found, atEnd.own, newManifest, dryRun);
+  settleHeld(repo, found, [...atEnd.own, ...unsent.files], newManifest, dryRun);
   // REAL-PUSH-ONLY early return: a dry-run copies nothing into shared/, so an
   // empty status is the normal headline case (clean repo, new mapped
   // sessions) and must still reach the dry-run preview below.
@@ -480,7 +483,7 @@ async function pushSteps(
       synced,
       withheld: remap.withheld,
       linked: remap.linked,
-      taken,
+      taken: new Set([...last, ...unsent.paths]),
     });
   // A dry-run with no map cannot enforce nor scan: render the no-scan tree and
   // return without dying. A real push with a non-empty status still dies.

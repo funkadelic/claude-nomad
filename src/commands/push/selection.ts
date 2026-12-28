@@ -16,7 +16,7 @@ import {
 } from './manifest.ts';
 import { encodePath, readPathMap } from '../../core/utils.json.ts';
 import { warn } from '../../core/utils.ts';
-import { isBehind, isOneFile, looseKey } from '../../sync/remap.head.ts';
+import { isBehind, isIgnoreFile, isOneFile, looseKey } from '../../sync/remap.head.ts';
 import { ownLinks } from '../../sync/remap.linked.ts';
 import { staleCopies } from '../../sync/remap.own.ts';
 import { linkToSend } from '../../sync/remap.selective.ts';
@@ -136,7 +136,8 @@ function twinKeys(dirs: Map<string, string>): Set<string> {
  * @returns `{ selection, deleted, newManifest, isLinked }` ready for remapPush and
  *   writeManifest. `isLinked` tells the files behind a link to their own synced copy.
  *   `deleted` lists the paths `old` has and this machine no
- *   longer has, full rescan or not, but for those files and one only spelled in another case now;
+ *   longer has, full rescan or not, but for those files, one only spelled in another case now, and each
+ *   `.gitignore`;
  *   `undefined` when there is no `old`. When none of the recorded
  *   files is left in any project, `deleted` is empty and `lost` counts them: something other than
  *   the user may have removed them.
@@ -157,9 +158,13 @@ function computePushSelection(
   const { current, dirs, dead, linked } = buildCurrentMap(map);
   /** Whether the file is the synced copy itself. It gets no entry, so it never counts as deleted here. */
   const isLinked = (key: string): boolean => isBehind(key, linked);
-  /** Whether a dead link hides the file, so nobody can tell if it was deleted. */
-  const isHidden = (key: string): boolean =>
-    !(key in current) && dead.some((link) => key === link || key.startsWith(`${link}${sep}`));
+  /**
+   * Whether nobody can tell if a missing file was deleted: a dead link hides it, or it is a
+   * `.gitignore`, which can be lost with its folder. Its files would be sent if that counted as deleted.
+   */
+  const isUnclear = (key: string): boolean =>
+    !(key in current) &&
+    (isIgnoreFile(key) || dead.some((link) => key === link || key.startsWith(`${link}${sep}`)));
   let twins: Set<string> | undefined;
   const loose = new Map(Object.keys(current).map((key) => [looseKey(key), key]));
   /** Whether the file is still here with another spelling, as a pull leaves it on a disk that ignores case. */
@@ -198,7 +203,7 @@ function computePushSelection(
   // Without a scanner version, only pulls wrote it.
   const gone = old?.scannerVersion
     ? Object.keys(old.files).filter(
-        (k) => !(k in current) && !isHidden(k) && !isRespelled(k) && !isLinked(k),
+        (k) => !(k in current) && !isUnclear(k) && !isRespelled(k) && !isLinked(k),
       )
     : undefined;
   const isAnyLeft = Object.keys(known).some((k) => k in current || isLinked(k));
@@ -214,8 +219,10 @@ function computePushSelection(
   }
   // Each stays in its own list: deleting a file that was only pulled must not delete it elsewhere.
   const pulled: Record<string, ManifestEntry> = {};
-  for (const key of Object.keys(known).filter(isHidden)) {
-    (Object.hasOwn(old!.files, key) ? files : pulled)[key] = known[key];
+  for (const key of Object.keys(known).filter(isUnclear)) {
+    // Another machine can remove a `.gitignore` meanwhile, so one with the same text has to go out again.
+    const entry = isIgnoreFile(key) ? { ...known[key], size: -1 } : known[key];
+    (Object.hasOwn(old!.files, key) ? files : pulled)[key] = entry;
   }
   // A full rescan returns NO selection so remapPush and the dry-run preview copy
   // every project in full; `deleted` then says which repo files may go.

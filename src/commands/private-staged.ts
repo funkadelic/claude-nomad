@@ -32,7 +32,7 @@ function stagedNew(repo: string): Map<string, string[]> {
 }
 
 /** Where a repo path is on this machine, `''` for one that push copies from nowhere. */
-function placeOf({ roots, sessions }: ReturnType<typeof copiedRoots>, path: string): string {
+export function placeOf({ roots, sessions }: ReturnType<typeof copiedRoots>, path: string): string {
   const isIn = (root: SyncedRoot): boolean => path.startsWith(`${root.repo}/`);
   const root = roots.find(isIn);
   if (root !== undefined) return join(root.local, relOf(root, path));
@@ -46,15 +46,15 @@ function placeOf({ roots, sessions }: ReturnType<typeof copiedRoots>, path: stri
 type RulesAt = (repo: string, path: string, here: string) => Buffer | undefined;
 
 /** Those in the sync repo folder. Once push has copied, `git add` goes by them for the next commit. */
-const rulesInRepo: RulesAt = (repo, path) => rulesOnDisk(join(repo, path));
+export const rulesInRepo: RulesAt = (repo, path) => rulesOnDisk(join(repo, path));
 
 /** Those a pull leaves here: the ones here, and those only the sync repo has. */
 const rulesForPull: RulesAt = (repo, path, here) =>
   lexists(here) ? rulesHere(here) : rulesOnDisk(join(repo, path));
 
 /**
- * Those here, before push copies. One that is only in the sync repo counts later: the user can have
- * deleted it here to share a file. In `.planning`, push does not delete it there.
+ * Those here, before push copies. One that is only in the sync repo counts later: outside session
+ * folders, the user can have deleted it here to share a file. In `.planning`, push does not delete it there.
  */
 const rulesBeforeCopy: RulesAt = (repo, path, here) => {
   const isDeletable = here !== '' && !/^shared\/extras\/[^/]+\/\.planning\//.test(path);
@@ -62,23 +62,20 @@ const rulesBeforeCopy: RulesAt = (repo, path, here) => {
 };
 
 /** What push would do with the session files, by local path. Without a `selection`, it copies all. */
-type WouldCopy = {
+export type WouldCopy = {
   selection?: { changed: ReadonlySet<string> };
   /** Not copied, as the sync repo has a newer version. */
   withheld?: ReadonlySet<string>;
-  /** Deleted in the sync repo. */
-  removed?: ReadonlySet<string>;
 };
 
 /**
  * `rulesInRepo` for a dry run, which copies nothing. Outside session folders, push itself leaves out
  * what a new rule of another machine hides.
  */
-const rulesOnceCopied =
-  ({ selection, withheld, removed }: WouldCopy): RulesAt =>
+export const rulesOnceCopied =
+  ({ selection, withheld }: WouldCopy): RulesAt =>
   (repo, path, here) => {
     if (!path.startsWith('shared/projects/')) return rulesBeforeCopy(repo, path, here);
-    if (removed?.has(here)) return undefined;
     const isCopied = selection?.changed.has(here) !== false && withheld?.has(here) !== true;
     return (isCopied ? rulesForPull : rulesInRepo)(repo, path, here);
   };
@@ -208,7 +205,7 @@ function report(names: string[], dryRun: boolean, root: string, isTheirs: boolea
   warn(
     dryRun
       ? `would take ${which}, and first save the versions that are not on this machine: ${list}`
-      : `took ${which}: ${list}.${copies} To share one, ${edit} (in \`.planning\`, deleting the .gitignore is not enough), make sure the file is in your project or in ~/.claude and not only in the sync repo, then push`,
+      : `took ${which}: ${list}.${copies} To share one, ${edit} (in \`.planning\` and session folders, deleting the .gitignore is not enough), make sure the file is in your project or in ~/.claude and not only in the sync repo, then push`,
   );
 }
 

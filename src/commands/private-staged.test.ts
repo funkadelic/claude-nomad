@@ -62,16 +62,16 @@ const runFirst = async (
 ];
 /** What it does after that, for a dry run with what it would have copied. */
 const runLast = async (
-  would?: { changed?: string[]; withheld?: string[]; removed?: string[] },
+  would?: { changed?: string[]; withheld?: string[] },
   known: string[] = [],
 ): Promise<string[]> => {
   const { dropPrivateLast } = await import('./private-staged.ts');
-  const [changed, withheld, removed] = [would?.changed, would?.withheld, would?.removed].map(
+  const [changed, withheld] = [would?.changed, would?.withheld].map(
     (paths) => paths && new Set(paths),
   );
   const selection = changed && { changed };
   const opts = { dryRun: would !== undefined };
-  return [...dropPrivateLast(w.repo, 'ts', opts, new Set(known), { selection, withheld, removed })];
+  return [...dropPrivateLast(w.repo, 'ts', opts, new Set(known), { selection, withheld })];
 };
 /** Stage `files` as a push does, which nomad remembers as its own. */
 const stagedByNomad = async (folder: string, files: Files): Promise<void> => {
@@ -330,7 +330,7 @@ describe('a rule that push finds in the sync repo', () => {
     expect(saved()).toEqual({ 'repo-staged/projects/p/memory/n.md': 'x\n' });
   });
 
-  it('is told in a dry run from one that push would send, leave or delete', async () => {
+  it('is told in a dry run from one that push would send or leave', async () => {
     await stagedByNomad(MEMORY, { 'n.md': 'x\n' });
     theirRule();
     const rule = local('.gitignore');
@@ -339,7 +339,6 @@ describe('a rule that push finds in the sync repo', () => {
     expect(await runLast({ changed: [rule], withheld: [rule] })).toEqual([FILE]);
     here(MEMORY, { '.gitignore': null });
     expect(await runLast({ changed: [] })).toEqual([FILE]);
-    expect(await runLast({ changed: [], removed: [rule] })).toEqual([]);
   });
 
   it.each([[CLAUDE], [SKILL], [MEMORY]])('does not count before that in %s', async (folder) => {
