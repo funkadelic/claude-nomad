@@ -1,5 +1,39 @@
 # Changelog
 
+## [0.71.2](https://github.com/funkadelic/claude-nomad/compare/v0.71.1...v0.71.2) (2026-12-27)
+
+### What's new
+
+This release fixes several cases where nomad could send a private file or put an older copy over your edits. Most of them are edge cases you may never have run into. Run `nomad update` on all your machines anyway, because a private file that was sent once stays in the Git history of your sync repo.
+
+There have been several releases in the past week, and they mostly closed cases like these.
+
+**More likely to come up**
+
+* If you change a file in your skills or a project's `.claude` and pull before you push, `nomad pull` and `nomad sync` now name the files they replaced or removed. The message says where the copies are.
+* If a push stops, for example on a secret, the next pull no longer puts an older copy over a session or memory file that was never synced before. Lines added to an open session since then stay, and so does your fix if you removed a secret.
+* If a push stops and you then hide one of its new files with a `.gitignore`, the next push no longer sends that file. This also works if you deleted the file, or if the rule came from another machine.
+
+**Edge cases**
+
+* If you keep memory files private with a `.gitignore`, `nomad pull` and `nomad sync` no longer put an older copy over your edits. An edited `.gitignore` in a memory folder is still replaced by its older copy.
+* If you staged a file in the sync repo yourself and a `.gitignore` hides it by now, nomad saves your version to the backup folder, names it and doesn't send it.
+* If a push is killed while it removes a private file together with its `.gitignore`, a later push no longer sends that file.
+* `nomad push` no longer empties a project's memory folder when that folder is a link to its own copy in the sync repo.
+* A few rare cases are still open. If a project's memory folder gets lost, run `nomad pull` before `nomad push`, so that its `.gitignore` comes back first.
+
+### Fixed
+
+* **pull:** keep an edited private memory file over its older copy ([#868](https://github.com/funkadelic/claude-nomad/issues/868)) ([787ad41](https://github.com/funkadelic/claude-nomad/commit/787ad41cbfb4b50bb77b204ebbb3f674a6e5e41f))
+* **pull:** name edited skill and .claude files that a pull removes or replaces ([#867](https://github.com/funkadelic/claude-nomad/issues/867)) ([86d6cae](https://github.com/funkadelic/claude-nomad/commit/86d6cae1fa521970f2e97bdd340ac6bff30f5e63))
+* **push:** do not send files a stopped push left staged once they are private ([#866](https://github.com/funkadelic/claude-nomad/issues/866)) ([38c860d](https://github.com/funkadelic/claude-nomad/commit/38c860d957d7e750153ac39f753b306c0bf892d9))
+* **push:** keep a memory folder that links to its own synced copy ([#865](https://github.com/funkadelic/claude-nomad/issues/865)) ([cf1407e](https://github.com/funkadelic/claude-nomad/commit/cf1407e604a96ce2234daa5fbd04838d33106f47))
+
+
+### Changed
+
+* run the tests on macOS ([#863](https://github.com/funkadelic/claude-nomad/issues/863)) ([7512e18](https://github.com/funkadelic/claude-nomad/commit/7512e185c9defaeab132c6d8d67717595d719510))
+
 ## [0.71.1](https://github.com/funkadelic/claude-nomad/compare/v0.71.0...v0.71.1) (2026-12-27)
 
 ### What's new
