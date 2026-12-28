@@ -272,6 +272,13 @@ them, also with `--dry-run`, and first save and name those without an identical 
 that was synced before stays in the Git history. To find such files, run
 `git ls-files -ci --exclude-standard` in the sync repo. If one holds a secret, replace that secret.
 
+A push of version 0.71.2 or older that was stopped could leave a temporary file such as
+`x.md.tmp.4711` in a session folder of the sync repo. Push and pull save, remove and name those. If
+a push already committed one but could not send it, the next push takes that commit back and makes a
+new one. It does not if someone else made a commit after it: push then warns, and sends the text. If
+an older version already pulled one into the session folder on this machine, nomad cannot tell it
+from a file of yours, and sends it: delete it there.
+
 **Push never sends part of a skill.** When you and another machine both changed the same skill:
 
 - If neither of you removed a file, both changes are kept.

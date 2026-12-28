@@ -33,17 +33,27 @@ export function blobsEver(
   return readBlobs(repo, range, specs);
 }
 
+/** Start of a `git log`. The user's git config must not add to its output or leave something out. */
+const LOG = [
+  ...['showSignature=false', 'showRoot=true', 'diffMerges=separate', 'follow=false'].flatMap(
+    (setting) => ['-c', `log.${setting}`],
+  ),
+  'log',
+  '-m',
+  '--no-renames',
+  '--no-color',
+  // Not `none`, which gives the character set of the system, as on native Windows.
+  '--encoding=UTF-8',
+];
+
 /** `blobsEver` for git pathspecs. */
 function readBlobs(
   repo: string,
   range: string | readonly string[],
   specs: string[],
 ): [string, string][] {
-  // The user's git config must not add lines to the output, or leave the first commit out.
-  const settings = ['log.showSignature=false', 'log.showRoot=true', 'log.diffMerges=separate'];
-  const config = settings.flatMap((setting) => ['-c', setting]);
-  const log = ['log', '--raw', '-z', '-m', '--full-history', '--no-renames', '--no-abbrev'];
-  const args = [...config, ...log, '--no-color', '--format=', ...[range].flat(), '--', ...specs];
+  const flags = ['--raw', '-z', '--full-history', '--no-abbrev', '--format='];
+  const args = [...LOG, ...flags, ...[range].flat(), '--', ...specs];
   const out = orStop(repo, () => gitCaptureRaw(args, repo));
   const blobs: [string, string][] = [];
   // Two fields per change: `:<old mode> <new mode> <old blob> <new blob> <status>`, then the path.
@@ -72,6 +82,18 @@ export function pastBlobs(state: SyncedState, folder: string): Map<string, Set<s
 /** Subject of every commit a push makes. */
 export const pushSubject = (): string => `chore: sync from ${HOST}`;
 
+/** What the commits that were never sent changed, and whether pushes from this machine made them all. */
+export function unsentCommits(repo: string): { paths: Set<string>; isOwn: boolean } {
+  const read = (...flags: string[]): string =>
+    orStop(repo, () => gitCaptureRaw([...LOG, ...flags, '@{u}..HEAD', '--'], repo));
+  const paths = read('--name-only', '-z', '--format=').split('\0').filter(Boolean);
+  const subjects = read('--no-patch', '--format=%s').split('\n').slice(0, -1);
+  return {
+    paths: new Set(paths),
+    isOwn: subjects.every((subject) => subject === pushSubject().trim()),
+  };
+}
+
 /** One file that a commit of the upstream branch changed. */
 type Change = {
   path: string;
@@ -91,13 +113,8 @@ type Change = {
  */
 function changesOf(repo: string, paths: string[], folder: string): Change[] {
   const specs = paths.length > MAX_PATHS ? [folder] : paths.map((path) => `:(literal)${path}`);
-  // The user's git config must not change the output, such as leave out what a merge brought.
-  const settings = ['log.showSignature=false', 'log.showRoot=true', 'log.diffMerges=separate'];
-  const config = [...settings, 'log.follow=false'].flatMap((setting) => ['-c', setting]);
-  // Not `none`, which gives the character set of the system, as on native Windows.
-  const log = ['log', '--first-parent', '-m', '--raw', '-z', '--no-renames', '--no-abbrev'];
-  const format = ['--no-color', '--encoding=UTF-8', '--format=%x01%P%x01%s'];
-  const out = gitCaptureRaw([...config, ...log, ...format, '@{u}', '--', ...specs], repo);
+  const flags = ['--first-parent', '--raw', '-z', '--no-abbrev', '--format=%x01%P%x01%s'];
+  const out = gitCaptureRaw([...LOG, ...flags, '@{u}', '--', ...specs], repo);
   const own = pushSubject().trim();
   const changes: Change[] = [];
   let commit = { isOwn: false, isFirst: false };

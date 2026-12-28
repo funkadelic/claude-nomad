@@ -18,6 +18,12 @@ import { isIgnoreFile } from './remap.head.ts';
 import { isOversize, skipOversize } from './remap.size.ts';
 
 /**
+ * Repo path of the file a single session file is copied to before it gets its name. Not beside it: no
+ * rule for the file hides that, and a stopped push leaves it. `clearStrayCopies` removes this one.
+ */
+export const TMP_FILE = 'shared/.nomad-tmp-session';
+
+/**
  * Refuse (`NomadFatal`) when `<repo>/shared` or `<repo>/shared/projects` exists
  * as anything but a real directory, since both copy paths write beneath them.
  *
@@ -119,8 +125,7 @@ export const copyLink = (src: string, dst: string, root: string): void =>
 
 /**
  * Per-file atomic copy. Creates the destination parent directory, copies `src`
- * to a sibling temp file (`<dst>.tmp.<pid>`), then renames over `dst`. The
- * rename is atomic on the same filesystem (no EXDEV), so an interrupt leaves
+ * to `tmp`, then renames over `dst`. The rename is atomic on the same filesystem (no EXDEV), so an interrupt leaves
  * either the old file or the new file intact, never a partial write. Unchanged
  * siblings are untouched, keeping their inode and mtime for git's stat-cache.
  * Callers rule out a symlinked ancestor first (`selectionNeedsMirror`).
@@ -128,10 +133,10 @@ export const copyLink = (src: string, dst: string, root: string): void =>
  * @param src - Absolute source file path.
  * @param dst - Absolute destination file path.
  * @param root - The local project folder, for `linkToSend`.
+ * @param tmp - Temp path on the same disk.
  */
-export function copyFileAtomic(src: string, dst: string, root: string): void {
+export function copyFileAtomic(src: string, dst: string, root: string, tmp: string): void {
   mkdirSync(dirname(dst), { recursive: true });
-  const tmp = `${dst}.tmp.${process.pid}`;
   rmSync(tmp, { force: true });
   if (lstatSync(src).isSymbolicLink()) copyLink(src, tmp, root);
   else cpSync(src, tmp, { preserveTimestamps: true });
@@ -182,6 +187,8 @@ export function applySelective(
   cap?: number,
 ): number {
   const target = (src: string): string | undefined => repoPath(localDir, repoDst, src);
+  // `repoDst` is `<repo>/shared/projects/<logical>`.
+  const tmp = join(repoDst, '..', '..', '..', TMP_FILE);
   let changed = 0;
   const remove = (src: string): void => {
     const dst = target(src);
@@ -196,7 +203,7 @@ export function applySelective(
       changed += removeIfPresent(dst);
       continue;
     }
-    copyFileAtomic(src, dst, localDir);
+    copyFileAtomic(src, dst, localDir, tmp);
     changed++;
   }
   for (const src of sel.deleted.filter(isIgnoreFile)) remove(src);

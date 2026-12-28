@@ -381,9 +381,12 @@ export function planningRoots(): SyncedRoot[] {
 /** A project's `.claude` as a synced folder. */
 export function claudeExtraRoot(logical: string, localRoot: string, map: PathMap): SyncedRoot {
   const repo = `shared/extras/${logical}/.claude`;
-  const isRootDenied = extrasRootExcluder('.claude');
   const local = join(localRoot, '.claude');
-  const owned = isHomeClaude(localRoot) ? ownedNames(map) : new Set<string>();
+  const isHome = isHomeClaude(localRoot);
+  const owned = isHome ? ownedNames(map) : new Set<string>();
+  // A pull that was killed can leave the temporary copy of settings.json.
+  const isRootDenied = (name: string): boolean =>
+    extrasRootExcluder('.claude')(name) || (isHome && /^settings\.json\.tmp\.\d+$/.test(name));
   return {
     ...syncedRoot(local, repo, extrasDenySet('.claude'), isRootDenied),
     isOwned: (rel) => owned.has(looseKey(rel.split(sep)[0])),

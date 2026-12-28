@@ -5,6 +5,7 @@ import { dirname, join, relative, resolve, sep } from 'node:path';
 
 import { isDeniedName } from '../core/config.ts';
 import { die } from '../core/utils.ts';
+import { isTemporary } from './extras/collision.ts';
 import { isOneFile, looseKey } from './remap.head.ts';
 import { parentsOf } from './remap.mirror.ts';
 import { obstruction } from './remap.selective.ts';
@@ -44,7 +45,9 @@ export function syncedRoot(
 ): SyncedRoot {
   const isExcluded = (rel: string): boolean => {
     const names = rel.split(sep);
-    return isRootDenied(names[0]) || names.some((name) => isDeniedName(deny, name));
+    // A stopped pull can leave a temporary link.
+    const isLeft = isTemporary(rel);
+    return isLeft || isRootDenied(names[0]) || names.some((name) => isDeniedName(deny, name));
   };
   return { local, repo, isExcluded, isOwned: () => false };
 }

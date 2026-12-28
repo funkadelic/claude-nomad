@@ -2132,7 +2132,7 @@ describe('applySelective destination safety', () => {
 
   it('does not write through a symlink at the temp path', async () => {
     writeFileSync(join(outside, 'target'), 'keep\n');
-    symlinkSync(join(outside, 'target'), join(repoDst, `a.jsonl.tmp.${process.pid}`));
+    symlinkSync(join(outside, 'target'), join(root, 'repo', 'shared', '.nomad-tmp-session'));
     const { applySelective } = await import('./remap.selective.ts');
     expect(applySelective(diff([local('a.jsonl')]), localDir, repoDst)).toBe(1);
     expect(readFileSync(join(outside, 'target'), 'utf8')).toBe('keep\n');
