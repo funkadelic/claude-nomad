@@ -289,6 +289,15 @@ describe.each(TESTED)('a pull of $name', ({ name, repo, local, step }) => {
     expect(w.inOrigin(repo)).toEqual({ 'x/k.md': 'k' });
   });
 
+  it('does not name a new .gitignore that a stopped push left', async () => {
+    mine({ 'x/k.md': 'k\n' });
+    await send();
+    mine({ 'x/.gitignore': 'a.json\n', 'x/a.json': 'mine\n' });
+    applyFiles(join(w.repo, repo), { 'x/.gitignore': 'a.json\n' });
+    expect(kept(await pull())).toEqual({});
+    expect([here('x/a.json'), here('x/.gitignore')]).toEqual(['mine\n', 'a.json\n']);
+  });
+
   it('does not take the edit of a .gitignore that a stopped push left for an incoming one', async () => {
     mine({ 'x/.gitignore': 'a.json\n', 'x/k.md': 'k\n' });
     await send();
@@ -313,6 +322,109 @@ describe.each(TESTED)('a pull of $name', ({ name, repo, local, step }) => {
     await pull();
     expect(here('x/.gitignore')).toBe('1\nb\nc\nd\n2\n');
   });
+
+  it.skipIf(process.platform === 'win32').each([
+    ['a link to a folder with the same rule', 'same'],
+    ['a link to a folder with another rule', 'other'],
+    ['a link out of the sync repo', '..'],
+  ])('keeps a file private when its folder becomes %s', async (_name, target) => {
+    mine({ 'z/.gitignore': 'a.json\n', 'z/k.md': 'k\n' });
+    mine({ 'same/.gitignore': 'a.json\n', 'other/.gitignore': 'b.json\n' });
+    await send();
+    mine({ 'z/a.json': 'mine\n' });
+    w.upstreamEdit((clone) => {
+      writeFileSync(join(tmp, '.gitignore'), 'b.json\n');
+      const z = join(clone, repo, 'z');
+      rmSync(z, { recursive: true });
+      symlinkSync(target === '..' ? tmp : target, z);
+    });
+    expect(kept(await pull())).toEqual({ 'z/.gitignore': 1 });
+    expect([here('z/a.json'), here('z/.gitignore')]).toEqual(['mine\n', 'a.json\n']);
+    await send();
+    expect(w.inOrigin(repo)).not.toHaveProperty(['z/a.json']);
+    // What the message says to do.
+    mine({ 'z/a.json': null });
+    expect(kept(await pull())).toEqual({});
+    expect(lstatSync(join(local(), 'z')).isSymbolicLink()).toBe(true);
+  });
+
+  it('keeps a file private when its .gitignore becomes a folder', async () => {
+    mine({ 'z/.gitignore': 'a.json\n', 'z/k.md': 'k\n' });
+    await send();
+    mine({ 'z/a.json': 'mine\n' });
+    theirs({ 'z/.gitignore': null, 'z/.gitignore/n.md': 'n\n' });
+    expect(kept(await pull())).toEqual({ 'z/.gitignore': 1 });
+    expect([here('z/a.json'), here('z/.gitignore')]).toEqual(['mine\n', 'a.json\n']);
+    await send();
+    expect(w.inOrigin(repo)).not.toHaveProperty(['z/a.json']);
+  });
+
+  it.skipIf(process.platform === 'win32')(
+    'keeps a file private when a folder further up becomes a link',
+    async () => {
+      mine({ 'z/sub/.gitignore': 'a.json\n', 'x/sub/.gitignore': 'b.json\n' });
+      await send();
+      mine({ 'z/sub/a.json': 'mine\n' });
+      w.upstreamEdit((clone) => {
+        rmSync(join(clone, repo, 'z'), { recursive: true });
+        symlinkSync('x', join(clone, repo, 'z'));
+      });
+      expect(kept(await pull())).toEqual({ 'z/sub/.gitignore': 1 });
+      await send();
+      expect(here('z/sub/a.json')).toBe('mine\n');
+      expect(w.inOrigin(repo)).not.toHaveProperty(['z/sub/a.json']);
+    },
+  );
+
+  it.skipIf(process.platform === 'win32').each(['a link', 'a link that leads nowhere'])(
+    'keeps a file private when another machine has the same new folder, with %s as .gitignore',
+    async (kind) => {
+      mine({ 'n/.gitignore': 'a.json\n', 'n/a.json': 'mine\n' });
+      w.upstreamEdit((clone) => {
+        applyFiles(join(clone, repo), { 'n/rules': 'b.json\n' });
+        symlinkSync(kind === 'a link' ? 'rules' : 'gone', join(clone, repo, 'n', '.gitignore'));
+      });
+      expect(kept(await pull())).toEqual({ 'n/.gitignore': 1 });
+      await send();
+      expect([here('n/a.json'), here('n/.gitignore')]).toEqual(['mine\n', 'a.json\n']);
+      expect(w.inOrigin(repo)).not.toHaveProperty(['n/a.json']);
+    },
+  );
+
+  it('keeps a file private when another machine has the same new folder, with a folder as .gitignore', async () => {
+    mine({ 'n/.gitignore': 'a.json\n', 'n/a.json': 'mine\n' });
+    theirs({ 'n/.gitignore/n.md': 'n\n' });
+    expect(kept(await pull())).toEqual({ 'n/.gitignore': 1 });
+    await send();
+    expect([here('n/a.json'), here('n/.gitignore')]).toEqual(['mine\n', 'a.json\n']);
+    expect(w.inOrigin(repo)).not.toHaveProperty(['n/a.json']);
+  });
+
+  it.skipIf(process.platform === 'win32')(
+    'names no .gitignore of a new skill that the pull leaves alone anyway',
+    async () => {
+      mine({ 'n/.gitignore': 'a.json\n', 'n/a.json': 'mine\n' });
+      theirs({ 'x/.gitignore': 'b.json\n' });
+      w.upstreamEdit((clone) => symlinkSync('x', join(clone, repo, 'n')));
+      expect(kept(await pull())).toEqual(name === 'skills' ? {} : { 'n/.gitignore': 1 });
+      expect([here('n/a.json'), here('n/.gitignore')]).toEqual(['mine\n', 'a.json\n']);
+    },
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'keeps a file private when a stopped push left a link in place of its folder',
+    async () => {
+      mine({ 'z/.gitignore': 'a.json\n', 'z/k.md': 'k\n', 'x/.gitignore': 'b.json\n' });
+      await send();
+      mine({ 'z/a.json': 'mine\n' });
+      rmSync(join(w.repo, repo, 'z'), { recursive: true });
+      symlinkSync('x', join(w.repo, repo, 'z'));
+      await pull();
+      expect([here('z/a.json'), here('z/.gitignore')]).toEqual(['mine\n', 'a.json\n']);
+      await send();
+      expect(w.inOrigin(repo)).not.toHaveProperty(['z/a.json']);
+    },
+  );
 
   it('takes a new folder with a .gitignore where a file of that name is here', async () => {
     mine({ 'x/k.md': 'k\n' });
@@ -709,6 +821,34 @@ it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
     expect(readFileSync(join(claude, 'rules/r.md'), 'utf8')).toBe('1\n');
   },
 );
+
+describe('the native Windows copy of a shared folder', () => {
+  // Only the copy step is that of native Windows, so the link works where the test runs.
+  const kinds = process.platform === 'win32' ? ['folder'] : ['folder', 'link'];
+  it.each(kinds)('keeps the .gitignore of a private file for a %s', async (kind) => {
+    const claude = join(w.home, '.claude');
+    w.upstream({
+      'shared/commands/z/.gitignore': 'a.json\n',
+      'shared/commands/x/.gitignore': 'b\n',
+    });
+    applyFiles(join(claude, 'commands'), { 'z/.gitignore': 'a.json\n', 'z/a.json': 'mine\n' });
+    w.upstreamEdit((clone) => {
+      const z = join(clone, 'shared/commands/z');
+      rmSync(z, { recursive: true });
+      if (kind === 'link') symlinkSync('x', z);
+      else applyFiles(z, { '.gitignore/n.md': 'n\n' });
+    });
+    w.rebase();
+    const { applySharedLinksWin32 } = await import('./links.win32.ts');
+    const { readForPull } = await import('./synced-state.ts');
+    const names = ['commands'] as unknown as ValidatedSharedNames;
+    const synced = readForPull(w.repo);
+    applySharedLinksWin32(names, claude, w.repo, 'pull-x', false, undefined, synced);
+    expect(readFileSync(join(claude, 'commands/z/.gitignore'), 'utf8')).toBe('a.json\n');
+    expect(readFileSync(join(claude, 'commands/z/a.json'), 'utf8')).toBe('mine\n');
+    expect([...synced.keptIgnores.values()]).toEqual([1]);
+  });
+});
 
 describe('a link in place of the whole folder', () => {
   it('has no private files of its own', async () => {

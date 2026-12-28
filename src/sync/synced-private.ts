@@ -108,6 +108,9 @@ function leftoverIn(root: SyncedRoot, state: SyncedState): (rel: string) => bool
   const theirs = treeFiles(root, state).filter(isIgnoreFile);
   return (rel) => {
     if (state.isFailed || !lexists(join(base, rel))) return false;
+    // Behind a link it belongs to another folder, and a folder has no rules. The copy step puts either
+    // one here, in place of the `.gitignore`.
+    if (obstruction(base, join(base, rel)) !== undefined) return false;
     // A disk that ignores case has one file for two spellings.
     const there = theirs.find(
       (name) => looseKey(name) === looseKey(rel) && isOneFile(join(base, name), join(base, rel)),
@@ -232,8 +235,17 @@ export function planPrivate(
   // The copy step leaves these as they are here. What upstream deleted goes later, in `removeGone`.
   const isLeftover = leftoverIn(root, state);
   const isLeft = (rel: string): boolean => isIgnoreFile(rel) && isLeftover(rel);
-  const left = listFiles(join(state.repo, root.repo)).filter(isLeft);
-  const kept = planKept(root, state, (rel) => !isLeftover(rel) && isRemoved(rel));
+  const base = join(state.repo, root.repo);
+  const left = listFiles(base).filter(isLeft);
+  // The copy step puts a link or a folder in place of a file also in a skill it removes nothing from.
+  const isReplaced = (rel: string): boolean =>
+    [undefined, join(base, rel)].includes(obstruction(base, join(base, rel))) &&
+    lexists(join(base, rel));
+  const kept = planKept(
+    root,
+    state,
+    (rel) => !isLeftover(rel) && (isReplaced(rel) || isRemoved(rel)),
+  );
   noteKept(root, state, kept);
   const { files, dirs } = keptPaths({ ...kept, files: new Set([...kept.files, ...left]) });
   if (files.size === 0) return { files, dirs };
