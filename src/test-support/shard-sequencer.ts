@@ -20,6 +20,7 @@ export const MINUTES: Record<string, number> = {
   'src/commands/local-copies.test.ts': 5,
   'src/sync/synced-files.skills.test.ts': 4.6,
   'src/sync/home-claude.test.ts': 4.4,
+  'src/integration/push-stops-at-replaced-folder.test.ts': 4.5,
   'src/integration/push-keeps-other-files.test.ts': 4.3,
   'src/integration/push-keeps-locally-ignored-files.test.ts': 4.2,
   'src/commands/pull/recovery.edits.test.ts': 3.9,

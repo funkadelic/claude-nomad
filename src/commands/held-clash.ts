@@ -30,6 +30,7 @@ import {
   type Tree,
   treeOf,
 } from './local-copies.ts';
+import { stopAtReplaced } from './replaced-private.ts';
 
 /** Whether the folder `dir` above a private file is a link here, which push can have sent as one. */
 function isLinkAt({ path, abs }: LocalFile, dir: string): boolean {
@@ -184,6 +185,8 @@ export function clearTheWay(repo: string, isPush: boolean, ts: string): void {
     const held = isPush ? [] : heldFiles(repo, list).filter(({ path }) => !head.has(path));
     return asSpelledHere(repo, [...clashOf(repo, asInGit(held, tree.keys()), tree), ...only], tree);
   });
+  // Only now, as the copies just removed would block the pull after the folder is moved away.
+  stopAtReplaced(repo, '@{u}');
   if (stopAt.length === 0) return;
   // The list would get its line again, as the rule that hides the file can still be here.
   stop(stopAt, 'copy yours back over it after that, then push.');

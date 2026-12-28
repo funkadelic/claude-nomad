@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import {
   chmodSync,
   existsSync,
@@ -11,9 +12,9 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join, sep } from 'node:path';
 
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { g, gitInit, gitOut } from '../test-support/git.ts';
 import { tmpIgnoresCase } from '../test-support/ignores-case.ts';
@@ -249,6 +250,167 @@ it('stops while another machine has a file of the same name, until its line is d
   expect(kept).toEqual(['shared/projects/p/memory/']);
   applyFiles(w.repo, { '.git/info/nomad-private': `${kept[0]}\n` });
   expect(await holdWhile({ 'shared/b.md': 'x\n' })).toEqual(kept);
+});
+
+it.skipIf(process.platform === 'win32')('a rule behind a link there hides nothing', async () => {
+  const { hiddenPaths } = await import('./local-copies.ts');
+  applyFiles(w.repo, { [`${PROJECT}/memory/y/.gitignore`]: 'a.md\n' });
+  symlinkSync('y', join(w.repo, PROJECT, 'memory', 'z'));
+  const paths = ['y', 'z'].map((name) => `${PROJECT}/memory/${name}/a.md`);
+  expect([...hiddenPaths(w.repo, paths).keys()]).toEqual([paths[0]]);
+});
+
+describe('private files in a memory folder that another machine replaced', () => {
+  const M = `${PROJECT}/memory`;
+  /** What stops a push, by its place in the memory folder, with its rules. */
+  const found = async (): Promise<Record<string, string[]>> => {
+    const { localFiles } = await import('./local-copies.ts');
+    const { replacedPrivate } = await import('./replaced-private.ts');
+    const { files } = localFiles(w.repo, new Set());
+    const rel = (path: string): string =>
+      path
+        .replace(`${M}/`, '')
+        .replace(`${join(sessions, 'memory')}${sep}`, '')
+        .replaceAll(sep, '/');
+    return Object.fromEntries(
+      replacedPrivate(w.repo, files, 'HEAD').map(({ file, place, rules }) => [
+        `${rel(place)}: ${rel(file.path)}`,
+        rules.map(rel),
+      ]),
+    );
+  };
+  /** Another machine syncs these and then replaces them; the rebase brought both. */
+  const replace = (
+    before: Record<string, string>,
+    after: Record<string, string | null>,
+    more: Record<string, string | null> = {},
+  ): void => {
+    const at = (files: Record<string, string | null>): Record<string, string | null> =>
+      Object.fromEntries(Object.entries(files).map(([rel, text]) => [`${M}/${rel}`, text]));
+    setUp('', at(before));
+    w.upstream({ ...at(after), ...more });
+    w.rebase();
+  };
+  const here = (files: Record<string, string>): void => applyFiles(join(sessions, 'memory'), files);
+  const files = { 'z/a.md': 'x\n', 'z/s/a.md': 'x\n', 'z/b.md': 'x\n', 'a.md': 'x\n' };
+
+  it('goes by the rules here, and by one above that only the sync repo has', async () => {
+    replace({}, { z: 'file\n', '.gitignore': 'b.md\n' }, { [`${PROJECT}/.gitignore`]: 'top.md\n' });
+    here({ ...files, 'z/top.md': 'x\n', 'z/c.md': 'x\n', 'z/.gitignore': 'a.md\n' });
+    applyFiles(w.proj, { '.planning/.gitignore': '*\n', '.planning/z/a.md': 'x\n' });
+    w.upstream({ [`${EXTRAS}/.planning/z`]: 'file\n' });
+    w.rebase();
+    expect(await found()).toEqual({
+      'z: z/a.md': ['z/.gitignore'],
+      'z: z/s/a.md': ['z/.gitignore'],
+      'z: z/b.md': ['.gitignore'],
+      'z: z/top.md': [`${PROJECT}/.gitignore`],
+    });
+    const { stopAtReplaced } = await import('./replaced-private.ts');
+    expect(() => stopAtReplaced(w.repo, 'HEAD')).toThrow(
+      `move ${join(sessions, 'memory', 'z')} out of the synced folder, then run`,
+    );
+  });
+
+  it('counts a rule that is missing here and was there once', async () => {
+    replace(
+      { 'z/s/.gitignore': 'x\n', 'z/s/b.md': 'x\n', 'y/.gitignore': 'x\n' },
+      { z: null, y: null },
+    );
+    w.upstream({ [`${M}/z`]: 'file\n', [`${M}/y`]: 'file\n' });
+    w.rebase();
+    here({ ...files, 'z/s/b.md': 'shared once\n', 'z/s/n/a.md': 'x\n', 'y/a.md': 'x\n' });
+    expect(await found()).toEqual({
+      'z: z/s/a.md': ['z/s/.gitignore'],
+      'z: z/s/n/a.md': ['z/s/.gitignore'],
+      'y: y/a.md': ['y/.gitignore'],
+    });
+  });
+
+  it('counts a rule that only the push record has', async () => {
+    replace({}, { z: 'file\n' });
+    here(files);
+    const { manifestPath } = await import('../core/config.ts');
+    const entry = { size: 1, mtime: 1, hash: '' };
+    const recorded = Object.fromEntries(
+      ['.gitignore', 'z/.gitignore', 'z/s/n.md'].map((rel) => [
+        join(sessions, 'memory', ...rel.split('/')),
+        entry,
+      ]),
+    );
+    const manifest = { schema: 1, scannerVersion: 'v', configHash: 'c', files: recorded };
+    applyFiles(join(manifestPath(), '..'), {
+      [basename(manifestPath())]: JSON.stringify(manifest),
+    });
+    const rules = ['z/.gitignore'];
+    expect(await found()).toEqual({
+      'z: z/a.md': rules,
+      'z: z/s/a.md': rules,
+      'z: z/b.md': rules,
+    });
+  });
+
+  it('counts a folder or a link as .gitignore only while there is none here', async () => {
+    replace(
+      { 'z/.gitignore': 'x\n', 'y/.gitignore': 'x\n', 'z/n.md': 'x\n' },
+      { 'z/.gitignore': null, 'y/.gitignore': null },
+      { [`${PROJECT}/.gitignore/k`]: 'k\n' },
+    );
+    w.upstreamEdit((clone) => {
+      applyFiles(join(clone, M), { 'y/.gitignore/k': 'k\n' });
+      const blob = execFileSync('git', ['hash-object', '-w', '--stdin'], {
+        cwd: clone,
+        input: 'n',
+      });
+      const link = `120000,${blob.toString().trim()},${M}/z/.gitignore`;
+      g(['update-index', '--add', '--cacheinfo', link], clone);
+      // Not checked out, as git on native Windows makes it a plain file.
+      g(['commit', '-q', '-m', 'link'], clone);
+      g(['checkout', '-q', '--', '.'], clone);
+    });
+    // As git on native Windows does it.
+    g(['config', 'core.symlinks', 'false'], w.repo);
+    w.rebase();
+    here({ ...files, 'z/n.md': 'edit\n', 'y/a.md': 'x\n' });
+    expect(await found()).toEqual({
+      'z/.gitignore: z/a.md': ['z/.gitignore'],
+      'z/.gitignore: z/s/a.md': ['z/.gitignore'],
+      'z/.gitignore: z/b.md': ['z/.gitignore'],
+      'y/.gitignore: y/a.md': ['y/.gitignore'],
+    });
+    const { stopAtReplaced } = await import('./replaced-private.ts');
+    expect(() => stopAtReplaced(w.repo, 'HEAD')).toThrow('write it again with a rule for them');
+    here({ 'z/.gitignore': 'a.md\n', 'y/.gitignore': 'a.md\n' });
+    expect(await found()).toEqual({});
+  });
+
+  it.skipIf(process.platform === 'win32')('leaves out what is behind a link here', async () => {
+    replace({}, { z: 'file\n' });
+    here({ '.gitignore': 'a.md\n' });
+    applyFiles(tmp, { 'out/a.md': 'x\n' });
+    symlinkSync(join(tmp, 'out'), join(sessions, 'memory', 'z'));
+    expect(await found()).toEqual({});
+  });
+
+  it('holds them when the folder comes back without the rule', async () => {
+    replace({ 'z/.gitignore': 'x\n' }, { z: null });
+    w.upstream({ [`${M}/z`]: 'file\n', [`${M}/y`]: 'file\n' });
+    w.rebase();
+    here({ 'z/lost.md': 'x\n', 'y/own.md': 'x\n', 'y/.gitignore': 'own.md\n', 'y/open.md': 'x\n' });
+    const back = { [`${M}/z`]: null, [`${M}/z/n.md`]: 'x\n', [`${M}/y`]: null };
+    const list = await holdWhile({ ...back, [`${M}/y/n.md`]: 'x\n' });
+    expect(list.sort()).toEqual([`${M}/y/own.md`, `${M}/z/lost.md`]);
+  });
+
+  it('stops after a rebase that gives the project another name', async () => {
+    replace({}, { z: 'file\n' }, { 'shared/projects/new/memory/z': 'file\n' });
+    here({ '.gitignore': 'a.md\n', 'y/a.md': 'x\n' });
+    const map = { projects: { new: { 'test-host': w.proj } } };
+    const change = { 'path-map.json': JSON.stringify(map), 'shared/projects/new/memory/y': 'f\n' };
+    await expect(holdWhile(change)).rejects.toThrow('in place of shared/projects/new/memory/y in');
+    // Only for the run: nothing stays on the list.
+    expect(await held()).toEqual([]);
+  });
 });
 
 it('stops at a file where the other one needs a folder, and the other way round', async () => {

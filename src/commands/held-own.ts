@@ -7,7 +7,7 @@ import { join } from 'node:path';
 
 import { lexists } from '../core/fs-presence.ts';
 import { gitCaptureBuffer, gitStatusPorcelainZ } from '../core/utils.ts';
-import { rulesOnDisk } from '../sync/synced-ignore.ts';
+import { rulesAsGit } from '../sync/synced-ignore.ts';
 import { readList, writeList } from './held-files.ts';
 import {
   COPIED_WHOLE,
@@ -19,6 +19,7 @@ import {
   type LocalFile,
   trackedFiles,
 } from './local-copies.ts';
+import { replacedPrivate } from './replaced-private.ts';
 
 /** Those of `files` that a rule here hides, and that git has nothing for or in the place of. */
 export function ownPrivate(
@@ -54,7 +55,7 @@ export function hiddenForGood(repo: string, paths: string[]): Set<string> {
   if (changed.size === 0) return new Set(hidden);
   const textOf = (path: string): Buffer | undefined => {
     const isNew = changed.get(path);
-    if (isNew === undefined) return rulesOnDisk(join(repo, path));
+    if (isNew === undefined) return rulesAsGit(repo, path);
     return isNew ? undefined : gitCaptureBuffer(['cat-file', 'blob', `HEAD:${path}`], repo);
   };
   return new Set(hiddenPaths(repo, hidden, textOf).keys());
@@ -65,7 +66,9 @@ export function releaseOwn(repo: string, own: LocalFile[]): void {
   if (own.length === 0) return;
   try {
     const tracked = trackedFiles(repo);
-    const hidden = ownPrivate(repo, localFiles(repo, tracked).files, tracked);
+    const { files } = localFiles(repo, tracked);
+    const replaced = replacedPrivate(repo, files, 'HEAD').map(({ file }) => file);
+    const hidden = [...ownPrivate(repo, files, tracked), ...replaced];
     // By where they are here, as the project can have another name in the sync repo now.
     const places = new Set(hidden.map(({ abs }) => abs));
     const paths = own.filter(({ abs }) => places.has(abs)).map(({ path }) => path);
