@@ -151,7 +151,23 @@ def is_whiteout(st: os.stat_result) -> bool:
 
 def origin_of(rel: str) -> Path:
     """Where a file of the home folder was before the run."""
-    return WORK / 'before' / rel if rel.startswith('.claude/') else HOME / rel
+    return (WORK / 'before' if Path(rel).parts[0] == '.claude' else HOME) / rel
+
+
+def files_below(top: Path) -> list[Path]:
+    """All files and links in a folder, also links to folders. Nothing if it is no real folder."""
+    if top.is_symlink():
+        return []
+    return [Path(root) / name for root, dirs, files in os.walk(top)
+            for name in files + [d for d in dirs if os.path.islink(os.path.join(root, d))]]
+
+
+def is_opaque(path: Path) -> bool:
+    """Whether a folder in the overlay hides the one below it, as after a delete and a new mkdir."""
+    try:
+        return os.getxattr(path, 'user.overlay.opaque', follow_symlinks=False) == b'y'
+    except OSError:
+        return False
 
 
 def same_as_before(rel: str, value: str) -> bool:
@@ -162,21 +178,27 @@ def same_as_before(rel: str, value: str) -> bool:
 def written(upper: Path) -> dict[str, str]:
     """What a run changed in the home folder: digest by path, or `gone`."""
     found = {}
-    for root, dirs, files in os.walk(upper):
-        for name in files + [d for d in dirs if os.path.islink(os.path.join(root, d))]:
-            path = Path(root) / name
-            rel = str(path.relative_to(upper))
-            st = path.lstat()
-            if is_whiteout(st):
+    for path in files_below(upper):
+        rel = str(path.relative_to(upper))
+        # A deleted or replaced folder shows up as one entry, without its files.
+        for below in files_below(origin_of(rel)):
+            found[str(Path(rel) / below.relative_to(origin_of(rel)))] = 'gone'
+        st = path.lstat()
+        if is_whiteout(st):
+            if origin_of(rel).is_symlink() or not origin_of(rel).is_dir():
                 found[rel] = 'gone'
-            elif stat.S_ISREG(st.st_mode) or stat.S_ISLNK(st.st_mode):
-                found[rel] = digest(path)
-    # ~/.claude is a full copy, so a deleted file is just missing there.
-    for root, _, files in os.walk(WORK / 'before'):
-        for name in files:
-            rel = str((Path(root) / name).relative_to(WORK / 'before'))
-            if not os.path.lexists(upper / rel):
-                found[rel] = 'gone'
+        elif stat.S_ISREG(st.st_mode) or stat.S_ISLNK(st.st_mode):
+            found[rel] = digest(path)
+    # ~/.claude is a full copy and opaque, so this covers its deleted files too.
+    for root, dirs, _ in os.walk(upper):
+        for folder in (Path(root) / d for d in dirs):
+            if folder.is_symlink() or not is_opaque(folder):
+                continue
+            rel = folder.relative_to(upper)
+            for below in files_below(origin_of(str(rel))):
+                inner = rel / below.relative_to(origin_of(str(rel)))
+                if not os.path.lexists(upper / inner):
+                    found[str(inner)] = 'gone'
     # Written again with the same content is no change.
     return {k: v for k, v in found.items() if not same_as_before(k, v)}
 
@@ -260,6 +282,8 @@ def real(old: Path, new: Path) -> None:
             problem(f'nomad {cmd}: not done after {TIMEOUT} s')
         if x[0] != y[0]:
             problem(f'nomad {cmd}: exit {x[0]} before, {y[0]} now')
+        if args == ['push', '--allow-all'] and y[0] != 0:
+            problem(f'nomad {cmd}: exit {y[0]}, so no complete push was tested')
         if 'crash report' in y[1] or 'unexpected error' in y[1]:
             problem(f'nomad {cmd}: crash')
         if y[2] > 2 * x[2] + 2:
@@ -411,6 +435,8 @@ def main() -> None:
     parser.add_argument('--keep', action='store_true', help='keep the work folder, which holds private data')
     opts = parser.parse_args()
     only = opts.only.split(',')
+    if unknown := set(only) - {'real', 'mixed', 'fresh'}:
+        parser.error(f'--only: unknown part {", ".join(sorted(unknown))}')
     for tool in ('bwrap', 'unshare', 'git', 'gitleaks', 'npm'):
         if shutil.which(tool) is None:
             sys.exit(f'{tool} is missing')
