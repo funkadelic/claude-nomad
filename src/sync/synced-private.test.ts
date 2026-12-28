@@ -563,6 +563,20 @@ describe.each(TESTED)('a pull of $name', ({ name, repo, local, step }) => {
     },
   );
 
+  it.runIf(name === 'skills')(
+    'keeps no synced skill for a file that never syncs, and does not mention a gsd one',
+    async () => {
+      mine({ 'x/k.md': 'x\n', 'z/k.md': 'k\n' });
+      await send();
+      mine({ 'z/.env': 'K=1\n', 'gsd-a/.env': 'K=1\n' });
+      theirs({ 'gsd-a': 'file\n' });
+      replaceZ('a file');
+      expect(keptFolders(await pull())).toEqual({});
+      expectReplaced('a file');
+      expect(here('gsd-a/.env')).toBe('K=1\n');
+    },
+  );
+
   it.runIf(name === 'skills').each([
     ['a hidden file', { 'z/.gitignore': 'a.json\n', 'z/a.json': '1\n' }, 'a.json'],
     ['a file that never syncs', { 'z/sub/.env': 'K=1\n' }, 'sub/.env'],
