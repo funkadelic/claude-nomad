@@ -635,6 +635,20 @@ describe.each(TESTED)('a pull of $name', ({ name, repo, local, step }) => {
     },
   );
 
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'does not read a file that never syncs to know that in a preview',
+    async () => {
+      mine({ 'x/k.md': 'x\n' });
+      await send();
+      mine({ 'z/.env': 'K=1\n' });
+      chmodSync(join(local(), 'z', '.env'), 0);
+      replaceZ('a file');
+      const { runPullCore } = await import('../commands/pull/pull.ts');
+      const { keptFolders: kept } = runPullCore({ dryRun: true });
+      expect([...kept.values()].map((folder) => folder.isAtRisk())).toEqual([false]);
+    },
+  );
+
   it('takes a push for one that replaces the file when nobody can tell', async () => {
     mine({ 'x/k.md': 'x\n', 'z/.gitignore': 'a\n' });
     await send();
