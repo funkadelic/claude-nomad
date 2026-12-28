@@ -227,11 +227,16 @@ export function keepPrivate(...args: Parameters<typeof planPrivate>): KeptPaths 
   }
 }
 
-/** `keepPrivate` for a caller that handles the errors itself, by skipping the folder. */
+/**
+ * `keepPrivate` for a caller that handles the errors itself, by skipping the folder.
+ *
+ * @param copy - For a preview: the copy step of the real pull, which can go to another local folder.
+ */
 export function planPrivate(
   root: SyncedRoot,
   state: SyncedState,
   isRemoved: (rel: string) => boolean = () => true,
+  copy?: (dst: string, keep: KeptPaths) => void,
 ): KeptPaths {
   // The copy step leaves these as they are here. What upstream deleted goes later, in `removeGone`.
   const isLeftover = leftoverIn(root, state);
@@ -251,14 +256,15 @@ export function planPrivate(
   const blockAt = blockedBy(root, state);
   const own = [...kept.files, ...left, ...unsentFiles(root, blockAt, isRemoved)];
   const { files, dirs } = keptPaths({ ...kept, files: new Set(own) });
-  noteBlocked(root, state, blockAt, files);
   if (files.size === 0) return { files, dirs };
   // The copy step goes by the sync repo's spelling, which on a disk that ignores case may differ.
   const respelled = respelledFolders(root, files, treeFiles(root, state));
   const names = new Map([...respelled].map(([there, here]) => [here, there]));
   const both = (paths: ReadonlySet<string>): Set<string> =>
     new Set([...paths, ...[...paths].map((path) => rename(path, names))]);
-  return { files: both(files), dirs: both(dirs) };
+  const keep = { files: both(files), dirs: both(dirs) };
+  noteBlocked(root, state, blockAt, files, copy && ((dst) => copy(dst, keep)));
+  return keep;
 }
 
 /**

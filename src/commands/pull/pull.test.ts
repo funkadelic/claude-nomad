@@ -2256,7 +2256,7 @@ describe('runPullCore: return shape and lock-free contract', () => {
     }));
     const { runPullCore } = await import('./pull.ts');
     const result = runPullCore({ dryRun: true });
-    expect(result).toEqual({ tag: 'dry', keptFolders: [] });
+    expect(result).toEqual({ tag: 'dry', keptFolders: new Map() });
     expect(existsSync(lockPath)).toBe(false);
   });
 

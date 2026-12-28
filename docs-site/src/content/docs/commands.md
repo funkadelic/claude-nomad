@@ -599,10 +599,12 @@ up. The same goes for a session that you and another machine both continued. In 
 - If the pull half fails, nothing is pushed. For a stuck repo, run `nomad pull --force-remote`, then
   sync again.
 - If the pull half kept a folder with private files where the sync repo has a link or a file, sync
-  names it, pushes nothing and exits 1. The rest of the pull is done. Move or delete those files and
-  sync again, or run `nomad push` to send the other files of the folder instead. This does not apply
-  where pull kept a `.gitignore` in that folder: then sync goes on to push. With `--dry-run`, sync
-  says the same, leaves out the push preview and exits 0.
+  names it. If the push half would replace that link or file with other files of the folder, or
+  nomad cannot tell, sync stops there, pushes nothing and exits 1. The rest of the pull is done. Move
+  or delete the private files and sync again, or run `nomad push` to send the other files of the
+  folder instead. Otherwise sync goes on and pushes the rest. This does not apply where pull kept a
+  `.gitignore` in that folder: then sync always goes on to push. With `--dry-run`, sync says
+  whether it would stop, leaves out the push preview in that case, and exits 0.
 - If the push half fails, sync reports `pull: applied, push: failed (<reason>)` and exits non-zero.
   What was pulled stays.
 - If the pull half left `settings.json` alone (see [`pull`](#pull)), the summary says

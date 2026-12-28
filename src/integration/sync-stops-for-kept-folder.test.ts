@@ -4,16 +4,7 @@ import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 
 import { applyFiles } from '../test-support/synced.ts';
-import {
-  a,
-  b,
-  canPush,
-  nomad,
-  origin,
-  recordOf,
-  skillsOf,
-  useTwoHosts,
-} from '../test-support/two-hosts.ts';
+import { a, b, canPush, nomad, origin, skillsOf, useTwoHosts } from '../test-support/two-hosts.ts';
 import { gitOut } from '../test-support/git.ts';
 
 // Spawns real nomad, git and gitleaks: the word execFileSync keeps this file in the subprocess project.
@@ -40,12 +31,13 @@ describe.skipIf(!canPush)(
       expect(preview).toContain('sync would stop before its push');
       expect(preview).toContain('dry-run complete');
       expect(preview).not.toContain('push preview below');
-      for (const isLost of [false, false, true]) {
-        if (isLost) rmSync(recordOf(b));
+      for (let run = 0; run < 2; run++) {
         const said = nomad(b, ['sync'], 1);
         expect(said).toContain(`kept the folder ${here('z')}.`);
         expect(said).toContain(here(join('z', '.env')));
-        expect(said).toMatch(/sync stopped before its push.* in place of .*z\. Move or delete/);
+        expect(said).toMatch(
+          /sync stopped before its push.* in place of .*z with what is here\. Move/,
+        );
         expect(sent()).toBe('theirs');
         expect(readFileSync(here(join('z', '.env')), 'utf8')).toBe('K=1\n');
         expect(existsSync(here(join('tool', 'new.md')))).toBe(true);
@@ -55,6 +47,19 @@ describe.skipIf(!canPush)(
       nomad(b, ['sync']);
       expect(readFileSync(here('z'), 'utf8')).toBe('theirs\n');
       expect(sent()).toBe('theirs');
+    });
+
+    it('goes on to push when nothing in the folder would be sent', () => {
+      start();
+      rmSync(here(join('z', 'SKILL.md')));
+      applyFiles(skillsOf(b), { 'own/SKILL.md': 'own\n' });
+      expect(nomad(b, ['sync', '--dry-run'])).toContain('push preview below');
+      const said = nomad(b, ['sync']);
+      expect(said).toContain(`kept the folder ${here('z')}.`);
+      expect(said).not.toContain('sync stopped');
+      expect(sent()).toBe('theirs');
+      expect(gitOut(['show', 'main:shared/skills/own/SKILL.md'], origin)).toBe('own');
+      expect(readFileSync(here(join('z', '.env')), 'utf8')).toBe('K=1\n');
     });
 
     it('still lets push send the other files, and names what they replace', () => {

@@ -7,6 +7,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -429,7 +430,7 @@ describe.each(TESTED)('a pull of $name', ({ name, repo, local, step }) => {
   /** Folders a pull kept in place of an incoming file or link, with their private files. */
   const keptFolders = (synced: SyncedState): Record<string, string[]> =>
     Object.fromEntries(
-      [...synced.keptFolders].map(([dir, files]) => [
+      [...synced.keptFolders].map(([dir, { files }]) => [
         relative(local(), dir),
         files.map((file) => relative(dir, file).replaceAll('\\', '/')),
       ]),
@@ -581,6 +582,51 @@ describe.each(TESTED)('a pull of $name', ({ name, repo, local, step }) => {
     expect(keptFolders(await pull())).toEqual({});
     expect([here('y/.env'), here('z/sub/.env')]).toEqual(['K=1\n', 'K=1\n']);
     expect(here('z/k.md')).toBeUndefined();
+  });
+
+  it.each<[string, Files, Files, boolean]>([
+    ['only a file that never syncs', {}, { 'z/.env': 'K=1\n' }, false],
+    ['nothing else that is sent', { 'z/k.md': 'k\n' }, { 'z/q/.env': 'K=1\n' }, false],
+    ['a hidden file', { '.gitignore': 'a\n' }, { 'z/a': '1\n' }, false],
+    // A pull removes these from `.claude`, and from a skill that was synced before.
+    ['an edit', { 'z/k.md': 'k\n' }, { 'z/k.md': 'edit\n', 'z/.env': 'K=1\n' }, false],
+    ['a new file', {}, { 'z/k.md': 'mine\n', 'z/.env': 'K=1\n' }, name === 'skills'],
+  ])('knows what the next push does with a kept folder that has %s', async (...row) => {
+    const [, before, own, isReplaced] = row;
+    mine({ 'x/k.md': 'x\n', ...before });
+    await send();
+    mine(own);
+    replaceZ('a file');
+    const { runPullCore } = await import('../commands/pull/pull.ts');
+    const preview = runPullCore({ dryRun: true }).keptFolders;
+    const cache = readdirSync(join(w.home, '.cache/claude-nomad'));
+    const risks = (folders: SyncedState['keptFolders']): boolean[] =>
+      [...folders.values()].map((kept) => kept.isAtRisk());
+    expect(risks(preview)).toEqual([isReplaced]);
+    expect(readdirSync(join(w.home, '.cache/claude-nomad'))).toEqual(cache);
+    expect(risks((await pull()).keptFolders)).toEqual([isReplaced]);
+    await send();
+    const sent = gitOut(['ls-tree', 'main', '--', `${repo}/z`], w.origin);
+    expect(sent).toContain(isReplaced ? 'tree' : 'blob');
+  });
+
+  it('takes a push for one that replaces the file when nobody can tell', async () => {
+    mine({ 'x/k.md': 'x\n', 'z/.gitignore': 'a\n' });
+    await send();
+    mine({ 'z/a': '1\n', 'y/.env': 'K=1\n' });
+    theirs({ y: 'file\n', z: 'file\n' });
+    vi.resetModules();
+    vi.doMock('./synced-ignore.ts', async (importOriginal) => ({
+      ...(await importOriginal<typeof syncedIgnore>()),
+      ignoredIn: () => undefined,
+    }));
+    const kept = (await pull()).keptFolders;
+    expect([...kept].map(([dir, { isAtRisk }]) => [relative(local(), dir), isAtRisk()])).toEqual([
+      ['z', true],
+      ['y', false],
+    ]);
+    g(['branch', '--unset-upstream'], w.repo);
+    expect(kept.get(join(local(), 'y'))?.isAtRisk()).toBe(true);
   });
 
   it.runIf(name === 'skills')('does not mention a gsd skill it never touches', async () => {
@@ -1034,6 +1080,24 @@ describe('the native Windows copy of a shared folder', () => {
     expect(readFileSync(join(claude, 'commands/z/.gitignore'), 'utf8')).toBe('a.json\n');
     expect(readFileSync(join(claude, 'commands/z/a.json'), 'utf8')).toBe('mine\n');
     expect([...synced.keptIgnores.values()]).toEqual([1]);
+  });
+
+  it.each([
+    ['only a private file', {}, false],
+    // The pull removes this one.
+    ['a new file too', { 'z/k.md': 'mine\n' }, false],
+  ])('previews what the next push does with a kept folder that has %s', async (_n, more, risk) => {
+    const claude = join(w.home, '.claude');
+    applyFiles(join(claude, 'commands'), { 'z/.env': 'K=1\n', ...more });
+    w.upstream({ 'shared/commands/z': 'file\n' });
+    w.rebase();
+    const { applySharedLinksWin32 } = await import('./links.win32.ts');
+    const { readForPull } = await import('./synced-state.ts');
+    const names = ['commands'] as unknown as ValidatedSharedNames;
+    const synced = readForPull(w.repo);
+    mkdirSync(join(w.home, '.cache/claude-nomad'), { recursive: true });
+    applySharedLinksWin32(names, claude, w.repo, 'pull-x', true, () => undefined, synced);
+    expect([...synced.keptFolders.values()].map((kept) => kept.isAtRisk())).toEqual([risk]);
   });
 });
 

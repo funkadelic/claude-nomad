@@ -341,16 +341,20 @@ async function runSyncPushHalf(targetChecked: boolean): Promise<PushOutcome> {
   }
 }
 
-/** Why sync leaves out its push half after its pull half kept `folders`, and how to go on. */
+/** The folders the pull half kept where the push half would replace what the sync repo has instead. */
+const atRisk = ({ keptFolders }: PullCoreResult): string[] =>
+  [...keptFolders].filter(([, kept]) => kept.isAtRisk()).map(([folder]) => folder);
+
+/** Why sync leaves out its push half because of `folders`, and how to go on. */
 const stopText = (folders: string[], dryRun = false): string =>
-  `sync ${dryRun ? 'would stop' : 'stopped'} before its push, which could replace what the sync repo has in place of ${nameList(folders)}. Move or delete the private files named above, then run \`nomad sync\` again. To send the other files of the folder instead, run \`nomad push\``;
+  `sync ${dryRun ? 'would stop' : 'stopped'} before its push, which could replace what the sync repo has in place of ${nameList(folders)} with what is here. Move or delete the private files named above, then run \`nomad sync\` again. To send the other files of the folder instead, run \`nomad push\``;
 
 /**
  * Run the wet (real) sync: the pull half first, then the push half, both in
  * compose mode so neither renders anything itself and `renderWetSync` owns
  * the single merged tree. A pull-half fatal error is NOT caught here, so it
  * propagates to `cmdSync`'s own catch and the push half never runs. Neither
- * does it when the pull half kept a folder in place of a link or a file. The pull
+ * does it when it would replace the link or file of a folder the pull half kept. The pull
  * half always returns the `wet` tag when run without a preview flag, so the
  * cast below carries no risk.
  *
@@ -359,7 +363,8 @@ const stopText = (folders: string[], dryRun = false): string =>
  */
 async function runSyncWet(verbose: boolean, targetChecked: boolean): Promise<void> {
   const pull = runPullCore({ compose: true }) as WetPull;
-  if (pull.keptFolders.length > 0) die(stopText(pull.keptFolders));
+  const folders = atRisk(pull);
+  if (folders.length > 0) die(stopText(folders));
   const pushOutcome = await runSyncPushHalf(targetChecked);
   renderWetSync(pull, pushOutcome, verbose);
 }
@@ -403,9 +408,9 @@ async function runSyncWet(verbose: boolean, targetChecked: boolean): Promise<voi
  * @param targetChecked - See `runPushCore`.
  */
 async function runSyncDryRun(targetChecked: boolean): Promise<void> {
-  const { keptFolders } = runPullCore({ dryRun: true });
-  if (keptFolders.length > 0) {
-    warn(stopText(keptFolders, true));
+  const folders = atRisk(runPullCore({ dryRun: true }));
+  if (folders.length > 0) {
+    warn(stopText(folders, true));
   } else {
     log('push preview below is computed against pre-pull state (a real sync pushes after pull)');
     await runPushCore({ dryRun: true, privacyChecked: true, targetChecked, isPulledFirst: true });

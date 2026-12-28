@@ -159,7 +159,9 @@ export function applySharedLinksWin32(
     if (!existsSync(target)) continue;
     const linkPath = join(claude, name);
     if (dryRun) {
-      previewPrivate(sharedNameRoot(name), state);
+      previewPrivate(sharedNameRoot(name), state, undefined, (dst, keep) =>
+        copySharedLinkPull(target, dst, keep),
+      );
       emitCopy(onPreview, linkPath, target);
       continue;
     }

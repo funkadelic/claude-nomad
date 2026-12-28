@@ -195,7 +195,9 @@ describe('reportPull', () => {
   });
 
   it('names a folder that stays for private files, and how to take the synced version', () => {
-    const keptFolders = new Map([['/h/z\n', ['/h/z/a\nb', '/h/z/.env']]]);
+    const keptFolders = new Map([
+      ['/h/z\n', { files: ['/h/z/a\nb', '/h/z/.env'], isAtRisk: () => true }],
+    ]);
     reportPull(state([], 0, { keptFolders }));
     reportPull(state([], 0, { keptFolders }), true);
     expect(lines).toHaveLength(2);
@@ -204,7 +206,7 @@ describe('reportPull', () => {
     );
     expect(lines[0]).toContain(String.raw`or may be private: /h/z/a\u000ab, /h/z/.env. `);
     expect(lines[0]).toContain(
-      'move or delete those files, then run `nomad pull` before your next',
+      'move or delete those files, then run `nomad pull`. If the folder has other files, do',
     );
     expect(lines[1]).toContain('would keep the folder /h/z');
   });

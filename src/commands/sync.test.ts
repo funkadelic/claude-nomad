@@ -177,6 +177,10 @@ function pushSideSections(opts: { sessionRows?: string[] } = {}) {
   ];
 }
 
+/** Folders a pull kept, each with whether a push would replace what the sync repo has instead. */
+const keptFolders = (folders: Record<string, boolean> = {}) =>
+  new Map(Object.entries(folders).map(([dir, risk]) => [dir, { files: [], isAtRisk: () => risk }]));
+
 /**
  * Build a full `runPullCore({ compose: true })`-shaped wet mock return,
  * carrying the outcome fields `buildSyncSummarySection` reads
@@ -197,12 +201,12 @@ function wetPull(
     settingsBlocked?: string[];
     unmapped?: number;
     extrasSkipped?: number;
-    keptFolders?: string[];
+    keptFolders?: ReturnType<typeof keptFolders>;
   } = {},
 ) {
   return {
     tag: 'wet' as const,
-    keptFolders: opts.keptFolders ?? [],
+    keptFolders: opts.keptFolders ?? keptFolders(),
     sections: pullSections({
       sessionItem: opts.sessionItem,
       summaryText: opts.summaryText,
@@ -500,11 +504,13 @@ describe('cmdSync: wet composition', () => {
     expect(existsSync(env.lockPath)).toBe(false);
   });
 
-  it('does not push after the pull half kept a folder, and names it', async () => {
+  it('does not push where that would replace the link of a kept folder, and names it', async () => {
     const pushSpy = vi.fn(() => ({ tag: 'nothing' }));
     vi.doMock('./pull/pull.ts', () => ({
       PULL_SUMMARY_HEADER: 'Pull summary',
-      runPullCore: vi.fn(() => wetPull({ keptFolders: ['/h/z', '/h/y'] })),
+      runPullCore: vi.fn(() =>
+        wetPull({ keptFolders: keptFolders({ '/h/z': true, '/h/y': true, '/h/x': false }) }),
+      ),
     }));
     vi.doMock('./push/push.ts', () => ({ runPushCore: pushSpy }));
     const { cmdSync } = await import('./sync.ts');
@@ -512,8 +518,23 @@ describe('cmdSync: wet composition', () => {
     expect(pushSpy).not.toHaveBeenCalled();
     expect(process.exitCode).toBe(EXIT.GENERIC_FAILURE);
     expect(errOut(env)).toContain('sync stopped before its push');
-    expect(errOut(env)).toContain('in place of /h/z, /h/y. Move or delete the private files');
+    expect(errOut(env)).toContain('in place of /h/z, /h/y with what is here. Move or delete');
     expect(existsSync(env.lockPath)).toBe(false);
+  });
+
+  it('pushes when that leaves the link of each kept folder alone', async () => {
+    const pushSpy = vi.fn(() => pushedResult());
+    vi.doMock('./pull/pull.ts', () => ({
+      PULL_SUMMARY_HEADER: 'Pull summary',
+      runPullCore: vi.fn(() => wetPull({ keptFolders: keptFolders({ '/h/z': false }) })),
+    }));
+    vi.doMock('./push/push.ts', () => ({ runPushCore: pushSpy }));
+    const { cmdSync } = await import('./sync.ts');
+    process.exitCode = undefined;
+    await cmdSync();
+    expect(pushSpy).toHaveBeenCalled();
+    expect(process.exitCode).toBeUndefined();
+    expect(errOut(env)).not.toContain('sync stopped');
   });
 
   it('push-half failure after pull applied: prints the two-phase status and exits 1, no rollback', async () => {
@@ -830,7 +851,10 @@ describe('cmdSync: dry-run composition', () => {
     const pushSpy = vi.fn(() => ({ tag: 'dry' }));
     vi.doMock('./pull/pull.ts', () => ({
       PULL_SUMMARY_HEADER: 'Pull summary',
-      runPullCore: vi.fn(() => ({ tag: 'dry', keptFolders: ['/h/z'] })),
+      runPullCore: vi.fn(() => ({
+        tag: 'dry',
+        keptFolders: keptFolders({ '/h/x': false, '/h/z': true }),
+      })),
     }));
     vi.doMock('./push/push.ts', () => ({ runPushCore: pushSpy }));
     const { cmdSync } = await import('./sync.ts');
@@ -839,7 +863,7 @@ describe('cmdSync: dry-run composition', () => {
     expect(pushSpy).not.toHaveBeenCalled();
     expect(process.exitCode).toBeUndefined();
     expect(errOut(env)).toContain('sync would stop before its push');
-    expect(errOut(env)).toContain('in place of /h/z.');
+    expect(errOut(env)).toContain('in place of /h/z with');
     expect(out(env)).toContain('dry-run complete');
   });
 
@@ -847,7 +871,7 @@ describe('cmdSync: dry-run composition', () => {
     const order: string[] = [];
     const runPullCoreSpy = vi.fn(() => {
       order.push('pull');
-      return { tag: 'dry', keptFolders: [] };
+      return { tag: 'dry', keptFolders: keptFolders() };
     });
     const runPushCoreSpy = vi.fn(() => {
       order.push('push');
@@ -881,7 +905,7 @@ describe('cmdSync: dry-run composition', () => {
     });
     vi.doMock('./pull/pull.ts', () => ({
       PULL_SUMMARY_HEADER: 'Pull summary',
-      runPullCore: vi.fn(() => ({ tag: 'dry', keptFolders: [] })),
+      runPullCore: vi.fn(() => ({ tag: 'dry', keptFolders: keptFolders() })),
     }));
     vi.doMock('./push/push.ts', () => ({ runPushCore: vi.fn(() => ({ tag: 'dry' })) }));
     const { cmdSync } = await import('./sync.ts');
@@ -892,7 +916,7 @@ describe('cmdSync: dry-run composition', () => {
   it('acquires the sync lock for the dry-run path too', async () => {
     vi.doMock('./pull/pull.ts', () => ({
       PULL_SUMMARY_HEADER: 'Pull summary',
-      runPullCore: vi.fn(() => ({ tag: 'dry', keptFolders: [] })),
+      runPullCore: vi.fn(() => ({ tag: 'dry', keptFolders: keptFolders() })),
     }));
     vi.doMock('./push/push.ts', () => ({ runPushCore: vi.fn(() => ({ tag: 'dry' })) }));
     const acquireSpy = vi.fn(() => null);
