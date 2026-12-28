@@ -181,7 +181,7 @@ function assertSomethingToPull(repo: string): void {
  * rebase HEAD delta does.
  */
 export type PullCoreResult =
-  | { tag: 'dry' }
+  | { tag: 'dry'; keptFolders: string[] }
   | {
       tag: 'wet';
       sections: DoctorSection[];
@@ -193,6 +193,8 @@ export type PullCoreResult =
       settingsBlocked: string[];
       unmapped: number;
       extrasSkipped: number;
+      /** Local folders kept for private files, where the sync repo has a link or a file. */
+      keptFolders: string[];
     };
 
 /**
@@ -447,7 +449,7 @@ function runPullWithBackupTs(
     // with its own output afterwards, and a 'complete' line mid-stream reads
     // as if the command had ended.
     computePreview(ts, map, 'pull', plansAgainst(sharedPlans, map), prePostHeads, synced);
-    return { tag: 'dry' };
+    return { tag: 'dry', keptFolders: [...synced.keptFolders.keys()] };
   }
   // Not before the rebase: if the pull stopped there, a push could take the empty folder for a
   // `.claude` whose files were all deleted here.
@@ -515,6 +517,7 @@ function runPullWithBackupTs(
     settingsBlocked,
     unmapped,
     extrasSkipped,
+    keptFolders: [...synced.keptFolders.keys()],
   };
 }
 

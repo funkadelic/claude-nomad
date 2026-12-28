@@ -204,7 +204,7 @@ export function reportPull(state: SyncedState, dryRun = false): void {
   }
   for (const [folder, files] of state.keptFolders) {
     warn(
-      `${verb} the folder ${escapeUnsafe(folder)}. The sync repo has a link or a file in its place, but these files here are private and were never sent: ${nameList(files)}. ` +
+      `${verb} the folder ${escapeUnsafe(folder)}. The sync repo has a link or a file in its place, but a pull does not remove files that are or may be private: ${nameList(files)}. ` +
         'To take the synced version, move or delete those files, then run `nomad pull` before your next push. That push can replace it with the other files of the folder',
     );
   }

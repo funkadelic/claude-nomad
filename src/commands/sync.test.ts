@@ -201,6 +201,7 @@ function wetPull(
 ) {
   return {
     tag: 'wet' as const,
+    keptFolders: [],
     sections: pullSections({
       sessionItem: opts.sessionItem,
       summaryText: opts.summaryText,
@@ -812,7 +813,7 @@ describe('cmdSync: dry-run composition', () => {
     const order: string[] = [];
     const runPullCoreSpy = vi.fn(() => {
       order.push('pull');
-      return { tag: 'dry' };
+      return { tag: 'dry', keptFolders: [] };
     });
     const runPushCoreSpy = vi.fn(() => {
       order.push('push');
@@ -846,7 +847,7 @@ describe('cmdSync: dry-run composition', () => {
     });
     vi.doMock('./pull/pull.ts', () => ({
       PULL_SUMMARY_HEADER: 'Pull summary',
-      runPullCore: vi.fn(() => ({ tag: 'dry' })),
+      runPullCore: vi.fn(() => ({ tag: 'dry', keptFolders: [] })),
     }));
     vi.doMock('./push/push.ts', () => ({ runPushCore: vi.fn(() => ({ tag: 'dry' })) }));
     const { cmdSync } = await import('./sync.ts');
@@ -857,7 +858,7 @@ describe('cmdSync: dry-run composition', () => {
   it('acquires the sync lock for the dry-run path too', async () => {
     vi.doMock('./pull/pull.ts', () => ({
       PULL_SUMMARY_HEADER: 'Pull summary',
-      runPullCore: vi.fn(),
+      runPullCore: vi.fn(() => ({ tag: 'dry', keptFolders: [] })),
     }));
     vi.doMock('./push/push.ts', () => ({ runPushCore: vi.fn(() => ({ tag: 'dry' })) }));
     const acquireSpy = vi.fn(() => null);

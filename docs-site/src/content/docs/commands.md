@@ -85,10 +85,13 @@ If a pull stops early, files you had deleted before it can come back. Delete the
 that finished.
 
 Pull never removes or replaces a file that exists only here and that a `.gitignore` inside one of
-these folders hides. The same goes for shared folders on native Windows. If another machine changes
+these folders hides, nor one in skills or `.claude` that nomad never syncs, such as `.env` or
+`settings.local.json`. The same goes for shared folders on native Windows. If another machine changes
 that `.gitignore` so the file would show, pull leaves that change out and tells you how many files
 it concerns. To take the new version, move or delete those files and pull again. A folder with such a
-hidden file also stays when another machine puts a link or a file in its place, and pull says so.
+private file also stays when another machine puts a link or a file in its place, and pull says so. To
+take the link or file, move or delete the private files and pull again before you push: `nomad push`
+sends the other files of the folder in its place, and names that.
 
 | Flag | Description |
 | ---- | ----------- |
@@ -595,6 +598,11 @@ up. The same goes for a session that you and another machine both continued. In 
   [When a push stops or is refused](#when-a-push-stops-or-is-refused).
 - If the pull half fails, nothing is pushed. For a stuck repo, run `nomad pull --force-remote`, then
   sync again.
+- If the pull half kept a folder with private files where the sync repo has a link or a file, sync
+  names it, pushes nothing and exits 1. The rest of the pull is done. Move or delete those files and
+  sync again, or run `nomad push` to send the other files of the folder instead. This does not apply
+  where pull kept a `.gitignore` in that folder: then sync goes on to push. With `--dry-run`, sync
+  says the same, leaves out the push preview and exits 0.
 - If the push half fails, sync reports `pull: applied, push: failed (<reason>)` and exits non-zero.
   What was pulled stays.
 - If the pull half left `settings.json` alone (see [`pull`](#pull)), the summary says

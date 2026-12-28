@@ -12,10 +12,10 @@ import type { SyncedState } from './synced-state.ts';
  * Finds the link or file that the sync repo folder has in place of a folder above `rel`, and whether
  * it is upstream too. If not, a stopped push left it.
  */
-function blockedBy(
-  root: SyncedRoot,
-  state: SyncedState,
-): (rel: string) => { dir: string; isIncoming: boolean } | undefined {
+export type BlockAt = (rel: string) => { dir: string; isIncoming: boolean } | undefined;
+
+/** The `BlockAt` of one synced folder. */
+export function blockedBy(root: SyncedRoot, state: SyncedState): BlockAt {
   const base = join(state.repo, root.repo);
   const theirs = new Set(treeFiles(root, state).map(looseKey));
   return (rel) => {
@@ -28,20 +28,18 @@ function blockedBy(
 }
 
 /**
- * Files in a skill the pull removes nothing from that keep it from giving way to a link or a file:
- * those that never sync, such as `.env`, and all of them where that is only a leftover.
+ * Files a pull leaves here besides the hidden ones: those that never sync, such as `.env`, and those
+ * of a skill it removes nothing from where only a leftover is in the way.
  */
-export function heldFiles(
+export function unsentFiles(
   root: SyncedRoot,
-  state: SyncedState,
+  blockAt: BlockAt,
   isRemoved: (rel: string) => boolean,
 ): string[] {
   const isAtRoot = (rel: string): boolean => !rel.includes(sep) && root.isExcluded(rel);
-  const blockAt = blockedBy(root, state);
-  return listFiles(root.local, isAtRoot).filter((rel) => {
-    const block = isRemoved(rel) ? undefined : blockAt(rel);
-    return block !== undefined && (root.isExcluded(rel) || !block.isIncoming);
-  });
+  return listFiles(root.local, isAtRoot).filter(
+    (rel) => root.isExcluded(rel) || (!isRemoved(rel) && blockAt(rel)?.isIncoming === false),
+  );
 }
 
 /**
@@ -51,9 +49,9 @@ export function heldFiles(
 export function noteBlocked(
   root: SyncedRoot,
   state: SyncedState,
+  blockAt: BlockAt,
   files: ReadonlySet<string>,
 ): void {
-  const blockAt = blockedBy(root, state);
   const blocked = new Map<string, string[]>();
   for (const rel of files) {
     const block = blockAt(rel);

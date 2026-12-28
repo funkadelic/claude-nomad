@@ -348,8 +348,7 @@ function prunePreservingBy(
     }
     const dstStat = lstatSync(dstPath);
     if (srcStat.isDirectory() && dstStat.isDirectory()) {
-      const isBelowOwn = (): boolean => isOwn;
-      prunePreservingBy(join(src, name), dstPath, isPreserved, isBelowOwn, undefined, keep, at);
+      prunePreservingBy(join(src, name), dstPath, isPreserved, () => isOwn, undefined, keep, at);
     } else if (srcStat.isDirectory() !== dstStat.isDirectory() && !(isOwn && keep.dirs.has(at))) {
       removeExceptKept(dstPath, at, keep);
     }

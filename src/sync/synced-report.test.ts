@@ -195,14 +195,14 @@ describe('reportPull', () => {
   });
 
   it('names a folder that stays for private files, and how to take the synced version', () => {
-    const keptFolders = new Map([['/h/z', ['/h/z/a\nb', '/h/z/.env']]]);
+    const keptFolders = new Map([['/h/z\n', ['/h/z/a\nb', '/h/z/.env']]]);
     reportPull(state([], 0, { keptFolders }));
     reportPull(state([], 0, { keptFolders }), true);
     expect(lines).toHaveLength(2);
     expect(lines[0]).toContain(
-      'kept the folder /h/z. The sync repo has a link or a file in its place',
+      String.raw`kept the folder /h/z\u000a. The sync repo has a link or a file in its place`,
     );
-    expect(lines[0]).toContain(String.raw`private and were never sent: /h/z/a\u000ab, /h/z/.env. `);
+    expect(lines[0]).toContain(String.raw`or may be private: /h/z/a\u000ab, /h/z/.env. `);
     expect(lines[0]).toContain(
       'move or delete those files, then run `nomad pull` before your next',
     );
