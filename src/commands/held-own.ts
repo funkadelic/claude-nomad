@@ -7,7 +7,7 @@ import { join } from 'node:path';
 
 import { lexists } from '../core/fs-presence.ts';
 import { gitCaptureBuffer, gitStatusPorcelainZ } from '../core/utils.ts';
-import { rulesAsGit } from '../sync/synced-ignore.ts';
+import { isBehindLink, rulesAsGit } from '../sync/synced-ignore.ts';
 import { readList, writeList } from './held-files.ts';
 import {
   COPIED_WHOLE,
@@ -73,7 +73,7 @@ export function releaseOwn(repo: string, own: LocalFile[]): void {
     const places = new Set(hidden.map(({ abs }) => abs));
     const paths = own.filter(({ abs }) => places.has(abs)).map(({ path }) => path);
     // A push that failed can leave copies there without the rule beside them.
-    const copies = paths.filter((path) => lexists(join(repo, path)));
+    const copies = paths.filter((path) => lexists(join(repo, path)) && !isBehindLink(repo, path));
     const covered = hiddenForGood(repo, copies);
     const open = new Set(copies.filter((path) => !covered.has(path)));
     const list = readList(repo);

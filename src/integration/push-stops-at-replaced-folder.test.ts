@@ -33,7 +33,7 @@ const upstream = (edit: (folder: string) => void): void => {
   g(['clone', '-q', origin, clone], tmp);
   setTestIdentity(clone);
   edit(join(clone, FOLDER));
-  g(['add', '-A'], clone);
+  g(['add', '-A', '-f'], clone);
   g(['commit', '-q', '-m', 'edit'], clone);
   g(['push', '-q', 'origin', 'HEAD:main'], clone);
   rmSync(clone, { recursive: true });
@@ -65,7 +65,10 @@ const comeBack =
     applyFiles(folder, { z: null, 'z/n.md': 'back\n', ...files });
 
 const FOLDERS = [
-  ['a link to a folder with the same rule', link('y', { 'y/.gitignore': RULE })],
+  [
+    'a link to a folder with the same rule',
+    link('y', { 'y/.gitignore': RULE, 'y/x1.md': 'x\n', 'y/s/x1.md': 'x\n' }),
+  ],
   ['a link that leads nowhere', link('nowhere')],
   ['a file', asFile],
 ] as const;
