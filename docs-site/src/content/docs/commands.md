@@ -453,8 +453,8 @@ To remove such a `.gitignore` for good, delete it here and in the sync repo fold
 it back, so run `nomad pull` on each of them and delete it there too. On every machine, this shares
 the files it hid.
 
-After you cloned the sync repo again, a private memory file can stay unsent when you share it. Then
-run `nomad push --full-scan`.
+A private memory file can stay unsent although you shared it, for example after you cloned the sync
+repo again, or if you had deleted the file and put it back. Then run `nomad push --full-scan`.
 
 If you delete a `.gitignore` in `.planning/` that contains `*` but keep the files it hid, the next
 push shares them.
