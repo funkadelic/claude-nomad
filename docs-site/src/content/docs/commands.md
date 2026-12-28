@@ -474,6 +474,9 @@ push goes on. The message names the files and what is in their place. Then you c
   them were there for longer. On your other machines, your folder replaces a link. A file there stays,
   and push stops on that machine until you move it away and pull.
 
+If a link or a file is in place of a whole project folder, `shared/projects/<logical>/`, moving yours
+away does not help. Undo that change in the sync repo with Git, as the message says, or share the files.
+
 nomad also stops if only the `.gitignore` was replaced by a link or a folder, yours is missing, and no
 other rule hides the files. Then it is enough to write it again.
 
