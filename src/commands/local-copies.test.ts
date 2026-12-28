@@ -331,8 +331,8 @@ describe('private files in a memory folder that another machine replaced', () =>
     expect(Object.keys(await found())).toContain('y/.gitignore: y/a.md');
     const { stopAtReplaced } = await import('./replaced-private.ts');
     expect(() => stopAtReplaced(w.repo, 'HEAD')).toThrow(`in place of ${M}/z in the sync repo`);
-    // An empty one shares the files. One that hides only itself has nothing private.
-    here({ 'z/s/.gitignore': '', 'y/.gitignore': '.gitignore\n' });
+    // One that hides only itself has nothing private.
+    here({ 'z/s/.gitignore': '.gitignore\n', 'y/.gitignore': '' });
     expect(await found()).toEqual({});
   });
 

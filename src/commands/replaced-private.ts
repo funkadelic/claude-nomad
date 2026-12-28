@@ -66,8 +66,7 @@ export function replacedPrivate(repo: string, files: LocalFile[], ref: string): 
     ]),
   };
   const found = files.flatMap((file) => {
-    if (!file.path.startsWith(SESSIONS) || isRule(file.path) || names.files.has(file.path))
-      return [];
+    if (isRule(file.path) || names.files.has(file.path)) return [];
     const place = placeOf(file, names);
     return place === undefined ? [] : [{ file, place }];
   });
