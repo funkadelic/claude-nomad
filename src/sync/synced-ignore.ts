@@ -78,16 +78,14 @@ export function rulesOnDisk(path: string): Buffer | undefined {
   }
 }
 
-/** Whether a folder above a repo path is a link in the sync repo. Git does not look behind one. */
-export const isBehindLink = (repo: string, path: string): boolean =>
-  parentsOf(path.split('/').join(sep))
+/** `rulesOnDisk` for a repo path. Like git, reads none behind a link in the sync repo. */
+export function rulesAsGit(repo: string, path: string): Buffer | undefined {
+  const above = parentsOf(path.split('/').join(sep))
     .slice(1)
-    .map((dir) => join(repo, dir))
-    .some((dir) => lexists(dir) && lstatSync(dir).isSymbolicLink());
-
-/** `rulesOnDisk` for a repo path. Like git, reads none behind a link. */
-export const rulesAsGit = (repo: string, path: string): Buffer | undefined =>
-  isBehindLink(repo, path) ? undefined : rulesOnDisk(join(repo, path));
+    .map((dir) => join(repo, dir));
+  const isLink = (dir: string): boolean => lexists(dir) && lstatSync(dir).isSymbolicLink();
+  return above.some(isLink) ? undefined : rulesOnDisk(join(repo, path));
+}
 
 /** The upstream commit's `.gitignore` at a repo path. */
 function upstreamRules(state: SyncedState, path: string): Buffer | undefined {

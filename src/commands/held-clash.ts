@@ -30,7 +30,7 @@ import {
   type Tree,
   treeOf,
 } from './local-copies.ts';
-import { stopAtReplaced } from './replaced-private.ts';
+import { replacedFolder, stopAtReplaced } from './replaced-private.ts';
 
 /** Whether the folder `dir` above a private file is a link here, which push can have sent as one. */
 function isLinkAt({ path, abs }: LocalFile, dir: string): boolean {
@@ -67,7 +67,13 @@ export function compareHeld(
 
 /** Those of the private files `held` that clash with `tree`, and that no rule beside them protects. */
 function clashOf(repo: string, held: LocalFile[], tree: Tree): LocalFile[] {
-  const { clash } = compareHeld(repo, held, tree);
+  const files = new Set(tree.keys());
+  // `stopAtReplaced` decides about session files whose folder is a link or a file there.
+  const { clash } = compareHeld(
+    repo,
+    held.filter(({ path }) => replacedFolder(path, files) === undefined),
+    tree,
+  );
   const safe = hiddenHere(
     repo,
     clash.map(({ path }) => path),
@@ -185,8 +191,9 @@ export function clearTheWay(repo: string, isPush: boolean, ts: string): void {
     const held = isPush ? [] : heldFiles(repo, list).filter(({ path }) => !head.has(path));
     return asSpelledHere(repo, [...clashOf(repo, asInGit(held, tree.keys()), tree), ...only], tree);
   });
-  // Only now, as the copies just removed would block the pull after the folder is moved away.
-  stopAtReplaced(repo, '@{u}');
+  // Only now, as the copies just removed would block the pull after the folder is moved away. A push
+  // stops after its rebase, so that its next run no longer goes by the rule the rebase removed.
+  if (!isPush) stopAtReplaced(repo, '@{u}');
   if (stopAt.length === 0) return;
   // The list would get its line again, as the rule that hides the file can still be here.
   stop(stopAt, 'copy yours back over it after that, then push.');

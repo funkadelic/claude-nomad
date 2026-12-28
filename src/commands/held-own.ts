@@ -7,7 +7,7 @@ import { join } from 'node:path';
 
 import { lexists } from '../core/fs-presence.ts';
 import { gitCaptureBuffer, gitStatusPorcelainZ } from '../core/utils.ts';
-import { isBehindLink, rulesAsGit } from '../sync/synced-ignore.ts';
+import { rulesAsGit } from '../sync/synced-ignore.ts';
 import { readList, writeList } from './held-files.ts';
 import {
   COPIED_WHOLE,
@@ -67,13 +67,15 @@ export function releaseOwn(repo: string, own: LocalFile[]): void {
   try {
     const tracked = trackedFiles(repo);
     const { files } = localFiles(repo, tracked);
-    const replaced = replacedPrivate(repo, files, 'HEAD').map(({ file }) => file);
-    const hidden = [...ownPrivate(repo, files, tracked), ...replaced];
+    const hidden = ownPrivate(repo, files, tracked);
     // By where they are here, as the project can have another name in the sync repo now.
     const places = new Set(hidden.map(({ abs }) => abs));
+    // A pull that stops at a replaced folder leaves HEAD as it was. If the rule is lost before the
+    // next run, only the list still knows these files.
+    for (const { file } of replacedPrivate(repo, files, '@{u}')) places.delete(file.abs);
     const paths = own.filter(({ abs }) => places.has(abs)).map(({ path }) => path);
     // A push that failed can leave copies there without the rule beside them.
-    const copies = paths.filter((path) => lexists(join(repo, path)) && !isBehindLink(repo, path));
+    const copies = paths.filter((path) => lexists(join(repo, path)));
     const covered = hiddenForGood(repo, copies);
     const open = new Set(copies.filter((path) => !covered.has(path)));
     const list = readList(repo);

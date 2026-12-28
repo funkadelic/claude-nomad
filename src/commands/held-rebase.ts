@@ -47,8 +47,6 @@ type Before = {
   isUnfinished: boolean;
   /** Files only a rule on this machine hides, see `held-own.ts`. After the rebase, by any new name too. */
   own: LocalFile[];
-  /** Files in a replaced folder that a missing rule may have hidden, see `replacedPrivate`. */
-  lost: LocalFile[];
 };
 
 /** Holds the commit from before the first rebase whose changes are not checked yet. */
@@ -106,11 +104,9 @@ export function noteHidden(repo: string, left: string[] = []): Before {
     for (const path of shared) all.delete(path);
     // The rebase can make a replaced folder a real one again, without a rule.
     const replaced = replacedPrivate(repo, local.files, old ?? 'HEAD');
-    const isLost = ({ rules }: (typeof replaced)[number]): boolean =>
-      rules.some((abs) => !lexists(abs));
-    const lost = replaced.filter(isLost).map(({ file }) => file);
-    const mine = replaced.filter((one) => !isLost(one)).map(({ file }) => file);
-    const own = [...ownPrivate(repo, local.files, tracked), ...mine];
+    for (const { file, isHere } of replaced) if (!isHere) all.add(file.path);
+    const kept = replaced.filter(({ isHere }) => isHere).map(({ file }) => file);
+    const own = [...ownPrivate(repo, local.files, tracked), ...kept];
     writeList(repo, [...all]);
     const head = commitOf(repo, 'HEAD');
     if (!isUnfinished && head !== undefined) {
@@ -118,7 +114,7 @@ export function noteHidden(repo: string, left: string[] = []): Before {
       writeFileSync(`${mark}.tmp`, head);
       renameAtomicRetry(`${mark}.tmp`, mark);
     }
-    return { local, tracked, rules, isUnfinished, own, lost };
+    return { local, tracked, rules, isUnfinished, own };
   });
 }
 
@@ -262,10 +258,10 @@ export function checkAtStart(repo: string, isPush: boolean): void {
   if (isUnfinished) {
     const before = noteHidden(repo);
     orStop(repo, () => {
-      holdOwn(repo, [...before.own, ...before.lost]);
+      holdOwn(repo, before.own);
       settle(repo, before, isPush);
     });
-    releaseOwn(repo, [...before.own, ...before.lost]);
+    releaseOwn(repo, before.own);
   }
   stopAtClash(repo);
 }
@@ -290,19 +286,18 @@ export function rebaseHolding(
   const before = noteHidden(repo, left);
   let isDone = false;
   try {
-    orStop(repo, () => holdOwn(repo, [...before.own, ...before.lost]));
+    orStop(repo, () => holdOwn(repo, before.own));
     try {
       rebase();
     } finally {
       // Stopped halfway, the rules are not final: keep the whole list for the next run.
       if (classifyWedge(repo) === null) orStop(repo, () => settle(repo, before, isPush));
     }
-    // The rebase can also bring another name for a project.
     stopAtReplaced(repo, 'HEAD');
     stopAtClash(repo);
     isDone = true;
   } finally {
-    if (!isDone) releaseOwn(repo, [...before.own, ...before.lost]);
+    if (!isDone) releaseOwn(repo, before.own);
   }
   return before.own;
 }

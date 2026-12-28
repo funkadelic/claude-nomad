@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, renameSync, rmSync, symlinkSync } from 'node:fs';
+import { existsSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 import { describe, expect, it, vi } from 'vitest';
@@ -16,7 +16,7 @@ import {
   tmp,
   useTwoHosts,
 } from '../test-support/two-hosts.ts';
-import type { Host } from '../test-support/world.ts';
+import { type Host, runNomad } from '../test-support/world.ts';
 
 // Spawns real nomad, git and gitleaks: the word execFileSync keeps this file in the subprocess project.
 vi.setConfig({ testTimeout: 90_000, hookTimeout: 90_000 });
@@ -96,7 +96,7 @@ const stops = (files: string[], place = `${FOLDER}/z`): string => {
     ['sync'],
   ]) {
     said = nomad(a, args, 1);
-    expect(said).toContain(`in place of ${place} in the sync repo.`);
+    expect(said).toContain(`in place of ${place}. nomad`);
     const names = files.map((file) => join(memoryOf(a), file)).join(', ');
     expect(said).toContain(`these files are private here: ${names}. To keep`);
   }
@@ -170,18 +170,26 @@ describe.skipIf(!canPush)('private files in a replaced memory folder', () => {
     expect(nomad(a, ['push'], 1)).toContain(`private here: ${join(memoryOf(a), 'h', 'x.md')}.`);
   });
 
-  it.each([RULE, null])('the files can be shared, as the message says (rule here: %j)', (rule) => {
+  it.each([
+    [RULE, 'push'],
+    [null, 'push'],
+    [RULE, 'pull'],
+  ])('the files can be shared, as the message says (rule here: %j, after a %s)', (rule, first) => {
     here({ 'z/x0.md': 'old\n' });
     nomad(a, ['push']);
     here({ 'z/.gitignore': rule, 'z/x1.md': 'mine\n' });
     upstream(asFile);
     const list = join(a.repo, '.git', 'info', 'nomad-private');
-    const said = nomad(a, ['push'], 1);
-    expect(said).toContain(`it is missing: ${join(memoryOf(a), 'z', '.gitignore')}. Then run`);
-    expect(said).toContain(`delete their lines in ${list} and`);
+    const said = nomad(a, [first], 1);
+    expect(said).toContain(`it is missing: ${join(memoryOf(a), 'z', '.gitignore')}. Then delete`);
+    expect(said).toContain(`delete any lines they have in ${list} and run`);
     here({ 'z/.gitignore': '' });
-    expect(nomad(a, ['push'], 1)).toContain(`delete its line in ${list}`);
-    rmSync(list);
+    rmSync(list, { force: true });
+    if (first === 'pull') {
+      // The rule was still in the sync repo folder.
+      expect(nomad(a, ['push'], 1)).toContain('If it names them again, delete the lines once more');
+      rmSync(list);
+    }
     nomad(a, ['push']);
     expect(sent()).toContain('z/x1.md');
     nomad(a, ['push', '--full-scan']);
@@ -189,6 +197,37 @@ describe.skipIf(!canPush)('private files in a replaced memory folder', () => {
     nomad(b, ['pull']);
     // On the other machine, the folder is still there.
     expect(readFileSync(join(memoryOf(b), 'z', 'x1.md'), 'utf8')).toBe('mine\n');
+  });
+
+  it.each(['push', 'sync', 'pull'])('keeps a file whose new rule is lost after a %s', (command) => {
+    here({ 'y/n.md': 'note\n' });
+    nomad(a, ['push']);
+    upstream((folder) => applyFiles(folder, { y: 'file\n' }));
+    here({ 'y/.gitignore': RULE, 'y/x1.md': 'PRIVATE\n' });
+    nomad(a, [command], 1);
+    here({ 'y/.gitignore': null });
+    session('waiting');
+    stops(['y/x1.md'], `${FOLDER}/y`);
+    // Also once the other machine takes its change back.
+    upstream((folder) => applyFiles(folder, { y: null, 'y/n.md': 'back\n' }));
+    expect(nomad(a, ['push'])).toContain('did not send 1 private file');
+    nomad(a, ['push', '--full-scan']);
+    expect(gitOut(['show', 'main:shared/projects/p/waiting.jsonl'], origin)).toBe('{}');
+    expect(everSent()).not.toContain('PRIVATE');
+  });
+
+  it('keeps the files of a lost rule after a run that was stopped halfway', () => {
+    upstream(asFile);
+    session('one');
+    nomad(a, ['push']);
+    here({ 'z/.gitignore': null, 'z/x1.md': 'PRIVATE\n' });
+    // Stopped after its rebase: it left the commit from before it.
+    const mark = join(a.repo, '.git', 'info', 'nomad-private-from');
+    writeFileSync(mark, gitOut(['rev-parse', 'HEAD'], a.repo));
+    upstream(comeBack());
+    g(['pull', '-q', '--rebase'], a.repo);
+    expect(nomad(a, ['push'])).toContain(`${FOLDER}/z/x1.md. Another machine changed the rule`);
+    expect(everSent()).not.toContain('PRIVATE');
   });
 
   it('goes on without a private file, as before', () => {
@@ -227,12 +266,51 @@ describe.skipIf(!canPush)('private files in a replaced memory folder', () => {
     });
   });
 
-  it('stops in place of a synced file, also when another machine weakens the rule', () => {
-    here({ '.gitignore': RULE, y: 'file\n' });
+  it.each([false, true])(
+    'goes on where only this machine changed the place (weaker: %s)',
+    (weaker) => {
+      here({ '.gitignore': RULE, y: 'file\n' });
+      nomad(a, ['push']);
+      here({ y: null, 'y/.gitignore': 'w.md\n', 'y/x1.md': 'PRIVATE\n', 'y/w.md': 'PRIVATE\n' });
+      here({ 'y/n.md': 'open\n' });
+      if (weaker) upstream((folder) => applyFiles(folder, { '.gitignore': 'other\n' }));
+      for (const args of [['push', '--dry-run'], ['push'], ['push', '--full-scan'], ['push']]) {
+        nomad(a, args);
+      }
+      expect(sent()).toEqual(expect.arrayContaining(['y/.gitignore', 'y/n.md']));
+      here({ 'y/x1.md': 'PRIVATE 2\n' });
+      nomad(a, ['push']);
+      expect(everSent()).not.toContain('PRIVATE');
+    },
+  );
+
+  it.each(RULES)('goes on where a rule above still hides the file: %s', (what, change) => {
+    if (isSkipped(what)) return;
+    here({ '.gitignore': RULE, y: null, 'y/n.md': 'note\n', 'y/x1.md': 'PRIVATE\n' });
     nomad(a, ['push']);
-    here({ y: null, 'y/x1.md': 'PRIVATE\n', 'y/n.md': 'open\n' });
-    upstream((folder) => applyFiles(folder, { '.gitignore': 'other\n' }));
-    stops(['y/x1.md'], `${FOLDER}/y`);
+    upstream((folder) => {
+      applyFiles(folder, { 'z/.gitignore': 'x\n' });
+      change(folder);
+      renameSync(join(folder, 'z', '.gitignore'), join(folder, 'y', '.gitignore'));
+    });
+    for (const args of [['push'], ['pull', '--dry-run'], ['push', '--full-scan']]) nomad(a, args);
+    expect(everSent()).not.toContain('PRIVATE');
+  });
+
+  it.each(['link', 'file'])('stops at a %s in place of the project folder', (kind) => {
+    if (isSkipped(kind)) return;
+    here({ '.gitignore': RULE });
+    nomad(a, ['push']);
+    upstream((folder) => {
+      const project = dirname(folder);
+      rmSync(project, { recursive: true });
+      if (kind === 'link') symlinkSync('q', project);
+      else writeFileSync(project, 'file\n');
+    });
+    // This pull takes in the change. With a file it fails after that.
+    runNomad(a, ['pull']);
+    here({ 'x1.md': 'PRIVATE\n' });
+    stops(['x1.md'], 'shared/projects/p');
   });
 
   it.skipIf(process.platform === 'win32')(

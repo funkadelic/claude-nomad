@@ -306,7 +306,6 @@ describe('private files in a memory folder that another machine replaced', () =>
       'z: z/a.md': ['z/.gitignore'],
       'z: z/s/a.md': ['z/.gitignore'],
       'z: z/b.md': ['.gitignore'],
-      'z: z/top.md': [`${PROJECT}/.gitignore`],
     });
     const { stopAtReplaced } = await import('./replaced-private.ts');
     expect(() => stopAtReplaced(w.repo, 'HEAD')).toThrow(
@@ -332,7 +331,7 @@ describe('private files in a memory folder that another machine replaced', () =>
     w.rebase();
     expect(Object.keys(await found())).toContain('y/.gitignore: y/a.md');
     const { stopAtReplaced } = await import('./replaced-private.ts');
-    expect(() => stopAtReplaced(w.repo, 'HEAD')).toThrow(`in place of ${M}/z in the sync repo`);
+    expect(() => stopAtReplaced(w.repo, 'HEAD')).toThrow(`in place of ${M}/z. nomad`);
     // One that hides only itself has nothing private.
     here({ 'z/s/.gitignore': '.gitignore\n', 'y/.gitignore': '' });
     expect(await found()).toEqual({});
@@ -396,6 +395,50 @@ describe('private files in a memory folder that another machine replaced', () =>
     expect(await found()).toEqual({});
   });
 
+  it('does not count a replaced .gitignore while another rule hides the files', async () => {
+    replace(
+      { 'z/.gitignore': 'x\n', 'y/.gitignore': 'x\n', 'y/s/.gitignore': 'a.md\n' },
+      {
+        'z/.gitignore': null,
+        'y/.gitignore': null,
+        'z/.gitignore/k': 'k\n',
+        'y/.gitignore/k': 'k\n',
+      },
+    );
+    here({ '.gitignore': 'b.md\n', 'z/b.md': 'x\n', 'y/s/a.md': 'x\n' });
+    expect(await found()).toEqual({});
+  });
+
+  it('counts what is on the list, and what a rule in a replaced project folder hides', async () => {
+    replace({}, { z: 'file\n' }, { 'shared/projects/top': 'file\n' });
+    here({ 'z/a.md': 'x\n', 'z/b.md': 'x\n' });
+    applyFiles(w.repo, { '.git/info/nomad-private': `${M}/z/a.md\n` });
+    expect(await found()).toEqual({ 'z: z/a.md': [] });
+    const { stopAtReplaced } = await import('./replaced-private.ts');
+    expect(() => stopAtReplaced(w.repo, 'HEAD')).toThrow('To share them, delete any lines');
+
+    const map = { projects: { top: { 'test-host': w.proj } } };
+    applyFiles(w.repo, { 'path-map.json': JSON.stringify(map), '.git/info/nomad-private': null });
+    applyFiles(w.repo, { 'shared/projects/top': null, 'shared/projects/top/.gitignore': 'b.md\n' });
+    const place = 'shared/projects/top';
+    expect(await found()).toEqual({ [`${place}: ${place}/memory/z/b.md`]: [] });
+  });
+
+  it('does not stop where only this machine changed the place', async () => {
+    replace({}, { y: 'file\n' });
+    const { pushSubject } = await import('../sync/synced-history.ts');
+    applyFiles(w.repo, { [`${M}/z`]: 'mine\n' });
+    g(['add', '-A'], w.repo);
+    g(['commit', '-q', '-m', pushSubject()], w.repo);
+    g(['push', '-q'], w.repo);
+    const { stopAtReplaced } = await import('./replaced-private.ts');
+    here({ '.gitignore': 'a.md\n', 'z/a.md': 'x\n' });
+    expect(Object.keys(await found())).toEqual(['z: z/a.md']);
+    stopAtReplaced(w.repo, 'HEAD');
+    here({ 'y/a.md': 'x\n' });
+    expect(() => stopAtReplaced(w.repo, 'HEAD')).toThrow(`in place of ${M}/y. nomad`);
+  });
+
   it.skipIf(process.platform === 'win32')('leaves out what is behind a link here', async () => {
     replace({}, { z: 'file\n' });
     here({ '.gitignore': 'a.md\n' });
@@ -419,9 +462,11 @@ describe('private files in a memory folder that another machine replaced', () =>
     here({ '.gitignore': 'a.md\n', 'y/a.md': 'x\n' });
     const map = { projects: { new: { 'test-host': w.proj } } };
     const change = { 'path-map.json': JSON.stringify(map), 'shared/projects/new/memory/y': 'f\n' };
-    await expect(holdWhile(change)).rejects.toThrow('in place of shared/projects/new/memory/y in');
-    // Only for the run: nothing stays on the list.
-    expect(await held()).toEqual([]);
+    await expect(holdWhile(change)).rejects.toThrow(
+      'in place of shared/projects/new/memory/y. nomad',
+    );
+    // It stays on the list, also if its rule is lost now.
+    expect(await held()).toContain('shared/projects/new/memory/y/a.md');
   });
 });
 
