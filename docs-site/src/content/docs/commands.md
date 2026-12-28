@@ -468,7 +468,8 @@ push and sync stop before they copy or send anything, also for your other projec
 otherwise replace that link or file, without the rule that hides your files. Files count as private if
 a `.gitignore` here hides them, if one that was there once is missing now and they were never shared, or
 if they are on the list of private files. If you made the folder yourself in place of a file of yours,
-push goes on. The message names the files and what is in their place. Then you can:
+and a `.gitignore` here hides the private files in it, push goes on. The message names the files and
+what is in their place. Then you can:
 
 - **Keep them private:** move your folder out of `~/.claude/projects/` and run `nomad pull`. You get the
   link or file, and everything that waited goes out with the next push.
