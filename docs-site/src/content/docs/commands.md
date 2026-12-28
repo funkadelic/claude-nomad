@@ -449,9 +449,11 @@ have it either, as can happen after you cloned the sync repo again, nomad has no
 write the rule again before you push.
 
 To remove such a `.gitignore` for good, delete it here and in the sync repo folder, under
-`shared/projects/<logical>/`, then push. Your other machines keep theirs, and a full scan there sends
-it back, so run `nomad pull` on each of them and delete it there too. On every machine, this shares
-the files it hid.
+`shared/projects/<logical>/`, then push. This shares the files it hid here. Your other machines keep
+theirs, and a full scan there sends it back, so run `nomad pull` on each of them and delete it there
+too, also in the sync repo folder if it is there again. They keep their own private files and name
+them. To share one of those, delete its line in the list that push names, then run
+`nomad push --full-scan`.
 
 A private memory file can stay unsent although you shared it, for example after you cloned the sync
 repo again, or if you had deleted the file and put it back. Then run `nomad push --full-scan`.
