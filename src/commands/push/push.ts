@@ -466,7 +466,7 @@ async function pushSteps(
   // lets the existing allow-list accept them while keeping the gate order.
   const found = readPushStatus(repo);
   const { status } = found;
-  settleHeld(repo, found, [...atEnd.own, ...unsent.files], newManifest, dryRun);
+  settleHeld(repo, found, [...atEnd.own, ...unsent.files, ...synced.freed], newManifest, dryRun);
   // REAL-PUSH-ONLY early return: a dry-run copies nothing into shared/, so an
   // empty status is the normal headline case (clean repo, new mapped
   // sessions) and must still reach the dry-run preview below.

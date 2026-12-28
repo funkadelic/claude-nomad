@@ -33,11 +33,14 @@ const state = (replaced: string[], left: number, more: Partial<SyncedState> = {}
   spared: [],
   unsent: [],
   hidden: [],
+  freed: [],
+  lostRules: new Set(),
   emptied: [],
   lostSessions: 0,
   sent: new Set(),
   keptIgnores: new Map(),
   keptFolders: new Map(),
+  putBack: new Set(),
   announced: new Set(),
   unsure: new Set(),
   steps: new Map(),
@@ -167,6 +170,13 @@ it('reportRemovals names each removed skill with unsent changes', () => {
   expect(lines[0]).toContain('/s/x/a, /s/y/b. Copies are in ');
 });
 
+it('names a file of two folders once when its .gitignore is missing', () => {
+  const file = (path: string) => ({ path, abs: '/h/.claude/skills/x/p.md' });
+  const freed = [file('shared/skills/x/p.md'), file('shared/extras/p/.claude/skills/x/p.md')];
+  reportPush(state([], 0, { freed }));
+  expect(lines[0]).toContain('did not send 1 file because');
+});
+
 describe('reportPull', () => {
   it('says nothing when nothing was kept', () => {
     reportPull(state([], 0));
@@ -174,9 +184,11 @@ describe('reportPull', () => {
   });
 
   it('names the kept .gitignore, what it hides, and how to take the synced version', () => {
-    reportPull(state([], 0, { keptIgnores: new Map([['/h/x/.gitignore', 2]]) }));
+    const path = '/h/x/.gitignore';
+    const more = { keptIgnores: new Map([[path, 2]]), putBack: new Set([path]) };
+    reportPull(state([], 0, more));
     expect(lines).toHaveLength(1);
-    expect(lines[0]).toContain('kept this .gitignore as it is: /h/x/.gitignore (hides 2 files). ');
+    expect(lines[0]).toContain('did not change this .gitignore: /h/x/.gitignore (hides 2 files). ');
     // It may be a new .gitignore of this machine, so no other machine is blamed.
     expect(lines[0]).toContain('The sync repo has a different version or none.');
     expect(lines[0]).not.toContain('nother machine');
@@ -188,9 +200,9 @@ describe('reportPull', () => {
       ['/a/.gitignore', 1],
       ['/b/.gitignore', 3],
     ]);
-    reportPull(state([], 0, { keptIgnores }), true);
+    reportPull(state([], 0, { keptIgnores, putBack: new Set(['/a/.gitignore']) }), true);
     expect(lines[0]).toContain(
-      'would keep these 2 .gitignore files as they are: /a/.gitignore (hides 1 file), /b/.gitignore (hides 3 files). ',
+      'would not change these 2 .gitignore files: /a/.gitignore (hides 1 file), /b/.gitignore (missing here, would show 3 files). ',
     );
   });
 

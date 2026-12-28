@@ -108,6 +108,18 @@ afterEach(() => {
   rmSync(tmp, { recursive: true, force: true });
 });
 
+it.each([[CLAUDE], [SKILL]])(
+  'leaves the index before the copy when only the sync repo has the rule in %s',
+  async (folder) => {
+    await stagedByNomad(folder, { 'n.md': 'x\n', '.gitignore': 'other\n' });
+    inRepo(folder, { '.gitignore': 'n.md\n' });
+    here(folder, { 'n.md': 'x\n' });
+    expect(await runFirst({ dryRun: true })).toEqual([`${folder}/n.md`]);
+    expect(await runFirst()).toEqual([`${folder}/n.md`]);
+    expect(staged()).toEqual([`${folder}/.gitignore`]);
+  },
+);
+
 describe.each([[PLANNING], [CLAUDE], [SKILL], [MEMORY]])('a private file of %s', (folder) => {
   it.each([
     ['*', { '.gitignore': '*\n' }],
@@ -341,13 +353,12 @@ describe('a rule that push finds in the sync repo', () => {
     expect(await runLast({ changed: [] })).toEqual([FILE]);
   });
 
-  it.each([[CLAUDE], [SKILL], [MEMORY]])('does not count before that in %s', async (folder) => {
-    await stagedByNomad(folder, { 'n.md': 'x\n', '.gitignore': '# none\n' });
-    inRepo(folder, { '.gitignore': 'n.md\n' });
-    here(folder, { 'n.md': 'x\n' });
+  it('does not count before that', async () => {
+    await stagedByNomad(MEMORY, { 'n.md': 'x\n', '.gitignore': '# none\n' });
+    inRepo(MEMORY, { '.gitignore': 'n.md\n' });
+    here(MEMORY, { 'n.md': 'x\n' });
     expect(await runFirst()).toEqual([]);
-    if (folder !== MEMORY) expect(await runLast({})).toEqual([]);
-    expect(staged()).toContain(`${folder}/n.md`);
+    expect(staged()).toContain(FILE);
   });
 
   it('counts in a sync dry run, as the pull brings it back here', async () => {

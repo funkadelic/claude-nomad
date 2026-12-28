@@ -18,7 +18,7 @@ import { applySharedLinks, regenerateSettings } from '../../sync/links.ts';
 import { writeSharedBaseline } from '../../sync/links.baseline.ts';
 import { skillsRoot, syncSkillsPull } from '../../sync/skills-sync.ts';
 import { reportPull } from '../../sync/synced-report.ts';
-import { markAll, recordApplied, recordSynced } from '../../sync/synced-record.ts';
+import { markAll, recordApplied, recordSynced, restoreLost } from '../../sync/synced-record.ts';
 import { readForPull, type SyncedState } from '../../sync/synced-state.ts';
 import { section, addItem, type DoctorSection } from '../../render/output-tree.ts';
 import { remapPull, scanLocalOnly } from '../../sync/remap.ts';
@@ -56,6 +56,7 @@ export function buildWetPullSections(
   extrasSkipped: number;
 } {
   markAll(map, synced);
+  restoreLost(map, synced);
   const missing = forgetMissing(map);
   applySharedLinks(ts, map, { quietNames: namesDerived, captured, synced });
   // Baseline write must follow a successful apply: it records what this host
