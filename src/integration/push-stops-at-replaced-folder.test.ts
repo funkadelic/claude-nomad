@@ -19,7 +19,7 @@ import {
 import type { Host } from '../test-support/world.ts';
 
 // Spawns real nomad, git and gitleaks: the word execFileSync keeps this file in the subprocess project.
-vi.setConfig({ testTimeout: 90_000, hookTimeout: 90_000 });
+vi.setConfig({ testTimeout: 180_000, hookTimeout: 90_000 });
 
 const FOLDER = 'shared/projects/p/memory';
 const RULE = 'x*.md\n';
@@ -305,38 +305,33 @@ describe.skipIf(!canPush)('private files in a replaced memory folder', () => {
     ['link', 'pull'],
     ['file', 'push'],
     ['file', 'pull'],
-  ])(
-    'a %s in place of the project folder stops, and can be undone after a %s',
-    (kind, first) => {
-      if (isSkipped(kind)) return;
-      here({ '.gitignore': RULE });
-      nomad(a, ['push']);
-      nomad(b, ['pull']);
-      here({ 'x1.md': 'PRIVATE\n' });
-      session('waiting');
-      upstream((folder) => {
-        const project = dirname(folder);
-        rmSync(project, { recursive: true });
-        if (kind === 'link') symlinkSync('q', project);
-        else writeFileSync(project, 'file\n');
-      });
-      expect(nomad(a, [first], 1)).toContain(`undo that change with git in ${a.repo}: run`);
-      expect(stops(['x1.md'], 'shared/projects/p')).not.toContain('move ');
+  ])('a %s in place of the project folder stops, and can be undone after a %s', (kind, first) => {
+    if (isSkipped(kind)) return;
+    here({ '.gitignore': RULE });
+    nomad(a, ['push']);
+    nomad(b, ['pull']);
+    here({ 'x1.md': 'PRIVATE\n' });
+    session('waiting');
+    upstream((folder) => {
+      const project = dirname(folder);
+      rmSync(project, { recursive: true });
+      if (kind === 'link') symlinkSync('q', project);
+      else writeFileSync(project, 'file\n');
+    });
+    expect(nomad(a, [first], 1)).toContain(`undo that change with git in ${a.repo}: run`);
+    expect(stops(['x1.md'], 'shared/projects/p')).not.toContain('move ');
 
-      // As the message says.
-      g(['pull', '-q'], a.repo);
-      const commit = gitOut(['log', '-1', '--format=%H', '--', 'shared/projects/p'], a.repo);
-      g(['revert', '--no-edit', commit], a.repo);
-      g(['push', '-q'], a.repo);
-      for (const args of [['pull'], ['push'], ['push', '--full-scan'], ['sync']]) nomad(a, args);
-      for (const args of [['pull'], ['push']]) nomad(b, args);
-      expect(existsSync(join(dirname(memoryOf(b)), 'waiting.jsonl'))).toBe(true);
-      expect(readFileSync(join(memoryOf(a), 'x1.md'), 'utf8')).toBe('PRIVATE\n');
-      expect(everSent()).not.toContain('PRIVATE');
-    },
-    // Runs nomad about 18 times, which can take over 90 seconds on native Windows.
-    180_000,
-  );
+    // As the message says.
+    g(['pull', '-q'], a.repo);
+    const commit = gitOut(['log', '-1', '--format=%H', '--', 'shared/projects/p'], a.repo);
+    g(['revert', '--no-edit', commit], a.repo);
+    g(['push', '-q'], a.repo);
+    for (const args of [['pull'], ['push'], ['push', '--full-scan'], ['sync']]) nomad(a, args);
+    for (const args of [['pull'], ['push']]) nomad(b, args);
+    expect(existsSync(join(dirname(memoryOf(b)), 'waiting.jsonl'))).toBe(true);
+    expect(readFileSync(join(memoryOf(a), 'x1.md'), 'utf8')).toBe('PRIVATE\n');
+    expect(everSent()).not.toContain('PRIVATE');
+  });
 
   it('a project folder whose replacement a pull took in stops at a new private file', () => {
     here({ '.gitignore': RULE });

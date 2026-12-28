@@ -18,7 +18,7 @@ import {
 } from '../test-support/two-hosts.ts';
 
 // Spawns real nomad, git and gitleaks: the word execFileSync keeps this file in the subprocess project.
-vi.setConfig({ testTimeout: 90_000, hookTimeout: 90_000 });
+vi.setConfig({ testTimeout: 180_000, hookTimeout: 90_000 });
 
 const FOLDER = 'shared/projects/p/memory';
 

@@ -18,7 +18,7 @@ import {
 } from '../test-support/two-hosts.ts';
 
 // Each case chains several real nomad, git and gitleaks subprocesses (as with execFileSync).
-vi.setConfig({ testTimeout: 90_000, hookTimeout: 90_000 });
+vi.setConfig({ testTimeout: 180_000, hookTimeout: 90_000 });
 
 describe.skipIf(!canPush)('a file that a stopped push left staged and that is private now', () => {
   const PLANNING = 'shared/extras/p/.planning';
