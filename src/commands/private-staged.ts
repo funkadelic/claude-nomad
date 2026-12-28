@@ -53,11 +53,12 @@ const rulesForPull: RulesAt = (repo, path, here) =>
   lexists(here) ? rulesHere(here) : rulesOnDisk(join(repo, path));
 
 /**
- * Those here, before push copies. One that is only in the sync repo counts later: outside session
- * folders, the user can have deleted it here to share a file. In `.planning`, push does not delete it there.
+ * Those here, before push copies. One that is only in the sync repo counts later: in session folders and
+ * in the shared folders of native Windows. Elsewhere, push does not delete it there.
  */
 const rulesBeforeCopy: RulesAt = (repo, path, here) => {
-  const isDeletable = here !== '' && !/^shared\/extras\/[^/]+\/\.planning\//.test(path);
+  const isKept = /^shared\/(skills|extras\/[^/]+\/\.(planning|claude))\//.test(path);
+  const isDeletable = here !== '' && !isKept;
   return isDeletable && !lexists(here) ? undefined : rulesForPull(repo, path, here);
 };
 
@@ -205,7 +206,7 @@ function report(names: string[], dryRun: boolean, root: string, isTheirs: boolea
   warn(
     dryRun
       ? `would take ${which}, and first save the versions that are not on this machine: ${list}`
-      : `took ${which}: ${list}.${copies} To share one, ${edit} (in \`.planning\` and session folders, deleting the .gitignore is not enough), make sure the file is in your project or in ~/.claude and not only in the sync repo, then push`,
+      : `took ${which}: ${list}.${copies} To share one, ${edit} (in \`.planning\`, session folders, skills and project \`.claude\` folders, deleting the .gitignore is not enough), make sure the file is in your project or in ~/.claude and not only in the sync repo, then push`,
   );
 }
 

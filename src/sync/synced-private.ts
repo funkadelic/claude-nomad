@@ -3,9 +3,8 @@
  * `.gitignore` files themselves while another machine's version would stop hiding such a file.
  */
 
-import { lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { basename, dirname, join, sep } from 'node:path';
+import { lstatSync, readFileSync } from 'node:fs';
+import { basename, join, sep } from 'node:path';
 
 import { errorText } from '../core/error-text.ts';
 import { lexists } from '../core/fs-presence.ts';
@@ -19,7 +18,8 @@ import { blockedBy, noteBlocked, unsentFiles } from './synced-blocked.ts';
 import { localFiles, repoPathOf, treeFiles, type SyncedRoot } from './synced-roots.ts';
 import { rename, respelledFolders } from './synced-spelling.ts';
 import { idsOnDisk, type SyncedState } from './synced-state.ts';
-import { ignoredIn } from './synced-ignore.ts';
+import { hiddenBy } from './synced-ignore.ts';
+import { findLost, hiddenWith, ignoreIn, type Lost } from './synced-lost.ts';
 import { escapeUnsafe } from './settings-classify.ts';
 
 /** The private files of one synced folder, as relative paths. */
@@ -27,6 +27,8 @@ export type Private = {
   files: Set<string>;
   /** `false` when git could not answer; `files` then holds every file that may be private. */
   isSure: boolean;
+  /** What missing `.gitignore` files mean here. The pull puts some of them back. */
+  lost: Lost;
 };
 
 /** What a pull keeps in one synced folder. */
@@ -39,18 +41,17 @@ export type Kept = {
 
 const isIgnoreFile = (rel: string): boolean => basename(rel) === '.gitignore';
 
-/** Relative path of the `.gitignore` in `dir`. */
-const ignoreIn = (dir: string): string => join(dir, '.gitignore');
-
 /**
  * The local files that the folder's own `.gitignore` files hide, unless the sync repo has the same.
+ * A missing `.gitignore` counts as if it was here.
  * Never-sync names count too, except at the top level, where a pull never touches them.
  */
 export function findPrivate(root: SyncedRoot, state: SyncedState): Private {
   const theirs = treeFiles(root, state).filter((rel) => !root.isExcluded(rel));
   const isRootExcluded = (rel: string): boolean => !rel.includes(sep) && root.isExcluded(rel);
   const local = localFiles({ ...root, isExcluded: isRootExcluded }, state, theirs);
-  const ignores = new Set([...local].filter(isIgnoreFile).map(looseKey));
+  const lost = findLost(root, state);
+  const ignores = new Set([...local, ...lost.rules.keys()].filter(isIgnoreFile).map(looseKey));
   const beside = [...local].filter((rel) =>
     parentsOf(looseKey(rel)).some((dir) => ignores.has(ignoreIn(dir))),
   );
@@ -61,12 +62,21 @@ export function findPrivate(root: SyncedRoot, state: SyncedState): Private {
   const ids = idsOnDisk(state, inGit);
   const shared = new Set(inGit.filter((f, i) => ids[i].includes(f.wanted[0]!)).map((f) => f.rel));
   const mayBe = beside.filter((rel) => !shared.has(rel));
-  if (mayBe.length === 0) return { files: new Set(), isSure: true };
-  const files = state.isFailed ? undefined : ignoredIn(state.repo, root.local, mayBe, true);
-  if (files !== undefined) return { files, isSure: true };
+  if (mayBe.length === 0) return { files: new Set(), isSure: true, lost };
+  const isAnswered = !state.isFailed && lost.isSure;
+  const files = isAnswered ? hiddenWith(root, state, lost.texts, mayBe) : undefined;
+  if (files !== undefined) {
+    const names = new Set([...lost.files].map(looseKey));
+    const freed = mayBe.filter((rel) => names.has(looseKey(rel)));
+    return { files: new Set([...files, ...freed]), isSure: true, lost };
+  }
   // A file the sync repo has is most likely a shared one, and the pull saves a copy.
   const synced = new Set(inGit.map((f) => f.rel));
-  return { files: new Set(mayBe.filter((rel) => !synced.has(rel))), isSure: false };
+  return {
+    files: new Set(mayBe.filter((rel) => !synced.has(rel))),
+    isSure: false,
+    lost,
+  };
 }
 
 /** Text of `rel` in `base`; git reads no rules from a missing `.gitignore`, a link or a folder. */
@@ -75,28 +85,6 @@ function rulesAt(base: string, rel: string): string | undefined {
   if (obstruction(base, path) !== undefined) return undefined;
   if (!lstatSync(path, { throwIfNoEntry: false })?.isFile()) return undefined;
   return readFileSync(path, 'latin1');
-}
-
-/** Which of `files` the given `.gitignore` texts hide, or `undefined` when that cannot be told. */
-function hiddenBy(
-  state: SyncedState,
-  rules: Map<string, string | undefined>,
-  files: string[],
-): Set<string> | undefined {
-  let dir: string | undefined;
-  try {
-    dir = mkdtempSync(join(tmpdir(), 'nomad-ignore-'));
-    for (const [rel, text] of rules) {
-      if (text === undefined) continue;
-      mkdirSync(dirname(join(dir, rel)), { recursive: true });
-      writeFileSync(join(dir, rel), text, 'latin1');
-    }
-    return ignoredIn(state.repo, dir, files, true);
-  } catch {
-    return undefined;
-  } finally {
-    if (dir !== undefined) rmSync(dir, { recursive: true, force: true });
-  }
 }
 
 /**
@@ -134,6 +122,7 @@ function rulesAbove(
   root: SyncedRoot,
   state: SyncedState,
   files: string[],
+  lost: ReadonlyMap<string, string>,
   stays: (rel: string, incoming: string | undefined) => boolean,
 ): { now: Map<string, string | undefined>; next: Map<string, string | undefined> } {
   const now = new Map<string, string | undefined>();
@@ -142,7 +131,7 @@ function rulesAbove(
   for (const dir of new Set(files.flatMap(parentsOf))) {
     const rel = ignoreIn(dir);
     const incoming = isLeftover(rel) ? undefined : rulesAt(join(state.repo, root.repo), rel);
-    now.set(rel, rulesAt(root.local, rel));
+    now.set(rel, lost.get(rel) ?? rulesAt(root.local, rel));
     next.set(rel, stays(rel, incoming) ? now.get(rel) : incoming);
   }
   return { now, next };
@@ -167,22 +156,32 @@ export function planKept(
     root,
     state,
     open,
+    priv.lost.texts,
     (rel, incoming) => priv.files.has(rel) || (incoming === undefined && !isRemoved(rel)),
   );
+  const incoming = new Map([...next].filter(([rel, text]) => text !== now.get(rel)));
+  const ignores = new Map<string, number>();
+  if (incoming.size === 0) return { ...priv, ignores };
+  const before = priv.isSure ? hiddenBy(state, now, open) : undefined;
+  // One that only a missing `.gitignore` hid stays anyway, until another version takes its place.
+  const isUnguarded = (rel: string): boolean =>
+    before?.has(rel) === false &&
+    !parentsOf(rel).some((dir) => {
+      const rule = ignoreIn(dir);
+      return priv.lost.rules.has(rule) && next.get(rule) !== undefined;
+    });
   /** How many private files the rules in `next` would no longer hide. */
   const countShown = (): number => {
     const hidden = priv.isSure ? hiddenBy(state, next, open) : undefined;
-    return open.filter((rel) => hidden?.has(rel) !== true).length;
+    return open.filter((rel) => hidden?.has(rel) !== true && !isUnguarded(rel)).length;
   };
-  const incoming = new Map([...next].filter(([rel, text]) => text !== now.get(rel)));
-  const ignores = new Map<string, number>();
-  if (incoming.size === 0 || countShown() === 0) return { ...priv, ignores };
+  if (countShown() === 0) return { ...priv, ignores };
   // Go back to the old rules, then take each incoming file that shows nothing. A rule can move from
   // one file to another, so taking one can make the next one safe: go round until nothing changes.
   for (const rel of incoming.keys()) next.set(rel, now.get(rel));
-  let before: number;
+  let left: number;
   do {
-    before = incoming.size;
+    left = incoming.size;
     for (const [rel, text] of incoming) {
       next.set(rel, text);
       const shown = countShown();
@@ -194,7 +193,7 @@ export function planKept(
         ignores.set(rel, shown);
       }
     }
-  } while (incoming.size < before);
+  } while (incoming.size < left);
   return { ...priv, ignores };
 }
 

@@ -23,6 +23,7 @@ import {
 } from './synced-decide.ts';
 import { historyOf } from './synced-history.ts';
 import { ignoredIn, ignoreRules, rulesOnDisk } from './synced-ignore.ts';
+import { findLost, type Lost } from './synced-lost.ts';
 import {
   folderKey,
   isOwnLink,
@@ -61,6 +62,10 @@ export type SyncedPlan = {
   unsent: string[];
   /** New files that another machine's `.gitignore` hides, so git will not commit them. */
   hidden: string[];
+  /** Files a missing `.gitignore` hid, which stay private (`synced-lost.ts`). */
+  freed: SyncedRow[];
+  /** Where those `.gitignore` files were. */
+  lostRules: string[];
   /** Files a stopped pull may have changed, and that this push neither sends nor deletes. */
   undecided: string[];
   /** How many files stay in the sync repo because this folder has nothing left (`isEmptied`). */
@@ -74,6 +79,8 @@ export type SyncedPlan = {
 /** Whether `rel` is in the folder of the file `other`, or below it, on a disk that ignores case too. */
 const isBeside = (rel: string, other: string): boolean =>
   parentsOf(looseKey(rel)).includes(dirname(other) === '.' ? '' : looseKey(dirname(other)));
+
+const isRule = (r: SyncedRow): boolean => basename(r.rel) === '.gitignore';
 
 const isSent = (r: SyncedRow): boolean => r.verdict === 'copy' || r.verdict === 'replace';
 
@@ -98,6 +105,34 @@ function holdIgnored(root: SyncedRoot, state: SyncedState, rows: SyncedRow[]): s
   const unchecked = ignored === undefined ? held.filter(isSent).map((r) => r.rel) : [];
   for (const row of held) row.verdict = 'hold';
   return unchecked;
+}
+
+/**
+ * The `.gitignore` files that are missing here, in a folder that still has files. It may be lost, so
+ * push leaves it in the sync repo, unless the user deleted it from the sync repo folder as well.
+ */
+function keepMissingRules(root: SyncedRoot, state: SyncedState, rows: SyncedRow[]): Set<SyncedRow> {
+  if (root.skills === undefined) return new Set();
+  const here = rows.filter((r) => r.ids.length > 0 && !isCache(r.rel));
+  const missing = rows.filter(
+    (r) =>
+      isRule(r) &&
+      r.ids.length === 0 &&
+      lexists(join(state.repo, r.repoPath)) &&
+      here.some((other) => isBeside(other.rel, r.rel)),
+  );
+  for (const r of missing) r.verdict = 'keep';
+  return new Set(missing);
+}
+
+/** Hold back the files a missing `.gitignore` hid. Returns those that push would have sent. */
+function holdFreed(root: SyncedRoot, rows: SyncedRow[], { files }: Lost): SyncedRow[] {
+  // The sync repo and the disk can spell a name in another case.
+  const names = new Set([...files].map(looseKey));
+  const held = rows.filter((r) => r.verdict !== 'same' && names.has(looseKey(relOnDisk(root, r))));
+  const freed = held.filter((r) => isSent(r) && !isCache(r.rel));
+  for (const r of held) r.verdict = 'hold';
+  return freed;
 }
 
 /** Decide each skill in `rows` as a whole. */
@@ -277,11 +312,12 @@ const MAX_ROUNDS = 5;
  *   pull that removes the skill removes them too.
  */
 export function planFiles(root: SyncedRoot, state: SyncedState, isPull = false): SyncedPlan {
-  let { plan, asked } = planOnce(root, state, isPull);
+  const lost = findLost(root, state);
+  let { plan, asked } = planOnce(root, state, isPull, lost);
   for (let round = 1; round < MAX_ROUNDS; round++) {
     const sent = rulesWith(plan.rows, 'copy', 'replace', 'delete');
     if (sent.size === asked.size && [...sent.keys()].every((path) => asked.has(path))) break;
-    ({ plan, asked } = planOnce(root, state, isPull, sent));
+    ({ plan, asked } = planOnce(root, state, isPull, lost, sent));
   }
   return plan;
 }
@@ -289,12 +325,14 @@ export function planFiles(root: SyncedRoot, state: SyncedState, isPull = false):
 /**
  * One round of `planFiles`.
  *
+ * @param lost - What missing `.gitignore` files hid.
  * @param rules - The `.gitignore` files the round before sends. At first, those only this machine changed.
  */
 function planOnce(
   root: SyncedRoot,
   state: SyncedState,
   isPull: boolean,
+  lost: Lost,
   rules?: RuleTexts,
 ): { plan: SyncedPlan; asked: RuleTexts } {
   const inGit = upstreamFiles(root, state);
@@ -311,7 +349,10 @@ function planOnce(
   for (const r of rows) if (isWithin(r.rel, linked)) r.verdict = 'hold';
   const isBlocked = blockedBy(root, state, inGit);
   holdOwned(root, rows, isBlocked);
+  const freed = holdFreed(root, rows, lost);
   const unchecked = holdIgnored(root, state, rows);
+  if (!lost.isSure) unchecked.push(...freed.map((r) => r.rel));
+  const missing = keepMissingRules(root, state, rows);
 
   const asked = rules ?? rulesWith(rows, 'copy', 'delete');
   const { dropped, hidden } = findIgnored(root, state, rows, asked);
@@ -330,7 +371,9 @@ function planOnce(
   for (const r of gone) r.verdict = lexists(join(state.repo, r.repoPath)) ? 'keep' : 'delete';
   const kept = gone.filter((r) => r.verdict === 'keep');
   const isLeftOut = (r: SyncedRow): boolean => (isPull ? dropped.has(r) : isIgnored(r));
-  const counted = isEmpty ? [] : rows.filter((r) => r.verdict !== 'hold' && !isLeftOut(r));
+  const counted = isEmpty
+    ? []
+    : rows.filter((r) => r.verdict !== 'hold' && !isLeftOut(r) && !missing.has(r));
   const notes = decideSkills(
     root,
     state,
@@ -366,12 +409,17 @@ function planOnce(
     // Something that is neither a file nor a link is `keep` too, and not in the sync repo.
     kept: pick('keep').filter((rel) => state.theirs.has(repoPathOf(root, rel)) && !isInTheWay(rel)),
     held: pick('hold'),
-    emptied: kept.some((r) => r.mine !== undefined || r.linked) ? kept.length : 0,
+    emptied: kept.some((r) => r.mine !== undefined || (r.linked && !isRule(r))) ? kept.length : 0,
     unchecked,
     undecided: pick('leave', 'keep').filter((rel) => unclear.has(rel) && !isInTheWay(rel)),
     ...notes,
     unsent: [...notes.unsent, ...keptRules, ...blocked.map((r) => r.rel)],
-    hidden: notSent.map((r) => r.rel),
+    // What nomad syncs by itself is named there.
+    hidden: notSent.filter((r) => !root.isOwned(r.rel)).map((r) => r.rel),
+    freed: lost.isSure ? freed : [],
+    lostRules: [...lost.rules.keys()]
+      .filter((rule) => freed.some((r) => isBeside(relOnDisk(root, r), rule)))
+      .map((rule) => join(root.local, rule)),
     ignored: new Set(rows.filter(isLeftOut).map((r) => r.rel)),
     linked,
   };

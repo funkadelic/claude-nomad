@@ -1,12 +1,14 @@
 import { removesSkill, skillsRoot } from '../sync/skills-sync.ts';
 import { reportPull } from '../sync/synced-report.ts';
 import { previewPrivate } from '../sync/synced-private.ts';
+import { restoreLost } from '../sync/synced-record.ts';
 import { readForPull, type SyncedState } from '../sync/synced-state.ts';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { allSharedLinks, claudeHome, repoHome, HOST, type PathMap } from '../core/config.ts';
 import { remapExtrasPull } from '../sync/extras/extras.ts';
+import { attempt } from '../sync/extras/replaced.ts';
 import { planSharedLinkDeletions, type SharedLinkDeletion } from '../sync/links.deletions.ts';
 import { stageLocalSharedEdits, type MirrorPreviewEvent } from '../sync/links.mirror.ts';
 import { type LinkPreviewEvent, applySharedLinks } from '../sync/links.ts';
@@ -343,6 +345,8 @@ export function computePreview(
   // previewPrivate writes only to a temp folder.
   const skills = buildSkillsPreviewSection();
   previewPrivate(skillsRoot(), synced, removesSkill(synced, prePostHeads));
+  // Not for a folder that cannot be read, where the real pull stops.
+  attempt(() => restoreLost(map, synced, true), undefined);
 
   // Extras section: one glyph-free row per <logical>/<dirname> a wet pull
   // would copy, sourced from remapExtrasPull's dry-run detail (no backup, no

@@ -58,6 +58,10 @@ export type SyncedState = {
   unsent: string[];
   /** New files not sent because another machine's `.gitignore` hides them. */
   hidden: string[];
+  /** Files not sent because the `.gitignore` that hid them is missing here. */
+  freed: { path: string; abs: string }[];
+  /** Where those `.gitignore` files were. */
+  lostRules: Set<string>;
   /** Folders with nothing left here, whose files push kept, and how many those are. */
   emptied: { local: string; repo: string; count: number }[];
   /** How many sessions push kept, as none this machine had is left. */
@@ -78,6 +82,8 @@ export type SyncedState = {
     string,
     { files: string[]; isAtRisk: () => boolean; mayBeAtRisk: () => boolean }
   >;
+  /** Missing `.gitignore` files that a pull has put back. */
+  putBack: Set<string>;
   /** Local files a pull has warned about before the copy, as they differ from the synced ones. */
   announced: Set<string>;
   /** Local folders whose private files a pull could not tell, so it left all that may be. */
@@ -377,11 +383,14 @@ const emptyState = (repo: string): SyncedState => ({
   spared: [],
   unsent: [],
   hidden: [],
+  freed: [],
+  lostRules: new Set(),
   emptied: [],
   lostSessions: 0,
   sent: new Set(),
   keptIgnores: new Map(),
   keptFolders: new Map(),
+  putBack: new Set(),
   announced: new Set(),
   unsure: new Set(),
   steps: new Map(),

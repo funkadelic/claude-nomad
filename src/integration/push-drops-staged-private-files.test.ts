@@ -204,7 +204,7 @@ describe.skipIf(!canPush)('a file that a stopped push left staged and that is pr
     ]);
   });
 
-  it('is scanned by a dry run when the user deleted the rule in .claude here', () => {
+  it('is scanned by a dry run when the user emptied the rule in .claude here', () => {
     const claude = (files: Record<string, string | null>): void =>
       applyFiles(join(projOf(a), '.claude'), files);
     claude({ '.gitignore': 'hand.md\n', 'open.md': 'x\n' });
@@ -212,7 +212,7 @@ describe.skipIf(!canPush)('a file that a stopped push left staged and that is pr
     const path = 'shared/extras/p/.claude/hand.md';
     applyFiles(a.repo, { [path]: 'mine\n' });
     g(['add', '-f', path], a.repo);
-    claude({ '.gitignore': null, 'hand.md': TOKEN });
+    claude({ '.gitignore': '', 'hand.md': TOKEN });
     expect(nomad(a, ['push', '--dry-run'], 5)).not.toContain(TOOK);
     claude({ 'hand.md': 'mine\n' });
     expect(nomad(a, ['push'])).not.toContain(TOOK);

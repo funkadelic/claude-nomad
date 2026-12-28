@@ -337,12 +337,12 @@ describe.each(TESTED)('push of $name', (folder) => {
       expect(synced.hidden).toEqual([`${repo}/${x}/.secret`]);
     });
 
-    it('sends a file once the .gitignore that hid it is deleted here', async () => {
+    it('sends a file once the .gitignore that hid it is empty here', async () => {
       mine(inX({ '.gitignore': 'n.md\n', 'n.md': 'n\n' }));
       await send();
-      mine(inX({ '.gitignore': null }));
+      mine(inX({ '.gitignore': '' }));
       expect((await send()).hidden).toEqual([]);
-      expect(after()).toEqual({ 'SKILL.md': 's', 'b.md': 'b', 'n.md': 'n' });
+      expect(after()).toEqual({ '.gitignore': '', 'SKILL.md': 's', 'b.md': 'b', 'n.md': 'n' });
     });
 
     it('does not blame another machine for a .gitignore a stopped push left', async () => {
@@ -452,15 +452,15 @@ describe.each(TESTED)('push of $name', (folder) => {
       },
     );
 
-    it('is sent whole once a .gitignore from there that hid all of it is removed here', async () => {
+    it('is sent whole once a .gitignore from there that hid all of it is empty here', async () => {
       const above = x === 'x' ? '.gitignore' : 'skills/.gitignore';
       theirs({ ...inX({ 'SKILL.md': null, 'b.md': null }), [above]: 'x\n' });
       mine({ [above]: 'x\n' });
       w.rebase();
       await record();
-      mine({ ...inX({ 'b.md': 'mine\n' }), [above]: null });
+      mine({ ...inX({ 'b.md': 'mine\n' }), [above]: '' });
       await send();
-      expect(after()).toEqual({ 'SKILL.md': 's', 'b.md': 'mine' });
+      expect(after()).toMatchObject({ 'SKILL.md': 's', 'b.md': 'mine' });
     });
 
     it('is not warned about for cache files a .gitignore from there hides', async () => {

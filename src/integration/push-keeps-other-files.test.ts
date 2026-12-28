@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { describe, expect, it, vi } from 'vitest';
@@ -26,6 +26,14 @@ import {
 // Spawns real nomad, git and gitleaks: the word execFileSync keeps this file in the subprocess project.
 // Each case, and the setup before it, chains several of them.
 vi.setConfig({ testTimeout: 90_000, hookTimeout: 90_000 });
+
+/** Delete the `.gitignore` for good: also from the sync repo folder, or push takes it for lost. */
+const dropRule = (h: typeof a): void => {
+  change(h, { '.gitignore': null });
+  for (const dir of [join(SKILLS, 'tool'), join(CLAUDE, 'commands')]) {
+    rmSync(join(h.repo, dir, '.gitignore'));
+  }
+};
 
 describe.skipIf(!canPush)('two machines that push without pulling first', () => {
   useTwoHosts();
@@ -120,7 +128,7 @@ describe.skipIf(!canPush)('two machines that push without pulling first', () => 
     change(a, { '.gitignore': 'private.json\n', 'private.json': `tok=${secret}\n` });
     nomad(a, ['push']);
     nomad(b, ['pull']);
-    change(b, { '.gitignore': null });
+    dropRule(b);
     nomad(b, ['push']);
     expect(nomad(a, ['push', '--dry-run'])).toContain('nothing to scan');
     nomad(a, ['push']);
@@ -141,6 +149,7 @@ describe.skipIf(!canPush)('two machines that push without pulling first', () => 
       nomad(a, ['push']);
       nomad(b, ['pull']);
       change(b, theirs);
+      if (rule === undefined) dropRule(b);
       nomad(b, ['push']);
 
       const said = steps.map((step) => nomad(a, [step]));
@@ -150,7 +159,7 @@ describe.skipIf(!canPush)('two machines that push without pulling first', () => 
       expect(inOrigin('private.json')).toEqual(both(undefined));
       expect(inOrigin('.gitignore')).toEqual(both(rule));
       const pulled = said[steps.indexOf('pull')] ?? said[0];
-      expect(pulled).toContain('kept these 2 .gitignore files as they are');
+      expect(pulled).toContain('did not change these 2 .gitignore files');
       // Push has nothing left to send the user to a pull for.
       expect(nomad(a, ['push'])).not.toContain("another machine's");
     },
@@ -165,7 +174,7 @@ describe.skipIf(!canPush)('two machines that push without pulling first', () => 
       applyFiles(join(a.repo, SKILLS, 'tool'), old);
       applyFiles(join(a.repo, CLAUDE, 'commands'), old);
       nomad(b, ['pull']);
-      change(b, { '.gitignore': null });
+      dropRule(b);
       nomad(b, ['push']);
 
       nomad(a, first.split(' '));

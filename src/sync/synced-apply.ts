@@ -218,6 +218,8 @@ export function pushFiles(root: SyncedRoot, state: SyncedState, ts: string, dryR
   ] as const) {
     state[what].push(...plan[what].map((rel) => repoPathOf(root, rel)));
   }
+  state.freed.push(...plan.freed.map(({ repoPath: path, abs }) => ({ path, abs })));
+  for (const abs of plan.lostRules) state.lostRules.add(abs);
   state.resent.push(...plan.resent.map((files) => repoPathOf(root, files[0])));
   const changedThere = plan.rows.filter(
     (r) => r.verdict === 'leave' && r.theirs !== r.base && r.isUndecided !== true,
