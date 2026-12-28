@@ -18,11 +18,11 @@ import { encodePath, readPathMap } from '../../core/utils.json.ts';
 import { warn } from '../../core/utils.ts';
 import { isBehind, isIgnoreFile, isOneFile, looseKey } from '../../sync/remap.head.ts';
 import { ownLinks } from '../../sync/remap.linked.ts';
-import { neverSent, staleCopies } from '../../sync/remap.own.ts';
+import { staleCopies } from '../../sync/remap.own.ts';
 import { linkToSend } from '../../sync/remap.selective.ts';
 import { isDeadLink } from '../../sync/remap.size.ts';
 import { nameList } from '../../sync/synced-report.ts';
-import { orStop, wouldHold } from '../held-files.ts';
+import { orStop } from '../held-files.ts';
 import { trackedFiles } from '../local-copies.ts';
 
 /**
@@ -133,9 +133,8 @@ function twinKeys(dirs: Map<string, string>): Set<string> {
  * @param scannerVersion - Current scanner version from `probeGitleaks()`.
  * @param configHash - Current config identity from `computeConfigHash()`.
  * @param fullScan - `true` when `--full-scan` was passed.
- * @returns `{ selection, deleted, newManifest, isLinked, unsent }` ready for remapPush and
- *   writeManifest. `isLinked` tells the files behind a link to their own synced copy. `unsent` lists
- *   files this push leaves out although no rule hides them (`neverSent`).
+ * @returns `{ selection, deleted, newManifest, isLinked }` ready for remapPush and
+ *   writeManifest. `isLinked` tells the files behind a link to their own synced copy.
  *   `deleted` lists the paths `old` has and this machine no
  *   longer has, full rescan or not, but for those files, one only spelled in another case now, and each
  *   `.gitignore`;
@@ -155,7 +154,6 @@ function computePushSelection(
   lost: number;
   newManifest: Manifest;
   isLinked: (key: string) => boolean;
-  unsent: ReturnType<typeof neverSent>['open'];
 } {
   const { current, dirs, dead, linked } = buildCurrentMap(map);
   /** Whether the file is the synced copy itself. It gets no entry, so it never counts as deleted here. */
@@ -188,17 +186,6 @@ function computePushSelection(
     known[key] = { ...known[key], size: -1 };
   }
   const fullRescan = shouldFullRescan(old, scannerVersion, configHash, fullScan);
-  const { hidden, open } = neverSent(repoHome(), dirs, Object.keys(current), known);
-  // The list keeps a held one private, so a new copy is safe there too, and push then names it.
-  const held = new Set(
-    wouldHold(
-      repoHome(),
-      open.map(({ path }) => path),
-    ),
-  );
-  for (const { abs: key } of [...hidden, ...open.filter(({ path }) => held.has(path))]) {
-    known[key] = { ...known[key], size: -1 };
-  }
   const hashCache = new Map<string, string>();
   const cachedHash = (p: string): string => {
     const hit = hashCache.get(p);
@@ -233,7 +220,9 @@ function computePushSelection(
   // Each stays in its own list: deleting a file that was only pulled must not delete it elsewhere.
   const pulled: Record<string, ManifestEntry> = {};
   for (const key of Object.keys(known).filter(isUnclear)) {
-    (Object.hasOwn(old!.files, key) ? files : pulled)[key] = known[key];
+    // Another machine can remove a `.gitignore` meanwhile, so one with the same text has to go out again.
+    const entry = isIgnoreFile(key) ? { ...known[key], size: -1 } : known[key];
+    (Object.hasOwn(old!.files, key) ? files : pulled)[key] = entry;
   }
   // A full rescan returns NO selection so remapPush and the dry-run preview copy
   // every project in full; `deleted` then says which repo files may go.
@@ -243,8 +232,6 @@ function computePushSelection(
     lost,
     newManifest: { ...buildManifest(files, scannerVersion, configHash), pulled },
     isLinked,
-    // A changed one is sent, and a full rescan takes all for changed.
-    unsent: open.filter(({ abs }) => !delta.changed.has(abs)),
   };
 }
 
@@ -262,8 +249,8 @@ function computePushSelection(
  * @param scannerVersion - Current scanner version from `probeGitleaks()`.
  * @param configHash - Current config identity from `computeConfigHash()`.
  * @param fullScan - `true` when `--full-scan` was passed.
- * @returns `{ map, selection, deleted, lost, newManifest, isLinked, unsent }` ready for remapPush
- *   and writeManifest; see `computePushSelection`.
+ * @returns `{ map, selection, deleted, lost, newManifest, isLinked }` ready for remapPush and
+ *   writeManifest; see `computePushSelection`.
  */
 export function loadSelectionForPush(
   mapPath: string,
@@ -278,7 +265,6 @@ export function loadSelectionForPush(
   lost: number;
   newManifest: Manifest;
   isLinked: (key: string) => boolean;
-  unsent: ReturnType<typeof neverSent>['open'];
 } {
   const map: PathMap | null = existsSync(mapPath) ? readPathMap(mapPath) : null;
   return { map, ...computePushSelection(map, old, scannerVersion, configHash, fullScan) };

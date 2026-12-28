@@ -382,10 +382,8 @@ async function pushSteps(
   const old = readManifest(manifestPath());
   const mapPath = join(repo, 'path-map.json');
   // Nothing is copied yet, so the message for a dry run is right.
-  const { map, selection, deleted, lost, newManifest, isLinked, unsent } = copyStep(
-    'sessions',
-    true,
-    () => loadSelectionForPush(mapPath, old, scannerVersion, configHash, fullScan),
+  const { map, selection, deleted, lost, newManifest, isLinked } = copyStep('sessions', true, () =>
+    loadSelectionForPush(mapPath, old, scannerVersion, configHash, fullScan),
   );
   // Collision-resistant ts for the snapshots of repo-side state below.
   const ts = freshBackupTs(backup);
@@ -451,10 +449,8 @@ async function pushSteps(
     updateHomeCopies(map, synced, ts);
   });
   const would = { ...remap, selection };
-  const taken = new Set([
-    ...dropPrivateLast(repo, ts, opts, first, would),
-    ...reportUnsent(repo, unsent, would, opts),
-  ]);
+  const last = dropPrivateLast(repo, ts, opts, first, would);
+  const unsent = reportUnsent(repo, would, opts);
   const st: PushState = { dryRun, remap, extras, globalConfig: [] };
   guardGitlinks(repo);
   // Untrimmed: `sh` would .trim() the leading status-space and shift parsePorcelainZ's offsets.
@@ -466,7 +462,7 @@ async function pushSteps(
   // lets the existing allow-list accept them while keeping the gate order.
   const found = readPushStatus(repo);
   const { status } = found;
-  settleHeld(repo, found, atEnd.own, newManifest, dryRun);
+  settleHeld(repo, found, [...atEnd.own, ...unsent], newManifest, dryRun);
   // REAL-PUSH-ONLY early return: a dry-run copies nothing into shared/, so an
   // empty status is the normal headline case (clean repo, new mapped
   // sessions) and must still reach the dry-run preview below.
@@ -487,7 +483,7 @@ async function pushSteps(
       synced,
       withheld: remap.withheld,
       linked: remap.linked,
-      taken,
+      taken: new Set([...last, ...unsent.map(({ path }) => path)]),
     });
   // A dry-run with no map cannot enforce nor scan: render the no-scan tree and
   // return without dying. A real push with a non-empty status still dies.

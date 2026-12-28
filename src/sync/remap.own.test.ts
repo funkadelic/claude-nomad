@@ -11,7 +11,6 @@ import {
   rmSync,
   statSync,
   symlinkSync,
-  truncateSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -19,9 +18,7 @@ import { dirname, join, relative } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { MAX_SESSION_FILE_BYTES } from '../core/config.ts';
 import { encodePath } from '../core/utils.json.ts';
-import { gitOut } from '../test-support/git.ts';
 import { tmpIgnoresCase } from '../test-support/ignores-case.ts';
 import {
   applyFiles,
@@ -32,10 +29,9 @@ import {
 import { buildManifest, hashFile, type ManifestEntry } from './manifest.ts';
 import { headReader } from './remap.head.ts';
 import { applyMirror } from './remap.mirror.ts';
-import { neverSent, ownCopies, staleCopies } from './remap.own.ts';
+import { ownCopies, staleCopies } from './remap.own.ts';
 import { applySelective } from './remap.selective.ts';
 import type { RemapPullPreviewEvent } from './remap.ts';
-import { blobsHere } from './remap.theirs.ts';
 
 // Runs real git; the word execFileSync keeps this file in the subprocess project.
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
@@ -268,10 +264,7 @@ describe('staleCopies', () => {
     const isCopied = async (rel: string, copy: string, content = 'old\n'): Promise<boolean> => {
       copies({ 'memory/x.md': null, [copy]: content });
       const abs = join(local, ...rel.split('/'));
-      // Last in sync as it is here, so only another copy is a reason.
-      const blob = blobsHere(w.repo, [abs]).get(abs);
-      const record = { ...entry(hashFile(abs), statSync(abs).mtimeMs), blob };
-      const old = buildManifest({ [abs]: record }, 'v', 'c');
+      const old = buildManifest({ [abs]: entry(hashFile(abs), statSync(abs).mtimeMs) }, 'v', 'c');
       const { loadSelectionForPush } = await import('../commands/push/selection.ts');
       const map = join(w.repo, 'path-map.json');
       return loadSelectionForPush(map, old, 'v', 'c', false).selection!.changed.has(abs);
@@ -297,95 +290,6 @@ describe('staleCopies', () => {
       expect(await isCopied('memory/x.md', 'memory/x.md')).toBe(true);
     });
   });
-});
-
-describe('neverSent', () => {
-  /** What it says of the recorded files `rels`, `blob` being what was last in sync. */
-  const ask = (rels: string[], blob?: string): { hidden: string[]; open: string[] } => {
-    const files = rels.map((rel) => join(local, ...rel.split('/')));
-    const known = Object.fromEntries(
-      files.map((abs) => [abs, { size: 1, mtime: 0, hash: '', blob }]),
-    );
-    const { hidden, open } = neverSent(w.repo, new Map([[local, 'p']]), files, known);
-    const names = (found: typeof open): string[] =>
-      found.map(({ path }) => path.split('/').at(-1)!);
-    return { hidden: names(hidden), open: names(open) };
-  };
-  const none = { hidden: [], open: [] };
-
-  it('tells files a rule hides here or in the sync repo from those no rule hides', () => {
-    here({
-      'memory/a.md': 'a\n',
-      'memory/b.md': 'b\n',
-      'memory/c.md': 'c\n',
-      'memory/x.md': 'x\n',
-    });
-    here({ 'memory/.gitignore': 'a.md\n' });
-    copies({ 'memory/.gitignore': 'b.md\n' });
-    const files = ['a', 'b', 'c', 'x'].map((name) => `memory/${name}.md`);
-    // `x.md` still has its copy.
-    expect(ask(files)).toEqual({ hidden: ['a.md', 'b.md'], open: ['c.md'] });
-    // Directly in the session folder, a rule here has no effect.
-    here({ '.gitignore': 'c.md\n' });
-    expect(ask(files).open).toEqual(['c.md']);
-    copies({ '../../../.gitignore': 'c.md\n' });
-    expect(ask(files)).toEqual({ hidden: ['a.md', 'b.md', 'c.md'], open: [] });
-  });
-
-  it('leaves out a file that was in a commit, by its record or by the history', () => {
-    copies({ 'memory/.gitignore': null, 'memory/x.md': null, 'memory/gone.md': 'gone\n' });
-    w.commit();
-    copies({ 'memory/.gitignore': '*\n', 'memory/gone.md': null });
-    here({ 'memory/gone.md': 'gone\n' });
-    const abs = join(local, 'memory', 'gone.md');
-    expect(ask(['memory/gone.md'], blobsHere(w.repo, [abs]).get(abs))).toEqual(none);
-    expect(ask(['memory/gone.md'])).toEqual(none);
-    here({ 'memory/gone.md': 'private since\n' });
-    expect(ask(['memory/gone.md'])).toEqual({ hidden: ['gone.md'], open: [] });
-  });
-
-  it('claims nothing in a shallow clone or without git', () => {
-    copies({ 'memory/x.md': null });
-    expect(ask(['memory/x.md']).hidden).toEqual(['x.md']);
-    writeFileSync(join(w.repo, '.git', 'shallow'), `${gitOut(['rev-parse', 'HEAD'], w.repo)}\n`);
-    expect(ask(['memory/x.md'])).toEqual(none);
-    renameSync(join(w.repo, '.git'), join(tmp, 'git'));
-    expect(ask(['memory/x.md'])).toEqual(none);
-  });
-
-  it('makes push copy a hidden or a held file again, and name the other ones', async () => {
-    here({ 'memory/held.md': 'held\n', 'memory/open.md': 'open\n' });
-    copies({ 'memory/x.md': null, 'memory/.gitignore': 'x.md\n' });
-    const list = join(w.repo, '.git', 'info', 'nomad-private');
-    writeFileSync(list, 'shared/projects/p/memory/held.md\n');
-    const files = ['x.md', 'held.md', 'open.md'].map((name) => join(local, 'memory', name));
-    const entries = files.map((abs): [string, ManifestEntry] => {
-      const { size, mtimeMs: mtime } = statSync(abs);
-      return [abs, { size, mtime, hash: hashFile(abs) }];
-    });
-    const { loadSelectionForPush } = await import('../commands/push/selection.ts');
-    const old = buildManifest(Object.fromEntries(entries), 'v', 'c');
-    const map = join(w.repo, 'path-map.json');
-    const { selection, unsent } = loadSelectionForPush(map, old, 'v', 'c', false);
-    expect(files.filter((abs) => selection!.changed.has(abs))).toEqual(files.slice(0, 2));
-    expect(unsent.map(({ abs }) => abs)).toEqual([files[2]]);
-    expect(loadSelectionForPush(map, old, 'v', 'c', true).unsent).toEqual([]);
-  });
-
-  it('leaves out a file over the size limit, which push never copies', () => {
-    copies({ 'memory/x.md': null });
-    truncateSync(join(local, 'memory', 'x.md'), MAX_SESSION_FILE_BYTES + 1);
-    expect(ask(['memory/x.md'])).toEqual(none);
-  });
-
-  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
-    'does not stop at a file it cannot read',
-    () => {
-      copies({ 'memory/x.md': null });
-      chmodSync(join(local, 'memory', 'x.md'), 0);
-      expect(ask(['memory/x.md'])).toEqual(none);
-    },
-  );
 });
 
 describe('removing copies', () => {

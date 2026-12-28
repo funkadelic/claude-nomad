@@ -4,9 +4,18 @@ import { dirname, join } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { encodePath } from '../core/utils.json.ts';
-import { gitOut, pushUpstreamChange } from '../test-support/git.ts';
+import { g, gitOut, pushUpstreamChange } from '../test-support/git.ts';
 import { applyFiles } from '../test-support/synced.ts';
-import { a, canPush, nomad, origin, projOf, tmp, useTwoHosts } from '../test-support/two-hosts.ts';
+import {
+  a,
+  b,
+  canPush,
+  nomad,
+  origin,
+  projOf,
+  tmp,
+  useTwoHosts,
+} from '../test-support/two-hosts.ts';
 
 // Spawns real nomad, git and gitleaks: the word execFileSync keeps this file in the subprocess project.
 vi.setConfig({ testTimeout: 90_000, hookTimeout: 90_000 });
@@ -135,6 +144,53 @@ describe.skipIf(!canPush)('private memory files after a push', () => {
       expect(sent()).toMatchObject({ '.gitignore': text.trim(), 'x.md': 'one' });
     });
 
+    it('sends a rule that is written again after another machine removed it', () => {
+      lose('.gitignore');
+      nomad(b, ['pull']);
+      rmSync(join(b.repo, FOLDER, '.gitignore'));
+      g(['commit', '-qam', 'no rule'], b.repo);
+      g(['push', '-q'], b.repo);
+      here({ 'n.md': 'more\n' });
+      nomad(a, ['push']);
+      expect(sent()).not.toHaveProperty('.gitignore');
+      here({ '.gitignore': 'x.md\n' });
+      nomad(a, ['push']);
+      expect(sent()).toMatchObject({ '.gitignore': 'x.md', 'n.md': 'more' });
+      expect(Object.keys(sent())).not.toContain('x.md');
+    });
+
+    it.each([
+      ['one', false],
+      ['no', true],
+    ])('shares by an empty .gitignore like an earlier one, with %s record', (_what, isLost) => {
+      here({ 'late/.gitignore': '', 'late/n.md': 'note\n' });
+      nomad(a, ['push']);
+      here({ 'late/.gitignore': 'x.txt\n', 'late/x.txt': 'late\n' });
+      nomad(a, ['push']);
+      lose('late/.gitignore');
+      if (isLost) rmSync(join(a.home, '.cache', 'claude-nomad'), { recursive: true });
+      here({ 'n.md': 'more\n' });
+      expect(nomad(a, ['push'])).toContain(`${only}: ${place('late/x.txt')}.`);
+      // Without the record, only the way out that the message gives works.
+      if (isLost) nomad(a, ['pull']);
+      here({ 'late/.gitignore': '' });
+      nomad(a, ['push']);
+      expect(sent()).toMatchObject({ 'late/.gitignore': '', 'late/x.txt': 'late' });
+    });
+
+    it('names a file once when a stopped push left its rule', () => {
+      here({ '.gitignore': 'x.md\nq.md\n', 'q.md': 'mine\n', 'bad.md': TOKEN });
+      nomad(a, ['push'], 5);
+      lose('.gitignore');
+      here({ 'bad.md': 'fine\n' });
+      for (const args of [['push', '--dry-run'], ['push']]) {
+        const said = nomad(a, args);
+        expect(said).toContain(`not send 2 files ${only}`);
+        expect(said).not.toContain('no longer hides');
+      }
+      expect(Object.keys(sent())).not.toContain('q.md');
+    });
+
     it('names a file that only the newer version of another machine hides', () => {
       pushUpstreamChange(origin, tmp, `${FOLDER}/.gitignore`, 'x.md\nnew.md\n', 'rule');
       here({ 'new.md': 'new\n' });
@@ -159,47 +215,6 @@ describe.skipIf(!canPush)('private memory files after a push', () => {
       here({ 'own/.gitignore': '' });
       nomad(a, ['push']);
       expect(sent()).toMatchObject({ 'own/.gitignore': '', 'own/y.md': 'one' });
-    });
-  });
-
-  describe('without a copy in the sync repo folder', () => {
-    const removeCopy = (rel: string): void => rmSync(join(a.repo, FOLDER, rel));
-
-    it('goes out once the rule here opens it', () => {
-      removeCopy('x.md');
-      here({ '.gitignore': 'other\n' });
-      expect(nomad(a, ['push'])).not.toContain('no push ever sent');
-      expect(sent()).toEqual({ '.gitignore': 'other', 'n.md': 'note', 'x.md': 'one' });
-    });
-
-    it('is still named with its list when another machine opened it', () => {
-      pushUpstreamChange(origin, tmp, `${FOLDER}/.gitignore`, 'other\n', 'rule');
-      nomad(a, ['pull']);
-      rmSync(join(a.repo, FOLDER, 'x.md'), { force: true });
-      const said = nomad(a, ['push']);
-      expect(said).toContain(`that a .gitignore no longer hides: ${FOLDER}/x.md.`);
-      expect(said).not.toContain('no push ever sent');
-      expect(Object.keys(sent())).not.toContain('x.md');
-    });
-
-    it('is only named when no rule tells why it was private', () => {
-      here({ 'own/.gitignore': '*\n', 'own/y.md': 'one\n', 'n.md': 'more\n' });
-      nomad(a, ['push']);
-      removeCopy('own/.gitignore');
-      removeCopy('own/y.md');
-      here({ 'own/.gitignore': null });
-      const said = nomad(a, ['push']);
-      expect(said).toContain('did not send 1 file that no push ever sent');
-      expect(said).toContain(join(memory(), 'own', 'y.md'));
-      expect(Object.keys(sent())).not.toContain('own/y.md');
-      const full = nomad(a, ['push', '--dry-run', '--full-scan']);
-      expect(full).not.toContain('no push ever sent');
-      here({ 'own/.gitignore': 'y.md\n' });
-      expect(nomad(a, ['push'])).not.toContain('no push ever sent');
-      expect(Object.keys(sent())).not.toContain('own/y.md');
-      here({ 'own/.gitignore': '' });
-      nomad(a, ['push']);
-      expect(sent()).toMatchObject({ 'own/y.md': 'one' });
     });
   });
 });

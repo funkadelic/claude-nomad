@@ -25,13 +25,11 @@ const inRepo = (files: Files): void => applyFiles(join(w.repo, PROJECT, 'memory'
 const report = async (
   opts: { dryRun?: boolean; isPulledFirst?: boolean } = {},
   changed: string[] = [],
-  unsent: string[] = [],
 ): Promise<string[]> => {
   out.length = 0;
   const { reportUnsent } = await import('./private-unsent.ts');
   const would = { selection: { changed: new Set(changed.map((rel) => join(memory, rel))) } };
-  const files = unsent.map((rel) => ({ abs: join(memory, rel), path: `${PROJECT}/memory/${rel}` }));
-  return reportUnsent(w.repo, files, would, opts);
+  return reportUnsent(w.repo, would, opts).map(({ path }) => path);
 };
 const said = (): string => out.join('\n');
 
@@ -55,10 +53,12 @@ afterEach(() => {
   rmSync(tmp, { recursive: true, force: true });
 });
 
-it('names the files only a .gitignore in the sync repo hides, and where to put one', async () => {
+it('names the files only a .gitignore in the sync repo hides, and where it goes here', async () => {
   expect(await report()).toEqual([`${PROJECT}/memory/n.md`]);
   expect(said()).toContain(`did not send 1 file ${ONLY}: ${join(memory, 'n.md')}.`);
-  expect(said()).toContain(`put an empty or edited one here and push: ${memory}`);
+  expect(said()).toContain(
+    `then empty or edit that .gitignore and push: ${join(memory, '.gitignore')}`,
+  );
   // One here that hides less counts the same.
   here({ '.gitignore': 'other\n' });
   expect(await report()).toEqual([`${PROJECT}/memory/n.md`]);
@@ -84,10 +84,4 @@ it('goes by what a dry run would copy, and leaves the message to a pull that com
   expect(await report({ dryRun: true }, ['.gitignore'])).toEqual([]);
   // Not copied, as the sync repo has a newer one.
   expect(await report({ dryRun: true })).toHaveLength(1);
-});
-
-it('names files that were never sent and that no rule explains', async () => {
-  expect(await report({}, [], ['open.txt'])).not.toContain('open.txt');
-  expect(said()).toContain('did not send 1 file that no push ever sent');
-  expect(said()).toContain(`${join(memory, 'open.txt')}. To send them`);
 });

@@ -162,13 +162,11 @@ describe('session files another machine changed', () => {
     if (recovery === undefined) expect(saidIn(dry.all)).toEqual(saidIn(real.all));
     expect(dry.result.wouldPush).toEqual(real.result.pushed);
     expect(dry.result.withheld).toEqual(real.result.withheld);
-    const removed = [...dry.result.removed!].map((path) => relative(local, path)).sort();
     return {
       ...saidIn(real.all),
       all: real.all,
       dry: dry.all,
       pushed: real.result.pushed,
-      removed,
     };
   };
   /** What Redact does to a local file. */
@@ -594,8 +592,11 @@ describe('session files another machine changed', () => {
       gone('s.jsonl', 't.jsonl', 's', 'u.jsonl');
       const said = push({ full });
       expect(said).toMatchObject({ ...quiet, spared: ['s.jsonl', 's/sub.jsonl'], pushed: ['p'] });
-      expect(said.removed).toEqual(['t.jsonl', 'u.jsonl']);
-      expect([inRepo('s.jsonl'), inRepo('t.jsonl')]).toEqual(['1\n2b\n', undefined]);
+      expect(['s', 't', 'u'].map((name) => inRepo(`${name}.jsonl`))).toEqual([
+        '1\n2b\n',
+        undefined,
+        undefined,
+      ]);
       pull();
       gone('s.jsonl', 's');
       expect(push({ full })).toMatchObject(quiet);

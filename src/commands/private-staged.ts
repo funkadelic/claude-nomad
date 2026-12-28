@@ -66,8 +66,6 @@ export type WouldCopy = {
   selection?: { changed: ReadonlySet<string> };
   /** Not copied, as the sync repo has a newer version. */
   withheld?: ReadonlySet<string>;
-  /** Deleted in the sync repo. */
-  removed?: ReadonlySet<string>;
 };
 
 /**
@@ -75,10 +73,9 @@ export type WouldCopy = {
  * what a new rule of another machine hides.
  */
 export const rulesOnceCopied =
-  ({ selection, withheld, removed }: WouldCopy): RulesAt =>
+  ({ selection, withheld }: WouldCopy): RulesAt =>
   (repo, path, here) => {
     if (!path.startsWith('shared/projects/')) return rulesBeforeCopy(repo, path, here);
-    if (removed?.has(here)) return undefined;
     const isCopied = selection?.changed.has(here) !== false && withheld?.has(here) !== true;
     return (isCopied ? rulesForPull : rulesInRepo)(repo, path, here);
   };

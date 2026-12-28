@@ -64,17 +64,15 @@ function hiddenThere(
  * Name the session files that a push leaves out although no rule here hides them. Call it once push
  * has copied.
  *
- * @param unsent - The files `neverSent` cannot explain.
  * @param would - What a dry run would have copied.
  * @param opts.isPulledFirst - The push half of a sync dry run: the pull brings a missing `.gitignore`.
- * @returns Repo paths of those a `.gitignore` of the sync repo hides.
+ * @returns Those a `.gitignore` of the sync repo hides.
  */
 export function reportUnsent(
   repo: string,
-  unsent: readonly LocalFile[],
   would: WouldCopy,
   { dryRun = false, isPulledFirst = false }: { dryRun?: boolean; isPulledFirst?: boolean },
-): string[] {
+): LocalFile[] {
   const rulesAt = dryRun ? rulesOnceCopied(would) : rulesInRepo;
   const { files, places } = orStop(repo, () =>
     hiddenThere(repo, (path, here) => rulesAt(repo, path, here)),
@@ -83,14 +81,8 @@ export function reportUnsent(
   if (files.length > 0 && !isPulledFirst) {
     warn(
       `${what} ${fileCount(files.length)} that only a .gitignore in the sync repo hides: ${nameList(files.map(({ abs }) => abs))}. ` +
-        `To keep them private without this message, run \`nomad pull\`, which brings that .gitignore here. To share them, put an empty or edited one here and push: ${nameList(places)}`,
+        `To keep them private without this message, run \`nomad pull\`, which brings that .gitignore here. To share them, run \`nomad pull\` first, then empty or edit that .gitignore and push: ${nameList(places)}`,
     );
   }
-  if (unsent.length > 0) {
-    warn(
-      `${what} ${fileCount(unsent.length)} that no push ever sent, although no .gitignore hides them now: ${nameList(unsent.map(({ abs }) => abs))}. ` +
-        'To send them, run `nomad push --full-scan`. To keep them private, add a rule for them to a .gitignore in that folder',
-    );
-  }
-  return files.map(({ path }) => path);
+  return files;
 }

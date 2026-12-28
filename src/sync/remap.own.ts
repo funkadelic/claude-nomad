@@ -3,30 +3,19 @@
  * of them private. The file here always counts more than such a copy.
  */
 
-import {
-  closeSync,
-  cpSync,
-  existsSync,
-  lstatSync,
-  openSync,
-  realpathSync,
-  statSync,
-} from 'node:fs';
+import { closeSync, cpSync, lstatSync, openSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, join, relative, sep } from 'node:path';
 
 import { classifyPresence, lexists } from '../core/fs-presence.ts';
 import { attempt } from './extras/replaced.ts';
-import { die, gitCaptureRaw } from '../core/utils.ts';
+import { die } from '../core/utils.ts';
 import { hashFile, type Manifest, type ManifestEntry } from './manifest.ts';
 import { headReader, isIgnoreFile, type CompareWithHead } from './remap.head.ts';
-import { isOversize, listFiles } from './remap.size.ts';
+import { listFiles } from './remap.size.ts';
 import { blobsHere } from './remap.theirs.ts';
 import { escapeUnsafe } from './settings-classify.ts';
-import { hiddenIn, toRel, toRepoPath } from './synced-clean.list.ts';
+import { hiddenIn } from './synced-clean.list.ts';
 import { isSameContent, isSameFile } from './synced-clean.ts';
-import { blobsEver } from './synced-history.ts';
-import { rulesFrom, rulesOnDisk } from './synced-ignore.ts';
-import { orStop } from './synced-state.ts';
 
 /**
  * The copies in one project's folder of the sync repo, relative to it. Stops when git cannot tell them
@@ -139,77 +128,4 @@ export function staleCopies(
     );
     return open.filter((f) => here.get(f.abs) !== there.get(f.copy)).map(({ abs }) => abs);
   });
-}
-
-/** A local file and its repo path. */
-type Unsent = { abs: string; path: string };
-
-/**
- * The recorded files of one project whose copy is gone, and whose content is not what was last in sync.
- * An unchanged file that cannot be read does not stop the push.
- */
-function withoutCopy(
-  repo: string,
-  localDir: string,
-  folder: string,
-  files: string[],
-  known: Manifest['files'],
-): (Unsent & { blob: string })[] {
-  const gone = files
-    // Size -1 is looked at anyway.
-    .filter((abs) => abs.startsWith(`${localDir}${sep}`) && known[abs]?.size >= 0)
-    .map((abs) => ({ abs, path: toRepoPath(folder, relative(localDir, abs)) }))
-    .filter(({ path }) => !lexists(join(repo, path)))
-    .filter(({ abs }) => !isOversize(abs) && !isUnreadable(abs));
-  const blobs = blobsHere(
-    repo,
-    gone.map(({ abs }) => abs),
-    localDir,
-  );
-  return gone
-    .map((file) => ({ ...file, blob: blobs.get(file.abs)! }))
-    .filter(({ abs, blob }) => blob !== known[abs].blob);
-}
-
-/**
- * The files here that push recorded but no commit ever had, and whose copy in the sync repo folder is
- * gone, as after a new clone. Without the copy, sharing them would send nothing.
- *
- * @returns `hidden`: a rule here or in the sync repo hides them, so a new copy is safe. `open`: none
- *   does, and nobody can tell why they were private.
- */
-export function neverSent(
-  repo: string,
-  dirs: ReadonlyMap<string, string>,
-  files: string[],
-  known: Manifest['files'],
-): { hidden: Unsent[]; open: Unsent[] } {
-  const found: ReturnType<typeof neverSent> = { hidden: [], open: [] };
-  if (!existsSync(join(repo, '.git'))) return found;
-  for (const [localDir, logical] of dirs) {
-    const folder = `shared/projects/${logical}`;
-    const bare = withoutCopy(repo, localDir, folder, files, known);
-    if (bare.length === 0) continue;
-    const isShallow =
-      orStop(repo, () => gitCaptureRaw(['rev-parse', '--is-shallow-repository'], repo)).trim() !==
-      'false';
-    // In a shallow clone, one that another machine deleted looks the same.
-    if (isShallow) return found;
-    const paths = bare.map(({ path }) => path);
-    const past = blobsEver(repo, ['--branches', '--remotes'], paths, folder);
-    const sent = new Set(past.map((pair) => pair.join(' ')));
-    const unsent = bare.filter(({ path, blob }) => !sent.has(`${path} ${blob}`));
-    const inRepo = (path: string): Buffer | undefined => rulesOnDisk(join(repo, path));
-    const here = (path: string): Buffer | undefined => {
-      const rel = path.startsWith(`${folder}/`) ? toRel(folder, path) : '';
-      // Push copies no `.gitignore` directly in a session folder.
-      return rel.includes(sep) ? rulesOnDisk(join(localDir, rel)) : inRepo(path);
-    };
-    const rules = [inRepo, here].map((textOf) => rulesFrom(repo, paths, textOf));
-    for (const { abs, path } of unsent) {
-      const isHidden = rules.some((hiding) => hiding.has(path));
-      (isHidden ? found.hidden : found.open).push({ abs, path });
-    }
-  }
-  return found;
 }
