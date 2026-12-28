@@ -66,13 +66,13 @@ function hiddenThere(
  *
  * @param would - What a dry run would have copied.
  * @param opts.isPulledFirst - The push half of a sync dry run: the pull brings a missing `.gitignore`.
- * @returns Those a `.gitignore` of the sync repo hides.
+ * @returns Those, and their repo paths, that a `.gitignore` of the sync repo hides.
  */
 export function reportUnsent(
   repo: string,
   would: WouldCopy,
   { dryRun = false, isPulledFirst = false }: { dryRun?: boolean; isPulledFirst?: boolean },
-): LocalFile[] {
+): { files: LocalFile[]; paths: string[] } {
   const rulesAt = dryRun ? rulesOnceCopied(would) : rulesInRepo;
   const { files, places } = orStop(repo, () =>
     hiddenThere(repo, (path, here) => rulesAt(repo, path, here)),
@@ -84,5 +84,5 @@ export function reportUnsent(
         `To keep them private without this message, run \`nomad pull\`, which brings that .gitignore here. To share them, run \`nomad pull\` first, then empty or edit that .gitignore and push: ${nameList(places)}`,
     );
   }
-  return files;
+  return { files, paths: files.map(({ path }) => path) };
 }

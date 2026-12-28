@@ -29,7 +29,7 @@ const report = async (
   out.length = 0;
   const { reportUnsent } = await import('./private-unsent.ts');
   const would = { selection: { changed: new Set(changed.map((rel) => join(memory, rel))) } };
-  return reportUnsent(w.repo, would, opts).map(({ path }) => path);
+  return reportUnsent(w.repo, would, opts).paths;
 };
 const said = (): string => out.join('\n');
 
