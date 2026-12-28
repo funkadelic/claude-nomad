@@ -3,7 +3,16 @@ import { join } from 'node:path';
 
 import { claudeHome, repoHome } from '../core/config.ts';
 import { addItem, section, type DoctorSection } from './output-tree.ts';
-import { isRootSkillExcluded } from '../sync/skills-sync.ts';
+import { attempt } from '../sync/extras/replaced.ts';
+import { listFiles } from '../sync/remap.size.ts';
+import { isRootSkillExcluded, skillsRoot } from '../sync/skills-sync.ts';
+
+/** Whether a local skill has only files that never sync, as when another machine deleted the skill. */
+function hasOnlyUnsynced(name: string): boolean {
+  const { local, isExcluded } = skillsRoot();
+  const files = attempt(() => listFiles(join(local, name)), []);
+  return files.length > 0 && files.every((rel) => isExcluded(join(name, rel)));
+}
 
 /**
  * Build the read-only `Skills` preview section shared by `pull --dry-run`,
@@ -52,7 +61,8 @@ export function buildSkillsPreviewSection(): DoctorSection {
   const localSkills = join(claudeHome(), 'skills');
   const localOnly = existsSync(localSkills)
     ? readdirSync(localSkills, { encoding: 'utf8' }).filter(
-        (name) => !isRootSkillExcluded(name) && !sharedNames.includes(name),
+        (name) =>
+          !isRootSkillExcluded(name) && !sharedNames.includes(name) && !hasOnlyUnsynced(name),
       ).length
     : 0;
   if (localOnly > 0) {

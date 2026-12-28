@@ -29,9 +29,10 @@ import { assertPushTarget } from './push/push-target.ts';
 import { runPushCore, type PushCoreResult } from './push/push.ts';
 import { HOST, repoHome } from '../core/config.ts';
 import { keyList } from '../sync/settings-classify.ts';
+import { nameList } from '../sync/synced-report.ts';
 import { dim, infoGlyph, warnGlyph, yellow } from '../render/color.ts';
 import { addItem, renderTree, section, type DoctorSection } from '../render/output-tree.ts';
-import { die, fail, log, ok, NomadFatal } from '../core/utils.ts';
+import { die, fail, log, ok, warn, NomadFatal } from '../core/utils.ts';
 import { acquireLock, releaseLock } from '../core/utils.lockfile.ts';
 import { EXIT } from '../core/exit-codes.ts';
 
@@ -340,11 +341,22 @@ async function runSyncPushHalf(targetChecked: boolean): Promise<PushOutcome> {
   }
 }
 
+/** The folders the pull half kept where the push half would, or after a preview may, replace what the sync repo has. */
+const atRisk = ({ tag, keptFolders }: PullCoreResult): string[] =>
+  [...keptFolders]
+    .filter(([, kept]) => (tag === 'dry' ? kept.mayBeAtRisk() : kept.isAtRisk()))
+    .map(([folder]) => folder);
+
+/** Why sync leaves out its push half because of `folders`, and how to go on. */
+const stopText = (folders: string[], dryRun = false): string =>
+  `sync ${dryRun ? 'could stop' : 'stopped'} before its push, which could replace what the sync repo has in place of ${nameList(folders)} with what is here.${dryRun ? ' Which files are left to send is only known after the pull, so the push is not previewed.' : ''} Move or delete the private files named above, then run \`nomad sync\` again. To send the other files of the folder instead, run \`nomad push\``;
+
 /**
  * Run the wet (real) sync: the pull half first, then the push half, both in
  * compose mode so neither renders anything itself and `renderWetSync` owns
  * the single merged tree. A pull-half fatal error is NOT caught here, so it
- * propagates to `cmdSync`'s own catch and the push half never runs. The pull
+ * propagates to `cmdSync`'s own catch and the push half never runs. Neither
+ * does it when it would replace the link or file of a folder the pull half kept. The pull
  * half always returns the `wet` tag when run without a preview flag, so the
  * cast below carries no risk.
  *
@@ -353,6 +365,8 @@ async function runSyncPushHalf(targetChecked: boolean): Promise<PushOutcome> {
  */
 async function runSyncWet(verbose: boolean, targetChecked: boolean): Promise<void> {
   const pull = runPullCore({ compose: true }) as WetPull;
+  const folders = atRisk(pull);
+  if (folders.length > 0) die(stopText(folders));
   const pushOutcome = await runSyncPushHalf(targetChecked);
   renderWetSync(pull, pushOutcome, verbose);
 }
@@ -396,9 +410,13 @@ async function runSyncWet(verbose: boolean, targetChecked: boolean): Promise<voi
  * @param targetChecked - See `runPushCore`.
  */
 async function runSyncDryRun(targetChecked: boolean): Promise<void> {
-  runPullCore({ dryRun: true });
-  log('push preview below is computed against pre-pull state (a real sync pushes after pull)');
-  await runPushCore({ dryRun: true, privacyChecked: true, targetChecked, isPulledFirst: true });
+  const folders = atRisk(runPullCore({ dryRun: true }));
+  if (folders.length > 0) {
+    warn(stopText(folders, true));
+  } else {
+    log('push preview below is computed against pre-pull state (a real sync pushes after pull)');
+    await runPushCore({ dryRun: true, privacyChecked: true, targetChecked, isPulledFirst: true });
+  }
   log('dry-run complete; nothing applied to ~/.claude/, nothing pushed');
 }
 

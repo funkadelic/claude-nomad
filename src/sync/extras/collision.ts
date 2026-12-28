@@ -320,11 +320,10 @@ function removeExceptKept(path: string, rel: string, keep: KeptPaths): void {
  * @param dst - Destination directory (host side on pull); assumed to exist.
  * @param isPreserved - Returns `true` for a basename that must not be removed
  *   from dst even when absent from src.
- * @param isRootPreserved - Optional second preserve predicate applied ONLY at
- *   the root call depth (not passed into the recursive call below), so a
- *   caller can retain a top-level entry (e.g. a never-pushed skill directory)
- *   without also preserving same-named entries nested inside a synced tree.
- *   `undefined` leaves every existing caller's behavior byte-identical.
+ * @param isRootPreserved - Which top-level entries keep all that src lacks,
+ *   such as a never-pushed skill directory. Another kind of entry in src still
+ *   takes its place, as `cpSync` would stop on it, unless a kept file is in it.
+ * @param isRootExcluded - Which top-level entries are never touched.
  * @param keep - Paths never removed, relative to the folder at `rel` `''`.
  * @param rel - Path of `dst` in that folder.
  */
@@ -333,22 +332,24 @@ function prunePreservingBy(
   dst: string,
   isPreserved: (name: string) => boolean,
   isRootPreserved: (name: string) => boolean = () => false,
+  isRootExcluded: (name: string) => boolean = () => false,
   keep: KeptPaths = NOTHING_KEPT,
   rel = '',
 ): void {
   for (const name of readdirSync(dst)) {
-    if (isPreserved(name) || isRootPreserved(name)) continue;
+    if (isPreserved(name) || isRootExcluded(name)) continue;
     const dstPath = join(dst, name);
     const at = join(rel, name);
     const srcStat = lstatSync(join(src, name), { throwIfNoEntry: false });
+    const isOwn = isRootPreserved(name);
     if (srcStat === undefined) {
-      removeExceptKept(dstPath, at, keep);
+      if (!isOwn) removeExceptKept(dstPath, at, keep);
       continue;
     }
     const dstStat = lstatSync(dstPath);
     if (srcStat.isDirectory() && dstStat.isDirectory()) {
-      prunePreservingBy(join(src, name), dstPath, isPreserved, undefined, keep, at);
-    } else if (srcStat.isDirectory() !== dstStat.isDirectory()) {
+      prunePreservingBy(join(src, name), dstPath, isPreserved, () => isOwn, undefined, keep, at);
+    } else if (srcStat.isDirectory() !== dstStat.isDirectory() && !(isOwn && keep.dirs.has(at))) {
       removeExceptKept(dstPath, at, keep);
     }
   }
@@ -385,10 +386,9 @@ function prunePreservingBy(
  * @param isPreserved - Returns `true` for a basename that must be preserved in
  *   dst and excluded from the src copy.
  * @param isRootPreserved - Optional root-depth-only preserve predicate,
- *   forwarded to `prunePreservingBy`'s top-level call only. Lets the skills
- *   pull retain a never-pushed top-level skill directory while still honouring
- *   a genuine upstream deletion of a tracked one. `undefined` (the default)
- *   leaves every current caller's behavior byte-identical.
+ *   forwarded to `prunePreservingBy`. Lets the skills pull retain what only
+ *   this machine has in a never-pushed top-level skill directory while still
+ *   honouring a genuine upstream deletion of a tracked one.
  * @param isRootExcluded - Optional root-depth-only predicate; a matching
  *   top-level entry is left fully untouched in dst (never pruned, symlink
  *   stripped, or copied from src).
@@ -413,13 +413,7 @@ export function copyExtrasFilteredPreservingBy(
             `move the local directory aside, then pull again`,
         );
       }
-      prunePreservingBy(
-        src,
-        dst,
-        isPreserved,
-        (name) => isRootExcluded?.(name) === true || isRootPreserved?.(name) === true,
-        keep,
-      );
+      prunePreservingBy(src, dst, isPreserved, isRootPreserved, isRootExcluded, keep);
     } else if (!dstStat.isFile() || srcStat?.isSymbolicLink() !== true) {
       rmSync(dst, { recursive: true, force: true });
     }

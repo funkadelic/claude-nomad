@@ -97,8 +97,6 @@ nothing when it:
 - replaces or removes a file in a skill or a project's `.claude` that is in `__pycache__`
 - removes a file that is not in the sync repo and that a Git ignore rule outside your skills folder
   or the project's `.claude` hides
-- removes a file that nomad never syncs, such as `settings.local.json`, together with the skill or the
-  folder it is in
 - leaves out a root `CLAUDE.md` that is a link in the sync repo
 
 Of the files in skills and `.claude`, `nomad pull --dry-run` names only the `.claude` files whose

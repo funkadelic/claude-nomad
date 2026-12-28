@@ -1,6 +1,6 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
@@ -51,6 +51,23 @@ describe('buildSkillsPreviewSection', () => {
     const section = buildSkillsPreviewSection();
 
     expect(section.items).toContain('1 local-only present, not in repo (push to reconcile)');
+  });
+
+  it('leaves out a skill with nothing but files that never sync, which a push would not send', async () => {
+    mkdirSync(sharedSkills, { recursive: true });
+    for (const file of [
+      'left/.env',
+      'left/sub/settings.local.json',
+      'mine/.env',
+      'mine/SKILL.md',
+    ]) {
+      mkdirSync(dirname(join(localSkills, file)), { recursive: true });
+      writeFileSync(join(localSkills, file), 'x\n');
+    }
+    const { buildSkillsPreviewSection } = await import('./preview.skills.ts');
+    expect(buildSkillsPreviewSection().items).toEqual([
+      '1 local-only present, not in repo (push to reconcile)',
+    ]);
   });
 
   it('omits the local-only row when the count is zero', async () => {

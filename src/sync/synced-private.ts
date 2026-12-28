@@ -15,6 +15,7 @@ import { parentsOf } from './remap.mirror.ts';
 import { obstruction } from './remap.selective.ts';
 import { isOneFile, looseKey } from './remap.head.ts';
 import { listFiles } from './remap.size.ts';
+import { blockedBy, noteBlocked, unsentFiles } from './synced-blocked.ts';
 import { localFiles, repoPathOf, treeFiles, type SyncedRoot } from './synced-roots.ts';
 import { rename, respelledFolders } from './synced-spelling.ts';
 import { idsOnDisk, type SyncedState } from './synced-state.ts';
@@ -247,8 +248,16 @@ export function planPrivate(
     (rel) => !isLeftover(rel) && (isReplaced(rel) || isRemoved(rel)),
   );
   noteKept(root, state, kept);
-  const { files, dirs } = keptPaths({ ...kept, files: new Set([...kept.files, ...left]) });
+  const blockAt = blockedBy(root, state);
+  const own = [...kept.files, ...left, ...unsentFiles(root, blockAt, isRemoved)];
+  const { files, dirs } = keptPaths({ ...kept, files: new Set(own) });
   if (files.size === 0) return { files, dirs };
+  const theirs = new Set(treeFiles(root, state).map(looseKey));
+  // The pull leaves the kept files here, and in a skill it removes nothing from what the sync repo lacks.
+  const isLeftHere = (rel: string): boolean =>
+    files.has(rel) || (!isRemoved(rel) && !theirs.has(looseKey(rel)));
+  const isHidden = (rel: string): boolean => kept.isSure && kept.files.has(rel);
+  noteBlocked(root, state, blockAt, files, (rel) => isLeftHere(rel) && !isHidden(rel));
   // The copy step goes by the sync repo's spelling, which on a disk that ignores case may differ.
   const respelled = respelledFolders(root, files, treeFiles(root, state));
   const names = new Map([...respelled].map(([there, here]) => [here, there]));

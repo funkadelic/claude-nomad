@@ -12,7 +12,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -426,6 +426,251 @@ describe.each(TESTED)('a pull of $name', ({ name, repo, local, step }) => {
     },
   );
 
+  /** Folders a pull kept in place of an incoming file or link, with their private files. */
+  const keptFolders = (synced: SyncedState): Record<string, string[]> =>
+    Object.fromEntries(
+      [...synced.keptFolders].map(([dir, { files }]) => [
+        relative(local(), dir),
+        files.map((file) => relative(dir, file).replaceAll('\\', '/')),
+      ]),
+    );
+  /** Another machine puts a file or a link in place of the folder `z`, and adds the folder `new`. */
+  const replaceZ = (kind: string): void =>
+    w.upstreamEdit((clone) => {
+      applyFiles(join(clone, repo), { z: kind === 'a file' ? 'file\n' : null, 'new/k.md': 'n\n' });
+      if (kind === 'a link') symlinkSync('x', join(clone, repo, 'z'));
+    });
+  /** That `z` and `new` are here as the other machine has them. */
+  const expectReplaced = (kind: string): void => {
+    expect(lstatSync(join(local(), 'z')).isSymbolicLink()).toBe(kind === 'a link');
+    expect(here(kind === 'a link' ? 'z/k.md' : 'z')).toBe(kind === 'a link' ? 'x\n' : 'file\n');
+    expect(here('new/k.md')).toBe('n\n');
+  };
+  const KINDS = process.platform === 'win32' ? ['a file'] : ['a file', 'a link'];
+
+  it.each(KINDS)('puts %s in place of a folder left with only its unsent rule', async (kind) => {
+    mine({ 'z/k.md': 'k\n', 'x/k.md': 'x\n' });
+    await send();
+    mine({ 'z/.gitignore': 'a.json\n', 'z/a.json': 'mine\n' });
+    replaceZ(kind);
+    const synced = await pull();
+    expect(kept(synced)).toEqual({ 'z/.gitignore': 1 });
+    expect(keptFolders(synced)).toEqual({});
+    // What the message says to do.
+    mine({ 'z/a.json': null });
+    await pull();
+    expectReplaced(kind);
+    expect(out.join('\n')).toContain(join('z', '.gitignore'));
+  });
+
+  it.each(KINDS)('names a private file that keeps %s out, then puts it there', async (kind) => {
+    mine({ '.gitignore': 'a.json\n', 'z/k.md': 'k\n', 'x/k.md': 'x\n' });
+    await send();
+    mine({ 'z/a.json': 'mine\n', 'z/k.md': 'edited\n' });
+    replaceZ(kind);
+    expect(keptFolders(await pull())).toEqual({ z: ['a.json'] });
+    expect([here('z/a.json'), here('z/k.md'), here('new/k.md')]).toEqual([
+      'mine\n',
+      undefined,
+      'n\n',
+    ]);
+    // What the message says to do. It leaves an empty folder.
+    mine({ 'z/a.json': null });
+    expect(keptFolders(await pull())).toEqual({});
+    expectReplaced(kind);
+  });
+
+  it('names a folder it keeps in place of an incoming file also when git cannot say', async () => {
+    mine({ '.gitignore': 'a.json\n', 'z/k.md': 'k\n', 'x/k.md': 'x\n' });
+    await send();
+    mine({ 'z/a.json': 'mine\n', 'y/.env': 'K=1\n' });
+    theirs({ y: 'file\n' });
+    replaceZ('a file');
+    vi.resetModules();
+    vi.doMock('./synced-ignore.ts', async (importOriginal) => ({
+      ...(await importOriginal<typeof syncedIgnore>()),
+      ignoredIn: () => undefined,
+    }));
+    const synced = await pull();
+    expect(here('z/a.json')).toBe('mine\n');
+    expect(synced.unsure.size).toBe(1);
+    expect(keptFolders(synced)).toEqual({ y: ['.env'], z: ['a.json', 'k.md'] });
+  });
+
+  it.runIf(name === 'skills').each(KINDS)(
+    'puts %s in place of a skill that was never sent, saves that and names it',
+    async (kind) => {
+      mine({ 'x/k.md': 'x\n' });
+      await send();
+      mine({ 'z/SKILL.md': 'mine\n' });
+      replaceZ(kind);
+      await pull();
+      const ts = `pull-${runs - 1}`;
+      expectReplaced(kind);
+      expect(out.join('\n')).toContain(join(local(), 'z', 'SKILL.md'));
+      const saved = join(w.home, '.cache/claude-nomad/backup', ts, 'skills/z/SKILL.md');
+      expect(readFileSync(saved, 'utf8')).toBe('mine\n');
+    },
+  );
+
+  it.runIf(name === 'skills')(
+    'replaces what is of another kind in a skill that was never sent, and leaves its other files',
+    async () => {
+      mine({ 'x/k.md': 'x\n' });
+      await send();
+      mine({ 'z/k.md': 'mine\n', 'z/synced/k.md': 'mine\n', 'z/f': 'mine\n' });
+      theirs({ 'z/synced': 'file\n', 'z/f/k.md': 'theirs\n' });
+      await pull();
+      expect([here('z/k.md'), here('z/synced'), here('z/f/k.md')]).toEqual([
+        'mine\n',
+        'file\n',
+        'theirs\n',
+      ]);
+      expect(out.join('\n')).toContain(join(local(), 'z', 'synced', 'k.md'));
+    },
+  );
+
+  it.runIf(name === 'skills')(
+    'keeps a skill that was never sent when only a stopped push left a file in its place',
+    async () => {
+      mine({ 'x/k.md': 'x\n' });
+      await send();
+      mine({ 'z/k.md': 'mine\n' });
+      applyFiles(join(w.repo, repo), { z: 'old\n' });
+      theirs({ 'new/k.md': 'n\n' });
+      expect(keptFolders(await pull())).toEqual({});
+      expect([here('z/k.md'), here('new/k.md')]).toEqual(['mine\n', 'n\n']);
+      await send();
+      expect(w.inOrigin(repo)).toMatchObject({ 'z/k.md': 'mine' });
+    },
+  );
+
+  it.runIf(name === 'skills' && process.platform !== 'win32')(
+    'knows an incoming file under another spelling when the disk ignores case',
+    async () => {
+      mine({ 'zA/k.md': 'mine\n' });
+      theirs({ Za: 'file\n' });
+      w.rebase();
+      vi.resetModules();
+      vi.doMock('node:fs', asOneFolder(join(w.repo, repo, 'zA'), join(w.repo, repo, 'Za')));
+      try {
+        const { keepPrivate } = await import('./synced-private.ts');
+        const { readForPull } = await import('./synced-state.ts');
+        const { syncedRoot } = await import('./synced-roots.ts');
+        const root = syncedRoot(local(), repo, new Set());
+        expect([...keepPrivate(root, readForPull(w.repo), () => false).files]).toEqual([]);
+      } finally {
+        vi.doUnmock('node:fs');
+      }
+    },
+  );
+
+  it('keeps a file that never syncs over any number of pulls, also without a record', async () => {
+    mine({ 'x/k.md': 'x\n', 'y/k.md': 'k\n' });
+    await send();
+    mine({ 'y/.env': 'K=1\n', 'z/k.md': 'mine\n', 'z/sub/.env': 'K=1\n', 'z/sub/k.md': 'mine\n' });
+    theirs({ y: 'file\n', 'z/k.md': 'theirs\n', 'z/sub': 'file\n' });
+    const folders = { y: ['.env'], [join('z', 'sub')]: ['.env'] };
+    for (const isLost of [false, false, true, false]) {
+      if (isLost) rmSync(join(w.home, '.cache/claude-nomad/synced-files-test-host.json'));
+      expect(keptFolders(await pull())).toEqual(folders);
+      expect([here('y/.env'), here('z/sub/.env')]).toEqual(['K=1\n', 'K=1\n']);
+    }
+    // Neither does it go when another machine deletes what was in the way.
+    theirs({ y: null, z: null });
+    expect(keptFolders(await pull())).toEqual({});
+    expect([here('y/.env'), here('z/sub/.env')]).toEqual(['K=1\n', 'K=1\n']);
+    expect(here('z/k.md')).toBeUndefined();
+  });
+
+  it.each<[string, Files, Files, boolean]>([
+    ['only a file that never syncs', {}, { 'z/.env': 'K=1\n' }, false],
+    ['nothing else that is sent', { 'z/k.md': 'k\n' }, { 'z/q/.env': 'K=1\n' }, false],
+    ['a hidden file', { '.gitignore': 'a\n' }, { 'z/a': '1\n' }, false],
+    ['a file in place of a synced one', { z: 'file\n' }, { z: null, 'z/.env': 'K=1\n' }, true],
+    // A pull removes these from `.claude`, and from a skill that was synced before.
+    ['an edit', { 'z/k.md': 'k\n' }, { 'z/k.md': 'edit\n', 'z/.env': 'K=1\n' }, false],
+    ['a new file', {}, { 'z/k.md': 'mine\n', 'z/.env': 'K=1\n' }, name === 'skills'],
+  ])('knows what the next push does with a kept folder that has %s', async (...row) => {
+    const [, before, own, isReplaced] = row;
+    mine({ 'x/k.md': 'x\n', ...before });
+    await send();
+    mine(own);
+    replaceZ('a file');
+    const { runPullCore } = await import('../commands/pull/pull.ts');
+    const preview = runPullCore({ dryRun: true }).keptFolders;
+    expect([...preview.values()].map((kept) => kept.mayBeAtRisk())).toEqual([isReplaced]);
+    const { keptFolders: real } = await pull();
+    expect([...real.values()].map((kept) => kept.isAtRisk())).toEqual([isReplaced]);
+    await send();
+    const sent = gitOut(['ls-tree', 'main', '--', `${repo}/z`], w.origin);
+    expect(sent.includes('blob')).toBe(!isReplaced);
+  });
+
+  it.runIf(name === 'skills').each([
+    // Push decides a skill as a whole, so any file of its own that is left to send counts.
+    ['a file of its own next to the folder', 'z/own.md', true],
+    ['a file next to it that the pull replaces', 'z/k.md', false],
+  ])('says in a preview what may happen to a link in a skill with %s', async (_n, file, risk) => {
+    mine({ 'x/k.md': 'x\n' });
+    await send();
+    mine({ 'z/sub/.env': 'K=1\n', [file]: 'mine\n' });
+    theirs({ 'z/k.md': 'theirs\n', 'z/sub': 'file\n' });
+    const { runPullCore } = await import('../commands/pull/pull.ts');
+    const { keptFolders: kept } = runPullCore({ dryRun: true });
+    expect([...kept.values()].map((folder) => folder.mayBeAtRisk())).toEqual([risk]);
+  });
+
+  it('takes a push for one that replaces the file when nobody can tell', async () => {
+    mine({ 'x/k.md': 'x\n', 'z/.gitignore': 'a\n' });
+    await send();
+    mine({ 'z/a': '1\n', 'y/.env': 'K=1\n' });
+    theirs({ y: 'file\n', z: 'file\n' });
+    vi.resetModules();
+    vi.doMock('./synced-ignore.ts', async (importOriginal) => ({
+      ...(await importOriginal<typeof syncedIgnore>()),
+      ignoredIn: () => undefined,
+    }));
+    const kept = (await pull()).keptFolders;
+    expect(
+      [...kept].map(([dir, k]) => [relative(local(), dir), k.isAtRisk(), k.mayBeAtRisk()]),
+    ).toEqual([
+      ['z', true, true],
+      ['y', false, false],
+    ]);
+    g(['branch', '--unset-upstream'], w.repo);
+    expect(kept.get(join(local(), 'y'))?.isAtRisk()).toBe(true);
+  });
+
+  it.runIf(name === 'skills')('does not mention a gsd skill it never touches', async () => {
+    mine({ 'x/k.md': 'x\n' });
+    await send();
+    mine({ 'gsd-a/.env': 'K=1\n' });
+    theirs({ 'gsd-a': 'file\n' });
+    expect(keptFolders(await pull())).toEqual({});
+    expect(here('gsd-a/.env')).toBe('K=1\n');
+  });
+
+  it.runIf(name === 'skills').each([
+    ['a hidden file', { 'z/.gitignore': 'a.json\n', 'z/a.json': '1\n' }, 'a.json'],
+    ['a file that never syncs', { 'z/sub/.env': 'K=1\n' }, 'sub/.env'],
+  ])(
+    'leaves a skill that was never sent as it is for %s, and names that',
+    async (_n, own, file) => {
+      mine({ 'x/k.md': 'x\n' });
+      await send();
+      const files = { ...own, 'z/k.md': 'mine\n' };
+      mine(files);
+      replaceZ('a file');
+      expect(keptFolders(await pull())).toEqual({ z: [file] });
+      for (const [rel, text] of Object.entries(files)) expect(here(rel)).toBe(text);
+      expect(here('new/k.md')).toBe('n\n');
+      mine({ [`z/${file}`]: null });
+      await pull();
+      expectReplaced('a file');
+    },
+  );
+
   it('takes a new folder with a .gitignore where a file of that name is here', async () => {
     mine({ 'x/k.md': 'k\n' });
     await send();
@@ -484,7 +729,8 @@ describe.each(TESTED)('a pull of $name', ({ name, repo, local, step }) => {
       applyFiles(join(clone, repo), { 'x/p/f.md': 'theirs\n', 'x/q': 'theirs\n', 'x/n.md': 'n\n' });
       g(['add', '-f', '-A'], clone);
     });
-    await pull();
+    // Only the folder `q` stays as a folder. For `p` the sync repo has one.
+    expect(keptFolders(await pull())).toEqual({ [join('x', 'q')]: ['r.json'] });
     expect([here('x/p'), here('x/q/r.json'), here('x/n.md')]).toEqual(['mine\n', 'mine\n', 'n\n']);
   });
 
@@ -847,6 +1093,23 @@ describe('the native Windows copy of a shared folder', () => {
     expect(readFileSync(join(claude, 'commands/z/.gitignore'), 'utf8')).toBe('a.json\n');
     expect(readFileSync(join(claude, 'commands/z/a.json'), 'utf8')).toBe('mine\n');
     expect([...synced.keptIgnores.values()]).toEqual([1]);
+  });
+
+  it.each([
+    ['only a private file', {}, false],
+    // The pull removes this one.
+    ['a new file too', { 'z/k.md': 'mine\n' }, false],
+  ])('previews what the next push does with a kept folder that has %s', async (_n, more, risk) => {
+    const claude = join(w.home, '.claude');
+    applyFiles(join(claude, 'commands'), { 'z/.env': 'K=1\n', ...more });
+    w.upstream({ 'shared/commands/z': 'file\n' });
+    w.rebase();
+    const { applySharedLinksWin32 } = await import('./links.win32.ts');
+    const { readForPull } = await import('./synced-state.ts');
+    const names = ['commands'] as unknown as ValidatedSharedNames;
+    const synced = readForPull(w.repo);
+    applySharedLinksWin32(names, claude, w.repo, 'pull-x', true, () => undefined, synced);
+    expect([...synced.keptFolders.values()].map((kept) => kept.mayBeAtRisk())).toEqual([risk]);
   });
 });
 

@@ -4,7 +4,12 @@ import { join } from 'node:path';
 import { assertNoAutostashConflict } from '../autostash-guard.ts';
 import { backupBase, HOST, repoHome, type PathMap } from '../../core/config.ts';
 import { dropHiddenCopies, dropLeftCopies } from '../../sync/synced-clean.ts';
-import { assertTracked, emptyRemote, readForPull } from '../../sync/synced-state.ts';
+import {
+  assertTracked,
+  emptyRemote,
+  readForPull,
+  type SyncedState,
+} from '../../sync/synced-state.ts';
 import { notingPull } from '../../sync/synced-note.ts';
 import { divergenceCheckExtras } from '../../sync/extras/extras.ts';
 import {
@@ -181,7 +186,7 @@ function assertSomethingToPull(repo: string): void {
  * rebase HEAD delta does.
  */
 export type PullCoreResult =
-  | { tag: 'dry' }
+  | { tag: 'dry'; keptFolders: SyncedState['keptFolders'] }
   | {
       tag: 'wet';
       sections: DoctorSection[];
@@ -193,6 +198,8 @@ export type PullCoreResult =
       settingsBlocked: string[];
       unmapped: number;
       extrasSkipped: number;
+      /** Local folders kept for private files, where the sync repo has a link or a file. */
+      keptFolders: SyncedState['keptFolders'];
     };
 
 /**
@@ -447,7 +454,7 @@ function runPullWithBackupTs(
     // with its own output afterwards, and a 'complete' line mid-stream reads
     // as if the command had ended.
     computePreview(ts, map, 'pull', plansAgainst(sharedPlans, map), prePostHeads, synced);
-    return { tag: 'dry' };
+    return { tag: 'dry', keptFolders: synced.keptFolders };
   }
   // Not before the rebase: if the pull stopped there, a push could take the empty folder for a
   // `.claude` whose files were all deleted here.
@@ -515,6 +522,7 @@ function runPullWithBackupTs(
     settingsBlocked,
     unmapped,
     extrasSkipped,
+    keptFolders: synced.keptFolders,
   };
 }
 
