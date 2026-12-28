@@ -396,16 +396,12 @@ describe('private files in a memory folder that another machine replaced', () =>
   });
 
   it('does not count a replaced .gitignore while another rule hides the files', async () => {
-    replace(
-      { 'z/.gitignore': 'x\n', 'y/.gitignore': 'x\n', 'y/s/.gitignore': 'a.md\n' },
-      {
-        'z/.gitignore': null,
-        'y/.gitignore': null,
-        'z/.gitignore/k': 'k\n',
-        'y/.gitignore/k': 'k\n',
-      },
-    );
+    const was = { 'z/.gitignore': 'x\n', 'y/.gitignore': 'x\n', 'y/s/.gitignore': 'a.md\n' };
+    const both = ['y', 'y/t'].map((dir) => [`${dir}/.gitignore/k`, 'k\n']);
+    const gone = { 'z/.gitignore': null, 'y/.gitignore': null, 'z/.gitignore/k': 'k\n' };
+    replace(was, { ...gone, ...(Object.fromEntries(both) as Record<string, string>) });
     here({ '.gitignore': 'b.md\n', 'z/b.md': 'x\n', 'y/s/a.md': 'x\n' });
+    here({ 'y/t/.gitignore': 'c.md\n', 'y/t/c.md': 'x\n' });
     expect(await found()).toEqual({});
   });
 
@@ -437,6 +433,27 @@ describe('private files in a memory folder that another machine replaced', () =>
     stopAtReplaced(w.repo, 'HEAD');
     here({ 'y/a.md': 'x\n' });
     expect(() => stopAtReplaced(w.repo, 'HEAD')).toThrow(`in place of ${M}/y. nomad`);
+  });
+
+  it('stops where this machine had a link of its own, or where no rule here hides the file', async () => {
+    replace({}, { y: 'file\n', 'q/.gitignore/k': 'k\n' });
+    const { pushSubject } = await import('../sync/synced-history.ts');
+    applyFiles(w.repo, { [`${M}/z`]: 'mine\n', [`${M}/u`]: 'u' });
+    g(['add', '-A'], w.repo);
+    // As a link, which git on native Windows makes a plain file.
+    const blob = gitOut(['rev-parse', `:${M}/u`], w.repo);
+    g(['update-index', '--cacheinfo', `120000,${blob},${M}/u`], w.repo);
+    g(['commit', '-q', '-m', pushSubject()], w.repo);
+    g(['push', '-q'], w.repo);
+    const { stopAtReplaced } = await import('./replaced-private.ts');
+    here({ '.gitignore': 'a.md\n', 'u/a.md': 'x\n' });
+    expect(() => stopAtReplaced(w.repo, 'HEAD')).toThrow(`in place of ${M}/u. nomad`);
+    applyFiles(join(sessions, 'memory'), { u: null, 'z/b.md': 'x\n', 'q/b.md': 'x\n' });
+    const lines = ['z', 'q'].map((dir) => `${M}/${dir}/b.md\n`).join('');
+    applyFiles(w.repo, { '.git/info/nomad-private': lines });
+    // Git has a real folder at `q`, so the list alone keeps that file back.
+    expect(await found()).toEqual({ 'z: z/b.md': [] });
+    expect(() => stopAtReplaced(w.repo, 'HEAD')).toThrow(`in place of ${M}/z. nomad`);
   });
 
   it.skipIf(process.platform === 'win32')('leaves out what is behind a link here', async () => {
