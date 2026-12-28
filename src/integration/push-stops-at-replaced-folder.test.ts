@@ -180,7 +180,10 @@ describe.skipIf(!canPush)('private files in a replaced memory folder', () => {
     here({ 'z/.gitignore': rule, 'z/x1.md': 'mine\n' });
     upstream(asFile);
     const list = join(a.repo, '.git', 'info', 'nomad-private');
+    const before = gitOut(['rev-parse', 'HEAD'], a.repo);
     const said = nomad(a, [first], 1);
+    // A pull applies some changes only in the run that brings them, so it must not take them in yet.
+    if (first === 'pull') expect(gitOut(['rev-parse', 'HEAD'], a.repo)).toBe(before);
     expect(said).toContain(`it is missing: ${join(memoryOf(a), 'z', '.gitignore')}. Then delete`);
     expect(said).toContain(`delete any lines they have in ${list} and run`);
     here({ 'z/.gitignore': '' });
