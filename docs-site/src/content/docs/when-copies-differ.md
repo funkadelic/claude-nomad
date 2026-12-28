@@ -30,7 +30,7 @@ when a file changed, or is gone, on one of them.
 | -------- | ----------------- | ------------ |
 | Who changed the file? | It remembers the version this machine last had in sync. | Without that record, as after a new install, push can [send an old copy](/claude-nomad/faq/#i-have-local-changes-to-push-and-remote-changes-to-pull-what-order-do-i-run-them-in). It names the newer file it replaced. |
 | Is a missing file really deleted? | Push deletes a file only if nomad has a record that this machine had it at its last sync. | Without that record, as after a new install, or if [nothing is left in the folder](/claude-nomad/commands/#when-nothing-is-left-in-a-folder), the file stays in the sync repo. |
-| Was it meant to be shared? | A file that a `.gitignore` hides stays on this machine, also when another machine removes that rule. Files named like a credential, such as `.env`, are never sent. | See [private files](/claude-nomad/commands/#private-files-in-shared-folders) for the exceptions and how to share one. |
+| Was it meant to be shared? | A file that a `.gitignore` hides stays on this machine, also when another machine removes that rule, or when the `.gitignore` in a memory folder is missing here. Files named like a credential, such as `.env`, are never sent. | See [private files](/claude-nomad/commands/#private-files-in-shared-folders) for the exceptions and how to share one. |
 | Is a secret really gone? | Push scans what it sends, and sends nothing if the scan finds a secret. | The scan can miss a secret, and one that was sent before stays in the Git history. [Replace every real secret](/claude-nomad/recovery/) with a new one at its provider. |
 | Is it a real file or a link? | Push sends a link as a link, not the file it leads to. | In `.planning`, push does not send a link that took the place of a synced file, and names it. |
 
@@ -45,7 +45,7 @@ push replaces.
 | File type | Only another machine changed it | Both changed it | Deleted here | Deleted on another machine |
 | --------- | ------------------------------- | --------------- | ------------ | -------------------------- |
 | Sessions | Push leaves it alone. Pull takes it. | Push sends yours and names it. Pull replaces yours. | Push deletes it. Other machines keep their copy. | Yours stays. Push sends it again only if you change it (1). |
-| Memory notes | Same as sessions. | Same as sessions. | Same as sessions. | Same as sessions. |
+| Memory notes | Same as sessions. | Same as sessions. | Same as sessions, but a `.gitignore` stays in the sync repo, and pull brings it back. | Same as sessions. |
 | Your own skills | Push leaves it alone. Pull takes it. | Push sends yours and names it (2). Pull replaces yours and names it. | Push deletes it. Other machines delete it when they pull. | Pull removes it, even if you edited it, and then names it. Push sends it again if you edited it. |
 | Project files: `.claude` | Same as skills. | Push sends yours and names it (2). Pull replaces yours and names it. | Same as skills. | Same as skills. |
 | Project files: `.planning` | Push leaves it alone. Pull takes it and names it. | Push sends yours and names it. Pull keeps yours. | Push does not delete it. Pull brings it back. | Nothing changes here (3). |
