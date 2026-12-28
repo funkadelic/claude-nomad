@@ -512,14 +512,18 @@ describe.each(TESTED)('a pull of $name', ({ name, repo, local, step }) => {
   );
 
   it.runIf(name === 'skills')(
-    'replaces a folder inside a skill that was never sent, and leaves its other files',
+    'replaces what is of another kind in a skill that was never sent, and leaves its other files',
     async () => {
       mine({ 'x/k.md': 'x\n' });
       await send();
-      mine({ 'z/k.md': 'mine\n', 'z/sub/k.md': 'mine\n' });
-      theirs({ 'z/sub': 'file\n' });
+      mine({ 'z/k.md': 'mine\n', 'z/sub/k.md': 'mine\n', 'z/f': 'mine\n' });
+      theirs({ 'z/sub': 'file\n', 'z/f/k.md': 'theirs\n' });
       await pull();
-      expect([here('z/k.md'), here('z/sub')]).toEqual(['mine\n', 'file\n']);
+      expect([here('z/k.md'), here('z/sub'), here('z/f/k.md')]).toEqual([
+        'mine\n',
+        'file\n',
+        'theirs\n',
+      ]);
       expect(out.join('\n')).toContain(join(local(), 'z', 'sub', 'k.md'));
     },
   );
@@ -536,6 +540,26 @@ describe.each(TESTED)('a pull of $name', ({ name, repo, local, step }) => {
       expect([here('z/k.md'), here('new/k.md')]).toEqual(['mine\n', 'n\n']);
       await send();
       expect(w.inOrigin(repo)).toMatchObject({ 'z/k.md': 'mine' });
+    },
+  );
+
+  it.runIf(name === 'skills' && process.platform !== 'win32')(
+    'knows an incoming file under another spelling when the disk ignores case',
+    async () => {
+      mine({ 'zA/k.md': 'mine\n' });
+      theirs({ Za: 'file\n' });
+      w.rebase();
+      vi.resetModules();
+      vi.doMock('node:fs', asOneFolder(join(w.repo, repo, 'zA'), join(w.repo, repo, 'Za')));
+      try {
+        const { keepPrivate } = await import('./synced-private.ts');
+        const { readForPull } = await import('./synced-state.ts');
+        const { syncedRoot } = await import('./synced-roots.ts');
+        const root = syncedRoot(local(), repo, new Set());
+        expect([...keepPrivate(root, readForPull(w.repo), () => false).files]).toEqual([]);
+      } finally {
+        vi.doUnmock('node:fs');
+      }
     },
   );
 
