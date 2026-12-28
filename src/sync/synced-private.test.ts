@@ -314,6 +314,53 @@ describe.each(TESTED)('a pull of $name', ({ name, repo, local, step }) => {
     expect(here('x/.gitignore')).toBe('1\nb\nc\nd\n2\n');
   });
 
+  it.skipIf(process.platform === 'win32').each([
+    ['a link to a folder with the same rule', 'same'],
+    ['a link to a folder with another rule', 'other'],
+    ['a link out of the sync repo', '..'],
+    ['a folder in place of its .gitignore', '.gitignore'],
+  ])('keeps a file private when its folder becomes %s', async (_name, target) => {
+    mine({ 'z/.gitignore': 'a.json\n', 'z/k.md': 'k\n' });
+    mine({ 'same/.gitignore': 'a.json\n', 'other/.gitignore': 'b.json\n' });
+    await send();
+    mine({ 'z/a.json': 'mine\n' });
+    w.upstreamEdit((clone) => {
+      writeFileSync(join(tmp, '.gitignore'), 'b.json\n');
+      const z = join(clone, repo, 'z');
+      if (target === '.gitignore') {
+        applyFiles(z, { '.gitignore': null, '.gitignore/n.md': 'n\n' });
+        return;
+      }
+      rmSync(z, { recursive: true });
+      symlinkSync(target === '..' ? tmp : target, z);
+    });
+    expect(kept(await pull())).toEqual({ 'z/.gitignore': 1 });
+    expect([here('z/a.json'), here('z/.gitignore')]).toEqual(['mine\n', 'a.json\n']);
+    await send();
+    expect(w.inOrigin(repo)).not.toHaveProperty(['z/a.json']);
+    // What the message says to do.
+    mine({ 'z/a.json': null });
+    expect(kept(await pull())).toEqual({});
+    if (target !== '.gitignore') {
+      expect(lstatSync(join(local(), 'z')).isSymbolicLink()).toBe(true);
+    }
+  });
+
+  it.skipIf(process.platform === 'win32')(
+    'keeps a file private when a stopped push left a link in place of its folder',
+    async () => {
+      mine({ 'z/.gitignore': 'a.json\n', 'z/k.md': 'k\n', 'x/.gitignore': 'b.json\n' });
+      await send();
+      mine({ 'z/a.json': 'mine\n' });
+      rmSync(join(w.repo, repo, 'z'), { recursive: true });
+      symlinkSync('x', join(w.repo, repo, 'z'));
+      await pull();
+      expect([here('z/a.json'), here('z/.gitignore')]).toEqual(['mine\n', 'a.json\n']);
+      await send();
+      expect(w.inOrigin(repo)).not.toHaveProperty(['z/a.json']);
+    },
+  );
+
   it('takes a new folder with a .gitignore where a file of that name is here', async () => {
     mine({ 'x/k.md': 'k\n' });
     await send();

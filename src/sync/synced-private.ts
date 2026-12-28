@@ -108,6 +108,9 @@ function leftoverIn(root: SyncedRoot, state: SyncedState): (rel: string) => bool
   const theirs = treeFiles(root, state).filter(isIgnoreFile);
   return (rel) => {
     if (state.isFailed || !lexists(join(base, rel))) return false;
+    // Behind a link it belongs to another folder, and a folder has no rules. The copy step puts either
+    // one here, in place of the `.gitignore`.
+    if (obstruction(base, join(base, rel)) !== undefined) return false;
     // A disk that ignores case has one file for two spellings.
     const there = theirs.find(
       (name) => looseKey(name) === looseKey(rel) && isOneFile(join(base, name), join(base, rel)),
