@@ -29,6 +29,7 @@ import { dropHiddenCopies, dropLeftCopies } from '../../sync/synced-clean.ts';
 import { recordSynced } from '../../sync/synced-record.ts';
 import { assertNotWedged, probeGitleaks, rebaseBeforePush } from './checks.ts';
 import { dropPrivateFirst, dropPrivateLast } from '../private-staged.ts';
+import { reportUnsent } from '../private-unsent.ts';
 import { savingStaged } from '../save-replaced.ts';
 import { remapPush } from '../../sync/remap.ts';
 import { shQuotePrintable } from '../../sync/resume.ts';
@@ -381,8 +382,10 @@ async function pushSteps(
   const old = readManifest(manifestPath());
   const mapPath = join(repo, 'path-map.json');
   // Nothing is copied yet, so the message for a dry run is right.
-  const { map, selection, deleted, lost, newManifest, isLinked } = copyStep('sessions', true, () =>
-    loadSelectionForPush(mapPath, old, scannerVersion, configHash, fullScan),
+  const { map, selection, deleted, lost, newManifest, isLinked, unsent } = copyStep(
+    'sessions',
+    true,
+    () => loadSelectionForPush(mapPath, old, scannerVersion, configHash, fullScan),
   );
   // Collision-resistant ts for the snapshots of repo-side state below.
   const ts = freshBackupTs(backup);
@@ -447,7 +450,11 @@ async function pushSteps(
     // Last, as these copies follow what the steps above left in shared/.
     updateHomeCopies(map, synced, ts);
   });
-  const taken = dropPrivateLast(repo, ts, opts, first, { ...remap, selection });
+  const would = { ...remap, selection };
+  const taken = new Set([
+    ...dropPrivateLast(repo, ts, opts, first, would),
+    ...reportUnsent(repo, unsent, would, opts),
+  ]);
   const st: PushState = { dryRun, remap, extras, globalConfig: [] };
   guardGitlinks(repo);
   // Untrimmed: `sh` would .trim() the leading status-space and shift parsePorcelainZ's offsets.

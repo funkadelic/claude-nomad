@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { encodePath } from '../core/utils.json.ts';
 import { gitOut, pushUpstreamChange } from '../test-support/git.ts';
@@ -33,7 +33,7 @@ describe.skipIf(!canPush)('private memory files after a push', () => {
     nomad(a, ['push']);
   });
 
-  it('an edit stays on pull and sync, and goes out as it is once the rule is gone', () => {
+  it('an edit stays on pull and sync, and goes out as it is once the rule is empty', () => {
     here({ 'x.md': 'two\n' });
     nomad(a, ['pull']);
     expect(readHere('x.md')).toBe('two\n');
@@ -41,9 +41,9 @@ describe.skipIf(!canPush)('private memory files after a push', () => {
     nomad(a, ['sync']);
     expect(readHere('x.md')).toBe('three\n');
     expect(sent()).toEqual({ '.gitignore': 'x.md', 'n.md': 'note' });
-    here({ '.gitignore': null });
+    here({ '.gitignore': '' });
     nomad(a, ['push']);
-    expect(sent()).toEqual({ 'n.md': 'note', 'x.md': 'three' });
+    expect(sent()).toEqual({ '.gitignore': '', 'n.md': 'note', 'x.md': 'three' });
   });
 
   it('an edit stays when another machine opens the file with its rule', () => {
@@ -67,8 +67,6 @@ describe.skipIf(!canPush)('private memory files after a push', () => {
   });
 
   it('a lost memory folder does not open private files', () => {
-    here({ '.gitignore': null, 'x.md': null });
-    nomad(a, ['push']);
     here({ '.gitignore': '*\n', 'x.md': 'mine\n' });
     nomad(a, ['push']);
     // The next file Claude writes makes the folder again.
@@ -79,5 +77,129 @@ describe.skipIf(!canPush)('private memory files after a push', () => {
     expect(readHere('x.md')).toBe('new\n');
     nomad(a, ['push']);
     expect(Object.keys(sent())).not.toContain('x.md');
+  });
+
+  describe('when a .gitignore is missing and push runs first', () => {
+    const TOKEN = `token = "${['ghp', 'aB3dE5fG7hJ9kL1mN2pQ4rS6tU8vW0xY2zA4'].join('_')}"\n`;
+    const place = (rel: string): string => join(memory(), rel);
+    const only = 'that only a .gitignore in the sync repo hides';
+    const lose = (rel: string): void => rmSync(place(rel), { recursive: true });
+
+    beforeEach(() => {
+      here({ 'sub/.gitignore': '*.txt\n', 'sub/n.md': 'note\n', 'sub/x.txt': 'one\n' });
+      // A project that is not on this machine.
+      const other = 'shared/projects/other/memory/.gitignore';
+      pushUpstreamChange(origin, tmp, other, '*.txt\n', 'other');
+      // Push copies none from this place, so nobody can put one here to share the file.
+      pushUpstreamChange(origin, tmp, 'shared/projects/p/.gitignore', 'top.md\n', 'top');
+      here({ 'top.md': 'top\n' });
+      nomad(a, ['push']);
+    });
+
+    it.each([
+      ['the memory folder', '.', '.gitignore', 'x.md', 'the same file again', 'one\n'],
+      ['the memory folder', '.', 'sub/.gitignore', 'sub/new.txt', 'a new file', 'new\n'],
+      ['only the file', '.gitignore', '.gitignore', 'x.md', 'the edited file', 'two\n'],
+      ['a subfolder', 'sub', 'sub/.gitignore', 'sub/x.txt', 'the edited file', TOKEN],
+    ])('keeps files private after losing %s (%#)', (_what, lost, rule, file, _which, text) => {
+      lose(lost);
+      here({ [file]: text, 'shared.md': 'shared\n' });
+      expect(nomad(a, ['sync', '--dry-run'])).not.toContain(only);
+      const named = `not send 1 file ${only}: ${place(file)}.`;
+      for (const args of [['push', '--dry-run'], ['push'], ['push', '--full-scan'], ['push']]) {
+        const said = nomad(a, args);
+        expect(said).toContain(named);
+        expect(said).toContain(`push: ${place(rule)}\n`);
+      }
+      expect(Object.keys(sent())).toEqual(
+        expect.arrayContaining(['.gitignore', 'sub/.gitignore', 'shared.md']),
+      );
+      expect(Object.keys(sent())).not.toContain(file);
+      nomad(a, ['pull']);
+      expect(readHere(rule)).toBe(rule === '.gitignore' ? 'x.md\n' : '*.txt\n');
+      expect(readHere(file)).toBe(text);
+      expect(nomad(a, ['push'])).not.toContain(only);
+      expect(Object.keys(sent())).not.toContain(file);
+    });
+
+    it.each([
+      ['empty', ''],
+      ['edited', 'other\n'],
+    ])('shares them once an %s one takes its place', (_what, text) => {
+      lose('.gitignore');
+      nomad(a, ['push']);
+      here({ '.gitignore': text });
+      for (const args of [['push', '--dry-run'], ['push']]) {
+        expect(nomad(a, args)).not.toContain(only);
+      }
+      expect(sent()).toMatchObject({ '.gitignore': text.trim(), 'x.md': 'one' });
+    });
+
+    it('names a file that only the newer version of another machine hides', () => {
+      pushUpstreamChange(origin, tmp, `${FOLDER}/.gitignore`, 'x.md\nnew.md\n', 'rule');
+      here({ 'new.md': 'new\n' });
+      for (const args of [['push', '--dry-run'], ['push']]) {
+        expect(nomad(a, args)).toContain(`not send 1 file ${only}: ${place('new.md')}.`);
+      }
+      expect(Object.keys(sent())).not.toContain('new.md');
+    });
+
+    it('keeps a rule that hides itself, and shares its files once it is empty', () => {
+      here({ 'own/open.md': 'open\n' });
+      nomad(a, ['push']);
+      here({ 'own/.gitignore': '*\n', 'own/y.md': 'one\n', 'n.md': 'more\n' });
+      // The rule above hides this one too.
+      here({ 'own/x.md': 'one\n' });
+      nomad(a, ['push']);
+      lose('own/.gitignore');
+      for (const args of [['push'], ['push', '--full-scan']]) {
+        expect(nomad(a, args)).toContain(`${only}: ${place('own/y.md')}.`);
+      }
+      expect(Object.keys(sent())).not.toContain('own/y.md');
+      here({ 'own/.gitignore': '' });
+      nomad(a, ['push']);
+      expect(sent()).toMatchObject({ 'own/.gitignore': '', 'own/y.md': 'one' });
+    });
+  });
+
+  describe('without a copy in the sync repo folder', () => {
+    const removeCopy = (rel: string): void => rmSync(join(a.repo, FOLDER, rel));
+
+    it('goes out once the rule here opens it', () => {
+      removeCopy('x.md');
+      here({ '.gitignore': 'other\n' });
+      expect(nomad(a, ['push'])).not.toContain('no push ever sent');
+      expect(sent()).toEqual({ '.gitignore': 'other', 'n.md': 'note', 'x.md': 'one' });
+    });
+
+    it('is still named with its list when another machine opened it', () => {
+      pushUpstreamChange(origin, tmp, `${FOLDER}/.gitignore`, 'other\n', 'rule');
+      nomad(a, ['pull']);
+      rmSync(join(a.repo, FOLDER, 'x.md'), { force: true });
+      const said = nomad(a, ['push']);
+      expect(said).toContain(`that a .gitignore no longer hides: ${FOLDER}/x.md.`);
+      expect(said).not.toContain('no push ever sent');
+      expect(Object.keys(sent())).not.toContain('x.md');
+    });
+
+    it('is only named when no rule tells why it was private', () => {
+      here({ 'own/.gitignore': '*\n', 'own/y.md': 'one\n', 'n.md': 'more\n' });
+      nomad(a, ['push']);
+      removeCopy('own/.gitignore');
+      removeCopy('own/y.md');
+      here({ 'own/.gitignore': null });
+      const said = nomad(a, ['push']);
+      expect(said).toContain('did not send 1 file that no push ever sent');
+      expect(said).toContain(join(memory(), 'own', 'y.md'));
+      expect(Object.keys(sent())).not.toContain('own/y.md');
+      const full = nomad(a, ['push', '--dry-run', '--full-scan']);
+      expect(full).not.toContain('no push ever sent');
+      here({ 'own/.gitignore': 'y.md\n' });
+      expect(nomad(a, ['push'])).not.toContain('no push ever sent');
+      expect(Object.keys(sent())).not.toContain('own/y.md');
+      here({ 'own/.gitignore': '' });
+      nomad(a, ['push']);
+      expect(sent()).toMatchObject({ 'own/y.md': 'one' });
+    });
   });
 });

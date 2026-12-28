@@ -69,7 +69,8 @@ function assertReachable(localDir: string): void {
 /**
  * Decide a full re-copy of one project, writing nothing. A file only the repo has is kept unless
  * the local file is over `cap`, `deleted` names it, it is a link `deleted` paths went through, or
- * git HEAD does not have it. The last cannot come from another machine, as push rebases first.
+ * git HEAD does not have it. The last cannot come from another machine, as push rebases first. It
+ * goes for no `.gitignore`: one that is missing here does not count as deleted.
  *
  * @param deleted - Absolute local paths the old manifest has and this machine no longer has.
  * @param keep - Local files not to copy in. What the repo has in their place stays.
@@ -112,13 +113,15 @@ export function planMirror(
     (drop ? remove : rest).push(rel);
   }
   const { leftover, restore } = compareWithHead(repoDst, rest);
-  remove.push(...leftover);
+  // A `.gitignore` can also be lost with its folder, and the files it hides here must stay private.
+  const old = leftover.filter((rel) => !isIgnoreFile(rel));
+  remove.push(...old);
   return {
     staged: [...staged].some((rel) => !keep.has(rel)) || remove.length > 0,
     remove,
     restore,
     keep,
-    kept: rest.length - leftover.length,
+    kept: rest.length - old.length,
   };
 }
 
