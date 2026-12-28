@@ -14,7 +14,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, sep } from 'node:path';
+import { dirname, join, sep } from 'node:path';
 
 import { die, gitCaptureRaw } from '../core/utils.ts';
 import { parentsOf } from './remap.mirror.ts';
@@ -63,6 +63,28 @@ export function ignoredIn(
   return paths && new Set(paths.map((path) => path.slice(2).split('/').join(sep)));
 }
 
+/** Which of `files` the given `.gitignore` texts hide, or `undefined` when that cannot be told. */
+export function hiddenBy(
+  state: SyncedState,
+  rules: ReadonlyMap<string, string | undefined>,
+  files: string[],
+): Set<string> | undefined {
+  let dir: string | undefined;
+  try {
+    dir = mkdtempSync(join(tmpdir(), 'nomad-ignore-'));
+    for (const [rel, text] of rules) {
+      if (text === undefined) continue;
+      mkdirSync(dirname(join(dir, rel)), { recursive: true });
+      writeFileSync(join(dir, rel), text, 'latin1');
+    }
+    return ignoredIn(state.repo, dir, files, true);
+  } catch {
+    return undefined;
+  } finally {
+    if (dir !== undefined) rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 /** Bytes of the `.gitignore` at `path`. Like git, reads none from a link, or where it cannot. */
 export function rulesOnDisk(path: string): Buffer | undefined {
   let fd: number | undefined;
@@ -78,7 +100,7 @@ export function rulesOnDisk(path: string): Buffer | undefined {
 }
 
 /** The upstream commit's `.gitignore` at a repo path. */
-function upstreamRules(state: SyncedState, path: string): Buffer | undefined {
+export function upstreamRules(state: SyncedState, path: string): Buffer | undefined {
   const id = state.theirs.get(path);
   if (id === undefined || id.startsWith('120000')) return undefined;
   const args = ['cat-file', 'blob', id.split(' ')[1]];

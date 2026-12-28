@@ -13,13 +13,14 @@ import { classifyPresence, lexists } from '../core/fs-presence.ts';
 import { encodePath, readPathMap } from '../core/utils.json.ts';
 import { die, gitCaptureBuffer, gitCaptureRaw } from '../core/utils.ts';
 import { eachExtrasTarget, extrasDenySet, loadValidatedExtras } from '../sync/extras/core.ts';
-import type { Manifest, ManifestEntry } from '../sync/manifest.ts';
+import type { Manifest } from '../sync/manifest.ts';
 import { inGitForm, isOneFile, looseKey } from '../sync/remap.head.ts';
 import { parentsOf } from '../sync/remap.mirror.ts';
 import { isAtOrAbove, isDeadLink, listFiles } from '../sync/remap.size.ts';
 import { escapeUnsafe } from '../sync/settings-classify.ts';
 import { skillsRoot } from '../sync/skills-sync.ts';
 import { ignoredIn, rulesFrom, rulesOnDisk } from '../sync/synced-ignore.ts';
+import { recordedRules } from '../sync/synced-lost.ts';
 import { recordedRoots } from '../sync/synced-record.ts';
 import {
   recordKey,
@@ -362,21 +363,6 @@ export function hiddenHere(repo: string, entries: string[]): Set<string> {
   return new Set(found);
 }
 
-/** Text of a `.gitignore` as the record has it for this machine, `undefined` when that is not known. */
-function recordedRules(repo: string, entry: ManifestEntry | undefined): Buffer | undefined {
-  // Seen only through a link to the sync repo, a rule may never have been in a folder here.
-  if (!entry || entry.linked) return undefined;
-  // `mine` is set where a pull left another version here. Git reads no rules from a link.
-  const [, blob] = /^100\d{3} ([\da-f]{40,64})$/.exec(entry.mine ?? entry.hash) ?? [];
-  if (blob === undefined) return undefined;
-  try {
-    return gitCaptureBuffer(['cat-file', 'blob', blob], repo);
-  } catch {
-    // A version that was never in the sync repo.
-    return undefined;
-  }
-}
-
 /**
  * The `.gitignore` files of skills, project `.claude` folders and native Windows shared folders, as the
  * record has them for this machine. A path in `.planning` counts as not hidden here, so it stays private.
@@ -395,7 +381,9 @@ function rulesAtLastSync(repo: string): Rules {
     const { root, respelled } = found;
     const rel = path.slice(root.repo.length + 1).replaceAll('/', sep);
     const abs = join(root.local, rename(rel, respelled));
-    return recordedRules(repo, state.record?.[recordKey({ repoPath: path, abs })]);
+    const entry = state.record?.[recordKey({ repoPath: path, abs })];
+    // Seen only through a link to the sync repo, a rule may never have been in a folder here.
+    return entry?.linked ? undefined : recordedRules(repo, entry);
   };
 }
 

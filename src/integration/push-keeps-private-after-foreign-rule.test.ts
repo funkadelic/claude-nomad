@@ -117,7 +117,7 @@ describe.skipIf(!canPush)('a private file that only a rule of another machine hi
     there('b.md', 'x\n');
     run(['pull']);
     applyFiles(join(a.claudeHome, 'commands'), { '.gitignore': RULE, 'n.private': 'x\n' });
-    expect(run(['pull'])).not.toContain('kept this .gitignore');
+    expect(run(['pull'])).not.toContain('did not change this .gitignore');
     run(['push']);
     expect(privateInOrigin()).toEqual([]);
   });
@@ -169,14 +169,14 @@ describe.skipIf(!canPush)('a private file that only a rule of another machine hi
     }
   });
 
-  it('is sent when the user removes the rule here', () => {
+  it('is sent when the user empties the rule here', () => {
     here('n.private', 'x\n');
     there('.gitignore', RULE);
     run(['push']);
     run(['pull']);
     run(['push']);
     expect(privateInOrigin()).toEqual([]);
-    here('.gitignore', null);
+    here('.gitignore', '');
     run(['push']);
     expect(privateInOrigin()).toEqual(FILES);
   });

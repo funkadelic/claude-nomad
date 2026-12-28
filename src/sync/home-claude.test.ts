@@ -631,6 +631,27 @@ describe('a push when a project is the home folder', () => {
     },
   );
 
+  it('sends nothing that a lost .gitignore hid', async () => {
+    const files = { 'my-statusline.cjs': '1\n', 'agents/q.md': '1\n' };
+    mine({ '.gitignore': 'my-statusline.cjs\nq.md\n' });
+    await push();
+    mine({ '.gitignore': null, ...files });
+    w.upstream({ [`${COPY}/.gitignore`]: null });
+    const synced = await push();
+    expect(Object.keys(copyInOrigin()).filter((path) => path in files)).toEqual([]);
+    expect(synced.freed.map(({ abs }) => abs).sort()).toEqual([
+      claude('agents', 'q.md'),
+      claude('my-statusline.cjs'),
+    ]);
+  });
+
+  it('does not blame another machine for a name nomad syncs by itself', async () => {
+    await push();
+    w.upstream({ [`${COPY}/.gitignore`]: 'q.md\n' });
+    mine({ 'skills/one/q.md': '1\n', 'agents/q.md': '1\n' });
+    expect((await push()).hidden).toEqual([`${COPY}/agents/q.md`]);
+  });
+
   it('sends nothing private in a skill', async () => {
     mine({ 'skills/one/.gitignore': 'private.md\n', 'skills/one/private.md': 'p\n' });
     await push();

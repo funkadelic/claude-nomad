@@ -29,6 +29,16 @@ function reportNotSent(state: SyncedState, dryRun: boolean): void {
       `${dryRun ? 'would not send' : 'did not send'} ${fileCount(state.unchecked.length)}: ${nameList(state.unchecked)}. There is a .gitignore above, and git could not say whether it keeps them private. Check that git works in ${escapeUnsafe(state.repo)}, then push again`,
     );
   }
+  // The pull of a sync puts them back.
+  if (state.freed.length > 0 && state.isPulledFirst !== true) {
+    // A project that is the home folder has the skills too.
+    const files = [...new Set(state.freed.map(({ abs }) => abs))];
+    warn(
+      `${dryRun ? 'would not send' : 'did not send'} ${fileCount(files.length)} because the .gitignore that hid them is missing here: ${nameList(files)}. ` +
+        'To keep them private without this message, run `nomad pull`, which puts it back. If it leaves the .gitignore out, because that would show a file another one here hides, write one there yourself. ' +
+        `To share the files, empty or edit it after that. Then push: ${nameList([...state.lostRules])}`,
+    );
+  }
   if (state.hidden.length > 0) {
     warn(
       `${dryRun ? 'would not send' : 'did not send'} ${fileCount(state.hidden.length)}: ${nameList(state.hidden)}. Another machine's .gitignore hides them. To send them, run \`nomad pull\`, change that .gitignore, then push again`,
@@ -191,13 +201,14 @@ export function reportOlder({ older }: SyncedState, verb?: string): void {
 export function reportPull(state: SyncedState, dryRun = false): void {
   const verb = dryRun ? 'would keep' : 'kept';
   if (state.keptIgnores.size > 0) {
-    const names = [...state.keptIgnores].map(([path, n]) => `${path} (hides ${fileCount(n)})`);
-    const what =
-      names.length === 1
-        ? 'this .gitignore as it is'
-        : `these ${names.length} .gitignore files as they are`;
+    const isHere = (path: string): boolean => state.putBack.has(path) || lexists(path);
+    const names = [...state.keptIgnores].map(
+      ([path, n]) =>
+        `${path} (${isHere(path) ? 'hides' : 'missing here, would show'} ${fileCount(n)})`,
+    );
+    const what = names.length === 1 ? 'this .gitignore' : `these ${names.length} .gitignore files`;
     warn(
-      `${verb} ${what}: ${nameList(names)}. ` +
+      `${dryRun ? 'would not change' : 'did not change'} ${what}: ${nameList(names)}. ` +
         'The sync repo has a different version or none. Taking that over would stop hiding those files, and your next push would send them. ' +
         'To take the synced version, move or delete those files, then run `nomad pull` again',
     );

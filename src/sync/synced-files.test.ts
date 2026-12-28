@@ -179,7 +179,7 @@ describe.each(TESTED)('push of $name', (folder) => {
 
       it.each([
         ['added one', {}],
-        ['changed one this machine deleted', { 'x/sub/.gitignore': 'none\n' }],
+        ['changed one that is missing here', { 'x/sub/.gitignore': 'none\n' }],
       ])('stay private when another machine %s that shows them', async (_name, own) => {
         mine({ 'x/sub/private.json': '1\n', 'x/sub/k.md': 'k\n', ...own });
         await send();
@@ -188,9 +188,7 @@ describe.each(TESTED)('push of $name', (folder) => {
         mine({ 'x/sub/new.md': 'new\n' });
         await send();
         const sent = w.inOrigin(repo);
-        // In a skill, the copy with something new wins whole over one it cannot be combined with.
-        const isGone = name === 'skills' && 'x/sub/.gitignore' in own;
-        expect(sent['x/sub/.gitignore']).toBe(isGone ? undefined : '!private.json');
+        expect(sent['x/sub/.gitignore']).toBe('!private.json');
         expect(sent['x/sub/new.md']).toBe('new');
         expect(Object.keys(sent)).not.toContain('x/sub/private.json');
         expect(isThere(join(local(), 'x', 'sub', 'private.json'))).toBe(true);

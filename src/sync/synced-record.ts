@@ -46,6 +46,7 @@ import {
   treeFiles,
   type SyncedRoot,
 } from './synced-roots.ts';
+import { lostEntries, restoreRules } from './synced-lost.ts';
 import { findPrivate, keptPaths, noteKept, planKept } from './synced-private.ts';
 import {
   isRecordDamaged,
@@ -318,6 +319,7 @@ export function recordSynced(
       const hasRecord = state.record?.[folderKey(root)] !== undefined && mark?.isFirst !== true;
       const isMarked = !isPull && mark !== undefined;
       files[folderKey(root)] = { size: 0, mtime: 0, hash: ABSENT };
+      Object.assign(files, lostEntries(root, state));
       // Push has named the files of an emptied folder. Forgotten, they stay without a word.
       if (!isPull && plans[i].emptied > 0) return;
       for (const row of rows[i]) {
@@ -368,6 +370,13 @@ export function patchRecord(entries: Record<string, ManifestEntry | undefined>):
   } catch {
     return false;
   }
+}
+
+/** `restoreRules` for this machine's folders, but not for one that is the sync repo's own copy. */
+export function restoreLost(map: PathMap | null, state: SyncedState, dryRun = false): void {
+  const roots = recordedRoots(map).map(({ root }) => root);
+  const own = roots.filter((root) => !isSyncedCopy(root, state.repo));
+  restoreRules(own, state, dryRun);
 }
 
 /**
