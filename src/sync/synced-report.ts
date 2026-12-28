@@ -202,6 +202,12 @@ export function reportPull(state: SyncedState, dryRun = false): void {
         'To take the synced version, move or delete those files, then run `nomad pull` again',
     );
   }
+  for (const [folder, files] of state.keptFolders) {
+    warn(
+      `${verb} the folder ${escapeUnsafe(folder)}. The sync repo has a link or a file in its place, but these files here are private and were never sent: ${nameList(files)}. ` +
+        'To take the synced version, move or delete those files, then run `nomad pull` before your next push. That push can replace it with the other files of the folder',
+    );
+  }
   if (state.unsure.size > 0) {
     warn(
       `${verb} every file next to a .gitignore that is only on this machine, in ${nameList([...state.unsure])}: git could not say which of them are private. Check that git works in ${escapeUnsafe(state.repo)}, then run \`nomad pull\` again`,

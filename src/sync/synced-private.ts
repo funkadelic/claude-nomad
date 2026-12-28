@@ -15,6 +15,7 @@ import { parentsOf } from './remap.mirror.ts';
 import { obstruction } from './remap.selective.ts';
 import { isOneFile, looseKey } from './remap.head.ts';
 import { listFiles } from './remap.size.ts';
+import { heldFiles, noteBlocked } from './synced-blocked.ts';
 import { localFiles, repoPathOf, treeFiles, type SyncedRoot } from './synced-roots.ts';
 import { rename, respelledFolders } from './synced-spelling.ts';
 import { idsOnDisk, type SyncedState } from './synced-state.ts';
@@ -247,7 +248,9 @@ export function planPrivate(
     (rel) => !isLeftover(rel) && (isReplaced(rel) || isRemoved(rel)),
   );
   noteKept(root, state, kept);
-  const { files, dirs } = keptPaths({ ...kept, files: new Set([...kept.files, ...left]) });
+  const own = [...kept.files, ...left, ...heldFiles(root, state, isRemoved)];
+  const { files, dirs } = keptPaths({ ...kept, files: new Set(own) });
+  if (kept.isSure) noteBlocked(root, state, files);
   if (files.size === 0) return { files, dirs };
   // The copy step goes by the sync repo's spelling, which on a disk that ignores case may differ.
   const respelled = respelledFolders(root, files, treeFiles(root, state));

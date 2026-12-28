@@ -37,6 +37,7 @@ const state = (replaced: string[], left: number, more: Partial<SyncedState> = {}
   lostSessions: 0,
   sent: new Set(),
   keptIgnores: new Map(),
+  keptFolders: new Map(),
   announced: new Set(),
   unsure: new Set(),
   steps: new Map(),
@@ -191,6 +192,21 @@ describe('reportPull', () => {
     expect(lines[0]).toContain(
       'would keep these 2 .gitignore files as they are: /a/.gitignore (hides 1 file), /b/.gitignore (hides 3 files). ',
     );
+  });
+
+  it('names a folder that stays for private files, and how to take the synced version', () => {
+    const keptFolders = new Map([['/h/z', ['/h/z/a\nb', '/h/z/.env']]]);
+    reportPull(state([], 0, { keptFolders }));
+    reportPull(state([], 0, { keptFolders }), true);
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toContain(
+      'kept the folder /h/z. The sync repo has a link or a file in its place',
+    );
+    expect(lines[0]).toContain(String.raw`private and were never sent: /h/z/a\u000ab, /h/z/.env. `);
+    expect(lines[0]).toContain(
+      'move or delete those files, then run `nomad pull` before your next',
+    );
+    expect(lines[1]).toContain('would keep the folder /h/z');
   });
 
   it('says where git could not answer, and what to check', () => {

@@ -57,8 +57,8 @@ that is in the sync repo again; see
 Your own skills, a project's `.claude` and project memory files work differently: pull takes the
 synced version. A file you changed here is replaced, and in skills and `.claude`, a file the sync
 repo does not have is removed, even if you only just added it. A new skill of your own, in its own
-folder, stays. Pull saves what was there in `~/.cache/claude-nomad/backup/<timestamp>/` first. To
-keep your changes, push before you pull. A session or memory file that the last commit
+folder, stays, unless the sync repo has a link or a file with its name. Pull saves what was there in
+`~/.cache/claude-nomad/backup/<timestamp>/` first. To keep your changes, push before you pull. A session or memory file that the last commit
 of the sync repo on this machine does not have, such as a private one, stays as you edited it, except a
 `.gitignore`. With `--dry-run`, pull names these files.
 
@@ -87,7 +87,8 @@ that finished.
 Pull never removes or replaces a file that exists only here and that a `.gitignore` inside one of
 these folders hides. The same goes for shared folders on native Windows. If another machine changes
 that `.gitignore` so the file would show, pull leaves that change out and tells you how many files
-it concerns. To take the new version, move or delete those files and pull again.
+it concerns. To take the new version, move or delete those files and pull again. A folder with such a
+hidden file also stays when another machine puts a link or a file in its place, and pull says so.
 
 | Flag | Description |
 | ---- | ----------- |

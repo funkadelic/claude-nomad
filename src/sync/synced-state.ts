@@ -70,6 +70,8 @@ export type SyncedState = {
   past?: Map<string, Map<string, Set<string>>>;
   /** Local `.gitignore` files a pull kept, with how many private files each hides. */
   keptIgnores: Map<string, number>;
+  /** Local folders a pull kept where the sync repo has a link or a file, with the files they stay for. */
+  keptFolders: Map<string, string[]>;
   /** Local files a pull has warned about before the copy, as they differ from the synced ones. */
   announced: Set<string>;
   /** Local folders whose private files a pull could not tell, so it left all that may be. */
@@ -373,6 +375,7 @@ const emptyState = (repo: string): SyncedState => ({
   lostSessions: 0,
   sent: new Set(),
   keptIgnores: new Map(),
+  keptFolders: new Map(),
   announced: new Set(),
   unsure: new Set(),
   steps: new Map(),
