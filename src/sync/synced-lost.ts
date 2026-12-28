@@ -3,12 +3,14 @@
  * lost with its folder, so it does not count as deleted, and the files it hid stay private.
  */
 
-import { writeFileSync } from 'node:fs';
+import { rmSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 
 import { errorText } from '../core/error-text.ts';
 import { lexists } from '../core/fs-presence.ts';
+import { renameAtomicRetry } from '../core/utils.fs.ts';
 import { die, gitCaptureBuffer, log } from '../core/utils.ts';
+import { temporaryFor } from './extras/collision.ts';
 import type { ManifestEntry } from './manifest.ts';
 import { parentsOf } from './remap.mirror.ts';
 import { listFiles } from './remap.size.ts';
@@ -168,6 +170,19 @@ export function lostEntries(root: SyncedRoot, state: SyncedState): Record<string
   return Object.fromEntries(kept.map(([, { key, entry }]) => [key, entry]));
 }
 
+/** Write a missing `.gitignore`, whole or not at all. Returns `false` when there is one by now. */
+function putBack(abs: string, text: string): boolean {
+  const tmp = temporaryFor(abs);
+  try {
+    writeFileSync(tmp, text, { encoding: 'latin1', flag: 'wx' });
+    if (lexists(abs)) return false;
+    renameAtomicRetry(tmp, abs);
+    return true;
+  } finally {
+    rmSync(tmp, { force: true });
+  }
+}
+
 /**
  * Put back the missing `.gitignore` files that hide files which are here. Call it before a pull copies
  * anything, which then treats them like any other.
@@ -177,7 +192,7 @@ export function restoreRules(roots: SyncedRoot[], state: SyncedState, dryRun: bo
     for (const [rel, text] of findLost(root, state).texts) {
       const abs = join(root.local, rel);
       try {
-        if (!dryRun) writeFileSync(abs, text, { encoding: 'latin1', flag: 'wx' });
+        if (!dryRun && !putBack(abs, text)) continue;
       } catch (err) {
         die(
           `could not put back ${escapeUnsafe(abs)} (${escapeUnsafe(errorText(err))}). Nothing was copied to this machine. Check the free disk space and the permissions, then run \`nomad pull\` again.`,

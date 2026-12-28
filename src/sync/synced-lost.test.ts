@@ -1,4 +1,5 @@
-import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import type * as nodeFs from 'node:fs';
 import { dirname, join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -229,6 +230,84 @@ describe.each(TESTED)('a missing .gitignore: $name', (folder) => {
     for (let i = 0; i < 2; i++) expect(names(await send())).toEqual([at('x/p.md')]);
     await pull();
     expect([here('x/.gitignore'), here('x/p.md')]).toEqual([RULE, 'one\n']);
+  });
+
+  /** Let `node:fs` do `change` in place of writing a file in this folder. */
+  const mockWrites = (change: (fs: typeof nodeFs, path: string) => void): void => {
+    vi.resetModules();
+    vi.doMock('node:fs', async (importOriginal) => {
+      const fs = await importOriginal<typeof nodeFs>();
+      const writeFileSync = (path: string, ...rest: [string, nodeFs.WriteFileOptions]): void => {
+        const isHere = typeof path === 'string' && path.startsWith(folder.local());
+        if (isHere) change(fs, path);
+        fs.writeFileSync(path, ...rest);
+      };
+      return { ...fs, writeFileSync };
+    });
+  };
+
+  it('is put back by the next pull when the disk was full halfway', async () => {
+    lose('x/.gitignore');
+    theirs({ 'x/.gitignore': null });
+    mockWrites((fs, path) => {
+      fs.writeFileSync(path, 'p.');
+      throw new Error('ENOSPC');
+    });
+    await expect(pull()).rejects.toThrow('could not put back');
+    expect(readdirSync(at('x')).sort()).toEqual(['a.md', 'p.md']);
+    vi.doUnmock('node:fs');
+    vi.resetModules();
+    await pull();
+    expect([here('x/.gitignore'), here('x/p.md')]).toEqual([RULE, 'one\n']);
+  });
+
+  it('does not replace one that appears meanwhile', async () => {
+    lose('x/.gitignore');
+    mockWrites((fs) => fs.writeFileSync(at('x/.gitignore'), 'p.md\nmine\n'));
+    const { readForPull } = await import('./synced-state.ts');
+    const { restoreLost } = await import('./synced-record.ts');
+    const synced = readForPull(w.repo);
+    restoreLost(null, synced);
+    expect([here('x/.gitignore'), [...synced.putBack]]).toEqual(['p.md\nmine\n', []]);
+    expect(readdirSync(at('x')).sort()).toEqual(['.gitignore', 'a.md', 'p.md']);
+  });
+
+  it.each([
+    [
+      'git',
+      () => {
+        vi.doMock('./synced-ignore.ts', async (importOriginal) => ({
+          ...(await importOriginal<typeof syncedIgnore>()),
+          ignoredIn: () => undefined,
+        }));
+      },
+    ],
+    [
+      'a temporary folder that cannot be removed',
+      () => {
+        vi.doMock('node:fs', async (importOriginal) => {
+          const fs = await importOriginal<typeof nodeFs>();
+          const rmSync = (path: string, opts?: nodeFs.RmOptions): void => {
+            fs.rmSync(path, opts);
+            if (path.includes('nomad-ignore-')) throw new Error('EBUSY');
+          };
+          return { ...fs, rmSync };
+        });
+      },
+    ],
+  ])('may have hidden every file below it because of %s', async (_what, fail) => {
+    lose('x/.gitignore');
+    vi.resetModules();
+    fail();
+    const { readForPull } = await import('./synced-state.ts');
+    const { findLost } = await import('./synced-lost.ts');
+    const { recordedRoots } = await import('./synced-record.ts');
+    const { root } = recordedRoots(null).find((r) => r.root.repo === folder.repo)!;
+    const lost = findLost(root, readForPull(w.repo));
+    expect([lost.isSure, [...lost.files].sort()]).toEqual([
+      false,
+      [join('x', 'a.md'), join('x', 'p.md')],
+    ]);
   });
 
   it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(

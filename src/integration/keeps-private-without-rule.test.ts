@@ -1,9 +1,9 @@
-import { existsSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { describe, expect, it, vi } from 'vitest';
 
-import { g, pushUpstreamChanges, setTestIdentity } from '../test-support/git.ts';
+import { g, gitOut, pushUpstreamChanges, setTestIdentity } from '../test-support/git.ts';
 import { applyFiles } from '../test-support/synced.ts';
 import {
   a,
@@ -129,6 +129,30 @@ describe.skipIf(!canPush)(
       nomad(a, ['pull']);
       expect(read(a, '.gitignore')).toEqual(both('x.md\n'));
       expect(inOrigin('x.md')).toEqual(NONE);
+    });
+
+    it('stay here with files that never sync when another machine puts a file in their place', () => {
+      const place = `${SKILLS}/tool`;
+      lose('.gitignore');
+      change(a, { '.env': 'K=1\n' });
+      rmSync(join(b.repo, place), { recursive: true });
+      writeFileSync(join(b.repo, place), 'theirs\n');
+      g(['add', '-A'], b.repo);
+      g(['commit', '-qm', 'file'], b.repo);
+      g(['push', '-q'], b.repo);
+      // Git has the change before nomad does, so nomad finds no clash with the names of these files.
+      rmSync(a.repo, { recursive: true });
+      g(['clone', '-q', origin, a.repo], tmp);
+      setTestIdentity(a.repo);
+      expect(nomad(a, ['sync', '--dry-run'])).toContain('would put back 2 files');
+      for (const args of [['sync'], ['push'], ['sync']]) {
+        const said = nomad(a, args);
+        expect(said).not.toContain('kept the folder');
+        expect(said).not.toContain('did not send');
+        expect(read(a, '.gitignore')).toEqual(both('x.md\n'));
+        expect([read(a, 'x.md'), read(a, '.env')]).toEqual([both('one\n'), both('K=1\n')]);
+        expect(gitOut(['show', `main:${place}`], origin)).toBe('theirs');
+      }
     });
 
     it('stay here after a new clone of the sync repo and an unrelated push', () => {

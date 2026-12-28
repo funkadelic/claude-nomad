@@ -35,7 +35,7 @@ function reportNotSent(state: SyncedState, dryRun: boolean): void {
     const files = [...new Set(state.freed.map(({ abs }) => abs))];
     warn(
       `${dryRun ? 'would not send' : 'did not send'} ${fileCount(files.length)} because the .gitignore that hid them is missing here: ${nameList(files)}. ` +
-        'To keep them private without this message, run `nomad pull`, which puts it back. If it leaves the .gitignore out, because that would show a file another one here hides, write one there yourself. ' +
+        'To keep them private without this message, run `nomad pull`, which puts it back where it can. If it is still missing after that, write a .gitignore there yourself. ' +
         `To share the files, empty or edit it after that. Then push: ${nameList([...state.lostRules])}`,
     );
   }

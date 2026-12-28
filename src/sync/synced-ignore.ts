@@ -69,19 +69,20 @@ export function hiddenBy(
   rules: ReadonlyMap<string, string | undefined>,
   files: string[],
 ): Set<string> | undefined {
-  let dir: string | undefined;
   try {
-    dir = mkdtempSync(join(tmpdir(), 'nomad-ignore-'));
-    for (const [rel, text] of rules) {
-      if (text === undefined) continue;
-      mkdirSync(dirname(join(dir, rel)), { recursive: true });
-      writeFileSync(join(dir, rel), text, 'latin1');
+    const dir = mkdtempSync(join(tmpdir(), 'nomad-ignore-'));
+    try {
+      for (const [rel, text] of rules) {
+        if (text === undefined) continue;
+        mkdirSync(dirname(join(dir, rel)), { recursive: true });
+        writeFileSync(join(dir, rel), text, 'latin1');
+      }
+      return ignoredIn(state.repo, dir, files, true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
-    return ignoredIn(state.repo, dir, files, true);
   } catch {
     return undefined;
-  } finally {
-    if (dir !== undefined) rmSync(dir, { recursive: true, force: true });
   }
 }
 
