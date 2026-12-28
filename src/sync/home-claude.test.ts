@@ -700,6 +700,24 @@ it.skipIf(realPlatform === 'win32')(
   },
 );
 
+it('does not send the temporary settings.json that a stopped pull left', async () => {
+  mine({
+    'settings.json.tmp.123': '{}\n',
+    'settings.json.tmp.x': 'x\n',
+    'a/settings.json.tmp.1': 'x\n',
+  });
+  const { planFiles } = await import('./synced-files.ts');
+  const { claudeExtraRoot } = await import('./extras/core.ts');
+  const synced = (await import('./synced-state.ts')).readSynced(w.repo);
+  const sent = (root: string): string[] =>
+    planFiles(claudeExtraRoot('p', root, map), synced)
+      .copy.filter((rel) => rel.includes('.tmp.'))
+      .sort();
+  expect(sent(w.home)).toEqual([join('a', 'settings.json.tmp.1'), 'settings.json.tmp.x']);
+  applyFiles(join(tmp, 'other'), { '.claude/settings.json.tmp.123': '{}\n' });
+  expect(sent(join(tmp, 'other'))).toEqual(['settings.json.tmp.123']);
+});
+
 describe('which folder is ~/.claude', () => {
   /** Whether `skills` in the `.claude` of a project at `root` is left to nomad's own sync. */
   const isOwned = async (root: string, name = 'skills'): Promise<boolean> =>

@@ -12,6 +12,7 @@ import { escapeUnsafe } from '../../core/escape-unsafe.ts';
 import { fail, NomadFatal } from '../../core/utils.ts';
 import { strayRootCopies } from '../../sync/extras/root-file.ts';
 import { strayCopyPaths } from '../../sync/remap.mirror.ts';
+import { TMP_FILE } from '../../sync/remap.selective.ts';
 
 /** Empty-dir placeholders `nomad init` writes outside the allow-listed paths. */
 const SCAFFOLD_PLACEHOLDERS = new Set([
@@ -189,7 +190,11 @@ export function enforceAllowList(statusPorcelain: string, map: PathMap, dryRun =
   const allowed = buildAllowList(map);
   const deleted = deletedPathsZ(statusPorcelain);
   const strays = dryRun
-    ? [...strayCopyPaths(map).map((name) => `shared/projects/${name}`), ...strayRootCopies(map)]
+    ? [
+        TMP_FILE,
+        ...strayCopyPaths(map).map((name) => `shared/projects/${name}`),
+        ...strayRootCopies(map),
+      ]
     : [];
   const isStray = (p: string): boolean => strays.some((s) => p === s || p.startsWith(`${s}/`));
   const neverSyncHits: string[] = [];

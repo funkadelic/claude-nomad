@@ -19,6 +19,7 @@ import {
   repoPath,
   selectionNeedsMirror,
   selectiveWouldChange,
+  TMP_FILE,
 } from './remap.selective.ts';
 import { isOversize, listFiles, skipOversize, stageableFiles } from './remap.size.ts';
 import { judgeProject, putBack, type Judged, type Theirs } from './remap.theirs.ts';
@@ -183,8 +184,9 @@ export function strayCopyPaths(map: PathMap): string[] {
     .filter((name) => !Object.hasOwn(map.projects, name));
 }
 
-/** Remove the temp folders a stopped push left; the allow-list would refuse every later push. */
+/** Remove the temp folders and file a stopped push left; the allow-list would refuse every later push. */
 export function clearStrayCopies(repoProjects: string, map: PathMap): void {
+  rmSync(join(repoProjects, '..', '..', TMP_FILE), { force: true });
   for (const name of strayCopyPaths(map)) {
     rmSync(join(repoProjects, name), { recursive: true, force: true });
   }

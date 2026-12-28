@@ -30,6 +30,7 @@ export const MINUTES: Record<string, number> = {
   'src/integration/push-keeps-lost-files.test.ts': 2.7,
   'src/sync/synced-commits.test.ts': 2.5,
   'src/sync/links.mirror.stale.test.ts': 2.4,
+  'src/integration/push-leaves-out-temp-files.test.ts': 2.4,
   'src/sync/extras/replaced.test.ts': 2.3,
   'src/integration/push-drop-session.test.ts': 1.9,
   'src/sync/extras/linked.test.ts': 1.9,

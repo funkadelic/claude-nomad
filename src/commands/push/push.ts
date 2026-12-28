@@ -28,9 +28,11 @@ import { assertPushTarget } from './push-target.ts';
 import { dropHiddenCopies, dropLeftCopies } from '../../sync/synced-clean.ts';
 import { recordSynced } from '../../sync/synced-record.ts';
 import { assertNotWedged, probeGitleaks, rebaseBeforePush } from './checks.ts';
+import { dropOldTemps } from '../old-temps.ts';
 import { dropPrivateFirst, dropPrivateLast } from '../private-staged.ts';
 import { reportUnsent } from '../private-unsent.ts';
 import { savingStaged } from '../save-replaced.ts';
+import { takeBackUnsent } from '../unsent-commits.ts';
 import { remapPush } from '../../sync/remap.ts';
 import { shQuotePrintable } from '../../sync/resume.ts';
 import { withSpinner } from '../../render/spinner.ts';
@@ -396,6 +398,7 @@ async function pushSteps(
     rebaseHolding(repo, left, () => rebaseBeforePush(repo, dryRun, ts), true),
   );
   dropLeftCopies(repo, [...left, ...heldPlanning(repo, dryRun)], ts);
+  const isTemp = dropOldTemps(repo, ts, opts);
   const first = dropPrivateFirst(repo, ts, opts);
   // Before the copies below, so that only what the user staged can differ from the file on disk.
   atEnd.report = savingStaged(repo, ts, dryRun);
@@ -448,6 +451,7 @@ async function pushSteps(
     // Last, as these copies follow what the steps above left in shared/.
     updateHomeCopies(map, synced, ts);
   });
+  takeBackUnsent(repo, isTemp, dryRun);
   const would = { ...remap, selection };
   const last = dropPrivateLast(repo, ts, opts, first, would);
   const unsent = reportUnsent(repo, would, opts);
