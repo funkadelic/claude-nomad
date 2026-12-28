@@ -603,8 +603,9 @@ up. The same goes for a session that you and another machine both continued. In 
   nomad cannot tell, sync stops there, pushes nothing and exits 1. The rest of the pull is done. Move
   or delete the private files and sync again, or run `nomad push` to send the other files of the
   folder instead. Otherwise sync goes on and pushes the rest. This does not apply where pull kept a
-  `.gitignore` in that folder: then sync always goes on to push. With `--dry-run`, sync says
-  whether it would stop, leaves out the push preview in that case, and exits 0.
+  `.gitignore` in that folder: then sync always goes on to push. With `--dry-run`, sync
+  says that it could stop, also where the real one may go on, as that depends on what the pull leaves
+  here. It then leaves out the push preview and exits 0.
 - If the push half fails, sync reports `pull: applied, push: failed (<reason>)` and exits non-zero.
   What was pulled stays.
 - If the pull half left `settings.json` alone (see [`pull`](#pull)), the summary says

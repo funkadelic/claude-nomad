@@ -5,10 +5,9 @@ import { isDeniedName, repoHome } from '../../core/config.ts';
 import {
   blockedLinks,
   claudeExtraRoot,
-  claudeRootExcluder,
-  copyClaudePull,
   copyExtrasFileSkipDiverged,
   copyExtrasFiltered,
+  copyExtrasFilteredPreserving,
   copyExtrasOverlayFiltered,
   copyExtrasOverlaySkipDiverged,
   eachExtrasTarget,
@@ -475,14 +474,15 @@ export function remapExtrasPull(
       const isSame = root === undefined ? leadsTo(dst, src) : isSyncedCopy(root, repo);
       // A linked root file is not left out: it gets a real file in its place.
       if (dryRun || (isSame && dirname !== 'CLAUDE.md')) return true;
-      const isRootExcluded =
-        root === undefined ? extrasRootExcluder(dirname) : claudeRootExcluder(root);
+      const isRootExcluded = (name: string): boolean =>
+        root?.isOwned(name) === true || extrasRootExcluder(dirname)(name);
       // Snapshot the host-side dst BEFORE the copy step touches it. Anchor on
       // localRoot so the backup tree mirrors the project layout.
       backupExtrasWrite(dst, ts, localRoot, isRootExcluded);
       if (root !== undefined) {
         const keep = keepPrivate(pullRoot(root), synced);
-        const copy = (): void => copyClaudePull(root, src, dst, keep);
+        const copy = (): void =>
+          copyExtrasFilteredPreserving(src, dst, extrasDenySet(dirname), isRootExcluded, keep);
         recordApplied(root, synced, () => namingUnsent(root, synced, ts, copy));
         return true;
       }

@@ -327,17 +327,6 @@ export function extrasRootExcluder(dirname: string): (name: string) => boolean {
   return (name) => claude && isDeniedName(CLAUDE_EXTRA_ROOT_NEVER_SYNC, name);
 }
 
-/** The copy step of a `.claude` pull. `root` is that folder, and `dst` it or a copy of it. */
-export function copyClaudePull(root: SyncedRoot, src: string, dst: string, keep: KeptPaths): void {
-  copyExtrasFilteredPreserving(src, dst, extrasDenySet('.claude'), claudeRootExcluder(root), keep);
-}
-
-/** Top-level names a `.claude` pull leaves alone: what nomad also syncs by itself, and `worktrees`. */
-export const claudeRootExcluder =
-  (root: SyncedRoot): ((name: string) => boolean) =>
-  (name) =>
-    root.isOwned(name) || extrasRootExcluder('.claude')(name);
-
 /** Whether both paths lead to one folder on disk, however they are spelled or linked. */
 function isSameFolder(a: string, b: string): boolean {
   const [x, y] = [a, b].map((p) => statSync(p, { bigint: true, throwIfNoEntry: false }));

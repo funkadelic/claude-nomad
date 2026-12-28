@@ -72,9 +72,12 @@ export type SyncedState = {
   keptIgnores: Map<string, number>;
   /**
    * Local folders a pull kept where the sync repo has a link or a file: the files they stay for, and
-   * whether the next push would replace that link or file (`isAtRisk`).
+   * whether the next push would replace that link or file (`isAtRisk`, and `mayBeAtRisk` in a preview).
    */
-  keptFolders: Map<string, { files: string[]; isAtRisk: () => boolean }>;
+  keptFolders: Map<
+    string,
+    { files: string[]; isAtRisk: () => boolean; mayBeAtRisk: () => boolean }
+  >;
   /** Local files a pull has warned about before the copy, as they differ from the synced ones. */
   announced: Set<string>;
   /** Local folders whose private files a pull could not tell, so it left all that may be. */

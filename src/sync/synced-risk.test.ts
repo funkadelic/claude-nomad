@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 
 import { syncedRoot } from './synced-roots.ts';
+import type { SyncedState } from './synced-state.ts';
 
 afterEach(() => {
   vi.doUnmock('./synced-files.ts');
@@ -24,4 +25,16 @@ it.each([
   const { isAtRisk } = await import('./synced-risk.ts');
   const root = syncedRoot('/h/skills', 'shared/skills', new Set());
   expect(isAtRisk(root, join('z', 'Sub'))).toBe(risk);
+});
+
+it('says in a preview that a folder may be at risk when it cannot be read', async () => {
+  vi.resetModules();
+  const { mayBeAtRisk } = await import('./synced-risk.ts');
+  const root = syncedRoot(import.meta.dirname, 'shared/skills', new Set());
+  const cannotRead = (): boolean => {
+    throw new Error('EACCES');
+  };
+  const state = { record: undefined } as SyncedState;
+  expect(mayBeAtRisk({ ...root, isExcluded: cannotRead }, state, 'z', () => false)).toBe(true);
+  expect(mayBeAtRisk(root, state, 'z', () => false)).toBe(false);
 });

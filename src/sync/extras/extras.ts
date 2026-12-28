@@ -11,7 +11,6 @@ import {
 import { listDivergingModified } from './diff.ts';
 import {
   claudeExtraRoot,
-  copyClaudePull,
   eachExtrasTarget,
   loadValidatedExtras,
   planningRoot,
@@ -56,10 +55,7 @@ function pullOverwritten(logical: string, dirname: string, modified: string[]): 
 function keptHere(t: ExtrasTarget, map: PathMap, synced: SyncedState): (file: string) => boolean {
   if (!isClaudeExtraName(t.dirname)) return () => false;
   const root = claudeExtraRoot(t.logical, t.localRoot, map);
-  const src = join(synced.repo, root.repo);
-  const { files } = previewPrivate(pullRoot(root), synced, undefined, (dst, keep) =>
-    copyClaudePull(root, src, dst, keep),
-  );
+  const { files } = previewPrivate(pullRoot(root), synced);
   return (file) => root.isOwned(file) || files.has(file);
 }
 

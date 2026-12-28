@@ -7,7 +7,6 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
-  readdirSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -600,54 +599,27 @@ describe.each(TESTED)('a pull of $name', ({ name, repo, local, step }) => {
     replaceZ('a file');
     const { runPullCore } = await import('../commands/pull/pull.ts');
     const preview = runPullCore({ dryRun: true }).keptFolders;
-    const cache = readdirSync(join(w.home, '.cache/claude-nomad'));
-    const risks = (folders: SyncedState['keptFolders']): boolean[] =>
-      [...folders.values()].map((kept) => kept.isAtRisk());
-    expect(risks(preview)).toEqual([isReplaced]);
-    expect(readdirSync(join(w.home, '.cache/claude-nomad'))).toEqual(cache);
-    expect(risks((await pull()).keptFolders)).toEqual([isReplaced]);
+    expect([...preview.values()].map((kept) => kept.mayBeAtRisk())).toEqual([isReplaced]);
+    const { keptFolders: real } = await pull();
+    expect([...real.values()].map((kept) => kept.isAtRisk())).toEqual([isReplaced]);
     await send();
     const sent = gitOut(['ls-tree', 'main', '--', `${repo}/z`], w.origin);
     expect(sent.includes('blob')).toBe(!isReplaced);
   });
 
-  it.runIf(name === 'skills').each(['a mark', 'only a note'])(
-    'knows that also after a pull that was stopped and left %s',
-    async (left) => {
-      mine({ 'x/k.md': 'x\n' });
-      await send();
-      mine({ 'z/k.md': 'mine\n', 'z/.env': 'K=1\n' });
-      const record = join(w.home, '.cache/claude-nomad/synced-files-test-host.json');
-      if (left === 'a mark') {
-        const { markUnfinished } = await import('./synced-unfinished.ts');
-        const { readSynced } = await import('./synced-state.ts');
-        const { skillsRoot } = await import('./skills-sync.ts');
-        rmSync(record);
-        markUnfinished([skillsRoot()], readSynced(w.repo));
-      } else {
-        rmSync(record);
-        applyFiles(join(w.repo, '.git/info'), { 'nomad-unsaved-pull': '' });
-      }
-      replaceZ('a file');
-      const { runPullCore } = await import('../commands/pull/pull.ts');
-      const { keptFolders: kept } = runPullCore({ dryRun: true });
-      expect([...kept.values()].map((folder) => folder.isAtRisk())).toEqual([true]);
-    },
-  );
-
-  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
-    'does not read a file that never syncs to know that in a preview',
-    async () => {
-      mine({ 'x/k.md': 'x\n' });
-      await send();
-      mine({ 'z/.env': 'K=1\n' });
-      chmodSync(join(local(), 'z', '.env'), 0);
-      replaceZ('a file');
-      const { runPullCore } = await import('../commands/pull/pull.ts');
-      const { keptFolders: kept } = runPullCore({ dryRun: true });
-      expect([...kept.values()].map((folder) => folder.isAtRisk())).toEqual([false]);
-    },
-  );
+  it.runIf(name === 'skills').each([
+    // Push decides a skill as a whole, so any file of its own that is left to send counts.
+    ['a file of its own next to the folder', 'z/own.md', true],
+    ['a file next to it that the pull replaces', 'z/k.md', false],
+  ])('says in a preview what may happen to a link in a skill with %s', async (_n, file, risk) => {
+    mine({ 'x/k.md': 'x\n' });
+    await send();
+    mine({ 'z/sub/.env': 'K=1\n', [file]: 'mine\n' });
+    theirs({ 'z/k.md': 'theirs\n', 'z/sub': 'file\n' });
+    const { runPullCore } = await import('../commands/pull/pull.ts');
+    const { keptFolders: kept } = runPullCore({ dryRun: true });
+    expect([...kept.values()].map((folder) => folder.mayBeAtRisk())).toEqual([risk]);
+  });
 
   it('takes a push for one that replaces the file when nobody can tell', async () => {
     mine({ 'x/k.md': 'x\n', 'z/.gitignore': 'a\n' });
@@ -660,9 +632,11 @@ describe.each(TESTED)('a pull of $name', ({ name, repo, local, step }) => {
       ignoredIn: () => undefined,
     }));
     const kept = (await pull()).keptFolders;
-    expect([...kept].map(([dir, { isAtRisk }]) => [relative(local(), dir), isAtRisk()])).toEqual([
-      ['z', true],
-      ['y', false],
+    expect(
+      [...kept].map(([dir, k]) => [relative(local(), dir), k.isAtRisk(), k.mayBeAtRisk()]),
+    ).toEqual([
+      ['z', true, true],
+      ['y', false, false],
     ]);
     g(['branch', '--unset-upstream'], w.repo);
     expect(kept.get(join(local(), 'y'))?.isAtRisk()).toBe(true);
@@ -1134,9 +1108,8 @@ describe('the native Windows copy of a shared folder', () => {
     const { readForPull } = await import('./synced-state.ts');
     const names = ['commands'] as unknown as ValidatedSharedNames;
     const synced = readForPull(w.repo);
-    mkdirSync(join(w.home, '.cache/claude-nomad'), { recursive: true });
     applySharedLinksWin32(names, claude, w.repo, 'pull-x', true, () => undefined, synced);
-    expect([...synced.keptFolders.values()].map((kept) => kept.isAtRisk())).toEqual([risk]);
+    expect([...synced.keptFolders.values()].map((kept) => kept.mayBeAtRisk())).toEqual([risk]);
   });
 });
 

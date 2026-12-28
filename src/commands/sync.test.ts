@@ -179,7 +179,12 @@ function pushSideSections(opts: { sessionRows?: string[] } = {}) {
 
 /** Folders a pull kept, each with whether a push would replace what the sync repo has instead. */
 const keptFolders = (folders: Record<string, boolean> = {}) =>
-  new Map(Object.entries(folders).map(([dir, risk]) => [dir, { files: [], isAtRisk: () => risk }]));
+  new Map(
+    Object.entries(folders).map(([dir, risk]) => [
+      dir,
+      { files: [], isAtRisk: () => risk, mayBeAtRisk: () => !risk },
+    ]),
+  );
 
 /**
  * Build a full `runPullCore({ compose: true })`-shaped wet mock return,
@@ -847,13 +852,13 @@ describe('cmdSync: dry-run composition', () => {
     teardownSyncEnv(env);
   });
 
-  it('says that a real sync would stop after the pull half kept a folder', async () => {
+  it('says that a real sync could stop after the pull half kept a folder', async () => {
     const pushSpy = vi.fn(() => ({ tag: 'dry' }));
     vi.doMock('./pull/pull.ts', () => ({
       PULL_SUMMARY_HEADER: 'Pull summary',
       runPullCore: vi.fn(() => ({
         tag: 'dry',
-        keptFolders: keptFolders({ '/h/x': false, '/h/z': true }),
+        keptFolders: keptFolders({ '/h/x': true, '/h/z': false }),
       })),
     }));
     vi.doMock('./push/push.ts', () => ({ runPushCore: pushSpy }));
@@ -862,7 +867,7 @@ describe('cmdSync: dry-run composition', () => {
     await cmdSync({ dryRun: true });
     expect(pushSpy).not.toHaveBeenCalled();
     expect(process.exitCode).toBeUndefined();
-    expect(errOut(env)).toContain('sync would stop before its push');
+    expect(errOut(env)).toContain('sync could stop before its push');
     expect(errOut(env)).toContain('in place of /h/z with');
     expect(out(env)).toContain('dry-run complete');
   });

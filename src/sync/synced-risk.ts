@@ -1,58 +1,47 @@
 /** Tells whether the next push would replace what the sync repo has in place of a folder kept here. */
 
-import { cpSync, mkdtempSync, rmSync } from 'node:fs';
-import { dirname, join, relative } from 'node:path';
+import { join } from 'node:path';
 
-import { backupBase, repoHome } from '../core/config.ts';
+import { repoHome } from '../core/config.ts';
 import { attempt } from './extras/replaced.ts';
 import { looseKey } from './remap.head.ts';
 import { parentsOf } from './remap.mirror.ts';
-import { planFiles, type SyncedPlan } from './synced-files.ts';
-import { isIn, type SyncedRoot } from './synced-roots.ts';
+import { listFiles } from './remap.size.ts';
+import { planFiles } from './synced-files.ts';
+import { recordKey, repoPathOf, skillOf, type SyncedRoot } from './synced-roots.ts';
 import { readSynced, type SyncedState } from './synced-state.ts';
 
-/** `state` for `after`, a copy of `root` that a pull has just finished: its record names the copy. */
-function stateAfter(root: SyncedRoot, after: SyncedRoot, state: SyncedState): SyncedState {
-  const entries = Object.entries(state.record ?? {}).filter(([key]) => isIn(root, key));
-  const record = Object.fromEntries(
-    entries.map(([key, entry]) => {
-      const [repoPath, abs] = key.split('\0');
-      return [`${repoPath}\0${after.local}${abs.slice(root.local.length)}`, entry];
-    }),
-  );
-  // The marks of a stopped pull go by the old local path, so the copy has none.
-  return { ...state, record, isUnsaved: false };
-}
+/** Whether `rel` is `dir` or below it, on a disk that ignores case too. */
+const isAtOrBelow = (rel: string, dir: string): boolean =>
+  [looseKey(rel), ...parentsOf(looseKey(rel))].includes(looseKey(dir));
 
-/** What push would do with `root` after a pull whose copy step is `copy`, tried on a copy of it. */
-function planAfter(root: SyncedRoot, state: SyncedState, copy: (dst: string) => void): SyncedPlan {
-  const tmp = mkdtempSync(join(dirname(backupBase()), 'pull-preview-'));
-  try {
-    const after = { ...root, local: join(tmp, 'after') };
-    cpSync(root.local, after.local, {
-      recursive: true,
-      verbatimSymlinks: true,
-      filter: (src) => src === root.local || !root.isExcluded(relative(root.local, src)),
-    });
-    copy(after.local);
-    return planFiles(after, stateAfter(root, after, state));
-  } finally {
-    rmSync(tmp, { recursive: true, force: true });
-  }
+/**
+ * Whether a push would now replace or delete the link or file the sync repo has at `dir` in `root`.
+ * Also `true` when that cannot be told.
+ */
+export function isAtRisk(root: SyncedRoot, dir: string): boolean {
+  return attempt(() => {
+    const plan = planFiles(root, readSynced(repoHome()));
+    return [...plan.copy, ...plan.remove, ...plan.unchecked].some((rel) => isAtOrBelow(rel, dir));
+  }, true);
 }
 
 /**
- * Whether a push would now replace or delete the link or file the sync repo has at `rel` in `root`.
- * Also `true` when that cannot be told.
+ * `isAtRisk` for the push after a pull that is only previewed. It never misses one: any file that is
+ * left in the skill to send counts, and so does a link or file that was synced here and is gone.
  *
- * @param copy - For a preview: the copy step of the pull that comes first, for another local folder.
+ * @param mayBeSent - Whether the pull leaves a file here that a push could send.
  */
-export function isAtRisk(root: SyncedRoot, rel: string, copy?: (dst: string) => void): boolean {
-  return attempt(() => {
-    const state = readSynced(repoHome());
-    const plan = copy === undefined ? planFiles(root, state) : planAfter(root, state, copy);
-    return [...plan.copy, ...plan.remove, ...plan.unchecked].some((path) =>
-      [looseKey(path), ...parentsOf(looseKey(path))].includes(looseKey(rel)),
-    );
-  }, true);
+export function mayBeAtRisk(
+  root: SyncedRoot,
+  state: SyncedState,
+  dir: string,
+  mayBeSent: (rel: string) => boolean,
+): boolean {
+  const place = recordKey({ repoPath: repoPathOf(root, dir), abs: join(root.local, dir) });
+  if (Object.keys(state.record ?? {}).some((key) => looseKey(key) === looseKey(place))) return true;
+  // Push decides a skill as a whole.
+  const whole = skillOf(root, dir, false) ?? dir;
+  const files = attempt(() => listFiles(root.local, root.isExcluded), undefined);
+  return files?.some((rel) => isAtOrBelow(rel, whole) && mayBeSent(rel)) ?? true;
 }

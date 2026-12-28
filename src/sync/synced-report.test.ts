@@ -196,7 +196,10 @@ describe('reportPull', () => {
 
   it('names a folder that stays for private files, and how to take the synced version', () => {
     const keptFolders = new Map([
-      ['/h/z\n', { files: ['/h/z/a\nb', '/h/z/.env'], isAtRisk: () => true }],
+      [
+        '/h/z\n',
+        { files: ['/h/z/a\nb', '/h/z/.env'], isAtRisk: () => true, mayBeAtRisk: () => true },
+      ],
     ]);
     reportPull(state([], 0, { keptFolders }));
     reportPull(state([], 0, { keptFolders }), true);

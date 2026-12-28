@@ -1,4 +1,4 @@
-import { copySkillsPull, removesSkill, skillsRoot } from '../sync/skills-sync.ts';
+import { removesSkill, skillsRoot } from '../sync/skills-sync.ts';
 import { reportPull } from '../sync/synced-report.ts';
 import { previewPrivate } from '../sync/synced-private.ts';
 import { readForPull, type SyncedState } from '../sync/synced-state.ts';
@@ -342,10 +342,7 @@ export function computePreview(
   // upstream skill deletion. Changes nothing in ~/.claude or the sync repo;
   // previewPrivate writes only to a temp folder.
   const skills = buildSkillsPreviewSection();
-  const isRemoved = removesSkill(synced, prePostHeads);
-  previewPrivate(skillsRoot(), synced, isRemoved, (dst, keep) =>
-    copySkillsPull(join(repo, 'shared', 'skills'), dst, (name) => !isRemoved(name), keep),
-  );
+  previewPrivate(skillsRoot(), synced, removesSkill(synced, prePostHeads));
 
   // Extras section: one glyph-free row per <logical>/<dirname> a wet pull
   // would copy, sourced from remapExtrasPull's dry-run detail (no backup, no

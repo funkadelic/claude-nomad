@@ -341,13 +341,15 @@ async function runSyncPushHalf(targetChecked: boolean): Promise<PushOutcome> {
   }
 }
 
-/** The folders the pull half kept where the push half would replace what the sync repo has instead. */
-const atRisk = ({ keptFolders }: PullCoreResult): string[] =>
-  [...keptFolders].filter(([, kept]) => kept.isAtRisk()).map(([folder]) => folder);
+/** The folders the pull half kept where the push half would, or after a preview may, replace what the sync repo has. */
+const atRisk = ({ tag, keptFolders }: PullCoreResult): string[] =>
+  [...keptFolders]
+    .filter(([, kept]) => (tag === 'dry' ? kept.mayBeAtRisk() : kept.isAtRisk()))
+    .map(([folder]) => folder);
 
 /** Why sync leaves out its push half because of `folders`, and how to go on. */
 const stopText = (folders: string[], dryRun = false): string =>
-  `sync ${dryRun ? 'would stop' : 'stopped'} before its push, which could replace what the sync repo has in place of ${nameList(folders)} with what is here. Move or delete the private files named above, then run \`nomad sync\` again. To send the other files of the folder instead, run \`nomad push\``;
+  `sync ${dryRun ? 'could stop' : 'stopped'} before its push, which could replace what the sync repo has in place of ${nameList(folders)} with what is here.${dryRun ? ' Which files are left to send is only known after the pull, so the push is not previewed.' : ''} Move or delete the private files named above, then run \`nomad sync\` again. To send the other files of the folder instead, run \`nomad push\``;
 
 /**
  * Run the wet (real) sync: the pull half first, then the push half, both in

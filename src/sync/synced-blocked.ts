@@ -5,7 +5,7 @@ import { join, relative, sep } from 'node:path';
 import { looseKey } from './remap.head.ts';
 import { obstruction } from './remap.selective.ts';
 import { listFiles } from './remap.size.ts';
-import { isAtRisk } from './synced-risk.ts';
+import { isAtRisk, mayBeAtRisk } from './synced-risk.ts';
 import { treeFiles, type SyncedRoot } from './synced-roots.ts';
 import type { SyncedState } from './synced-state.ts';
 
@@ -47,14 +47,14 @@ export function unsentFiles(
  * Remember for `reportPull` the folders here that stay because of `files`, where the sync repo has a
  * link or a file. Not those with a kept `.gitignore`, as its message says what to do.
  *
- * @param copy - For a preview, see `isAtRisk`.
+ * @param mayBeSent - For a preview, see `mayBeAtRisk`.
  */
 export function noteBlocked(
   root: SyncedRoot,
   state: SyncedState,
   blockAt: BlockAt,
   files: ReadonlySet<string>,
-  copy?: (dst: string) => void,
+  mayBeSent: (rel: string) => boolean,
 ): void {
   const blocked = new Map<string, string[]>();
   for (const rel of files) {
@@ -64,7 +64,10 @@ export function noteBlocked(
   }
   for (const [dir, own] of blocked) {
     if (own.some((path) => state.keptIgnores.has(path))) continue;
-    const kept = { files: own, isAtRisk: () => isAtRisk(root, dir, copy) };
-    state.keptFolders.set(join(root.local, dir), kept);
+    state.keptFolders.set(join(root.local, dir), {
+      files: own,
+      isAtRisk: () => isAtRisk(root, dir),
+      mayBeAtRisk: () => mayBeAtRisk(root, state, dir, mayBeSent),
+    });
   }
 }

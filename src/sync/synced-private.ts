@@ -227,16 +227,11 @@ export function keepPrivate(...args: Parameters<typeof planPrivate>): KeptPaths 
   }
 }
 
-/**
- * `keepPrivate` for a caller that handles the errors itself, by skipping the folder.
- *
- * @param copy - For a preview: the copy step of the real pull, which can go to another local folder.
- */
+/** `keepPrivate` for a caller that handles the errors itself, by skipping the folder. */
 export function planPrivate(
   root: SyncedRoot,
   state: SyncedState,
   isRemoved: (rel: string) => boolean = () => true,
-  copy?: (dst: string, keep: KeptPaths) => void,
 ): KeptPaths {
   // The copy step leaves these as they are here. What upstream deleted goes later, in `removeGone`.
   const isLeftover = leftoverIn(root, state);
@@ -257,14 +252,18 @@ export function planPrivate(
   const own = [...kept.files, ...left, ...unsentFiles(root, blockAt, isRemoved)];
   const { files, dirs } = keptPaths({ ...kept, files: new Set(own) });
   if (files.size === 0) return { files, dirs };
+  const theirs = new Set(treeFiles(root, state).map(looseKey));
+  // The pull leaves the kept files here, and in a skill it removes nothing from what the sync repo lacks.
+  const isLeftHere = (rel: string): boolean =>
+    files.has(rel) || (!isRemoved(rel) && !theirs.has(looseKey(rel)));
+  const isHidden = (rel: string): boolean => kept.isSure && kept.files.has(rel);
+  noteBlocked(root, state, blockAt, files, (rel) => isLeftHere(rel) && !isHidden(rel));
   // The copy step goes by the sync repo's spelling, which on a disk that ignores case may differ.
   const respelled = respelledFolders(root, files, treeFiles(root, state));
   const names = new Map([...respelled].map(([there, here]) => [here, there]));
   const both = (paths: ReadonlySet<string>): Set<string> =>
     new Set([...paths, ...[...paths].map((path) => rename(path, names))]);
-  const keep = { files: both(files), dirs: both(dirs) };
-  noteBlocked(root, state, blockAt, files, copy && ((dst) => copy(dst, keep)));
-  return keep;
+  return { files: both(files), dirs: both(dirs) };
 }
 
 /**

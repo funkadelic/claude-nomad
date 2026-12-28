@@ -28,7 +28,7 @@ describe.skipIf(!canPush)(
     it('stops sync before its push, each time, until the private file is gone', () => {
       start();
       const preview = nomad(b, ['sync', '--dry-run']);
-      expect(preview).toContain('sync would stop before its push');
+      expect(preview).toContain('sync could stop before its push');
       expect(preview).toContain('dry-run complete');
       expect(preview).not.toContain('push preview below');
       for (let run = 0; run < 2; run++) {
