@@ -197,11 +197,12 @@ function wetPull(
     settingsBlocked?: string[];
     unmapped?: number;
     extrasSkipped?: number;
+    keptFolders?: string[];
   } = {},
 ) {
   return {
     tag: 'wet' as const,
-    keptFolders: [],
+    keptFolders: opts.keptFolders ?? [],
     sections: pullSections({
       sessionItem: opts.sessionItem,
       summaryText: opts.summaryText,
@@ -496,6 +497,22 @@ describe('cmdSync: wet composition', () => {
     expect(pushSpy).not.toHaveBeenCalled();
     expect(process.exitCode).toBe(1);
     expect(errOut(env)).toContain('nomad pull --force-remote');
+    expect(existsSync(env.lockPath)).toBe(false);
+  });
+
+  it('does not push after the pull half kept a folder, and names it', async () => {
+    const pushSpy = vi.fn(() => ({ tag: 'nothing' }));
+    vi.doMock('./pull/pull.ts', () => ({
+      PULL_SUMMARY_HEADER: 'Pull summary',
+      runPullCore: vi.fn(() => wetPull({ keptFolders: ['/h/z', '/h/y'] })),
+    }));
+    vi.doMock('./push/push.ts', () => ({ runPushCore: pushSpy }));
+    const { cmdSync } = await import('./sync.ts');
+    await cmdSync();
+    expect(pushSpy).not.toHaveBeenCalled();
+    expect(process.exitCode).toBe(EXIT.GENERIC_FAILURE);
+    expect(errOut(env)).toContain('sync stopped before its push');
+    expect(errOut(env)).toContain('in place of /h/z, /h/y. Move or delete the private files');
     expect(existsSync(env.lockPath)).toBe(false);
   });
 
@@ -807,6 +824,23 @@ describe('cmdSync: dry-run composition', () => {
 
   afterEach(() => {
     teardownSyncEnv(env);
+  });
+
+  it('says that a real sync would stop after the pull half kept a folder', async () => {
+    const pushSpy = vi.fn(() => ({ tag: 'dry' }));
+    vi.doMock('./pull/pull.ts', () => ({
+      PULL_SUMMARY_HEADER: 'Pull summary',
+      runPullCore: vi.fn(() => ({ tag: 'dry', keptFolders: ['/h/z'] })),
+    }));
+    vi.doMock('./push/push.ts', () => ({ runPushCore: pushSpy }));
+    const { cmdSync } = await import('./sync.ts');
+    process.exitCode = undefined;
+    await cmdSync({ dryRun: true });
+    expect(pushSpy).not.toHaveBeenCalled();
+    expect(process.exitCode).toBeUndefined();
+    expect(errOut(env)).toContain('sync would stop before its push');
+    expect(errOut(env)).toContain('in place of /h/z.');
+    expect(out(env)).toContain('dry-run complete');
   });
 
   it('delegates the pull half to runPullCore dry mode before the push half, with a pre-pull caveat between them', async () => {
