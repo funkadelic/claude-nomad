@@ -16,7 +16,7 @@ import {
   tmp,
   useTwoHosts,
 } from '../test-support/two-hosts.ts';
-import { type Host, runNomad } from '../test-support/world.ts';
+import type { Host } from '../test-support/world.ts';
 
 // Spawns real nomad, git and gitleaks: the word execFileSync keeps this file in the subprocess project.
 vi.setConfig({ testTimeout: 90_000, hookTimeout: 90_000 });
@@ -300,18 +300,48 @@ describe.skipIf(!canPush)('private files in a replaced memory folder', () => {
     expect(everSent()).not.toContain('PRIVATE');
   });
 
-  it.each(['link', 'file'])('stops at a %s in place of the project folder', (kind) => {
+  it.each([
+    ['link', 'push'],
+    ['link', 'pull'],
+    ['file', 'push'],
+    ['file', 'pull'],
+  ])('a %s in place of the project folder stops, and can be undone after a %s', (kind, first) => {
     if (isSkipped(kind)) return;
     here({ '.gitignore': RULE });
     nomad(a, ['push']);
+    nomad(b, ['pull']);
+    here({ 'x1.md': 'PRIVATE\n' });
+    session('waiting');
     upstream((folder) => {
       const project = dirname(folder);
       rmSync(project, { recursive: true });
       if (kind === 'link') symlinkSync('q', project);
       else writeFileSync(project, 'file\n');
     });
-    // This pull takes in the change. With a file it fails after that.
-    runNomad(a, ['pull']);
+    expect(nomad(a, [first], 1)).toContain(`undo that change with git in ${a.repo}: run`);
+    expect(stops(['x1.md'], 'shared/projects/p')).not.toContain('move ');
+
+    // As the message says.
+    g(['pull', '-q'], a.repo);
+    const commit = gitOut(['log', '-1', '--format=%H', '--', 'shared/projects/p'], a.repo);
+    g(['revert', '--no-edit', commit], a.repo);
+    g(['push', '-q'], a.repo);
+    for (const args of [['pull'], ['push'], ['push', '--full-scan'], ['sync']]) nomad(a, args);
+    for (const args of [['pull'], ['push']]) nomad(b, args);
+    expect(existsSync(join(dirname(memoryOf(b)), 'waiting.jsonl'))).toBe(true);
+    expect(readFileSync(join(memoryOf(a), 'x1.md'), 'utf8')).toBe('PRIVATE\n');
+    expect(everSent()).not.toContain('PRIVATE');
+  });
+
+  it('a project folder whose replacement a pull took in stops at a new private file', () => {
+    here({ '.gitignore': RULE });
+    nomad(a, ['push']);
+    upstream((folder) => {
+      rmSync(dirname(folder), { recursive: true });
+      writeFileSync(dirname(folder), 'file\n');
+    });
+    // This pull fails, but takes in the change.
+    nomad(a, ['pull'], 1);
     here({ 'x1.md': 'PRIVATE\n' });
     stops(['x1.md'], 'shared/projects/p');
   });

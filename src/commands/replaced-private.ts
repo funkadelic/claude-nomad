@@ -136,22 +136,27 @@ export function stopAtReplaced(repo: string, ref: string): void {
     );
   });
   if (all.length === 0) return;
-  // One thing at a time, as the way out differs.
-  const taken = all.filter(({ place }) => !isRule(place));
-  const found = taken.length > 0 ? taken : all;
+  // One thing at a time, as the way out differs. For a whole project, a pull cannot bring what is there.
+  const isProject = ({ place }: Replaced): boolean => foldersOf(place).length === 2;
+  const projects = all.filter(isProject);
+  const taken = all.filter((one) => !isProject(one) && !isRule(one.place));
+  const groups = [projects, taken, all];
+  const which = groups.findIndex((group) => group.length > 0);
+  const found = groups[which];
   const names = (of: (one: Replaced) => string[]): string =>
     nameList([...new Set(found.flatMap(of))]);
   const rules = names((one) => one.rules);
-  const keep =
-    taken.length > 0
-      ? `move ${names(({ file, place }) => [above(file, place)])} out of the synced folder, then run \`nomad pull\``
-      : `write it again with a rule for them: ${rules}`;
+  const places = names(({ place }) => [place]);
+  const undo = `undo that change with git in ${escapeUnsafe(repo)}: run \`git pull\`, find the commit with \`git log -- ${places}\`, undo it with \`git revert\`, and run \`git push\`. Then run \`nomad pull\``;
+  const move = `move ${names(({ file, place }) => [above(file, place)])} out of the synced folder, then run \`nomad pull\``;
+  const write = `write it again with a rule for them: ${rules}`;
+  const keep = [undo, move, write][which];
   const open =
     rules === ''
       ? ''
       : `change the .gitignore so that it does not hide them, or make an empty one where it is missing: ${rules}. Then `;
   die(
-    `the sync repo has something else, such as a link or a file, in place of ${names(({ place }) => [place])}. nomad stopped before it copied anything, as these files are private here: ${names(({ file }) => [file.abs])}. ` +
+    `the sync repo has something else, such as a link or a file, in place of ${places}. nomad stopped before it copied anything, as these files are private here: ${names(({ file }) => [file.abs])}. ` +
       `To keep them private, ${keep}. ` +
       `To share them, ${open}delete any lines they have in ${escapeUnsafe(listPath(repo))} and run \`nomad push\`, which replaces what is there. If it names them again, delete the lines once more. A \`nomad push --full-scan\` after that also sends the older ones`,
   );
