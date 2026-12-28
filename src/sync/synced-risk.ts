@@ -8,8 +8,7 @@ import { attempt } from './extras/replaced.ts';
 import { looseKey } from './remap.head.ts';
 import { parentsOf } from './remap.mirror.ts';
 import { planFiles, type SyncedPlan } from './synced-files.ts';
-import { folderKey, isIn, type SyncedRoot } from './synced-roots.ts';
-import { ABSENT } from './synced-decide.ts';
+import { isIn, type SyncedRoot } from './synced-roots.ts';
 import { readSynced, type SyncedState } from './synced-state.ts';
 
 /** `state` for `after`, a copy of `root` that a pull has just finished: its record names the copy. */
@@ -21,8 +20,8 @@ function stateAfter(root: SyncedRoot, after: SyncedRoot, state: SyncedState): Sy
       return [`${repoPath}\0${after.local}${abs.slice(root.local.length)}`, entry];
     }),
   );
-  record[folderKey(after)] = { size: 0, mtime: 0, hash: ABSENT };
-  return { ...state, record, unfinished: new Map(), isUnsaved: false };
+  // The marks of a stopped pull go by the old local path, so the copy has none.
+  return { ...state, record, isUnsaved: false };
 }
 
 /** What push would do with `root` after a pull whose copy step is `copy`, tried on a copy of it. */

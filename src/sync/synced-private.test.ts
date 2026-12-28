@@ -588,6 +588,7 @@ describe.each(TESTED)('a pull of $name', ({ name, repo, local, step }) => {
     ['only a file that never syncs', {}, { 'z/.env': 'K=1\n' }, false],
     ['nothing else that is sent', { 'z/k.md': 'k\n' }, { 'z/q/.env': 'K=1\n' }, false],
     ['a hidden file', { '.gitignore': 'a\n' }, { 'z/a': '1\n' }, false],
+    ['a file in place of a synced one', { z: 'file\n' }, { z: null, 'z/.env': 'K=1\n' }, true],
     // A pull removes these from `.claude`, and from a skill that was synced before.
     ['an edit', { 'z/k.md': 'k\n' }, { 'z/k.md': 'edit\n', 'z/.env': 'K=1\n' }, false],
     ['a new file', {}, { 'z/k.md': 'mine\n', 'z/.env': 'K=1\n' }, name === 'skills'],
@@ -607,8 +608,32 @@ describe.each(TESTED)('a pull of $name', ({ name, repo, local, step }) => {
     expect(risks((await pull()).keptFolders)).toEqual([isReplaced]);
     await send();
     const sent = gitOut(['ls-tree', 'main', '--', `${repo}/z`], w.origin);
-    expect(sent).toContain(isReplaced ? 'tree' : 'blob');
+    expect(sent.includes('blob')).toBe(!isReplaced);
   });
+
+  it.runIf(name === 'skills').each(['a mark', 'only a note'])(
+    'knows that also after a pull that was stopped and left %s',
+    async (left) => {
+      mine({ 'x/k.md': 'x\n' });
+      await send();
+      mine({ 'z/k.md': 'mine\n', 'z/.env': 'K=1\n' });
+      const record = join(w.home, '.cache/claude-nomad/synced-files-test-host.json');
+      if (left === 'a mark') {
+        const { markUnfinished } = await import('./synced-unfinished.ts');
+        const { readSynced } = await import('./synced-state.ts');
+        const { skillsRoot } = await import('./skills-sync.ts');
+        rmSync(record);
+        markUnfinished([skillsRoot()], readSynced(w.repo));
+      } else {
+        rmSync(record);
+        applyFiles(join(w.repo, '.git/info'), { 'nomad-unsaved-pull': '' });
+      }
+      replaceZ('a file');
+      const { runPullCore } = await import('../commands/pull/pull.ts');
+      const { keptFolders: kept } = runPullCore({ dryRun: true });
+      expect([...kept.values()].map((folder) => folder.isAtRisk())).toEqual([true]);
+    },
+  );
 
   it('takes a push for one that replaces the file when nobody can tell', async () => {
     mine({ 'x/k.md': 'x\n', 'z/.gitignore': 'a\n' });
