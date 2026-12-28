@@ -459,21 +459,23 @@ then, every push keeps the files it hides on this machine and names them. To sha
 have it either, as can happen after you cloned the sync repo again, nomad has no rule left to go by:
 write the rule again before you push.
 
-If another machine puts a link or a file in place of a memory folder that has private files here, pull,
+If the sync repo has a link or a file in place of a memory folder that has private files here, pull,
 push and sync stop before they copy or send anything, also for your other projects. A push would
-otherwise replace that link or file, without the rule that hides your files. It counts as private if a
-`.gitignore` here hides it, or if one that was there once is missing now and the file was never shared.
-The message names the files and what is in their place. Then you can:
+otherwise replace that link or file, without the rule that hides your files. Files count as private if
+a `.gitignore` here hides them, if one that was there once is missing now and they were never shared, or
+if they are on the list of private files. If you made the folder yourself in place of a file of yours,
+push goes on. The message names the files and what is in their place. Then you can:
 
 - **Keep them private:** move your folder out of `~/.claude/projects/` and run `nomad pull`. You get the
-  link or file of the other machine, and everything that waited goes out with the next push.
+  link or file, and everything that waited goes out with the next push.
 - **Share them:** edit the `.gitignore` so that it does not hide them, or make an empty one if it is
-  missing. Then run `nomad push` and follow it if it asks you to delete lines from its list. Your files
-  replace the link or file on every machine. Run `nomad push --full-scan` after that if some of them
-  were there for longer.
+  missing. Delete any lines they have in the list that the message names, and run `nomad push`. It can
+  name them once more; then delete the lines again. Run `nomad push --full-scan` after that if some of
+  them were there for longer. On your other machines, your folder replaces a link. A file there stays,
+  and push stops on that machine until you move it away and pull.
 
-nomad also stops if only the `.gitignore` was replaced by a link or a folder and yours is missing. Then
-it is enough to write it again.
+nomad also stops if only the `.gitignore` was replaced by a link or a folder, yours is missing, and no
+other rule hides the files. Then it is enough to write it again.
 
 To remove such a `.gitignore` for good, delete it here and in the sync repo folder, under
 `shared/projects/<logical>/`, then push. This shares the files it hid here. Your other machines keep
