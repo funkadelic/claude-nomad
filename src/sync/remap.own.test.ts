@@ -353,6 +353,25 @@ describe('neverSent', () => {
     expect(ask(['memory/x.md'])).toEqual(none);
   });
 
+  it('makes push copy a hidden or a held file again, and name the other ones', async () => {
+    here({ 'memory/held.md': 'held\n', 'memory/open.md': 'open\n' });
+    copies({ 'memory/x.md': null, 'memory/.gitignore': 'x.md\n' });
+    const list = join(w.repo, '.git', 'info', 'nomad-private');
+    writeFileSync(list, 'shared/projects/p/memory/held.md\n');
+    const files = ['x.md', 'held.md', 'open.md'].map((name) => join(local, 'memory', name));
+    const entries = files.map((abs): [string, ManifestEntry] => {
+      const { size, mtimeMs: mtime } = statSync(abs);
+      return [abs, { size, mtime, hash: hashFile(abs) }];
+    });
+    const { loadSelectionForPush } = await import('../commands/push/selection.ts');
+    const old = buildManifest(Object.fromEntries(entries), 'v', 'c');
+    const map = join(w.repo, 'path-map.json');
+    const { selection, unsent } = loadSelectionForPush(map, old, 'v', 'c', false);
+    expect(files.filter((abs) => selection!.changed.has(abs))).toEqual(files.slice(0, 2));
+    expect(unsent.map(({ abs }) => abs)).toEqual([files[2]]);
+    expect(loadSelectionForPush(map, old, 'v', 'c', true).unsent).toEqual([]);
+  });
+
   it('leaves out a file over the size limit, which push never copies', () => {
     copies({ 'memory/x.md': null });
     truncateSync(join(local, 'memory', 'x.md'), MAX_SESSION_FILE_BYTES + 1);
