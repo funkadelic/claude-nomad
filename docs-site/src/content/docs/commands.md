@@ -93,6 +93,9 @@ private file also stays when another machine puts a link or a file in its place,
 take the link or file, move or delete the private files and pull again before you push: `nomad push`
 sends the other files of the folder in its place, and names that.
 
+If a `.gitignore` in your skills or in a project's `.claude` is missing here, pull
+[puts it back](#private-files-in-shared-folders) and keeps the files it hides.
+
 | Flag | Description |
 | ---- | ----------- |
 | `--dry-run` | Preview symlinks, the `settings.json` diff, sessions that would be overwritten or kept, extras and warnings. Takes the lock and updates the sync repo first, so the preview matches the remote. Writes nothing to `~/.claude/`, apart from what that update changes in [linked shared folders](#private-files-in-shared-folders). Exits 0 even when a real pull would stop because of your settings. |
@@ -270,6 +273,7 @@ to tell:
 - A file that a `.gitignore` in one of these folders hides stays on this machine, even if another
   machine changes that `.gitignore`. If another machine's `.gitignore` hides a file you added, push
   does not send it, and names it.
+- A missing `.gitignore` does [not share the files it hid](#private-files-in-shared-folders).
 
 Older versions of nomad left copies of such hidden files in the sync repo folder. Push and pull remove
 them, also with `--dry-run`, and first save and name those without an identical file here. A version
@@ -459,7 +463,7 @@ then, every push keeps the files it hides on this machine and names them. To sha
 have it either, as can happen after you cloned the sync repo again, nomad has no rule left to go by:
 write the rule again before you push.
 
-To remove such a `.gitignore` for good, delete it here and in the sync repo folder, under
+To remove such a memory `.gitignore` for good, delete it here and in the sync repo folder, under
 `shared/projects/<logical>/`, then push. This shares the files it hid here. Your other machines keep
 theirs, and a full scan there sends it back, so run `nomad pull` on each of them and delete it there
 too, also in the sync repo folder if it is there again. They keep their own private files and name
@@ -468,6 +472,32 @@ them. To share one of those, delete its line in the list that push names, then r
 
 A private memory file can stay unsent although you shared it, for example after you cloned the sync
 repo again, or if you had deleted the file and put it back. Then run `nomad push --full-scan`.
+
+A `.gitignore` in a skill, in `~/.claude/skills` itself or in a project's `.claude` can also be lost
+together with its folder. So nomad does not take a missing one for deleted. Push keeps the files it hid
+on this machine and names them every time. The next pull or sync puts it back, says so, and keeps those
+files. To share them, run `nomad pull` first, then empty or edit that `.gitignore` and push. This also
+holds after you cloned the sync repo again, or if another machine changed or deleted the `.gitignore`
+while it was missing here.
+
+It does not hold for what was never in the sync repo: a `.gitignore` that hides itself, as `*` does, or
+one, or your change to one, that no push has sent yet. If you lose such a file, write it again before
+you push.
+
+If you delete a whole skill, its `.gitignore` goes with it, and your other machines remove both when they
+pull. If it was your only skill, push [keeps it](#when-nothing-is-left-in-a-folder). A private file that
+turns up in the deleted skill later is a new file, and push sends it: write the rule again first.
+
+A missing `.gitignore` can only hide more files, never fewer. If it has an exception (`!`) for a file
+that another `.gitignore` here hides, pull may leave it out. Push still names the files that only the
+missing one hid. To end that, write a `.gitignore` in its place yourself, then push.
+
+To remove such a `.gitignore` for good, empty it and push. This shares the files it hid here. Then
+delete it here and in the sync repo folder, and push again. Your other machines remove theirs when they
+pull, unless it hides files there.
+If another machine changes the `.gitignore` before that push, push, pull and sync stop with a conflict
+in the sync repo and print how to go on; see the
+[FAQ](/claude-nomad/faq/#state-3-conflicted-autostash-pop).
 
 If you delete a `.gitignore` in `.planning/` that contains `*` but keep the files it hid, the next
 push shares them.
@@ -497,9 +527,9 @@ have stays as you edited it, except a `.gitignore`. That one, and a file that th
 replaced without a message, so push again before you pull.
 
 To share such a file, edit the rule that hides it, then push. If the rule is another machine's, run
-`nomad pull` first. In `.planning` and in a subfolder of a project's session folder, deleting the
-`.gitignore` is not enough, as the one in the sync repo still counts. With `--dry-run`, nomad leaves
-the files staged and only names them. A file that is already in a commit is still sent.
+`nomad pull` first. In `.planning`, a skill, a project's `.claude` and a subfolder of a project's
+session folder, deleting the `.gitignore` is not enough, as it still counts. With `--dry-run`, nomad
+leaves the files staged and only names them. A file that is already in a commit is still sent.
 
 Push does not copy a file that a `.gitignore` in `.planning` hides into the sync repo folder, unless
 it is in a commit there or it is a `.gitignore` that hides itself. Older versions copied them all,
@@ -537,13 +567,13 @@ private file nomad keeps on the list, it saves the file first, names it and says
 is.
 
 If you remove the rule on this machine yourself, nomad takes that as your wish to share the file,
-and the next push sends it. In a subfolder of a project's session folder, that means editing or
-emptying the `.gitignore`, not deleting it. If another machine removes the rule before that push, or
-an earlier run failed or was stopped, nomad may still keep the file out and name it: delete its line
-in the list. The list goes by name, so a file you rename counts as a new one. It also covers only
-what nomad itself brings in: after a `git pull` by hand in the sync repo, check `git status` there
-before you push. A file whose rule was already gone before this version of nomad first ran here is
-not on the list, so it is sent like any other file.
+and the next push sends it. In a skill, a project's `.claude` and a subfolder of a project's session
+folder, that means editing or emptying the `.gitignore`, not deleting it. If another machine removes
+the rule before that push, or an earlier run failed or was stopped, nomad may still keep the file out
+and name it: delete its line in the list. The list goes by name, so a file you rename counts as a new
+one. It also covers only what nomad itself brings in: after a `git pull` by hand in the sync repo,
+check `git status` there before you push. A file whose rule was already gone before this version of
+nomad first ran here is not on the list, so it is sent like any other file.
 
 ### When a push stops or is refused
 
