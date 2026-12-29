@@ -35,6 +35,7 @@ import {
   wereHiddenHere,
 } from './local-copies.ts';
 import { pathKey } from './path-key.ts';
+import { replacedPrivate, stopAtReplaced } from './replaced-private.ts';
 import { classifyWedge } from './pull/wedge.ts';
 
 /** What a rebase can change, as it was before. */
@@ -101,7 +102,11 @@ export function noteHidden(repo: string, left: string[] = []): Before {
     const unsent = local.files.map(({ path }) => path).filter((path) => !tracked.has(path));
     const all = new Set([...readList(repo), ...hidden, ...entriesBy(repo, unsent, rules)]);
     for (const path of shared) all.delete(path);
-    const own = ownPrivate(repo, local.files, tracked);
+    // The rebase can make a replaced folder a real one again, without a rule.
+    const replaced = replacedPrivate(repo, local.files, old ?? 'HEAD');
+    for (const { file, isHere } of replaced) if (!isHere) all.add(file.path);
+    const kept = replaced.filter(({ isHere }) => isHere).map(({ file }) => file);
+    const own = [...ownPrivate(repo, local.files, tracked), ...kept];
     writeList(repo, [...all]);
     const head = commitOf(repo, 'HEAD');
     if (!isUnfinished && head !== undefined) {
@@ -288,6 +293,7 @@ export function rebaseHolding(
       // Stopped halfway, the rules are not final: keep the whole list for the next run.
       if (classifyWedge(repo) === null) orStop(repo, () => settle(repo, before, isPush));
     }
+    stopAtReplaced(repo, 'HEAD');
     stopAtClash(repo);
     isDone = true;
   } finally {

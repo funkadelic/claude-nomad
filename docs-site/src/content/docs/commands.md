@@ -463,6 +463,28 @@ then, every push keeps the files it hides on this machine and names them. To sha
 have it either, as can happen after you cloned the sync repo again, nomad has no rule left to go by:
 write the rule again before you push.
 
+If the sync repo has a link or a file in place of a memory folder that has private files here, pull,
+push and sync stop before they copy or send anything, also for your other projects. A push would
+otherwise replace that link or file, without the rule that hides your files. Files count as private if
+a `.gitignore` here hides them, if one that was there once is missing now and they were never shared, or
+if they are on the list of private files. If you made the folder yourself in place of a file of yours,
+and a `.gitignore` here hides the private files in it, push goes on. The message names the files and
+what is in their place. Then you can:
+
+- **Keep them private:** move your folder out of `~/.claude/projects/` and run `nomad pull`. You get the
+  link or file, and everything that waited goes out with the next push.
+- **Share them:** edit the `.gitignore` so that it does not hide them, or make an empty one if it is
+  missing. Delete any lines they have in the list that the message names, and run `nomad push`. It can
+  name them once more; then delete the lines again. Run `nomad push --full-scan` after that if some of
+  them were there for longer. On your other machines, your folder replaces a link. A file there stays,
+  and push stops on that machine until you move it away and pull.
+
+If a link or a file is in place of a whole project folder, `shared/projects/<logical>/`, moving yours
+away does not help. Undo that change in the sync repo with Git, as the message says, or share the files.
+
+nomad also stops if only the `.gitignore` was replaced by a link or a folder, yours is missing, and no
+other rule hides the files. Then it is enough to write it again.
+
 To remove such a memory `.gitignore` for good, delete it here and in the sync repo folder, under
 `shared/projects/<logical>/`, then push. This shares the files it hid here. Your other machines keep
 theirs, and a full scan there sends it back, so run `nomad pull` on each of them and delete it there

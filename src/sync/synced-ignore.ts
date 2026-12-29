@@ -16,6 +16,7 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join, sep } from 'node:path';
 
+import { lexists } from '../core/fs-presence.ts';
 import { die, gitCaptureRaw } from '../core/utils.ts';
 import { parentsOf } from './remap.mirror.ts';
 import { orStop, type SyncedState } from './synced-state.ts';
@@ -98,6 +99,15 @@ export function rulesOnDisk(path: string): Buffer | undefined {
   } finally {
     if (fd !== undefined) closeSync(fd);
   }
+}
+
+/** `rulesOnDisk` for a repo path. Like git, reads none behind a link in the sync repo. */
+export function rulesAsGit(repo: string, path: string): Buffer | undefined {
+  const above = parentsOf(path.split('/').join(sep))
+    .slice(1)
+    .map((dir) => join(repo, dir));
+  const isLink = (dir: string): boolean => lexists(dir) && lstatSync(dir).isSymbolicLink();
+  return above.some(isLink) ? undefined : rulesOnDisk(join(repo, path));
 }
 
 /** The upstream commit's `.gitignore` at a repo path. */

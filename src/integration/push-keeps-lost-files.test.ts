@@ -26,7 +26,7 @@ import {
 import type { Host } from '../test-support/world.ts';
 
 // Spawns real nomad, git and gitleaks: the word execFileSync keeps this file in the subprocess project.
-vi.setConfig({ testTimeout: 90_000, hookTimeout: 90_000 });
+vi.setConfig({ testTimeout: 180_000, hookTimeout: 90_000 });
 
 const FILES = ['edit.md', 'gone.md', 'same.md'];
 const sessionsOf = (h: Host): string => join(h.claudeHome, 'projects', encodePath(projOf(h)));

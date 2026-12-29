@@ -19,7 +19,7 @@ import { parentsOf } from '../sync/remap.mirror.ts';
 import { isAtOrAbove, isDeadLink, listFiles } from '../sync/remap.size.ts';
 import { escapeUnsafe } from '../sync/settings-classify.ts';
 import { skillsRoot } from '../sync/skills-sync.ts';
-import { ignoredIn, rulesFrom, rulesOnDisk } from '../sync/synced-ignore.ts';
+import { ignoredIn, rulesAsGit, rulesFrom, rulesOnDisk } from '../sync/synced-ignore.ts';
 import { recordedRules } from '../sync/synced-lost.ts';
 import { recordedRoots } from '../sync/synced-record.ts';
 import {
@@ -327,7 +327,7 @@ export function rulesIn(repo: string, commit: string): Rules {
 export function hiddenPaths(
   repo: string,
   paths: string[],
-  rules: Rules = (path) => rulesOnDisk(join(repo, path)),
+  rules: Rules = (path) => rulesAsGit(repo, path),
 ): Map<string, string> {
   // Git only knows a folder by what is in it, so ask about a name in it.
   const asked = new Map(paths.map((path) => [path, path.endsWith('/') ? `${path}-` : path]));

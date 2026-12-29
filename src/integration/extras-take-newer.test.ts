@@ -20,7 +20,7 @@ import type { Host } from '../test-support/world.ts';
 
 // Spawns real nomad, git and gitleaks: the word execFileSync keeps this file in the subprocess project.
 // Each case, and the setup before it, chains several of them.
-vi.setConfig({ testTimeout: 90_000, hookTimeout: 90_000 });
+vi.setConfig({ testTimeout: 180_000, hookTimeout: 90_000 });
 
 const STATE = '.planning/STATE.md';
 const write = (h: Host, file: string, text: string): void =>

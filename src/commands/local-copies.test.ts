@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import {
   chmodSync,
   existsSync,
@@ -11,9 +12,9 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join, sep } from 'node:path';
 
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { g, gitInit, gitOut } from '../test-support/git.ts';
 import { tmpIgnoresCase } from '../test-support/ignores-case.ts';
@@ -249,6 +250,241 @@ it('stops while another machine has a file of the same name, until its line is d
   expect(kept).toEqual(['shared/projects/p/memory/']);
   applyFiles(w.repo, { '.git/info/nomad-private': `${kept[0]}\n` });
   expect(await holdWhile({ 'shared/b.md': 'x\n' })).toEqual(kept);
+});
+
+it.skipIf(process.platform === 'win32')('a rule behind a link there hides nothing', async () => {
+  const { hiddenPaths } = await import('./local-copies.ts');
+  applyFiles(w.repo, { [`${PROJECT}/memory/y/.gitignore`]: 'a.md\n' });
+  symlinkSync('y', join(w.repo, PROJECT, 'memory', 'z'));
+  const paths = ['y', 'z'].map((name) => `${PROJECT}/memory/${name}/a.md`);
+  expect([...hiddenPaths(w.repo, paths).keys()]).toEqual([paths[0]]);
+});
+
+describe('private files in a memory folder that another machine replaced', () => {
+  const M = `${PROJECT}/memory`;
+  /** What stops a push, by its place in the memory folder, with its rules. */
+  const found = async (): Promise<Record<string, string[]>> => {
+    const { localFiles } = await import('./local-copies.ts');
+    const { replacedPrivate } = await import('./replaced-private.ts');
+    const { files } = localFiles(w.repo, new Set());
+    const rel = (path: string): string =>
+      path
+        .replace(`${M}/`, '')
+        .replace(`${join(sessions, 'memory')}${sep}`, '')
+        .replaceAll(sep, '/');
+    return Object.fromEntries(
+      replacedPrivate(w.repo, files, 'HEAD').map(({ file, place, rules }) => [
+        `${rel(place)}: ${rel(file.path)}`,
+        rules.map(rel),
+      ]),
+    );
+  };
+  /** Another machine syncs these and then replaces them; the rebase brought both. */
+  const replace = (
+    before: Record<string, string>,
+    after: Record<string, string | null>,
+    more: Record<string, string | null> = {},
+  ): void => {
+    const at = (files: Record<string, string | null>): Record<string, string | null> =>
+      Object.fromEntries(Object.entries(files).map(([rel, text]) => [`${M}/${rel}`, text]));
+    setUp('', at(before));
+    w.upstream({ ...at(after), ...more });
+    w.rebase();
+  };
+  const here = (files: Record<string, string>): void => applyFiles(join(sessions, 'memory'), files);
+  const files = { 'z/a.md': 'x\n', 'z/s/a.md': 'x\n', 'z/b.md': 'x\n', 'a.md': 'x\n' };
+
+  it('goes by the rules here, and by one above that only the sync repo has', async () => {
+    replace({}, { z: 'file\n', '.gitignore': 'b.md\n' }, { [`${PROJECT}/.gitignore`]: 'top.md\n' });
+    here({ ...files, 'z/top.md': 'x\n', 'z/c.md': 'x\n', 'z/.gitignore': 'a.md\n' });
+    // The user's own ignore file does not count: it is about files like `.DS_Store`.
+    applyFiles(w.repo, { '.git/info/exclude': 'c.md\n' });
+    applyFiles(w.proj, { '.planning/.gitignore': '*\n', '.planning/z/a.md': 'x\n' });
+    w.upstream({ [`${EXTRAS}/.planning/z`]: 'file\n', [`${EXTRAS}/.planning/.gitignore`]: '*\n' });
+    w.rebase();
+    expect(await found()).toEqual({
+      'z: z/a.md': ['z/.gitignore'],
+      'z: z/s/a.md': ['z/.gitignore'],
+      'z: z/b.md': ['.gitignore'],
+    });
+    const { stopAtReplaced } = await import('./replaced-private.ts');
+    expect(() => stopAtReplaced(w.repo, 'HEAD')).toThrow(
+      `move ${join(sessions, 'memory', 'z')} out of the synced folder, then run`,
+    );
+  });
+
+  it('counts a rule that is missing here and was there once', async () => {
+    replace(
+      { 'z/s/.gitignore': 'x\n', 'z/s/b.md': 'x\n', 'y/.gitignore': 'x\n' },
+      { z: null, y: null },
+    );
+    w.upstream({ [`${M}/z`]: 'file\n', [`${M}/y`]: 'file\n' });
+    w.rebase();
+    here({ ...files, 'z/s/b.md': 'shared once\n', 'z/s/n/a.md': 'x\n', 'y/a.md': 'x\n' });
+    expect(await found()).toEqual({
+      'z: z/s/a.md': ['z/s/.gitignore'],
+      'z: z/s/n/a.md': ['z/s/.gitignore'],
+      'y: y/a.md': ['y/.gitignore'],
+    });
+    // The way out differs, so a replaced folder comes first.
+    w.upstream({ [`${M}/y`]: null, [`${M}/y/.gitignore/k`]: 'k\n' });
+    w.rebase();
+    expect(Object.keys(await found())).toContain('y/.gitignore: y/a.md');
+    const { stopAtReplaced } = await import('./replaced-private.ts');
+    expect(() => stopAtReplaced(w.repo, 'HEAD')).toThrow(`in place of ${M}/z. nomad`);
+    // One that hides only itself has nothing private.
+    here({ 'z/s/.gitignore': '.gitignore\n', 'y/.gitignore': '' });
+    expect(await found()).toEqual({});
+  });
+
+  it('counts a rule that only the push record has', async () => {
+    replace({}, { z: 'file\n' });
+    here(files);
+    const { manifestPath } = await import('../core/config.ts');
+    const entry = { size: 1, mtime: 1, hash: '' };
+    const recorded = Object.fromEntries(
+      ['.gitignore', 'z/.gitignore', 'z/s/n.md'].map((rel) => [
+        join(sessions, 'memory', ...rel.split('/')),
+        entry,
+      ]),
+    );
+    const manifest = { schema: 1, scannerVersion: 'v', configHash: 'c', files: recorded };
+    applyFiles(join(manifestPath(), '..'), {
+      [basename(manifestPath())]: JSON.stringify(manifest),
+    });
+    const rules = ['z/.gitignore'];
+    expect(await found()).toEqual({
+      'z: z/a.md': rules,
+      'z: z/s/a.md': rules,
+      'z: z/b.md': rules,
+    });
+  });
+
+  it('counts a folder or a link as .gitignore only while there is none here', async () => {
+    replace(
+      { 'z/.gitignore': 'x\n', 'y/.gitignore': 'x\n', 'z/n.md': 'x\n' },
+      { 'z/.gitignore': null, 'y/.gitignore': null },
+      { [`${PROJECT}/.gitignore/k`]: 'k\n' },
+    );
+    w.upstreamEdit((clone) => {
+      applyFiles(join(clone, M), { 'y/.gitignore/k': 'k\n' });
+      const blob = execFileSync('git', ['hash-object', '-w', '--stdin'], {
+        cwd: clone,
+        input: 'n',
+      });
+      const link = `120000,${blob.toString().trim()},${M}/z/.gitignore`;
+      g(['update-index', '--add', '--cacheinfo', link], clone);
+      // Not checked out, as git on native Windows makes it a plain file.
+      g(['commit', '-q', '-m', 'link'], clone);
+      g(['checkout', '-q', '--', '.'], clone);
+    });
+    // As git on native Windows does it.
+    g(['config', 'core.symlinks', 'false'], w.repo);
+    w.rebase();
+    // Git goes by no rule for `z/n.md`, which is in a commit.
+    here({ ...files, '.gitignore': 'n.md\n', 'z/n.md': 'edit\n', 'y/a.md': 'x\n' });
+    expect(await found()).toEqual({
+      'z/.gitignore: z/a.md': ['z/.gitignore'],
+      'z/.gitignore: z/s/a.md': ['z/.gitignore'],
+      'z/.gitignore: z/b.md': ['z/.gitignore'],
+      'y/.gitignore: y/a.md': ['y/.gitignore'],
+    });
+    const { stopAtReplaced } = await import('./replaced-private.ts');
+    expect(() => stopAtReplaced(w.repo, 'HEAD')).toThrow('write it again with a rule for them');
+    here({ 'z/.gitignore': 'a.md\n', 'y/.gitignore': 'a.md\n' });
+    expect(await found()).toEqual({});
+  });
+
+  it('does not count a replaced .gitignore while another rule hides the files', async () => {
+    const was = { 'z/.gitignore': 'x\n', 'y/.gitignore': 'x\n', 'y/s/.gitignore': 'a.md\n' };
+    const both = ['y', 'y/t'].map((dir) => [`${dir}/.gitignore/k`, 'k\n']);
+    const gone = { 'z/.gitignore': null, 'y/.gitignore': null, 'z/.gitignore/k': 'k\n' };
+    replace(was, { ...gone, ...(Object.fromEntries(both) as Record<string, string>) });
+    here({ '.gitignore': 'b.md\n', 'z/b.md': 'x\n', 'y/s/a.md': 'x\n' });
+    here({ 'y/t/.gitignore': 'c.md\n', 'y/t/c.md': 'x\n' });
+    expect(await found()).toEqual({});
+  });
+
+  it('counts what is on the list, and what a rule in a replaced project folder hides', async () => {
+    replace({}, { z: 'file\n' }, { 'shared/projects/top': 'file\n' });
+    here({ 'z/a.md': 'x\n', 'z/b.md': 'x\n' });
+    applyFiles(w.repo, { '.git/info/nomad-private': `${M}/z/a.md\n` });
+    expect(await found()).toEqual({ 'z: z/a.md': [] });
+    const { stopAtReplaced } = await import('./replaced-private.ts');
+    expect(() => stopAtReplaced(w.repo, 'HEAD')).toThrow('To share them, delete any lines');
+
+    const map = { projects: { top: { 'test-host': w.proj } } };
+    applyFiles(w.repo, { 'path-map.json': JSON.stringify(map), '.git/info/nomad-private': null });
+    applyFiles(w.repo, { 'shared/projects/top': null, 'shared/projects/top/.gitignore': 'b.md\n' });
+    const place = 'shared/projects/top';
+    expect(await found()).toEqual({ [`${place}: ${place}/memory/z/b.md`]: [] });
+  });
+
+  it('does not stop where only this machine changed the place', async () => {
+    replace({}, { y: 'file\n' });
+    const { pushSubject } = await import('../sync/synced-history.ts');
+    applyFiles(w.repo, { [`${M}/z`]: 'mine\n' });
+    g(['add', '-A'], w.repo);
+    g(['commit', '-q', '-m', pushSubject()], w.repo);
+    g(['push', '-q'], w.repo);
+    const { stopAtReplaced } = await import('./replaced-private.ts');
+    here({ '.gitignore': 'a.md\n', 'z/a.md': 'x\n' });
+    expect(Object.keys(await found())).toEqual(['z: z/a.md']);
+    stopAtReplaced(w.repo, 'HEAD');
+    here({ 'y/a.md': 'x\n' });
+    expect(() => stopAtReplaced(w.repo, 'HEAD')).toThrow(`in place of ${M}/y. nomad`);
+  });
+
+  it('stops where this machine had a link of its own, or where no rule here hides the file', async () => {
+    replace({}, { y: 'file\n', 'q/.gitignore/k': 'k\n' });
+    const { pushSubject } = await import('../sync/synced-history.ts');
+    applyFiles(w.repo, { [`${M}/z`]: 'mine\n', [`${M}/u`]: 'u' });
+    g(['add', '-A'], w.repo);
+    // As a link, which git on native Windows makes a plain file.
+    const blob = gitOut(['rev-parse', `:${M}/u`], w.repo);
+    g(['update-index', '--cacheinfo', `120000,${blob},${M}/u`], w.repo);
+    g(['commit', '-q', '-m', pushSubject()], w.repo);
+    g(['push', '-q'], w.repo);
+    const { stopAtReplaced } = await import('./replaced-private.ts');
+    here({ '.gitignore': 'a.md\n', 'u/a.md': 'x\n' });
+    expect(() => stopAtReplaced(w.repo, 'HEAD')).toThrow(`in place of ${M}/u. nomad`);
+    applyFiles(join(sessions, 'memory'), { u: null, 'z/b.md': 'x\n', 'q/b.md': 'x\n' });
+    const lines = ['z', 'q'].map((dir) => `${M}/${dir}/b.md\n`).join('');
+    applyFiles(w.repo, { '.git/info/nomad-private': lines });
+    // Git has a real folder at `q`, so the list alone keeps that file back.
+    expect(await found()).toEqual({ 'z: z/b.md': [] });
+    expect(() => stopAtReplaced(w.repo, 'HEAD')).toThrow(`in place of ${M}/z. nomad`);
+  });
+
+  it.skipIf(process.platform === 'win32')('leaves out what is behind a link here', async () => {
+    replace({}, { z: 'file\n' });
+    here({ '.gitignore': 'a.md\n' });
+    applyFiles(tmp, { 'out/a.md': 'x\n' });
+    symlinkSync(join(tmp, 'out'), join(sessions, 'memory', 'z'));
+    expect(await found()).toEqual({});
+  });
+
+  it('holds them when the folder comes back without the rule', async () => {
+    replace({ 'z/.gitignore': 'x\n' }, { z: null });
+    w.upstream({ [`${M}/z`]: 'file\n', [`${M}/y`]: 'file\n' });
+    w.rebase();
+    here({ 'z/lost.md': 'x\n', 'y/own.md': 'x\n', 'y/.gitignore': 'own.md\n', 'y/open.md': 'x\n' });
+    const back = { [`${M}/z`]: null, [`${M}/z/n.md`]: 'x\n', [`${M}/y`]: null };
+    const list = await holdWhile({ ...back, [`${M}/y/n.md`]: 'x\n' });
+    expect(list.sort()).toEqual([`${M}/y/own.md`, `${M}/z/lost.md`]);
+  });
+
+  it('stops after a rebase that gives the project another name', async () => {
+    replace({}, { z: 'file\n' }, { 'shared/projects/new/memory/z': 'file\n' });
+    here({ '.gitignore': 'a.md\n', 'y/a.md': 'x\n' });
+    const map = { projects: { new: { 'test-host': w.proj } } };
+    const change = { 'path-map.json': JSON.stringify(map), 'shared/projects/new/memory/y': 'f\n' };
+    await expect(holdWhile(change)).rejects.toThrow(
+      'in place of shared/projects/new/memory/y. nomad',
+    );
+    // It stays on the list, also if its rule is lost now.
+    expect(await held()).toContain('shared/projects/new/memory/y/a.md');
+  });
 });
 
 it('stops at a file where the other one needs a folder, and the other way round', async () => {
