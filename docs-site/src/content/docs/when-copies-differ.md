@@ -74,6 +74,11 @@ More cases:
 - **Another machine deleted a whole skill that you changed here:** push sends the whole skill again. If
   you pull first, pull removes the skill and names your changes. A skill in `~/.claude/skills` stays if
   you changed it only after a push that already found it deleted. The next push then sends it again.
+- **Another machine put a link or a file in place of a folder that has private files here:** if it is a
+  memory folder, push, pull and sync stop before they copy or send anything. If it is a skill or a
+  folder in a project's `.claude`, pull keeps your folder. The message says how to take the link or
+  file. Do that before you push, as a push can replace it with the other files of your folder. See
+  [private files](/claude-nomad/commands/#private-files-in-shared-folders).
 - **You deleted a file and pull before you push:** it comes back, except in shared folders.
 - **You deleted a file that another machine changed:** push keeps the other version, and the next pull
   brings it here. In shared folders on macOS, Linux and WSL2, push and pull stop (4). On native
