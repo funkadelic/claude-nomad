@@ -1,5 +1,36 @@
 # Changelog
 
+## [0.71.3](https://github.com/funkadelic/claude-nomad/compare/v0.71.2...v0.71.3) (2026-12-29)
+
+
+### Fixed
+
+* **pull:** do not get stuck on a skill folder that another machine replaced with a link ([#879](https://github.com/funkadelic/claude-nomad/issues/879)) ([484223b](https://github.com/funkadelic/claude-nomad/commit/484223b28be344b5cb99d394e4ee1f10768f1a1b))
+* **pull:** keep a file private when another machine turns its folder into a link ([#871](https://github.com/funkadelic/claude-nomad/issues/871)) ([8291804](https://github.com/funkadelic/claude-nomad/commit/82918049c479a6d1b753effa5963716dc20c7104))
+* **push:** keep memory files private when their .gitignore is missing ([#877](https://github.com/funkadelic/claude-nomad/issues/877)) ([cff9fc6](https://github.com/funkadelic/claude-nomad/commit/cff9fc6dff1945e50afbfa887a80b75e65e3078b))
+* **push:** stop when another machine replaced a memory folder with private files ([#881](https://github.com/funkadelic/claude-nomad/issues/881)) ([1f0d386](https://github.com/funkadelic/claude-nomad/commit/1f0d386afcbc71eed8aa7e9eb81ff883f0776751))
+* **sync:** do not send temporary files that a stopped push or pull left ([#878](https://github.com/funkadelic/claude-nomad/issues/878)) ([d1f785a](https://github.com/funkadelic/claude-nomad/commit/d1f785a5fdaeba33e2376804fd72c0caba6bc2f1))
+* **sync:** keep files private when a skill or .claude lost its .gitignore ([#880](https://github.com/funkadelic/claude-nomad/issues/880)) ([c142ca0](https://github.com/funkadelic/claude-nomad/commit/c142ca08df44cf664f17765201ff223da268af0d))
+
+
+### Changed
+
+* add a script that checks a release on a real setup ([#869](https://github.com/funkadelic/claude-nomad/issues/869)) ([de7a1ca](https://github.com/funkadelic/claude-nomad/commit/de7a1ca5bc98692d98ef15f2078ecf7d3c2e5588))
+
+
+### Documentation
+
+* cover private folders that another machine replaced ([#882](https://github.com/funkadelic/claude-nomad/issues/882)) ([4eb48cd](https://github.com/funkadelic/claude-nomad/commit/4eb48cd110838060c8ea4ef1f324288c5a06ffdc))
+
+
+### Dependencies
+
+* bump actions/create-github-app-token from 3.4.0 to 3.5.0 ([#876](https://github.com/funkadelic/claude-nomad/issues/876)) ([3070265](https://github.com/funkadelic/claude-nomad/commit/307026559cc2a5116d6f8a881e28254f9279b439))
+* bump googleapis/release-please-action from 5.0.3 to 5.0.4 in the actions-patch group ([#874](https://github.com/funkadelic/claude-nomad/issues/874)) ([7468f16](https://github.com/funkadelic/claude-nomad/commit/7468f169ecdb3c35025c6549607af88f351af032))
+* bump SonarSource/sonarqube-scan-action from 8.5.1 to 9.0.0 ([#875](https://github.com/funkadelic/claude-nomad/issues/875)) ([7c6afce](https://github.com/funkadelic/claude-nomad/commit/7c6afce81e9e8482b6eeb0b99d17ac3c2110dd6b))
+* bump the dev-dependencies group with 4 updates ([#873](https://github.com/funkadelic/claude-nomad/issues/873)) ([ccd3b2d](https://github.com/funkadelic/claude-nomad/commit/ccd3b2df9edc009f0698676a8165831711831b9e))
+* bump the dev-dependencies-patch group with 3 updates ([#872](https://github.com/funkadelic/claude-nomad/issues/872)) ([0d4c023](https://github.com/funkadelic/claude-nomad/commit/0d4c0238d868731569d2544e9bf813994e02930d))
+
 ## [0.71.2](https://github.com/funkadelic/claude-nomad/compare/v0.71.1...v0.71.2) (2026-12-27)
 
 ### What's new
