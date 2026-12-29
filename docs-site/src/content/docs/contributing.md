@@ -271,3 +271,11 @@ the version bump and the changelog grouping:
 Two per-PR escape hatches override the computed version when you need them: add a
 `Release-As: <version>` footer to force a specific version, or wrap a replacement message in a
 `BEGIN_COMMIT_OVERRIDE` / `END_COMMIT_OVERRIDE` block in the squashed PR body.
+
+Before merging a release PR, the maintainer runs `scripts/release-check.py --new <checkout>` with a
+checkout of the release branch. It covers what the tests don't: the new and the last published
+version side by side on a real setup, two machines on different versions, and a first sync with the
+installed package. It takes about 20 minutes and needs Linux or WSL2 with Python 3, `bwrap` and
+`gitleaks`. Nothing real is changed, and nomad has no network while it runs. It exits 1 if it finds
+a problem. Files or output that differ between the versions need a look, as each difference must be
+an intended change. After publishing, `--new <version> --only fresh` tests the package from npm.

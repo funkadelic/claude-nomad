@@ -47,7 +47,7 @@ What `~/claude-nomad/` looks like on a configured host:
 | Category | Items | Behavior |
 | -------- | ----- | -------- |
 | **Synced (symlinked)** | `CLAUDE.md`, `commands/`, `rules/`, `my-statusline.cjs` | Symlinked into `~/.claude/` from `shared/`. |
-| **Synced (filtered copy)** | `skills/` | Copied to/from `shared/skills/`; your own skills travel, `gsd-*` skills are excluded (they are installed per-host by the `@opengsd/gsd-core` tool via npm). Push sends only what you changed or deleted on this machine and keeps what other machines synced. A skill that changed on two machines is [handled as a whole](/claude-nomad/commands/#push). |
+| **Synced (filtered copy)** | `skills/` | Copied to/from `shared/skills/`; your own skills travel, `gsd-*` skills are excluded (they are installed per-host by the `@opengsd/gsd-core` tool via npm). Push sends only what you changed or deleted on this machine and keeps what other machines synced. If you delete a `.gitignore` but not its folder, the next pull brings it back. A skill that changed on two machines is [handled as a whole](/claude-nomad/commands/#push). |
 | **Generated** | `settings.json` | Deep-merge of `settings.base.json` with `hosts/<hostname>.json`; rewritten every pull. |
 | **Remapped** | `projects/` session transcripts | Copied with path translation per `path-map.json`. |
 | **Per-project extras** | Whitelisted dirs like `.planning/` or a project's own `<repo>/.claude/`, or a root file like `CLAUDE.md` | Opt-in via the `extras` field in `path-map.json`; copied to/from `shared/extras/<logical>/`. `.planning` syncs as an additive overlay (repo-only and local-only files survive); `.claude` keeps host-local files on pull, and push sends only what you changed or deleted on this machine; a root file like `CLAUDE.md` is replaced in the repo on push, and on pull a local copy you edited is kept (with a warning). |
@@ -180,7 +180,9 @@ What happens to files that exist on only one side depends on the extra:
   described above. Push sends only what you changed or deleted here. The first push without a record
   of that sends every file that differs, and deletes nothing unless one copy of a skill replaces
   another. If another machine changed the same file, yours replaces it, except in `.claude/skills`,
-  where push decides for a skill as a whole. See [`push`](/claude-nomad/commands/#push).
+  where push decides for a skill as a whole. See [`push`](/claude-nomad/commands/#push). If you delete
+  a `.gitignore` but not its folder, it stays in the sync repo, and the next pull
+  [brings it back](/claude-nomad/commands/#private-files-in-shared-folders).
 - **A root `CLAUDE.md`** is replaced in the repo on push. On pull, a local copy that you edited is
   kept, with a warning.
 
