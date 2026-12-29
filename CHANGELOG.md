@@ -2,6 +2,38 @@
 
 ## [0.71.3](https://github.com/funkadelic/claude-nomad/compare/v0.71.2...v0.71.3) (2026-12-29)
 
+### What's new
+
+This release fixes several cases where nomad could send a private file, and one where `nomad pull` got stuck. Most are edge cases you may never have run into. Run `nomad update` on all your machines anyway, because one with an older version can still send such files.
+
+**Private files**
+
+* If you lose a `.gitignore` in a memory folder, a skill or a project's `.claude`, `nomad push` no longer sends the files it hid. Push lists them, and `nomad pull` puts the `.gitignore` back.
+* Deleting such a `.gitignore` no longer shares its files. To share them, empty or edit it, then push.
+* Your private files in a skill, or in a folder of a project's `.claude`, stay private when another machine replaces that folder with a link.
+* If another machine replaces a memory folder that has private files on your side, push, pull and sync stop before they send or change anything, also for your other projects. The message says how to keep the files private or share them.
+* If you stop a push halfway, for example by closing the terminal, the next push no longer sends a temporary copy of a private memory file. nomad also removes such copies left by older versions, after a backup.
+
+**Pull and sync**
+
+* `nomad pull` no longer fails every time when another machine replaced a skill with a link and you still have a folder of that name. If your folder has private files, pull keeps it and says how to take the link. `nomad sync` can then stop before its push, so that it doesn't replace the link.
+* When another machine deletes a skill, pull keeps files in it that nomad never syncs, such as `.env`.
+
+**Check what was already sent**
+
+Updating doesn't remove files that an older version sent. They stay in the Git history of your sync repo. If one held a password, token or key, replace it with a new one. These commands, run in your sync repo, find some of these cases:
+
+```bash
+# deleted .gitignore files: look at the files that were next to them
+git log --no-renames --diff-filter=D --name-only -- '*.gitignore'
+
+# temporary copies left by a stopped push
+git log --no-renames --name-only --format= | grep -E '\.tmp\.[0-9]+$' | sort -u
+```
+
+**Still open**
+
+* nomad never sends a `.gitignore` that hides itself (with `*`) in a skill or a project's `.claude`, so it can't put one back. If you lose it, write it again before you push.
 
 ### Fixed
 
