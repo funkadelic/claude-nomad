@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { withFilteredFindings } from './gitleaks.filtered.ts';
+import { ScanTimeout } from './gitleaks.run.ts';
 import { scanFile, scanStagedTree, type Finding, type ScanFileOptions } from './gitleaks.scan.ts';
 
 /**
@@ -232,12 +233,20 @@ describe('withFilteredFindings and scanStagedTree clean-filter re-scan', () => {
 
   it('fails closed once the shared re-scan timeout runs out', () => {
     stageAttributed('a.txt filter=fake\n');
-    const write = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
     vi.spyOn(Date, 'now').mockReturnValueOnce(0).mockReturnValue(Number.MAX_SAFE_INTEGER);
     const { scan, calls } = recorder([]);
-    expect(withFilteredFindings(scanRoot, [], scan, true)).toBeNull();
+    expect(() => withFilteredFindings(scanRoot, [], scan, true)).toThrow(ScanTimeout);
     expect(calls).toEqual([]);
-    expect(write).toHaveBeenCalledWith('scan aborted: timed out before re-scanning a.txt\n');
+  });
+
+  it('says so when the time runs out during a re-scan', () => {
+    stageAttributed('a.txt filter=fake\n');
+    const now = vi.spyOn(Date, 'now').mockReturnValue(0);
+    const scan = (): null => {
+      now.mockReturnValue(Number.MAX_SAFE_INTEGER);
+      return null;
+    };
+    expect(() => withFilteredFindings(scanRoot, [], scan, true)).toThrow(ScanTimeout);
   });
 
   it('returns null when a per-file scan fails, naming the path only when forwarding', () => {

@@ -243,6 +243,24 @@ describe('resolveLeakFindings - allowAll non-interactive path', () => {
     ).rejects.toThrow(NomadFatal);
   });
 
+  it('gives the reason when the re-scan ends without findings', async () => {
+    vi.doMock('../../../core/utils.ts', async (importOriginal) => {
+      const actual = await importOriginal<typeof utilsModule>();
+      return { ...actual, gitOrFatal: vi.fn() };
+    });
+    const { resolveLeakFindings } = await import('./recovery.ts');
+    const verdict = { leak: true, verdictRow: '✗ leak', recovery: null, findings: [makeFinding()] };
+    const stopped = { leak: true, verdictRow: '✗', recovery: 'ran out of time', findings: [] };
+    await expect(
+      resolveLeakFindings(
+        verdict,
+        'ts-001',
+        { projects: {} },
+        { allowAll: true, scanVerdict: () => stopped },
+      ),
+    ).rejects.toMatchObject({ message: 'ran out of time', code: 5 });
+  });
+
   it('restores a pre-existing .gitleaksignore when the re-scan still leaks', async () => {
     // Real allowAllFindings (no mock) so the fingerprint is actually written,
     // then the surviving-leak abort must roll the file back to its prior state.

@@ -20,7 +20,7 @@ import { GITLEAKS_SCAN_TIMEOUT_MS, repoHome } from '../../core/config.ts';
 import { type TextsOf, textsFrom, textsInGit, withoutAllowed } from './allow-entries.ts';
 import { resolveTomlConfig } from './gitleaks.config.ts';
 import { withFilteredFindings } from './gitleaks.filtered.ts';
-import { runOnIndex } from './gitleaks.run.ts';
+import { isTimeout, runOnIndex, ScanTimeout } from './gitleaks.run.ts';
 import {
   forceTextDiff,
   removeScratch,
@@ -31,7 +31,9 @@ import {
   stageScratchCopy,
   until,
 } from './gitleaks.stage.ts';
+import { escapeUnsafe } from '../../core/escape-unsafe.ts';
 import { nowTimestamp } from '../../core/utils.fs.ts';
+import { warn } from '../../core/utils.ts';
 
 /**
  * Subset of gitleaks 8.x JSON report fields the parser consumes. The
@@ -203,7 +205,7 @@ function loggedErrorFailure(log: string, forwardStreams: boolean): Finding[] | n
  * file and any generated overlay temp-config are removed in a `finally` on every path. ENOENT (gitleaks or git
  * absent) is re-thrown, not swallowed, so each caller keeps its own
  * missing-binary handling (push -> install-hint FATAL; doctor -> scan-failed
- * FAIL row). All calls use `execFileSync` argv-array form (no shell), matching
+ * FAIL row). A scan that runs out of time throws `ScanTimeout`. All calls use `execFileSync` argv-array form (no shell), matching
  * the no-shell invariant applied consistently across the codebase.
  *
  * `forwardStreams` (default `false`): when `true`, the failure cause and the
@@ -273,7 +275,9 @@ function scanStagedIndex(
   } catch (err) {
     const e = err as NodeJS.ErrnoException & { stderr?: Buffer; stdout?: Buffer };
     if (e.code === 'ENOENT') throw err;
-    return resolveScanFailure(reportPath, e, forwardStreams);
+    const report = resolveScanFailure(reportPath, e, forwardStreams && !isTimeout(err));
+    if (report === null && isTimeout(err)) throw new ScanTimeout();
+    return report;
   } finally {
     restore();
     if (tempPath !== null) rmSync(tempPath, { recursive: true, force: true });
@@ -301,6 +305,12 @@ export type ScanFileOptions = {
   /** Repo whose `.gitleaksignore` applies when `stagedRel` is given. Default `repoHome()`. */
   repoDir?: string;
 };
+
+/** Say that a scan ran out of time, unless the caller set its own limit and so says what that means. */
+function warnTimeout(err: unknown, filePath: string, opts: ScanFileOptions): void {
+  if (!isTimeout(err) || opts.timeoutMs !== undefined) return;
+  warn(`${escapeUnsafe(filePath)}: ${new ScanTimeout().message}`);
+}
 
 /** Injectable single-file scan seam; `scanFile` is the default implementation. */
 export type ScanFn = (filePath: string, opts?: ScanFileOptions) => Finding[] | null;
@@ -333,7 +343,7 @@ export type ScanFn = (filePath: string, opts?: ScanFileOptions) => Finding[] | n
  * failure (git or gitleaks missing, crashed or timed out, the file not staged,
  * a `stagedRel` outside the scratch repo, or a missing/unparseable report)
  * returns `null`, so callers get a clear scan-failed signal without a stack
- * trace. The one throw is `resolveTomlConfig`'s `NomadFatal` for an unsafe
+ * trace. When the default time limit ran out, it warns, as `null` does not say so. The one throw is `resolveTomlConfig`'s `NomadFatal` for an unsafe
  * overlay, which carries the fix the user needs.
  *
  * @param filePath Path to the file to scan (a relative path resolves against the CWD).
@@ -384,6 +394,7 @@ export function scanFile(filePath: string, opts: ScanFileOptions = {}): Finding[
     const e = err as NodeJS.ErrnoException & { stderr?: Buffer; stdout?: Buffer };
     if (e.code === 'ENOENT') return null;
     const found = resolveScanFailure(reportPath, e, forwardStreams);
+    if (found === null) warnTimeout(err, filePath, opts);
     // Push-layout files only: what push would ask about, so Redact leaves allowed values alone.
     if (found === null || opts.stagedRel === undefined) return found;
     const scanned = textsFrom(() => readFileSync(join(String(reportDir), 'repo', rel)));

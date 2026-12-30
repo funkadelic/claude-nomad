@@ -22,6 +22,7 @@ import { failGlyph, green, okGlyph, red } from '../../render/color.ts';
 import { EXIT } from '../../core/exit-codes.ts';
 import { isGsdDropped } from './allowlist.ts';
 import { gitleaksInstallHint } from './checks.ts';
+import { ScanTimeout } from './gitleaks.run.ts';
 import {
   type Finding,
   buildSessionAwareFatal,
@@ -144,6 +145,17 @@ export function verdictScanError(text: string): LeakVerdict {
 }
 
 /**
+ * Verdict for a scan that ran out of time. Fails closed with `EXIT.LEAK_BLOCKED`, as for a scan
+ * without a report, in a preview through `process.exitCode`.
+ *
+ * @param isPreview - A preview is no leak, as nothing is about to be sent.
+ */
+export function verdictTimedOut(err: ScanTimeout, isPreview: boolean): LeakVerdict {
+  if (isPreview) process.exitCode = EXIT.LEAK_BLOCKED;
+  return { leak: !isPreview, verdictRow: failRow(err.row), recovery: err.message, findings: [] };
+}
+
+/**
  * Run the real-push staged gitleaks scan (the same `scanStagedTree(REPO_HOME,
  * true)` the push gate uses) and RETURN a structured `LeakVerdict` instead of
  * throwing. This lets `cmdPush` render the grouped tree with the ✗ Leak scan
@@ -176,6 +188,7 @@ export function scanPushVerdict(repo: string): LeakVerdict {
         findings: [],
       };
     }
+    if (err instanceof ScanTimeout) return verdictTimedOut(err, false);
     throw err;
   }
   if (findings === null) {

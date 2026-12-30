@@ -146,6 +146,8 @@ function applyThenRescan(
 ): LeakVerdict {
   const next = restageAndScan(scanVerdict, repoHome);
   if (next.leak) {
+    // The scan did not finish, and only the verdict says why.
+    if (next.findings.length === 0) throw leakBlockedFatal(next.recovery);
     const { bySession, other } = partitionFindings(next.findings);
     throw new NomadFatal(buildSessionAwareFatal(bySession, other), { code: EXIT.LEAK_BLOCKED });
   }

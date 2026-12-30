@@ -61,7 +61,13 @@ import {
   assertPlainProjectsRoot,
   selectionNeedsMirror,
 } from '../../sync/remap.selective.ts';
-import { type LeakVerdict, verdictFromFindings, verdictScanError } from './leak-verdict.ts';
+import {
+  type LeakVerdict,
+  verdictFromFindings,
+  verdictScanError,
+  verdictTimedOut,
+} from './leak-verdict.ts';
+import { ScanTimeout } from './gitleaks.run.ts';
 import { scanStagedTree } from './gitleaks.ts';
 import { skillsRoot } from '../../sync/skills-sync.ts';
 import { stageFiles } from '../../sync/synced-apply.ts';
@@ -322,7 +328,7 @@ function stageAll(tmpRoot: string, map: PathMap, opts: Partial<PreviewOpts>): nu
  * on a leak (`EXIT.LEAK_BLOCKED` 5, matching a real push) and on a scan
  * crash/error (`1`, a generic failure). A scan that throws maps to a ✗
  * scan-error row with `exitCode = 1`: ENOENT (gitleaks/git absent) keeps the
- * "not on PATH" wording, any other error (e.g. EACCES) surfaces its real
+ * "not on PATH" wording, one that ran out of time says so and exits `5`, any other error (e.g. EACCES) surfaces its real
  * message so the cause is not mislabeled. Nothing-to-scan maps to a neutral ℹ︎ row.
  *
  * Fails closed before any copy: an unsafe `logical` key (path separator or
@@ -359,6 +365,7 @@ export function previewPushLeaks(map: PathMap, opts: Partial<PreviewOpts> = {}):
     try {
       findings = scanStagedTree(tmpRoot);
     } catch (err) {
+      if (err instanceof ScanTimeout) return verdictTimedOut(err, true);
       if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
         return verdictScanError('scan error (git or gitleaks not on PATH)');
       }
