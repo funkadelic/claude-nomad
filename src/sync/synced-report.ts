@@ -153,7 +153,7 @@ export function reportUnchecked(folder: string, ts: string): void {
 }
 
 /**
- * Tell the user which `.planning` and root files a pull updated or removed here.
+ * Tell the user which project files, such as those in `.planning`, a pull updated or removed here.
  *
  * @param ts - The pull's backup timestamp. Absent for a dry run.
  */

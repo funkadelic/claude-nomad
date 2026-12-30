@@ -368,3 +368,33 @@ it('asks git about all files at once, and one by one only if a file cannot be re
   const bad = { abs: 'a\0b', repoPath: `${SKILLS}/x/a.md` };
   expect([...wereSynced(synced, [bad, files[0]], SKILLS)]).toEqual([files[0].abs]);
 });
+
+it('names .claude files that only another machine changed as such, in every preview too', async () => {
+  const path = join(claude, 'commands', 'c.md');
+  w.upstream({ [`${CLAUDE}/commands/c.md`]: '2\n', [`${SKILLS}/x/c.md`]: '2\n' });
+  const about = (): string[] => said.filter((line) => /did not edit|differs from/.test(line));
+  await pull({ dryRun: true });
+  expect(about()).toEqual([expect.stringContaining(`would update 1 file`)]);
+  expect(about()[0]).toContain(path);
+  await pull();
+  expect(about()).toEqual([expect.stringContaining(`updated 1 file`)]);
+  expect(about()[0]).toContain(path);
+  expect(readFileSync(path, 'utf8')).toBe('2\n');
+});
+
+it('takes no file for unedited when it cannot tell', async () => {
+  w.upstream({ [`${CLAUDE}/commands/c.md`]: '2\n' });
+  g(['pull', '-q', '--rebase'], w.repo);
+  const { readForPull } = await import('./synced-state.ts');
+  const { updatedFiles } = await import('./synced-unsent.ts');
+  const { claudeExtraRoot } = await import('./extras/core.ts');
+  const root = claudeExtraRoot('p', w.proj, { projects: {} });
+  const state = readForPull(w.repo);
+  expect(updatedFiles(root, state).map((r) => r.rel)).toEqual([join('commands', 'c.md')]);
+  expect(updatedFiles(root, { ...state, isFailed: true })).toEqual([]);
+  expect(updatedFiles({ ...root, local: join(tmp, 'none') }, state)).toEqual([]);
+  // A file above the folder in the sync repo stops the comparison.
+  rmSync(join(w.repo, 'shared', 'extras'), { recursive: true });
+  writeFileSync(join(w.repo, 'shared', 'extras'), '');
+  expect(updatedFiles(root, state)).toEqual([]);
+});
