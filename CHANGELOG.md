@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.71.4](https://github.com/funkadelic/claude-nomad/compare/v0.71.3...v0.71.4) (2026-12-30)
+
+
+### Fixed
+
+* **pull:** do not call .claude files edited that only another machine changed ([#886](https://github.com/funkadelic/claude-nomad/issues/886)) ([fd6aac7](https://github.com/funkadelic/claude-nomad/commit/fd6aac7d586399ac863979b7f7f5a4e108c2c590))
+* **push:** do not take Git commit ids for Sourcegraph tokens ([#885](https://github.com/funkadelic/claude-nomad/issues/885)) ([d59b862](https://github.com/funkadelic/claude-nomad/commit/d59b862caf09dfa05b444e26fd585676aae19a7c))
+* **push:** say when the secret scan ran out of time ([#888](https://github.com/funkadelic/claude-nomad/issues/888)) ([b7c6e44](https://github.com/funkadelic/claude-nomad/commit/b7c6e446292c36bac514daf28bf9a6ebc333447f))
+* **push:** scan commits made by hand before a push sends them ([#889](https://github.com/funkadelic/claude-nomad/issues/889)) ([db58300](https://github.com/funkadelic/claude-nomad/commit/db58300af48eda614fc521a8114e4dff9a64e57e))
+* **push:** scan only what a push would send in the dry run ([#887](https://github.com/funkadelic/claude-nomad/issues/887)) ([280f831](https://github.com/funkadelic/claude-nomad/commit/280f831fc13e07a8c0c2af50748a45f9c6ec8ff8))
+
+
+### Documentation
+
+* say which files nomad merges ([#883](https://github.com/funkadelic/claude-nomad/issues/883)) ([f64a45c](https://github.com/funkadelic/claude-nomad/commit/f64a45c8d5ff616561381c09e5fe778f54b152d3))
+
 ## [0.71.3](https://github.com/funkadelic/claude-nomad/compare/v0.71.2...v0.71.3) (2026-12-29)
 
 ### What's new
