@@ -9,10 +9,32 @@ when a file changed, or is gone, on one of them.
 
 ## Table of contents
 
+- [The short version](#the-short-version)
 - [The habit to follow](#the-habit-to-follow)
+- [Coming back to a machine after a long time](#coming-back-to-a-machine-after-a-long-time)
 - [How nomad decides](#how-nomad-decides)
 - [What push and pull do](#what-push-and-pull-do)
 - [What nomad does not name](#what-nomad-does-not-name)
+
+## The short version
+
+When two machines changed the same file, nomad merges it only if it is shared config. Of any other
+file, it keeps one whole version.
+
+| Files | Pull | Push |
+| ----- | ---- | ---- |
+| Shared config: `~/.claude/CLAUDE.md`, `commands/`, `rules/` and your own `sharedDirs` | Merges both. Stops if they changed the same lines. | The same on macOS, Linux and WSL2. On native Windows, sends yours. |
+| `.planning` files and the `CLAUDE.md` in a project | Keeps yours. | Sends yours. |
+| Sessions, memory notes, skills and a project's `.claude` | Takes the synced one and saves yours in the backup folder. | Sends yours. |
+
+So nomad merges the `CLAUDE.md` in `~/.claude/`, but not the one in a project. `nomad sync` is a pull and
+then a push, so it also sends the `.planning` files and the project `CLAUDE.md` that its pull kept. What a
+push replaces stays in the Git history of the sync repo.
+
+A later version is planned to merge project files too: `.planning`, a project's `CLAUDE.md` and its
+`.claude`. It will compare both versions with the last one they had in common (a three-way merge).
+
+[The full table](#what-push-and-pull-do) has the other cases, such as deleted files.
 
 ## The habit to follow
 
@@ -23,6 +45,28 @@ when a file changed, or is gone, on one of them.
 3. **If a pull fails, fix what the message names and pull again.** Until a pull finishes, some files
    here can be old. Push then [holds back files it is not sure about](/claude-nomad/commands/#skills-project-claude-and-shared-config),
    also where the table below says it sends or deletes them.
+
+## Coming back to a machine after a long time
+
+On a machine that last synced with a version before 0.71.0, or whose `~/.cache/claude-nomad` is gone,
+nomad cannot tell your edits in `.planning` and a project's `CLAUDE.md` from old copies. Pull then keeps
+every one that differs, and the next push or sync sends the old copies over the newer ones.
+
+If you want the synced versions, do this before anything else:
+
+1. Run `nomad update`.
+2. In each project, move `.planning` and `CLAUDE.md` out of the way. Move only the ones that
+   `path-map.json` lists under `extras` for that project, as a pull does not bring back the others. On
+   native Windows, use Git Bash.
+
+   ```bash
+   cd ~/my-project
+   mkdir -p ~/before-pull/my-project
+   mv .planning CLAUDE.md ~/before-pull/my-project/
+   ```
+
+3. Run `nomad pull`, not `nomad sync`.
+4. Copy back what only this machine had, such as private files or an edit you want to keep.
 
 ## How nomad decides
 
@@ -50,8 +94,8 @@ push replaces.
 | Project files: `.claude` | Same as skills. | Push sends yours and names it (2). Pull replaces yours and names it. | Same as skills. | Same as skills. |
 | Project files: `.planning` | Push leaves it alone. Pull takes it and names it. | Push sends yours and names it. Pull keeps yours. | Push does not delete it. Pull brings it back. | Nothing changes here (3). |
 | Project files: root `CLAUDE.md` | Same as `.planning`. | Same as `.planning`. | Same as `.planning`. | Nothing changes here. |
-| Shared folders on macOS, Linux and WSL2 | Push and pull both take it. | Push and pull stop (4). | Push deletes it. Other machines delete it when they pull or push. | Pull and push remove it. If you edited it, they stop (4). |
-| Shared folders on native Windows | Push leaves it alone. Pull takes it. | Push sends yours and names it. Pull stops (4). | Push deletes it. Other machines delete it when they pull. | Pull removes it. If you edited it, push sends yours and pull stops (4). |
+| Shared folders on macOS, Linux and WSL2 | Push and pull both take it. | Push and pull merge both, or stop (4). | Push deletes it. Other machines delete it when they pull or push. | Pull and push remove it. If you edited it, they stop (4). |
+| Shared folders on native Windows | Push leaves it alone. Pull takes it. | Push sends yours and names it. Pull merges both, or stops (4). | Push deletes it. Other machines delete it when they pull. | Pull removes it. If you edited it, push sends yours and pull stops (4). |
 
 Shared folders are `commands/`, `rules/` and your own `sharedDirs` in `~/.claude/`. The file
 `~/.claude/CLAUDE.md` works the same way, but you cannot delete it like this: the next pull brings it
@@ -64,7 +108,7 @@ back.
    [in the sync repo](/claude-nomad/how-it-works/#path-remapping) too. A pull then removes it, unless
    you edited it or a `.gitignore` in `.planning/` hides it here. It also stays if nomad was just
    installed on this machine: the next push then sends it again.
-4. This happens when both changed the same lines. Edits in different places of a file are combined.
+4. They stop when both changed the same lines. Edits in different places of a file are combined.
    Follow the message, or see
    [the steps in the FAQ](/claude-nomad/faq/#state-3-conflicted-autostash-pop).
 
