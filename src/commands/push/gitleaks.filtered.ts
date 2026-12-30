@@ -9,6 +9,7 @@ import { join } from 'node:path';
 
 import { GITLEAKS_SCAN_TIMEOUT_MS } from '../../core/config.ts';
 import { gitCaptureBuffer } from '../../core/utils.ts';
+import { ScanTimeout } from './gitleaks.run.ts';
 import type { Finding, ScanFn } from './gitleaks.scan.ts';
 import { repoExecOpts } from './gitleaks.stage.ts';
 
@@ -124,8 +125,8 @@ const findingKey = (f: Finding): string => {
  * working-tree file via `scan` (which stages with every transform off) and
  * merge the results into `staged`, dropping only findings the staged scan
  * already reported at the same position. All re-scans share one scan timeout.
- * Returns `null` when the listing or any per-file scan fails or the time runs
- * out, so the push gate fails closed. With `isLastPush` a file edited since the last push is left
+ * Returns `null` when the listing or any per-file scan fails, and throws `ScanTimeout` when the time
+ * runs out, so the push gate fails closed. With `isLastPush` a file edited since the last push is left
  * out, as that push did not scan its present content.
  */
 export function withFilteredFindings(
@@ -154,7 +155,7 @@ export function withFilteredFindings(
   const merged = [...staged];
   for (const rel of paths) {
     const timeoutMs = deadline - Date.now();
-    if (timeoutMs <= 0) return abort(`timed out before re-scanning ${rel}`);
+    if (timeoutMs <= 0) throw new ScanTimeout();
     let found: Finding[] | null;
     try {
       found = scan(join(repoDir, rel), {
@@ -167,6 +168,7 @@ export function withFilteredFindings(
     } catch (err) {
       return abort(`could not re-scan ${rel}: ${String((err as Error).message).split('\n')[0]}`);
     }
+    if (found === null && Date.now() >= deadline) throw new ScanTimeout();
     if (found === null) return abort(`could not re-scan ${rel}`);
     merged.push(...found.filter((f) => !stagedKeys.has(findingKey(f))));
   }

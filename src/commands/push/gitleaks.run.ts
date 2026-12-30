@@ -3,7 +3,27 @@
 import { execFileSync, type ExecFileSyncOptions } from 'node:child_process';
 import { closeSync, fstatSync, mkdirSync, openSync, readSync } from 'node:fs';
 
+import { GITLEAKS_SCAN_TIMEOUT_MS } from '../../core/config.ts';
+import { NomadFatal } from '../../core/utils.ts';
 import { removeScratch } from './gitleaks.stage.ts';
+
+/** A secret scan that ran out of time, so nobody knows whether there is a secret. */
+export class ScanTimeout extends NomadFatal {
+  /** Short form for a one-line verdict. */
+  readonly row: string;
+
+  constructor() {
+    const limit = `${GITLEAKS_SCAN_TIMEOUT_MS / 60_000} minutes`;
+    super(
+      `the secret scan was not done after ${limit}, so nomad stopped it. Not everything was checked, so there may be a secret. Nothing was sent. Try again when this machine is less busy`,
+    );
+    this.row = `scan stopped after ${limit}, before it was done`;
+  }
+}
+
+/** Whether a command was stopped because its time was up. */
+export const isTimeout = (err: unknown): boolean =>
+  (err as NodeJS.ErrnoException).code === 'ETIMEDOUT';
 
 /**
  * Env for the gitleaks process. gitleaks runs its own `git diff` and reports

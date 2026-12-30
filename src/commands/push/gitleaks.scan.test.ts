@@ -835,10 +835,10 @@ describe('scanStagedTree (mocked child_process, resolveTomlPath wiring)', () => 
     }
   });
 
-  it('returns null on a gitleaks timeout (hard scan failure, not a soft skip)', async () => {
+  it('throws ScanTimeout on a gitleaks timeout, and prints no raw error', async () => {
     // A timeout makes execFileSync throw ETIMEDOUT and leaves no parseable
-    // report, so the scan must report failure (null) the same as any other
-    // gitleaks execution error, never a clean (empty-findings) result.
+    // report, so the scan must fail, never give a clean (empty-findings) result.
+    const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
     vi.doMock('node:fs', async (importOriginal) => {
       const actual = await importOriginal<typeof fsModule>();
       return { ...actual, existsSync: vi.fn((p: unknown) => String(p).endsWith('package.json')) };
@@ -863,7 +863,10 @@ describe('scanStagedTree (mocked child_process, resolveTomlPath wiring)', () => 
       };
     });
     const { scanStagedTree } = await import('./gitleaks.scan.ts');
-    expect(scanStagedTree(testHome)).toBeNull();
+    expect(() => scanStagedTree(testHome, true)).toThrow(
+      /not done after 15 minutes.*Nothing was sent/,
+    );
+    expect(stderr).not.toHaveBeenCalled();
   });
 
   it('does NOT forward streams when crashing with default forwardStreams (omitted arg)', async () => {

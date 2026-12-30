@@ -308,7 +308,9 @@ export function cmdRedact(
     const mainRel = join(stagedDir, `${id}.jsonl`);
     const mainFindings = resolveRedactFindings(localPath, rawFindings, rule, scan, mainRel);
     if (mainFindings === null) {
-      fail(`gitleaks scan failed for session ${id} (are git and gitleaks installed?)`);
+      fail(
+        `gitleaks scan failed for session ${id} (check that git and gitleaks work, unless a message above says why)`,
+      );
       process.exitCode = EXIT.GENERIC_FAILURE;
       return;
     }
