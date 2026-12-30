@@ -159,3 +159,26 @@ paths = [
     '''^shared/(?:projects|extras|skills)/[^/]+/.*$''',
 ]
 condition = "AND"
+
+# The default rule takes each Git commit id for a token once "sourcegraph" is anywhere in the text.
+# Not a global block with `targetRules`, which gitleaks 8.30.1 drops when a user overlay extends this.
+# Regex, entropy and keywords repeat the default: gitleaks before 8.21 replaces the whole rule.
+[[rules]]
+id = "sourcegraph-access-token"
+regex = '''(?i)\b(\b(sgp_(?:[a-fA-F0-9]{16}|local)_[a-fA-F0-9]{40}|sgp_[a-fA-F0-9]{40}|[a-fA-F0-9]{40})\b)(?:[\x60'"\s;]|\\[nr]|$)'''
+entropy = 3
+keywords = ["sgp_", "sourcegraph"]
+
+[[rules.allowlists]]
+description = "claude-nomad: Git commit ids that the Sourcegraph rule takes for tokens"
+regexes = [
+    '''^[0-9a-f]{40}$''',
+]
+
+# A token in the older form is still found after the name of the header it is sent in.
+[[rules]]
+id = "nomad-authorization-hex-token"
+description = "Found 40 hex digits sent as a token in an Authorization header."
+regex = '''(?i)\bauthorization[\\"'\x60\s:=,]{1,10}(?:token|bearer)\s+([a-f0-9]{40})\b'''
+entropy = 3
+keywords = ["authorization"]
