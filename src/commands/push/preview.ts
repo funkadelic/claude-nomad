@@ -69,6 +69,7 @@ import {
 } from './leak-verdict.ts';
 import { ScanTimeout } from './gitleaks.run.ts';
 import { scanStagedTree } from './gitleaks.ts';
+import { addBase } from './preview-base.ts';
 import { skillsRoot } from '../../sync/skills-sync.ts';
 import { stageFiles } from '../../sync/synced-apply.ts';
 import { hasRealFolder, type SyncedRoot } from '../../sync/synced-roots.ts';
@@ -310,6 +311,8 @@ function stageAll(tmpRoot: string, map: PathMap, opts: Partial<PreviewOpts>): nu
  * (`shared/extras/<logical>/<dirname>`), non-gsd user skills
  * (`shared/skills/<name>/...`), and on native Windows the shared files and folders.
  *
+ * Only text that is not in the sync repo yet is scanned, as in a push (`addBase`).
+ *
  * Skills, `.claude` files and shared files are staged from the same plan the real push carries
  * out, so the scan covers the files that push would send and no others.
  * The preview stages into the throwaway tree only; `REPO_HOME/shared/skills` is
@@ -361,6 +364,7 @@ export function previewPushLeaks(map: PathMap, opts: Partial<PreviewOpts> = {}):
     if (staged === 0) {
       return { leak: false, verdictRow: NOTHING_TO_SCAN_ROW, recovery: null, findings: [] };
     }
+    addBase(repoHome(), tmpRoot);
     let findings: ReturnType<typeof scanStagedTree>;
     try {
       findings = scanStagedTree(tmpRoot);

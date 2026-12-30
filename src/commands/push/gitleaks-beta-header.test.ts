@@ -423,7 +423,9 @@ describe.skipIf(!hasGitleaks)(
     });
 
     it('finds a keyword-gated secret whose keyword is far away in a large transcript', () => {
-      const hex = createHash('sha256').update('nomad-chunk-regression').digest('hex').slice(0, 40);
+      // Capitals, as the bundled config takes 40 lowercase digits for a commit id.
+      const digest = createHash('sha256').update('nomad-chunk-regression').digest('hex');
+      const hex = digest.slice(0, 40).toUpperCase();
       const filler = '{"type":"text","text":"' + 'lorem ipsum dolor sit amet '.repeat(30) + '"}';
       const lines = Array.from({ length: 45 }, () => filler);
       lines.push('{"text":"commit `' + hex + '` landed"}');
