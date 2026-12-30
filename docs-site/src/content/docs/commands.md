@@ -603,7 +603,8 @@ nomad first ran here is not on the list, so it is sent like any other file.
   sends what you have now.
 - **Nothing new to commit, but commits are waiting:** review them with `git log "@{u}.."` in the
   sync repo, send them with `git push`, then run `nomad push` once more so nomad records what was
-  sent. Do review them: nomad has not scanned commits you made by hand.
+  sent. Nomad scans these commits for secrets first, and stops if it
+  [finds one](/claude-nomad/recovery/#recovery-flow-a-secret-in-a-commit-that-was-not-sent).
 - **Git does not keep track of the remote branch:** push, pull, sync and diff stop before they
   change any of your files. Run the commands in the message, then try again. The
   [FAQ](/claude-nomad/faq/#nomad-says-git-does-not-keep-track-of-the-remote-branch-what-do-i-do)
@@ -940,7 +941,7 @@ branch on `$?` without parsing stderr text.
 | 1    | Generic failure  | Unclassified failure; the default for any error not covered below.                                                                                                         |
 | 2    | Usage            | Bad argv: an unknown subcommand, an unknown flag, or a malformed flag value.                                                                                               |
 | 4    | Conflict         | The sync repo is wedged (e.g. an unresolved rebase) and needs manual git resolution.                                                                                       |
-| 5    | Leak blocked     | gitleaks confirmed a secret in the staged tree and the push was aborted.                                                                                                   |
+| 5    | Leak blocked     | gitleaks found a secret in what push would send, and the push was aborted.                                                                                                 |
 | 6    | Settings blocked | Pull (or the pull half of `nomad sync`) found settings on this machine that are not in the sync repo, so it did not write your settings file.                              |
 | 130  | Interrupted      | You pressed Ctrl+C at an interactive prompt, so nomad stopped without finishing.                                                                                           |
 

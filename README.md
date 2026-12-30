@@ -393,7 +393,7 @@ branch on `$?` without parsing stderr text.
 | 1    | Generic failure  | Unclassified failure; the default for any error not covered below.                                                                            |
 | 2    | Usage            | Bad argv: an unknown subcommand, an unknown flag, or a malformed flag value.                                                                  |
 | 4    | Conflict         | The sync repo is wedged (e.g. an unresolved rebase) and needs manual git resolution.                                                          |
-| 5    | Leak blocked     | gitleaks confirmed a secret in the staged tree and the push was aborted.                                                                      |
+| 5    | Leak blocked     | gitleaks found a secret in what push would send, and the push was aborted.                                                                    |
 | 6    | Settings blocked | Pull (or the pull half of `nomad sync`) found settings on this machine that are not in the sync repo, so it did not write your settings file. |
 | 130  | Interrupted      | You pressed Ctrl+C at an interactive prompt, so nomad stopped without finishing.                                                              |
 

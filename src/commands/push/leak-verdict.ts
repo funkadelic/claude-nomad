@@ -156,6 +156,22 @@ export function verdictTimedOut(err: ScanTimeout, isPreview: boolean): LeakVerdi
 }
 
 /**
+ * Add to the verdict of a preview why the commits that were not sent yet would stop the push. Sets
+ * `process.exitCode` to `EXIT.LEAK_BLOCKED`, as the real push does.
+ *
+ * @param reason - What `unsentLeak` returned.
+ */
+export function withUnsentLeak(verdict: LeakVerdict, reason: string | null): LeakVerdict {
+  if (reason === null) return verdict;
+  process.exitCode = EXIT.LEAK_BLOCKED;
+  const verdictRow = verdict.leak
+    ? verdict.verdictRow
+    : failRow('commits that were not sent yet would stop the push');
+  const recovery = [verdict.recovery, reason].filter((text) => text !== null).join('\n\n');
+  return { ...verdict, verdictRow, recovery };
+}
+
+/**
  * Run the real-push staged gitleaks scan (the same `scanStagedTree(REPO_HOME,
  * true)` the push gate uses) and RETURN a structured `LeakVerdict` instead of
  * throwing. This lets `cmdPush` render the grouped tree with the ✗ Leak scan

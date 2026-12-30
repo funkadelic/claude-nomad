@@ -93,6 +93,7 @@ export function teardownPushEnv(env: PushEnv): void {
   vi.doUnmock('./checks.ts');
   vi.doUnmock('./gitleaks.ts');
   vi.doUnmock('./leak-verdict.ts');
+  vi.doUnmock('./gitleaks.unsent.ts');
   vi.doUnmock('./preview.ts');
   vi.doUnmock('./manifest.ts');
   vi.doUnmock('./global-config.ts');

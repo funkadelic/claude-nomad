@@ -14,7 +14,8 @@ import {
 } from './sections.ts';
 import { type DoctorSection, renderTree } from '../../render/output-tree.ts';
 import { collectGlobalConfigChanges } from './global-config.ts';
-import { scanPushVerdict } from './leak-verdict.ts';
+import { previewUnsentLeak, unsentLeak } from './gitleaks.unsent.ts';
+import { scanPushVerdict, withUnsentLeak } from './leak-verdict.ts';
 import { previewPushLeaks, type PreviewOpts } from './preview.ts';
 import { readPushStatus, stageAll } from '../held-files.ts';
 import { attempt, notingStaged } from '../save-staged.ts';
@@ -158,6 +159,9 @@ async function sendStaged(
   // Collect staged shared-config changes AFTER staging so the index reflects
   // the full staged tree. Assigned onto st so renderPushTree sees the section.
   st.globalConfig = collectGlobalConfigChanges(repo, HOST, { staged: true, map });
+  // `git push` sends every commit that is ahead, also those made by hand. Before any question.
+  const unsent = withSpinner('Checking commits that were not sent', () => unsentLeak(repo));
+  if (unsent !== null) throw leakBlockedFatal(unsent);
   let verdict = withSpinner('Scanning for secrets', () => scanPushVerdict(repo));
   const hadLeak = verdict.leak;
   if (verdict.leak) {
@@ -299,7 +303,9 @@ export function runDryRunPreview(
     renderNoScanTree(st, { noMapHint: true });
     return;
   }
-  const verdict = withSpinner('Scanning for secrets', () => previewPushLeaks(map, opts));
+  const verdict = withSpinner('Scanning for secrets', () =>
+    withUnsentLeak(previewPushLeaks(map, opts), previewUnsentLeak(repo)),
+  );
   renderPushTree(st, verdict);
   if (verdict.recovery !== null) fail(verdict.recovery);
 }

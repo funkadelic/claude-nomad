@@ -77,6 +77,8 @@ export type Finding = {
   Entropy?: number;
   /** Tags of the rule, and for an encoded secret `decoded:<encoding>` and `decode-depth:<n>`. */
   Tags?: readonly string[];
+  /** The commit a scan of the history found it in. */
+  Commit?: string;
   /** Hash of the lines the finding is on, added by nomad (`allow-entries.ts`). Absent when they could not be read. */
   TextHash?: string;
 };
@@ -120,6 +122,7 @@ export function toFinding(entry: unknown): Finding | null {
     Secret: typeof e.Secret === 'string' ? e.Secret : undefined,
     Entropy: Number.isFinite(e.Entropy) ? (e.Entropy as number) : undefined,
     Tags: Array.isArray(e.Tags) ? e.Tags.map(str) : undefined,
+    Commit: str(e.Commit) || undefined,
   };
 }
 
@@ -243,18 +246,31 @@ export function scanStagedTree(
 const syncedHead = (): TextsOf => textsInGit(repoHome(), 'HEAD');
 
 /** The `gitleaks protect --staged` scan of the index in `repoDir`, as described on `scanStagedTree`. */
-function scanStagedIndex(
+const scanStagedIndex = (
   repoDir: string,
   forwardStreams: boolean,
   isLastPush: boolean,
+): Finding[] | null =>
+  scanWith(repoDir, ['protect', '--staged'], forwardStreams, isLastPush ? undefined : stageForScan);
+
+/**
+ * Run one gitleaks scan of the git repo `repoDir`, as described on `scanStagedTree`.
+ *
+ * @param command - The gitleaks command, which says what to scan.
+ * @param stage - Stages what to scan, in a repo that is made if there is none.
+ */
+export function scanWith(
+  repoDir: string,
+  command: string[],
+  forwardStreams: boolean,
+  stage?: typeof stageForScan,
 ): Finding[] | null {
   const cacheDir = join(homedir(), '.cache', 'claude-nomad');
   mkdirSync(cacheDir, { recursive: true });
   const reportPath = join(cacheDir, `gitleaks-${nowTimestamp()}-${process.pid}.json`);
   const { path: toml, tempPath } = resolveTomlConfig();
   const args: string[] = [
-    'protect',
-    '--staged',
+    ...command,
     '--redact',
     // No `-v`: the report file carries every finding, and verbose stdout past
     // the 1 MB `execFileSync` buffer kills gitleaks before it writes the report.
@@ -265,9 +281,9 @@ function scanStagedIndex(
   const opts = repoExecOpts(repoDir);
   let restore = (): void => undefined;
   try {
-    if (!isLastPush) execFileSync('git', ['init', '-q'], opts);
+    if (stage !== undefined) execFileSync('git', ['init', '-q'], opts);
     restore = forceTextDiff(opts);
-    if (!isLastPush) stageForScan(opts);
+    stage?.(opts);
     const gitDir = String(execFileSync('git', ['rev-parse', '--absolute-git-dir'], opts)).trim();
     const timed = { ...opts, timeout: GITLEAKS_SCAN_TIMEOUT_MS };
     const errLog = runOnIndex(args, timed, gitDir, reportPath);

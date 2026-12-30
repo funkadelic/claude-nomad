@@ -17,6 +17,8 @@ import { buildNoScanSections, type PushState, renderNoScanTree } from './section
 import { reportSettingsAheadDrift, stripGsdHooksFromBase } from './settings.ts';
 import { guardGitlinks, guardResolutionModeConflicts } from './guards.ts';
 import { commitAndPush, runDryRunPreview } from './steps.ts';
+import { unsentLeak } from './gitleaks.unsent.ts';
+import { leakBlockedFatal } from './recovery/recovery.ts';
 import type { DoctorSection } from '../../render/output-tree.ts';
 import { forgetMissingSessions } from '../../sync/forget-missing.ts';
 import { remapExtrasPush } from '../../sync/extras/extras.ts';
@@ -102,12 +104,23 @@ function aheadOfUpstream(repo: string): boolean {
 }
 
 /**
+ * Whether there are commits that were not sent, as {@link aheadOfUpstream}. Throws when one has a
+ * secret: nothing is sent here, but nomad then says to send them with git, which scans nothing.
+ */
+function isUnsentClean(repo: string): boolean {
+  if (!aheadOfUpstream(repo)) return false;
+  const reason = unsentLeak(repo);
+  if (reason !== null) throw leakBlockedFatal(reason);
+  return true;
+}
+
+/**
  * Warn a standalone push that found nothing new but sits on commits an earlier, failed
- * push never sent. Not sent here: a hand-made commit never went through the leak scan.
+ * push never sent, or that were made by hand. Not sent here.
  * @param repo - Resolved repo root path for the ahead-of-upstream probe.
  */
 function warnIfUnsent(repo: string): void {
-  if (!aheadOfUpstream(repo)) return;
+  if (!isUnsentClean(repo)) return;
   const git = `git -C ${shQuotePrintable(repo)}`;
   warn(
     `the sync repo has commits an earlier push did not send; review them with \`${git} log "@{u}.."\`, then send them with \`${git} push\` and run \`nomad push\` again so nomad records what was sent`,
@@ -136,7 +149,7 @@ function emptyStatusResult(st: PushState, compose: boolean, repo: string): PushC
     return {
       tag: 'nothing',
       sections: buildNoScanSections(st),
-      aheadOfOrigin: aheadOfUpstream(repo),
+      aheadOfOrigin: isUnsentClean(repo),
       globalConfigCount: st.globalConfig.length,
       collisions: st.remap.collisions,
     };
@@ -182,7 +195,7 @@ function toPushCoreResult(
     return {
       tag: 'nothing',
       sections,
-      aheadOfOrigin: aheadOfUpstream(repo),
+      aheadOfOrigin: isUnsentClean(repo),
       globalConfigCount,
       collisions,
     };
@@ -212,7 +225,7 @@ function toPushCoreResult(
  *   5. `findGitlinks` walk of `shared/` (refuse to push nested .git entries)
  *   6. allow-list enforcement on the resulting `git status` (runtime
  *      `shared/extras/<logical>/` prefix per declared logical added)
- *   7. `stageAll` (all but held files) -> `scanPushVerdict` on staged tree -> `git commit` -> `git push`
+ *   7. `stageAll` (all but held files) -> `unsentLeak` on commits not sent yet -> `scanPushVerdict` on staged tree -> `git commit` -> `git push`
  *
  * Assumes the caller already holds the process-wide lock: this function never
  * acquires or releases the lock itself, so it can run standalone (wrapped by
