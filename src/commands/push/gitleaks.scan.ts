@@ -33,7 +33,7 @@ import {
 } from './gitleaks.stage.ts';
 import { escapeUnsafe } from '../../core/escape-unsafe.ts';
 import { nowTimestamp } from '../../core/utils.fs.ts';
-import { warn } from '../../core/utils.ts';
+import { gitCaptureRaw, warn } from '../../core/utils.ts';
 
 /**
  * Subset of gitleaks 8.x JSON report fields the parser consumes. The
@@ -281,7 +281,7 @@ export function scanWith(
   const opts = repoExecOpts(repoDir);
   let restore = (): void => undefined;
   try {
-    if (stage !== undefined) execFileSync('git', ['init', '-q'], opts);
+    if (stage !== undefined) gitCaptureRaw(['init', '-q'], repoDir, opts.env);
     restore = forceTextDiff(opts);
     stage?.(opts);
     const gitDir = String(execFileSync('git', ['rev-parse', '--absolute-git-dir'], opts)).trim();
