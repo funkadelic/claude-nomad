@@ -6,12 +6,37 @@ import { attempt, wereSynced } from './extras/replaced.ts';
 import { obstruction } from './remap.selective.ts';
 import { contentOf, isCache, isChangedHere, type SyncedRow } from './synced-decide.ts';
 import { planFiles } from './synced-files.ts';
-import { reportRemovals, reportReplaced, reportUnchecked } from './synced-report.ts';
+import {
+  reportFromOthers,
+  reportRemovals,
+  reportReplaced,
+  reportUnchecked,
+} from './synced-report.ts';
 import { hasRealFolder, type SyncedRoot } from './synced-roots.ts';
 import { idsOnDisk, type SyncedState } from './synced-state.ts';
 
-/** Changes never sent: the changed files of each skill the pull removes, and all other files. */
-type Unsent = { skills: string[][]; files: SyncedRow[] };
+/**
+ * Changes never sent (the changed files of each skill the pull removes, and all other files), and the
+ * files only another machine changed.
+ */
+type Unsent = { skills: string[][]; files: SyncedRow[]; updated: SyncedRow[] };
+
+/**
+ * Whether the file is here as last synced, and the sync repo has another version of it. Where the
+ * record has a version of this machine alone, that text was never synced.
+ */
+const isUpdate = (r: SyncedRow): boolean =>
+  r.ids.length > 0 &&
+  contentOf(r.mine) === contentOf(r.base) &&
+  r.theirs !== undefined &&
+  !r.ids.includes(r.theirs) &&
+  !isChangedHere(r);
+
+/** The files of one folder that only another machine changed. None when that cannot be told. */
+export function updatedFiles(root: SyncedRoot, state: SyncedState): SyncedRow[] {
+  if (state.isFailed || !hasRealFolder(root)) return [];
+  return attempt(() => planFiles(root, state, true).rows.filter(isUpdate), []);
+}
 
 /**
  * The recorded blobs of `rows`, by repo path. Goes by the local path, as the record has another repo
@@ -30,7 +55,7 @@ function recordedBlobs(state: SyncedState, rows: SyncedRow[]): [string, string][
 /** Find what a pull may change, or `undefined` when that cannot be told. Never throws. */
 export function findUnsent(root: SyncedRoot, state: SyncedState): Unsent | undefined {
   return attempt((): Unsent | undefined => {
-    if (!hasRealFolder(root)) return { skills: [], files: [] };
+    if (!hasRealFolder(root)) return { skills: [], files: [], updated: [] };
     if (state.isFailed) return undefined;
     const { rows, resent, added, dropped, ignored, linked } = planFiles(root, state, true);
     const skills = [...resent, ...added, ...dropped];
@@ -47,6 +72,7 @@ export function findUnsent(root: SyncedRoot, state: SyncedState): Unsent | undef
     return {
       skills: skills.map((files) => files.map((rel) => join(root.local, rel))),
       files: changed.filter((r) => !old.has(r.abs)),
+      updated: rows.filter(isUpdate),
     };
   }, undefined);
 }
@@ -64,7 +90,7 @@ function isLost(root: SyncedRoot, state: SyncedState, r: SyncedRow): boolean | u
 function reportLost(
   root: SyncedRoot,
   state: SyncedState,
-  { skills, files }: Unsent,
+  { skills, files, updated }: Unsent,
   ts: string,
 ): void {
   const lost = files.map((r) => isLost(root, state, r));
@@ -74,6 +100,14 @@ function reportLost(
     ts,
   );
   if (lost.includes(undefined)) reportUnchecked(root.local, ts);
+  // Only for a project's `.claude`: a pull does not report such files in a skill.
+  if (root.skills !== 'skills') return;
+  const done = updated.filter((r) => isLost(root, state, r));
+  reportFromOthers(
+    done.map((r) => r.abs),
+    [],
+    ts,
+  );
 }
 
 /**

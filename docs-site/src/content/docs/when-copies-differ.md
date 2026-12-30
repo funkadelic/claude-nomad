@@ -135,14 +135,17 @@ skill or a project's `.claude` that it replaced or removed, if you changed or ad
 never sent that version. For each whole skill it removes with such changes, it names one of the
 changed files. If it cannot check a folder for such changes, it says so and gives the backup folder.
 
-Pull also lists every `.claude` file whose content differs from the sync repo before it replaces it,
-if it is still a file there. If you pushed before you pulled, and another machine deleted a whole
-skill or everything in a project's `.claude`, it names the files it removes. Apart from that, it says
-nothing when it:
+Pull also names every `.claude` file whose content differs from the sync repo and that it replaces,
+if it is still a file there. It lists separately the files that only another machine changed: the
+first ten by name, and how many more there are. If there is no record of the last sync, it cannot
+tell, and lists them all as different. If you pushed before you pulled, and another machine deleted
+a whole skill or everything in a project's `.claude`, it names the files it removes. Apart from
+that, it says nothing when it:
 
 - replaces a session or a memory note
-- replaces or removes a file in a skill or a project's `.claude` that you did not change, or whose
-  content was synced before
+- replaces a file in a skill that you did not change, or whose content was synced before
+- removes a file from a skill or a project's `.claude` that you did not change, or whose content was
+  synced before
 - replaces or removes a file in a skill or a project's `.claude` that is in `__pycache__`
 - removes a file that is not in the sync repo and that a Git ignore rule outside your skills folder
   or the project's `.claude` hides

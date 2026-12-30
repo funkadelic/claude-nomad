@@ -26,7 +26,9 @@ import { pullRoot, repoPathOf } from '../synced-roots.ts';
 import { readForPull, type SyncedState } from '../synced-state.ts';
 import { cutFiles } from '../synced-unfinished.ts';
 import { finderOf, keptPlanning } from './planning-private.ts';
-import { isGone, pullable, reportUntouched, untouchedFiles, type Untouched } from './untouched.ts';
+import { updatedFiles } from '../synced-unsent.ts';
+import type { Pair } from './replaced.ts';
+import { isGone, pullable, reportUntouched, untouchedFiles } from './untouched.ts';
 import { encodePath } from '../../core/utils.json.ts';
 
 // Re-export `copyExtras` so import sites that pull it from this module's public
@@ -81,6 +83,24 @@ function divergingFor(
   return [];
 }
 
+/** The files of one extra that a pull changes although nobody edited them here. */
+function comingFor(
+  t: ExtrasTarget,
+  map: PathMap,
+  synced: SyncedState,
+  differing: string[],
+): Pair[] {
+  const isDiffering = (p: { rel: string }): boolean => differing.includes(p.rel);
+  if (!isClaudeExtraName(t.dirname)) {
+    return pullable(synced, untouchedFiles(synced, t)).filter((p) => isGone(p) || isDiffering(p));
+  }
+  if (differing.length === 0) return [];
+  const isKept = keptHere(t, map, synced);
+  return updatedFiles(claudeExtraRoot(t.logical, t.localRoot, map), synced)
+    .filter((r) => isDiffering(r) && !isKept(r.rel))
+    .map((r) => ({ ...r, theirs: String(r.theirs), isBelowLink: false }));
+}
+
 /**
  * What a pull does with the files of one extra: it takes the `coming` ones and replaces the `cut` ones,
  * and `modified` differ too.
@@ -90,15 +110,14 @@ function compareExtra(
   map: PathMap,
   synced: SyncedState,
   dryRun: boolean,
-): { coming: Untouched[]; cut: string[]; modified: string[] } {
+): { coming: Pair[]; cut: string[]; modified: string[] } {
   const local = join(t.localRoot, t.dirname);
   const repoEntry = join(repoHome(), 'shared', 'extras', t.logical, t.dirname);
   if (!existsSync(local)) return { coming: [], cut: [], modified: [] };
   const differing = existsSync(repoEntry)
     ? divergingFor(local, repoEntry, t.logical, t.dirname, dryRun)
     : [];
-  const untouched = pullable(synced, untouchedFiles(synced, t));
-  const coming = untouched.filter((p) => isGone(p) || differing.includes(p.rel));
+  const coming = comingFor(t, map, synced, differing);
   const taken = new Set(coming.map((p) => p.rel));
   const isKept = keptHere(t, map, synced);
   const others = withoutPrivate(t, differing, synced).filter(
