@@ -74,6 +74,8 @@ function mockCommitDeps(opts: {
   /** Live staged status, read on every call; replaces `statusLine`. */
   statusFn?: () => string;
   verdict?: TestVerdict;
+  /** Why the commits that were not sent yet must not go out. */
+  unsent?: string;
   resolveSpy?: ReturnType<typeof vi.fn>;
   gitOrFatalSpy?: ReturnType<typeof vi.fn>;
   sizeGateSpy?: ReturnType<typeof vi.fn>;
@@ -102,6 +104,10 @@ function mockCommitDeps(opts: {
     const actual = await importOriginal<typeof leakVerdictModule>();
     return { ...actual, scanPushVerdict: vi.fn(() => opts.verdict ?? CLEAN_VERDICT) };
   });
+  vi.doMock('./gitleaks.unsent.ts', () => ({
+    unsentLeak: () => opts.unsent ?? null,
+    previewUnsentLeak: () => opts.unsent ?? null,
+  }));
   vi.doMock('./size-gate.ts', () => ({ assertStagedUnderCap: opts.sizeGateSpy ?? vi.fn() }));
   if (opts.resolveSpy !== undefined) {
     vi.doMock('./recovery/recovery.ts', async (importOriginal) => {
@@ -587,7 +593,7 @@ describe('commitAndPush render flag', () => {
  */
 function mockPipeline(
   statusLine: string,
-  opts: { revListCount?: string; revListFails?: boolean } = {},
+  opts: { revListCount?: string; revListFails?: boolean; unsent?: string } = {},
 ): void {
   vi.doMock('./checks.ts', async (importOriginal) => {
     const actual = await importOriginal<typeof pushChecksModule>();
@@ -630,6 +636,10 @@ function mockPipeline(
     const actual = await importOriginal<typeof leakVerdictModule>();
     return { ...actual, scanPushVerdict: vi.fn(() => CLEAN_VERDICT) };
   });
+  vi.doMock('./gitleaks.unsent.ts', () => ({
+    unsentLeak: () => opts.unsent ?? null,
+    previewUnsentLeak: () => opts.unsent ?? null,
+  }));
   vi.doMock('node:child_process', async (importOriginal) => {
     const actual = await importOriginal<typeof childProcessModule>();
     return {
@@ -719,6 +729,17 @@ describe('runPushCore compose mode', () => {
       expect(errOutput(env)).toMatch(
         /`git -C '[^']+' log "@\{u\}\.\."`, then send them with `git -C '[^']+' push` and run `nomad push` again/,
       );
+    },
+  );
+
+  it.each([false, true])(
+    'stops on a secret in a commit that waits, and does not say to send it (compose: %s)',
+    async (compose) => {
+      mockPipeline('', { revListCount: '1\n', unsent: 'a secret by hand' });
+      const { runPushCore } = await import('./push.ts');
+      const stopped = { message: 'a secret by hand', code: EXIT.LEAK_BLOCKED };
+      await expect(runPushCore({ compose })).rejects.toMatchObject(stopped);
+      expect(errOutput(env)).not.toContain('then send them with');
     },
   );
 
@@ -900,6 +921,26 @@ describe('commitAndPush size gate', () => {
     const gitCalls = gitOrFatalSpy.mock.calls.map((c) => (c[0] as string[])[0]);
     expect(gitCalls).not.toContain('commit');
     expect(gitCalls).not.toContain('push');
+    expect(writeManifestSpy).not.toHaveBeenCalled();
+  });
+
+  it('sends nothing, and asks nothing, when a commit that was not sent has a secret', async () => {
+    const gitOrFatalSpy = vi.fn();
+    const resolveSpy = vi.fn();
+    const writeManifestSpy = vi.fn();
+    const err = await run({
+      statusLine: 'M  shared/CLAUDE.md\0',
+      unsent: 'a secret by hand',
+      writeManifestSpy,
+      verdict: { leak: true, verdictRow: 'leak', recovery: 'body', findings: [] },
+      gitOrFatalSpy,
+      resolveSpy,
+    });
+    expect(err).toMatchObject({ message: 'a secret by hand', code: EXIT.LEAK_BLOCKED });
+    const gitCalls = gitOrFatalSpy.mock.calls.map((c) => (c[0] as string[])[0]);
+    expect(gitCalls).not.toContain('commit');
+    expect(gitCalls).not.toContain('push');
+    expect(resolveSpy).not.toHaveBeenCalled();
     expect(writeManifestSpy).not.toHaveBeenCalled();
   });
 

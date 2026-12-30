@@ -30,6 +30,14 @@ describe('cmdPush Phase 3 push-boundary safety', () => {
     env = makePushEnv();
   });
 
+  // The sandbox is no git repo, so there are no commits to scan.
+  beforeEach(() => {
+    vi.doMock('./gitleaks.unsent.ts', () => ({
+      unsentLeak: () => null,
+      previewUnsentLeak: () => null,
+    }));
+  });
+
   afterEach(() => {
     teardownPushEnv(env);
   });

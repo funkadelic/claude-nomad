@@ -264,3 +264,34 @@ describe('push-leak-verdict: scanPushVerdict (real-push scan path)', () => {
     expect(errSpy).toBeDefined();
   });
 });
+
+describe('withUnsentLeak', () => {
+  const exitCode = process.exitCode;
+  afterEach(() => {
+    process.exitCode = exitCode;
+  });
+  const clean = { leak: false, verdictRow: 'no leaks', recovery: null, findings: [] };
+
+  it('leaves the verdict as it is without a reason', async () => {
+    const { withUnsentLeak } = await import('./leak-verdict.ts');
+    expect(withUnsentLeak(clean, null)).toBe(clean);
+    expect(process.exitCode).toBe(exitCode);
+  });
+
+  it('never leaves a clean row above the reason, and exits as for a leak', async () => {
+    const { withUnsentLeak } = await import('./leak-verdict.ts');
+    const verdict = withUnsentLeak(clean, 'by hand');
+    expect(verdict.verdictRow).toContain('commits that were not sent yet would stop the push');
+    expect(verdict.recovery).toBe('by hand');
+    expect(process.exitCode).toBe(EXIT.LEAK_BLOCKED);
+  });
+
+  it('keeps what the preview found', async () => {
+    const { withUnsentLeak } = await import('./leak-verdict.ts');
+    const found = { leak: true, verdictRow: 'leak', recovery: 'body', findings: [] };
+    expect(withUnsentLeak(found, 'by hand')).toMatchObject({
+      verdictRow: 'leak',
+      recovery: 'body\n\nby hand',
+    });
+  });
+});

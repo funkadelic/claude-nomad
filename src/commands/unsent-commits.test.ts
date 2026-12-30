@@ -126,4 +126,42 @@ program = ${JSON.stringify(signer)}
     expect(said).toHaveLength(1);
     expect(said[0]).toContain(`${verb} the text of 1 file that should stay private: ${PRIVATE}. `);
   });
+
+  it('are taken back without undoing what another machine sent during the scan', async () => {
+    commit('shared/a.md', OWN);
+    vi.doMock('./push/gitleaks.unsent.ts', () => ({
+      unsentLeak: () => {
+        w.upstream({ 'shared/theirs.md': 'x\n' });
+        g(['fetch', '-q'], w.repo);
+        return 'a secret';
+      },
+    }));
+    vi.resetModules();
+    try {
+      await run();
+    } finally {
+      vi.doUnmock('./push/gitleaks.unsent.ts');
+    }
+    expect(unsent()).toBe('');
+    expect(gitOut(['diff', '--cached', '--name-status'], w.repo)).toBe('A\tshared/a.md');
+  });
+
+  it('are taken back when their scan finds something, but not commits made by hand', async () => {
+    vi.doMock('./push/gitleaks.unsent.ts', () => ({ unsentLeak: () => 'a secret' }));
+    vi.resetModules();
+    try {
+      commit('shared/a.md', OWN);
+      await run(true);
+      expect(unsent()).toBe(OWN);
+      await run();
+      expect(unsent()).toBe('');
+      expect(gitOut(['diff', '--cached', '--name-only'], w.repo)).toBe('shared/a.md');
+      commit('shared/b.md', 'by hand');
+      await run();
+      expect(unsent()).toBe('by hand');
+      expect(said).toEqual([]);
+    } finally {
+      vi.doUnmock('./push/gitleaks.unsent.ts');
+    }
+  });
 });

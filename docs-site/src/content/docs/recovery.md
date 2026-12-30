@@ -13,6 +13,7 @@ description: Pruning backups, dropping sessions, redacting secrets, and managing
 - [Recovery flow: a secret in a memory note](#recovery-flow-a-secret-in-a-memory-note)
 - [Recovery flow: a secret in a synced skill](#recovery-flow-a-secret-in-a-synced-skill)
 - [Recovery flow: a secret in a project file](#recovery-flow-a-secret-in-a-project-file)
+- [Recovery flow: a secret in a commit that was not sent](#recovery-flow-a-secret-in-a-commit-that-was-not-sent)
 - [Recovery flow: an unpushed commit holds a file over 100 MiB](#recovery-flow-an-unpushed-commit-holds-a-file-over-100-mib)
 - [.gitleaks.toml allowlist policy](#gitleakstoml-allowlist-policy)
 
@@ -312,6 +313,25 @@ history. Nomad does not change that.
 For some files the menu does not offer Redact. It then says why and which file to edit. This happens
 for settings (`hosts/*.json`, `shared/settings.base.json`), `path-map.json`, shared files such as
 `shared/CLAUDE.md`, and files that are missing on this machine, read-only or reached through a link.
+
+## Recovery flow: a secret in a commit that was not sent
+
+`nomad push` sends every commit on the current branch of the sync repo that is not on the remote
+yet, also one you made by hand. It scans each of them first, also when there is nothing else to send
+and it only tells you to send them yourself. If one has a secret, push stops, sends nothing, and
+names the file, the line and the commit. That includes a secret that a later commit takes out again,
+because it would still be in the Git history, and a secret in a commit message. `nomad push
+--dry-run` does the same check. Before the first push to an empty remote, push does not scan commits
+you made by hand. It stops and tells you to review them.
+
+`--redact-all` and `--allow-all` do not help here. Undo the commits first. The message gives the
+command for that, a `git reset --soft`, which keeps the files. Then run `nomad push`. It scans the
+files again, and there you can redact a secret or allow a false positive. Replace a real secret with
+a new one at its provider.
+
+Push also stops when it cannot scan such a commit, for example because Git LFS or git-crypt stores
+one of its files converted. The way out is the same. If the push after that stops on a file nomad
+does not sync, move the file out of the sync repo.
 
 ## Recovery flow: an unpushed commit holds a file over 100 MiB
 

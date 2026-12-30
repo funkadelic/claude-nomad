@@ -308,7 +308,7 @@ native Windows, where shared directories are real copies.
 The command stops with an error. A dead HTTPS transfer ends after two minutes, and a dead SSH
 connection after about one. Run the command again when you are back online. If push had already
 saved its commit, the next `nomad push` sends it with any new changes, or prints the commands to
-review and send it. Review it first: nomad has not scanned commits you made by hand.
+review and send it. Nomad scans such commits for secrets first.
 
 Nomad sets its own SSH timeouts, which replace any `ServerAlive` settings in `~/.ssh/config` for its
 Git calls. If you set timeouts or an SSH command for Git yourself, nomad leaves them alone:
