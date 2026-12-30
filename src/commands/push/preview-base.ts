@@ -1,6 +1,5 @@
 /** Lets the leak preview scan only what differs from the sync repo's last commit, as a push does. */
 
-import { execFileSync } from 'node:child_process';
 import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve, sep } from 'node:path';
 
@@ -65,7 +64,7 @@ function commitBase(repo: string, tmpRoot: string): void {
   const synced = files.filter(
     (path) => head.has(path) && head.get(path) === upstream.get(path) && !hasCr(path),
   );
-  execFileSync('git', ['init', '-q'], repoExecOpts(tmpRoot));
+  git(tmpRoot, ['init', '-q']);
   // With it, git would take the entries below for unchanged without a look at the files.
   git(tmpRoot, ['config', 'core.ignoreStat', 'false']);
   const inGit = (...parts: string[]): string => {

@@ -8,6 +8,7 @@ import { execFileSync, type ExecFileSyncOptions } from 'node:child_process';
 import { join } from 'node:path';
 
 import { GITLEAKS_SCAN_TIMEOUT_MS } from '../../core/config.ts';
+import { gitCaptureBuffer } from '../../core/utils.ts';
 import type { Finding, ScanFn } from './gitleaks.scan.ts';
 import { repoExecOpts } from './gitleaks.stage.ts';
 
@@ -83,12 +84,9 @@ export function transformedPaths(
   attributes: readonly string[] = TRANSFORMS,
 ): string[] {
   if (paths.length === 0) return [];
-  const opts = { ...repoExecOpts(repoDir), maxBuffer: 64 * 1024 * 1024 };
-  const attrs = execFileSync('git', ['check-attr', '--stdin', '-z', ...attributes], {
-    ...opts,
-    stdio: PIPED,
-    input: Buffer.concat(paths.flatMap((p) => [p, Buffer.from([0])])),
-  }) as Buffer;
+  const args = ['check-attr', '--stdin', '-z', ...attributes];
+  const input = Buffer.concat(paths.flatMap((p) => [p, Buffer.from([0])]));
+  const attrs = gitCaptureBuffer(args, repoDir, repoExecOpts(repoDir).env, input);
   // Output is `path NUL attr NUL value NUL`, once per path and attribute.
   const parts = splitNul(attrs);
   const found = new Set<string>();
