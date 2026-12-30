@@ -106,9 +106,10 @@ Good to know:
   broken over several lines, or a compressed file. So replace every real secret that nomad finds with
   a new one at its provider.
 - Values shorter than 8 characters are not searched for. Neither are values of 40 lowercase hex
-  digits that only the `sourcegraph-access-token` rule found, because that rule also reports Git
-  commit hashes. Redact replaces such a value everywhere in the file it was found in. A real key can
-  look like that too, so if the value was a key, search the other files for it yourself.
+  digits that only the `sourcegraph-access-token` rule found, because they are usually Git commit
+  hashes. That rule finds them only if your sync repo has a `.gitleaks.toml` of its own. Redact then
+  replaces such a value everywhere in the file it was found in. A real key can look like that too, so
+  if the value was a key, search the other files for it yourself.
 - Redact does not replace a secret that is encoded. Afterwards nomad scans each file it redacted
   again. If a secret is still there, redact exits with an error and lists the file, line and rule.
   Remove it yourself, then run `nomad push --full-scan`.
@@ -375,6 +376,13 @@ Allowed in session transcripts and skills, only with the text that normally surr
 - coverage report line keys
 - SonarCloud issue lists
 - SSH public key fingerprints from `git log --show-signature` (also in memory notes)
+
+Allowed in every file, but only for the `sourcegraph-access-token` rule:
+
+- Git commit ids (exactly 40 lowercase hex digits). Without this, gitleaks reports each one in a
+  file that also has the word "sourcegraph". A Sourcegraph token from before the `sgp_` prefix looks
+  the same, so gitleaks no longer finds those, unless they are in an `Authorization` header. It
+  still finds tokens that start with `sgp_`.
 
 The rules look like this:
 
