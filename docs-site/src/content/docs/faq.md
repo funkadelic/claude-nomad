@@ -337,7 +337,8 @@ it stops before changing anything; run `nomad pull` to restore it, then try agai
 ## I have local changes to push and remote changes to pull. What order do I run them in?
 
 Run `nomad sync`. It pulls first, keeps your local sessions and the `.planning/` files and root
-`CLAUDE.md` you edited, and then pushes them.
+`CLAUDE.md` you edited, and then pushes them. If this machine has not synced for a long time, read
+[these steps](/claude-nomad/when-copies-differ/#coming-back-to-a-machine-after-a-long-time) first.
 
 **Run `nomad push` first if you edited a skill, a project's `.claude` or a project memory file, or
 continued a session that another machine continued too.** The pull half of `sync` replaces those
