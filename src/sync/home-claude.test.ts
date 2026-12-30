@@ -85,7 +85,9 @@ const staged = async (): Promise<string[]> => {
   let files: string[] = [];
   vi.doMock('../commands/push/gitleaks.ts', () => ({
     scanStagedTree: (dir: string) => {
-      files = listFiles(dir).map((rel) => rel.replaceAll(sep, '/'));
+      const found = listFiles(dir).map((rel) => rel.replaceAll(sep, '/'));
+      // The preview tree has a repo of its own, with what is synced already.
+      files = found.filter((rel) => !rel.startsWith('.git/'));
       return [];
     },
   }));
