@@ -106,7 +106,7 @@ program = ${JSON.stringify(signer)}
   });
 
   it('stay when they have none, or there is no upstream branch', async () => {
-    // The publish job runs the tests without gitleaks.
+    // A contributor may not have gitleaks.
     vi.doMock('./push/gitleaks.unsent.ts', () => ({ unsentLeak: () => null }));
     vi.resetModules();
     commit('shared/a.md', OWN);
