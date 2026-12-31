@@ -599,7 +599,13 @@ describe('commitAndPush render flag', () => {
  */
 function mockPipeline(
   statusLine: string,
-  opts: { revListCount?: string; revListFails?: boolean; unsent?: string } = {},
+  opts: {
+    revListCount?: string;
+    revListFails?: boolean;
+    unsent?: string;
+    /** Subject of the commit that waits. */
+    subject?: string;
+  } = {},
 ): void {
   vi.doMock('./checks.ts', async (importOriginal) => {
     const actual = await importOriginal<typeof pushChecksModule>();
@@ -655,6 +661,7 @@ function mockPipeline(
           if (opts.revListFails === true) throw new Error('no upstream configured');
           return Buffer.from(opts.revListCount ?? '0\n');
         }
+        if (args?.includes('--format=%s')) return Buffer.from(`${opts.subject ?? 'by hand'}\n`);
         return Buffer.from('');
       }),
     };
@@ -739,6 +746,16 @@ describe('runPushCore compose mode', () => {
       );
     },
   );
+
+  it('standalone push tells a commit of nomad that waits from one made by hand', async () => {
+    const { pushSubject } = await import('../../sync/synced-history.ts');
+    mockPipeline('', { revListCount: '1\n', subject: pushSubject().trim() });
+    vi.resetModules();
+    const { runPushCore } = await import('./push.ts');
+    expect((await runPushCore({})).tag).toBe('nothing');
+    expect(errOutput(env)).toContain('commits of nomad that did not go out');
+    expect(errOutput(env)).not.toContain('by hand');
+  });
 
   it.each([false, true])(
     'stops on a secret in a commit that waits, and does not say to send it (compose: %s)',
