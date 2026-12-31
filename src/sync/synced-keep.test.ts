@@ -615,6 +615,14 @@ describe('a pull that cannot tell an edit', () => {
     ['is no record', (): void => rmSync(recordFile())],
     ['is a damaged record', (): void => writeFileSync(recordFile(), '{')],
     [
+      'is only a record of other folders',
+      (): void => {
+        const old = JSON.parse(readFileSync(recordFile(), 'utf8')) as { files: object };
+        const others = Object.entries(old.files).filter(([key]) => !key.startsWith(`${SKILLS}/`));
+        writeFileSync(recordFile(), JSON.stringify({ ...old, files: Object.fromEntries(others) }));
+      },
+    ],
+    [
       'was never a finished pull',
       (): void => {
         const old = JSON.parse(readFileSync(recordFile(), 'utf8')) as object;
