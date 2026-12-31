@@ -478,6 +478,15 @@ describe('private files with --take-synced', () => {
     expect(read(X)).toBe('2\n');
   });
 
+  it('stay without a record, although their text was synced once', async () => {
+    here({ [RULES]: 'x.md\n' });
+    theirs({ [X]: '2\n' });
+    await forget();
+    const { out } = await pull();
+    expect(out).toContain(`did not change 1 file in .planning: ${at(X)}`);
+    expect(read(X)).toBe('1\n');
+  });
+
   it('are named as replaced, with a copy, when they were synced and are a folder now', async () => {
     here({ [RULES]: 'x.md\n' });
     theirs({ [X]: null });
@@ -587,6 +596,12 @@ describe('links and folders with --take-synced', () => {
     expect(readlinkSync(at('.planning/l.md'))).toBe('theirs.md');
     expect(read(X)).toBe('1\n');
     expect(readlinkSync(join(saved, X))).toBe('mine.md');
+  });
+
+  it('do not stop a dry run when .planning is a file', async () => {
+    here({ '.planning': null, 'CLAUDE.md': 'mine\n' });
+    here({ '.planning': 'a file\n' });
+    expect(named(await preview(true, rebase()))).toEqual([at('CLAUDE.md')]);
   });
 
   it('name a folder that is in place of a root file', async () => {
