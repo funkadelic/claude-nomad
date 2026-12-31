@@ -288,12 +288,18 @@ describe('commitAndPush render flag', () => {
 
       it('goes back to the commit before its own, also when a hook added one', async () => {
         const before = commit('before');
-        expect(await refuse()).toMatchObject({ message: 'git push failed' });
+        expect(await refuse()).toHaveProperty(
+          'message',
+          expect.stringMatching(/^git push failed\. See what git says/),
+        );
         expect(git('rev-parse', 'HEAD')).toBe(before);
       });
 
       it('keeps a first commit', async () => {
-        expect(await refuse()).toMatchObject({ message: 'git push failed' });
+        expect(await refuse()).toHaveProperty(
+          'message',
+          expect.stringMatching(/^git push failed\. See what git says/),
+        );
         expect(git('log', '--format=%s')).toBe('hook\nnomad');
       });
 
@@ -725,7 +731,9 @@ describe('runPushCore compose mode', () => {
       const { runPushCore } = await import('./push.ts');
       const result = await runPushCore({});
       expect(result.tag).toBe('nothing');
-      expect(errOutput(env)).toContain('commits an earlier push did not send');
+      expect(errOutput(env)).toContain(
+        'commits that its remote branch does not have, and nomad did not send them',
+      );
       expect(errOutput(env)).toMatch(
         /`git -C '[^']+' log "@\{u\}\.\."`, then send them with `git -C '[^']+' push` and run `nomad push` again/,
       );

@@ -317,7 +317,9 @@ for settings (`hosts/*.json`, `shared/settings.base.json`), `path-map.json`, sha
 ## Recovery flow: a secret in a commit that was not sent
 
 `nomad push` sends every commit on the current branch of the sync repo that is not on the remote
-yet, also one you made by hand. It scans each of them first, also when there is nothing else to send
+yet, also one you made by hand. If all of them are its own, it takes them back and scans their files
+like any others, so you get the usual menu for a secret. The rest of this section is about commits
+where you made at least one. Push scans each of them first, also when there is nothing else to send
 and it only tells you to send them yourself. If one has a secret, push stops, sends nothing, and
 names the file, the line and the commit. That includes a secret that a later commit takes out again,
 because it would still be in the Git history, and a secret in a commit message. `nomad push
@@ -335,9 +337,10 @@ does not sync, move the file out of the sync repo.
 
 ## Recovery flow: an unpushed commit holds a file over 100 MiB
 
-`nomad push` leaves session files over 100 MiB out of new commits. A commit made by an older nomad
-version, or by hand, can still hold one. GitHub then rejects every push and says the file is over its
-100 MB limit, even after the file itself is gone from the sync repo.
+`nomad push` leaves session files over 100 MiB out of new commits, and takes back a commit of its own
+that was not sent, also one of an older version. A commit you made by hand can still hold one. GitHub
+then rejects every push and says the file is over its 100 MB limit, even after the file itself is
+gone from the sync repo.
 
 To recover, undo the commits that never reached GitHub and let nomad commit your changes again. Use
 Git Bash on native Windows:

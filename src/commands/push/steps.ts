@@ -105,7 +105,9 @@ function commitAndSend(repo: string, isRedacted: boolean): void {
       withSpinner('Pushing', () => gitOrFatal(['push'], 'git push', repo));
     } catch (err) {
       if (before !== undefined) takeBackCommit(repo, before, err);
-      throw err;
+      throw new NomadFatal(
+        `${errorText(err)}. See what git says above, then run \`nomad push\` again`,
+      );
     }
   });
 }
@@ -294,11 +296,13 @@ export function runDryRunPreview(
   repo: string,
   opts: PreviewOpts,
 ): void {
-  // Dry-run stages nothing, so diff against HEAD to capture working-tree changes.
+  // Dry-run stages nothing, so diff against the last commit it would keep to capture working-tree changes.
   const held = new Set(readPushStatus(repo).paths);
-  st.globalConfig = collectGlobalConfigChanges(repo, HOST, { staged: false, map }).filter(
-    ({ path }) => !held.has(path),
-  );
+  st.globalConfig = collectGlobalConfigChanges(repo, HOST, {
+    staged: false,
+    map,
+    base: opts.base,
+  }).filter(({ path }) => !held.has(path) && opts.taken?.has(path) !== true);
   if (map === null) {
     renderNoScanTree(st, { noMapHint: true });
     return;

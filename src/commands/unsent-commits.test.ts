@@ -15,15 +15,16 @@ const PRIVATE = 'shared/projects/p/memory/ x\u00e9.md';
 let tmp: string;
 let w: SyncedWorld;
 let said: string[];
+let logged: string[];
 
 const commit = (path: string, subject: string): void => {
   applyFiles(w.repo, { [path]: `${path}\n` });
   g(['add', '-A'], w.repo);
   g(['commit', '-q', '-m', subject], w.repo);
 };
-const run = async (dryRun = false): Promise<void> => {
+const run = async (dryRun = false): Promise<string | undefined> => {
   const { takeBackUnsent } = await import('./unsent-commits.ts');
-  takeBackUnsent(w.repo, (path) => path === PRIVATE, dryRun);
+  return takeBackUnsent(w.repo, (path) => path === PRIVATE, dryRun);
 };
 const unsent = (): string => gitOut(['log', '--format=%s', '@{u}..HEAD'], w.repo);
 
@@ -31,7 +32,9 @@ beforeEach(() => {
   tmp = mkdtempSync(join(tmpdir(), 'nomad-unsent-'));
   w = makeSyncedWorld(tmp);
   said = [];
+  logged = [];
   vi.spyOn(console, 'error').mockImplementation((line: string) => void said.push(line));
+  vi.spyOn(console, 'log').mockImplementation((line: string) => void logged.push(line));
 });
 
 afterEach(() => {
@@ -105,21 +108,84 @@ program = ${JSON.stringify(signer)}
     expect(said).toEqual([]);
   });
 
-  it('stay when they have none, or there is no upstream branch', async () => {
-    // A contributor may not have gitleaks.
-    vi.doMock('./push/gitleaks.unsent.ts', () => ({ unsentLeak: () => null }));
-    vi.resetModules();
+  it('are taken back without a private one too, and a dry run only says so', async () => {
     commit('shared/a.md', OWN);
-    try {
-      await run();
-    } finally {
-      vi.doUnmock('./push/gitleaks.unsent.ts');
-    }
-    expect(unsent()).toBe(OWN);
+    commit('shared/b.md', OWN);
+    const upstream = gitOut(['rev-parse', '@{u}'], w.repo);
+    expect(await run(true)).toBe(upstream);
+    expect(logged).toHaveLength(1);
+    expect(logged[0]).toMatch(/would send .* to 2 files: shared\/b\.md, shared\/a\.md$/);
+    expect(unsent().split('\n')).toEqual([OWN, OWN]);
+    expect(await run()).toBeUndefined();
+    expect(unsent()).toBe('');
+    expect(gitOut(['diff', '--cached', '--name-only'], w.repo).split('\n')).toEqual([
+      'shared/a.md',
+      'shared/b.md',
+    ]);
+    expect(logged).toHaveLength(1);
+    expect(await run(true)).toBeUndefined();
+  });
+
+  it('stay when there is no upstream branch', async () => {
     commit(PRIVATE, OWN);
     g(['branch', '--unset-upstream'], w.repo);
     await run();
-    expect(gitOut(['rev-list', '--count', 'origin/main..HEAD'], w.repo)).toBe('2');
+    expect(gitOut(['rev-list', '--count', 'origin/main..HEAD'], w.repo)).toBe('1');
+  });
+
+  it('are what a dry run checks along with the files on disk', async () => {
+    commit('shared/a.md', OWN);
+    commit('shared/b.md', OWN);
+    rmSync(join(w.repo, 'shared', 'b.md'));
+    // This one is in the upstream commit.
+    rmSync(join(w.repo, 'path-map.json'));
+    const { takenBackStatus } = await import('./unsent-commits.ts');
+    expect(takenBackStatus(w.repo, '@{u}')).toBe('A  shared/a.md\0');
+    expect(takenBackStatus(w.repo, undefined)).toBe('');
+  });
+
+  describe('where git pushes to a fork', () => {
+    const useFork = (): void => {
+      const fork = join(tmp, 'fork.git');
+      g(['clone', '-q', '--bare', w.origin, fork], tmp);
+      g(['remote', 'add', 'fork', fork], w.repo);
+      g(['config', 'branch.main.pushRemote', 'fork'], w.repo);
+      g(['config', 'push.default', 'current'], w.repo);
+    };
+
+    it.each<[string, string, string | null, boolean, string]>([
+      ['stay when it has them', 'shared/a.md', null, false, OWN],
+      ['are taken back when their scan finds something', 'shared/a.md', 'a secret', false, ''],
+      ['are taken back when they have a private one', PRIVATE, null, false, ''],
+      ['stay in a dry run', 'shared/a.md', 'a secret', true, OWN],
+    ])('%s', async (_what, path, leak, dryRun, left) => {
+      vi.doMock('./push/gitleaks.unsent.ts', () => ({ unsentLeak: () => leak }));
+      vi.resetModules();
+      try {
+        useFork();
+        commit(path, OWN);
+        g(['push', '-q'], w.repo);
+        expect(await run(dryRun)).toBeUndefined();
+      } finally {
+        vi.doUnmock('./push/gitleaks.unsent.ts');
+      }
+      expect(unsent()).toBe(left);
+    });
+
+    it('are taken back when it does not have them', async () => {
+      useFork();
+      commit('shared/a.md', OWN);
+      await run();
+      expect(unsent()).toBe('');
+    });
+
+    it('stop the push when it does not answer', async () => {
+      useFork();
+      commit('shared/a.md', OWN);
+      rmSync(join(tmp, 'fork.git'), { recursive: true });
+      await expect(run()).rejects.toThrow('could not ask git where it pushes');
+      expect(unsent()).toBe(OWN);
+    });
   });
 
   it.each([
@@ -134,41 +200,29 @@ program = ${JSON.stringify(signer)}
     expect(said[0]).toContain(`${verb} the text of 1 file that should stay private: ${PRIVATE}. `);
   });
 
-  it('are taken back without undoing what another machine sent during the scan', async () => {
+  it('are taken back without undoing what another machine sent meanwhile', async () => {
     commit('shared/a.md', OWN);
-    vi.doMock('./push/gitleaks.unsent.ts', () => ({
-      unsentLeak: () => {
+    vi.doMock('./push/push-target.ts', () => ({
+      isMissingWhereItPushes: () => {
         w.upstream({ 'shared/theirs.md': 'x\n' });
         g(['fetch', '-q'], w.repo);
-        return 'a secret';
+        return true;
       },
     }));
     vi.resetModules();
     try {
       await run();
     } finally {
-      vi.doUnmock('./push/gitleaks.unsent.ts');
+      vi.doUnmock('./push/push-target.ts');
     }
     expect(unsent()).toBe('');
     expect(gitOut(['diff', '--cached', '--name-status'], w.repo)).toBe('A\tshared/a.md');
   });
 
-  it('are taken back when their scan finds something, but not commits made by hand', async () => {
-    vi.doMock('./push/gitleaks.unsent.ts', () => ({ unsentLeak: () => 'a secret' }));
-    vi.resetModules();
-    try {
-      commit('shared/a.md', OWN);
-      await run(true);
-      expect(unsent()).toBe(OWN);
-      await run();
-      expect(unsent()).toBe('');
-      expect(gitOut(['diff', '--cached', '--name-only'], w.repo)).toBe('shared/a.md');
-      commit('shared/b.md', 'by hand');
-      await run();
-      expect(unsent()).toBe('by hand');
-      expect(said).toEqual([]);
-    } finally {
-      vi.doUnmock('./push/gitleaks.unsent.ts');
-    }
+  it('stay without a word when someone else made one and none is private', async () => {
+    commit('shared/b.md', 'by hand');
+    await run();
+    expect(unsent()).toBe('by hand');
+    expect(said).toEqual([]);
   });
 });

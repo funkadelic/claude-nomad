@@ -54,6 +54,7 @@ export const MINUTES: Record<string, number> = {
   'src/integration/pull-names-unedited-claude-files.test.ts': 1.2,
   'src/commands/push/gitleaks-beta-header.test.ts': 1.1,
   'src/integration/first-push.test.ts': 1.1,
+  'src/integration/push-sends-unsent-commits.test.ts': 1.1,
   'src/integration/names-that-differ-in-case.test.ts': 1.1,
   'src/sync/synced-state.test.ts': 1.1,
   'src/commands/push/e2e.test.ts': 1,

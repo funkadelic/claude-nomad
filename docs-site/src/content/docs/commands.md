@@ -599,11 +599,16 @@ nomad first ran here is not on the list, so it is sent like any other file.
 
 ### When a push stops or is refused
 
-- **GitHub refuses it:** change or undo the files on this machine and run `nomad push` again. It
-  sends what you have now.
-- **Nothing new to commit, but commits are waiting:** review them with `git log "@{u}.."` in the
-  sync repo, send them with `git push`, then run `nomad push` once more so nomad records what was
-  sent. Nomad scans these commits for secrets first, and stops if it
+- **GitHub refuses it, or the connection drops:** fix what Git says, then run `nomad push` or
+  `nomad sync` again. The commit that did not go out waits in the sync repo, and the next push sends
+  it, also when nothing else changed. It first takes the commit back and checks its files again, so it
+  sends what you have now, leaves out what a `.gitignore` hides by then, and names what it replaces. A
+  new file in a session folder or `.planning/` that you delete in between is still sent.
+- **Commits you made by hand in the sync repo are waiting:** nomad sends them along with its next
+  commit, but not by themselves. If there is nothing else to send, review them with
+  `git log "@{u}.."` in the sync repo, send them with `git push`, then run `nomad push` once more so
+  nomad records what was sent. While one waits, the same goes for a commit of nomad that a refused
+  push left. Nomad scans these commits for secrets first, and stops if it
   [finds one](/claude-nomad/recovery/#recovery-flow-a-secret-in-a-commit-that-was-not-sent).
 - **Git does not keep track of the remote branch:** push, pull, sync and diff stop before they
   change any of your files. Run the commands in the message, then try again. The
@@ -613,9 +618,10 @@ nomad first ran here is not on the list, so it is sent like any other file.
   may not get what you push. Run the commands in the message, then try again.
 - **Git pushes to another branch or address than your sync repo pulls from:** push and sync stop if
   that place has files that no nomad push from this machine sent, as they could delete or undo them.
-  A fork that only this machine's nomad pushes to works. nomad knows its own pushes by their commit
-  message, so files count as from elsewhere if you committed them by hand, or if this machine had
-  another host name then. For a changed name, set
+  A fork that only this machine's nomad pushes to works, but nomad says after each push without
+  changes that its commits are not in the branch you pull from. nomad knows its own pushes by their
+  commit message, so files count as from elsewhere if you committed them by hand, or if this machine
+  had another host name then. For a changed name, set
   `NOMAD_HOST` back. Otherwise run the commands in the message. After those for another branch, this
   machine no longer gets what your other machines send to the old one.
 - **Git does not say where it pushes:** if your sync repo has files from elsewhere that are not in the
@@ -664,7 +670,9 @@ up. The same goes for a session that you and another machine both continued. In 
 - If the pull half left `settings.json` alone (see [`pull`](#pull)), the summary says
   `settings.json not written` and sync exits 6.
 - If the secret scan finds something, you get the same menu as with `nomad push`.
-- If earlier commits never reached the remote, the summary says `sync repo has unpushed commits`.
+- If an earlier push could not send its commit, sync sends it. If a commit you made by hand is
+  waiting and there is nothing else to send, the summary says `sync repo has unpushed commits`. See
+  [When a push stops or is refused](#when-a-push-stops-or-is-refused).
 
 When nothing changed, sync prints `already in sync`. Otherwise it prints a short summary.
 

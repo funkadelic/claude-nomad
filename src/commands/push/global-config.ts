@@ -73,13 +73,13 @@ function isInScope(filePath: string, hostname: string, allowed: readonly string[
 
 /**
  * NUL-delimited name-status records for the push: the index when `staged`, else
- * the working tree against HEAD, or every file as added before the first commit.
+ * the working tree against `base`, or every file as added before the first commit.
  */
-function nameStatus(repo: string, staged: boolean): string {
+function nameStatus(repo: string, staged: boolean, base: string): string {
   const run = (args: string[]): string =>
     execFileSync('git', args, { cwd: repo, stdio: ['ignore', 'pipe', 'pipe'] }).toString();
   if (staged) return run(['diff', '--cached', '--name-status', '-z']);
-  if (headResolves(repo)) return run(['diff', 'HEAD', '--name-status', '-z']);
+  if (headResolves(repo)) return run(['diff', base, '--name-status', '-z']);
   return run(['ls-files', '-co', '--exclude-standard', '-z']).replace(/[^\0]+/g, 'A\0$&');
 }
 
@@ -102,14 +102,15 @@ function nameStatus(repo: string, staged: boolean): string {
  * @param opts - Options controlling which diff is captured.
  * @param opts.staged - When `true`, diff the index against HEAD; when `false`, diff HEAD vs working tree.
  * @param opts.map - Parsed path-map (for `sharedDirs`), or `null` when there is none.
+ * @param opts.base - What to diff the working tree with instead of HEAD.
  * @returns Array of in-scope changes, one entry per affected shared-config file.
  */
 export function collectGlobalConfigChanges(
   repoHome: string,
   hostname: string,
-  opts: { staged: boolean; map: PathMap | null },
+  opts: { staged: boolean; map: PathMap | null; base?: string },
 ): GlobalConfigChange[] {
-  const raw = nameStatus(repoHome, opts.staged);
+  const raw = nameStatus(repoHome, opts.staged, opts.base ?? 'HEAD');
 
   const allowed = buildAllowList(opts.map ?? { projects: {} });
   const changes: GlobalConfigChange[] = [];

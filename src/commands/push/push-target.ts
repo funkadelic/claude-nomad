@@ -50,6 +50,25 @@ function goesWhereItPulls(repo: string, to: string, push: string, upstream: stri
   return pushAddresses(repo, to).every((a) => a === address);
 }
 
+/** The branch that is checked out, what it follows, and where a push of it goes. */
+function readPlace(
+  repo: string,
+  upstream: string,
+): { branch: string; remote: string; merge: string; to: string | undefined; isHome: boolean } {
+  const head = orStop(repo, () => gitCaptureRaw(['symbolic-ref', 'HEAD'], repo)).trim();
+  const branch = head.replace('refs/heads/', '');
+  const [remote, merge] = ['remote', 'merge'].map((k) =>
+    configValue(repo, `branch.${branch}.${k}`),
+  );
+  const format = '--format=%(push:remotename) %(push)';
+  const [own, push] = orStop(repo, () => gitCaptureRaw(['for-each-ref', format, head], repo))
+    .trimEnd()
+    .split(' ');
+  const to = pushRemote(repo, own);
+  const isHome = to === remote && goesWhereItPulls(repo, to, push, upstream);
+  return { branch, remote, merge, to, isHome };
+}
+
 /** Take in the other machines' commits, as the pull is about to. Whether that worked. */
 function fetched(repo: string, env: NodeJS.ProcessEnv): boolean {
   try {
@@ -87,6 +106,36 @@ function pushTargets(
   return [...out.matchAll(line)]
     .filter(([, from]) => from === 'HEAD' || from === `refs/heads/${branch}`)
     .map(([, , ref, old]) => ({ ref, commit: old ?? 'HEAD' }));
+}
+
+/** Stop when a place that git pushes to did not answer, so nobody can tell whether it has `what`. */
+const dieForSilence = (repo: string, what: string): never =>
+  die(
+    `could not ask git where it pushes, so nomad cannot tell whether that has ${what}. Nothing was pushed. See what this says, then try again:${gitLine(repo)} push --dry-run --no-verify`,
+  );
+
+/** To how many addresses a push goes. */
+const countAddresses = (repo: string, to: string | undefined): number =>
+  to === undefined ? 1 : pushAddresses(repo, to).length;
+
+/**
+ * Whether no place a `git push` goes to has a commit after `sent`. Another branch or address than the
+ * one that is pulled can have them all, and would then refuse other commits in place of those. Stops
+ * when one does not answer.
+ *
+ * @param upstream - What `upstreamRef` returned.
+ * @param sent - The last commit here that the upstream branch has.
+ */
+export function isMissingWhereItPushes(repo: string, upstream: string, sent: string): boolean {
+  const { branch, to, isHome } = readPlace(repo, upstream);
+  if (isHome) return true;
+  const targets = pushTargets(repo, branch, countAddresses(repo, to));
+  if (targets === undefined) {
+    return dieForSilence(repo, 'the commits that the branch it pulls from does not have');
+  }
+  const isBefore = ({ commit }: Target): boolean =>
+    gitProbe(['merge-base', '--is-ancestor', commit, sent], repo) !== null;
+  return targets.length > 0 && targets.every(isBefore);
 }
 
 /** Whether the target has files from elsewhere. A commit this repo does not know is from elsewhere. */
@@ -146,21 +195,11 @@ export function assertPushTarget(repo: string, isPulled = false, isKnown = false
   const upstream = upstreamRef(repo);
   // Most runs end here.
   if (upstream === undefined || !hasOthers(repo, 'HEAD')) return false;
-  const head = orStop(repo, () => gitCaptureRaw(['symbolic-ref', 'HEAD'], repo)).trim();
-  const branch = head.replace('refs/heads/', '');
-  const [remote, merge] = ['remote', 'merge'].map((k) =>
-    configValue(repo, `branch.${branch}.${k}`),
-  );
-  // `assertTracked` stops for this one.
-  if (remote === '.') return false;
-  const format = '--format=%(push:remotename) %(push)';
-  const [own, push] = orStop(repo, () => gitCaptureRaw(['for-each-ref', format, head], repo))
-    .trimEnd()
-    .split(' ');
-  const to = pushRemote(repo, own);
-  if (to === remote && goesWhereItPulls(repo, to, push, upstream)) return false;
+  const { branch, remote, merge, to, isHome } = readPlace(repo, upstream);
+  // `assertTracked` stops for the first one.
+  if (remote === '.' || isHome) return false;
 
-  const addresses = to === undefined ? 1 : pushAddresses(repo, to).length;
+  const addresses = countAddresses(repo, to);
   const quiet = isPulled
     ? undefined
     : { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: '' };
@@ -171,9 +210,7 @@ export function assertPushTarget(repo: string, isPulled = false, isKnown = false
   );
   if (targets === undefined) {
     if (!isPulled) return false;
-    return die(
-      `could not ask git where it pushes, so nomad cannot tell whether that has files from your other machines. Nothing was pushed. See what this says, then try again:${gitLine(repo)} push --dry-run --no-verify`,
-    );
+    return dieForSilence(repo, 'files from your other machines');
   }
   const target = targets.find((t) => isFromElsewhere(repo, t));
   if (target === undefined) return true;

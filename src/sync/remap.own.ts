@@ -16,6 +16,8 @@ import { blobsHere } from './remap.theirs.ts';
 import { escapeUnsafe } from './settings-classify.ts';
 import { hiddenIn } from './synced-clean.list.ts';
 import { isSameContent, isSameFile } from './synced-clean.ts';
+import { unsentCommits } from './synced-history.ts';
+import { upstreamRef } from './synced-state.ts';
 
 /**
  * The copies in one project's folder of the sync repo, relative to it. Stops when git cannot tell them
@@ -84,10 +86,18 @@ function isHidden(repo: string, localDir: string, rel: string): boolean {
   return rest.length > 0 && hiddenIn(repo, join(localDir, top), [join(...rest)]).size > 0;
 }
 
+/** What the commits changed that pushes from here made and could not send. None if someone else made one. */
+function ownUnsent(repo: string): string[] {
+  if (upstreamRef(repo) === undefined) return [];
+  const { paths, isOwn } = unsentCommits(repo);
+  return isOwn ? [...paths] : [];
+}
+
 /**
  * The local files whose copy is another version. Push must copy these again, whatever it recorded: a
- * push that sends nothing records nothing, and a pull no longer takes the copy. An unchanged file that
- * cannot be read only stops the push if it would send another version of it.
+ * push that sends nothing records nothing, and a pull no longer takes the copy. The commit of a refused
+ * push can have such a copy too, or have deleted it. An unchanged file that cannot be read only stops
+ * the push if it would send another version of it.
  *
  * @param projects - The sync repo's `shared/projects`.
  * @param dirs - Logical project names by local session folder.
@@ -102,14 +112,23 @@ export function staleCopies(
   nameOf: (abs: string) => string,
 ): string[] {
   const compareWithHead = headReader(repo);
+  const unsent = ownUnsent(repo);
   return [...dirs].flatMap(([localDir, logical]) => {
-    const own = ownCopies(join(projects, logical), compareWithHead).flatMap((rel) => {
+    const above = `shared/projects/${logical}/`;
+    const inCommit = unsent
+      .filter((path) => path.startsWith(above))
+      .map((path) => path.slice(above.length).split('/').join(sep))
+      .filter((rel) => !isIgnoreFile(rel));
+    const copies = new Set([...ownCopies(join(projects, logical), compareWithHead), ...inCommit]);
+    const own = [...copies].flatMap((rel) => {
       const abs = nameOf(join(localDir, rel));
       const entry = known[abs];
       return entry === undefined ? [] : [{ rel, abs, copy: join(projects, logical, rel), entry }];
     });
+    // Deleted by that commit, and here again.
+    const missing = own.filter(({ copy }) => !lexists(copy));
     const [locked, open] = [true, false].map((is) =>
-      own.filter(({ abs }) => isUnreadable(abs) === is),
+      own.filter((f) => !missing.includes(f) && isUnreadable(f.abs) === is),
     );
     for (const { rel, abs, copy, entry } of locked) {
       if (!isCopyOlder(abs, copy, entry) || isHidden(repo, localDir, rel)) continue;
@@ -126,6 +145,7 @@ export function staleCopies(
       repo,
       open.map(({ copy }) => copy),
     );
-    return open.filter((f) => here.get(f.abs) !== there.get(f.copy)).map(({ abs }) => abs);
+    const stale = open.filter((f) => here.get(f.abs) !== there.get(f.copy));
+    return [...missing, ...stale].map(({ abs }) => abs);
   });
 }

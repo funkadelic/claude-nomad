@@ -389,3 +389,41 @@ describe('assertPushTarget, elsewhere', () => {
     expect(await refusal()).toBe('');
   });
 });
+
+describe('isMissingWhereItPushes', () => {
+  const isMissing = async (): Promise<boolean> => {
+    const { isMissingWhereItPushes } = await import('./push-target.ts');
+    const upstream = gitOut(['rev-parse', '--symbolic-full-name', '@{u}'], w.repo);
+    return isMissingWhereItPushes(w.repo, upstream, gitOut(['rev-parse', '@{u}'], w.repo));
+  };
+
+  it('asks no remote when git can only push to the branch it pulls from', async () => {
+    commit(OWN);
+    rmSync(w.origin, { recursive: true });
+    expect(await isMissing()).toBe(true);
+  });
+
+  it('says no when the other place would refuse the commits', async () => {
+    const fork = useFork();
+    config('push.default', 'current');
+    const clone = join(tmp, 'clone');
+    g(['clone', '-q', fork, clone], tmp);
+    g(
+      [
+        '-c',
+        'user.name=x',
+        '-c',
+        'user.email=x@x.invalid',
+        'commit',
+        '-q',
+        '--allow-empty',
+        '-m',
+        'x',
+      ],
+      clone,
+    );
+    g(['push', '-q'], clone);
+    commit(OWN);
+    expect(await isMissing()).toBe(false);
+  });
+});
