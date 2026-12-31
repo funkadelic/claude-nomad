@@ -227,6 +227,7 @@ export function copyExtrasOverlayFiltered(
  * @param blockSet - Basenames to exclude from the copy (see `extrasDenySet`).
  * @param divergedSet - Relative paths to skip (keep the local copy on conflict).
  * @param isKept - Whether to keep a local file where src has a link or a folder.
+ * @param stay - Relative paths of files, links and folders in src that are not looked at at all.
  */
 export function copyExtrasOverlaySkipDiverged(
   src: string,
@@ -234,14 +235,17 @@ export function copyExtrasOverlaySkipDiverged(
   blockSet: Set<string>,
   divergedSet: Set<string>,
   isKept?: IsKept,
+  stay: ReadonlySet<string> = new Set(),
 ): void {
-  stripCollidingDstSymlinks(src, dst, (name) => isDeniedName(blockSet, name));
+  const isLeft = (name: string, srcPath: string): boolean =>
+    isDeniedName(blockSet, name) || stay.has(relative(src, srcPath));
+  stripCollidingDstSymlinks(src, dst, isLeft);
   cpSyncGuarded(
     src,
     dst,
     (srcEntry) =>
       srcEntry === src ||
-      (!isDeniedName(blockSet, basename(srcEntry)) && !divergedSet.has(relative(src, srcEntry))),
+      (!isLeft(basename(srcEntry), srcEntry) && !divergedSet.has(relative(src, srcEntry))),
     'copyExtrasOverlaySkipDiverged',
     isKept,
   );

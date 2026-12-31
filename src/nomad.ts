@@ -83,15 +83,15 @@ try {
       console.log(pkg.version);
       break;
     case 'pull': {
-      // parsePullArgs handles --dry-run and --force-remote; rejects duplicates,
+      // parsePullArgs handles all flags; rejects duplicates,
       // unknown tokens, and the --dry-run + --force-remote combination
       // (a dry-run mutates nothing; recovery mutates).
       const pullArgs = parsePullArgs(process.argv);
       if (pullArgs === null) {
-        console.error('usage: nomad pull [--dry-run] [--force-remote]');
+        console.error('usage: nomad pull [--dry-run | --force-remote] [--take-synced]');
         process.exit(EXIT.USAGE);
       }
-      cmdPull({ dryRun: pullArgs.dryRun, forceRemote: pullArgs.forceRemote });
+      cmdPull(pullArgs);
       break;
     }
     case 'push': {

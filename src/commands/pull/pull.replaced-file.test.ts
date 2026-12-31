@@ -19,6 +19,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { g } from '../../test-support/git.ts';
 import { applyFiles, makeSyncedWorld, type SyncedWorld } from '../../test-support/synced.ts';
+import type * as syncedState from '../../sync/synced-state.ts';
 
 // Each pull runs real git several times. The word execFileSync keeps this file in the subprocess project.
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
@@ -41,7 +42,7 @@ const localOf = (folder: string): string =>
     : join(w.home, '.claude', folder.slice('shared/'.length));
 
 /** Run a pull in this process. */
-const pull = async (opts: { dryRun?: boolean } = {}): Promise<void> => {
+const pull = async (opts: { dryRun?: boolean; takeSynced?: boolean } = {}): Promise<void> => {
   vi.resetModules();
   const { runPullCore } = await import('./pull.ts');
   runPullCore(opts);
@@ -96,6 +97,7 @@ beforeEach(async () => {
 
 afterEach(() => {
   vi.doUnmock('node:fs');
+  vi.doUnmock('../../sync/synced-state.ts');
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
   rmSync(tmp, { recursive: true, force: true });
@@ -276,5 +278,59 @@ describe('pull when a file became a folder, or a folder something else', () => {
       `(${shown}): a file/directory type changed upstream; move the local one aside`,
     );
     expect(readFileSync(join(local, 'only-here.md'), 'utf8')).toBe('mine\n');
+  });
+});
+
+describe('pull with --take-synced', () => {
+  const FILE = `${PLANNING}/a.md`;
+  const here = (): string => readFileSync(join(localOf(PLANNING), 'a.md'), 'utf8');
+
+  beforeEach(() => {
+    applyFiles(localOf(PLANNING), { 'a.md': 'mine\n' });
+    w.upstream({ [FILE]: 'newer\n' });
+  });
+
+  it('replaces the file, also where a stopped push left it in the sync repo', async () => {
+    applyFiles(localOf(PLANNING), { 'other.md': 'mine\n' });
+    w.upstream({ [`${PLANNING}/other.md`]: null });
+    await pull({ dryRun: true });
+    await pull({ dryRun: true, takeSynced: true });
+    // Once, although two steps of a preview look at the files.
+    expect(said.filter((line) => line.includes('no longer in the sync repo'))).toHaveLength(1);
+    writeFileSync(join(w.repo, FILE), 'mine\n');
+    await pull({ dryRun: true, takeSynced: true });
+    // A dry run leaves both folders as they are.
+    expect([here(), readFileSync(join(w.repo, FILE), 'utf8')]).toEqual(['mine\n', 'mine\n']);
+    expect(said.filter((line) => line.includes('would replace 1 file'))).toHaveLength(2);
+    await pull({ takeSynced: true });
+    expect(here()).toBe('newer\n');
+    expect(backupsOf('a.md')).toContain('mine\n');
+  });
+
+  it('stops before it replaces anything when it cannot read the sync repo', async () => {
+    vi.resetModules();
+    vi.doMock('../../sync/synced-state.ts', async (importOriginal) => {
+      const actual = await importOriginal<typeof syncedState>();
+      const readForPull = (repo: string): syncedState.SyncedState => ({
+        ...actual.readForPull(repo),
+        isFailed: true,
+      });
+      return { ...actual, readForPull };
+    });
+    await expect(pull({ takeSynced: true })).rejects.toThrow(
+      'before it replaced any of your files',
+    );
+    expect(here()).toBe('mine\n');
+    // The command itself also says that the next pull needs the flag.
+    const { cmdPull } = await import('./pull.ts');
+    const before = process.exitCode;
+    for (const takeSynced of [true, false]) {
+      writeFileSync(join(w.repo, 'path-map.json'), '{');
+      said = [];
+      cmdPull({ takeSynced });
+      expect(process.exitCode).toBe(1);
+      expect(said.join('\n').includes('for the next pull too')).toBe(takeSynced);
+    }
+    process.exitCode = before;
   });
 });
