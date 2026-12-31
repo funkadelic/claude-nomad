@@ -237,12 +237,14 @@ function previewGone(
   v: ValidatedExtras,
   synced: SyncedState,
   prePostHeads: { pre: string; post: string } | undefined,
+  dryRun: boolean,
   named: ReadonlySet<string>,
 ): void {
-  if (synced.takeSynced === true) return reportLeft(v, synced, named);
-  if (prePostHeads === undefined) return;
+  // The real pull says it at its end.
+  if (synced.takeSynced === true && dryRun) reportLeft(v, synced, named);
+  if (synced.takeSynced === true || prePostHeads === undefined) return;
   const known = new Set([...named, ...keptPlanning(synced)]);
-  const { kept, removed } = keptDeletePreview(v, prePostHeads, repoHome(), true, known);
+  const { kept, removed } = keptDeletePreview(v, prePostHeads, repoHome(), dryRun, known);
   reportFromOthers([], removed);
   for (const line of kept) warn(line);
 }
@@ -317,6 +319,6 @@ export function divergenceCheckExtras(
 
   reportOlder(synced);
 
-  if (dryRun) previewGone(v, synced, prePostHeads, named);
+  previewGone(v, synced, prePostHeads, dryRun, named);
   return total;
 }
