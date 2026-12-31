@@ -10,10 +10,19 @@ import { lexists } from '../../core/fs-presence.ts';
 import { backupExtrasWrite, renameAtomicRetry } from '../../core/utils.fs.ts';
 import { errorText } from '../../core/error-text.ts';
 import { gitOrFatal, warn } from '../../core/utils.ts';
-import { temporaryFor } from './collision.ts';
+import { copyLink, temporaryFor } from './collision.ts';
 import type { ExtrasTarget } from './core.ts';
 import { deletePlanningTarget, isNoFolder } from './planning-deletes.ts';
-import { attempt, compare, gonePairs, isFile, isKnown, pairsOf, type Pair } from './replaced.ts';
+import {
+  attempt,
+  compare,
+  gonePairs,
+  isFile,
+  isKnown,
+  isLink,
+  pairsOf,
+  type Pair,
+} from './replaced.ts';
 import { leadsTo } from './root-file.ts';
 import { TMP_SUFFIX } from '../remap.mirror.ts';
 import { obstruction } from '../remap.selective.ts';
@@ -38,7 +47,7 @@ const MAX_WRITES = 20;
 export const isGone = (p: Pair): boolean => p.theirs === '';
 
 /** Git id of the bytes at a path, empty for no file or one that cannot be read. */
-const idHere = (state: SyncedState, { abs, repoPath }: Pair): string =>
+export const idHere = (state: SyncedState, { abs, repoPath }: Pair): string =>
   attempt(() => idsOnDisk(state, [{ abs, repoPath, wanted: [] }])[0].join(''), '');
 
 /**
@@ -75,7 +84,7 @@ export function untouchedFiles(state: SyncedState, target: ExtrasTarget): Untouc
 }
 
 /** Those of `files` whose copy in the sync repo is not the upstream version, as after a stopped push. */
-function otherInRepo(state: SyncedState, files: Untouched[]): Set<Untouched> {
+export function otherInRepo(state: SyncedState, files: Untouched[]): Set<Untouched> {
   const at = (p: Pair): string => join(state.repo, p.repoPath);
   // Below a link or a file there is nothing of ours.
   const isBlocked = (p: Pair): boolean =>
@@ -112,7 +121,8 @@ export function pullable(state: SyncedState, files: Untouched[]): Untouched[] {
 
 /** File mode for the new version: the one here, with the exec bit another machine changed. */
 function modeOf(state: SyncedState, { abs, base, theirs }: Untouched): number {
-  const mode = (lstatSync(abs, { throwIfNoEntry: false })?.mode ?? 0o644) & 0o777;
+  // A link has no mode of its own.
+  const mode = isFile(abs) ? lstatSync(abs).mode & 0o777 : 0o644;
   const [was, is] = [base, theirs].map((id) => id.startsWith('100755'));
   if (!state.modes || was === is) return mode;
   return is ? mode | ((mode & 0o444) >> 2) : mode & ~0o111;
@@ -123,9 +133,13 @@ function update(state: SyncedState, p: Untouched, backUp: () => void): boolean {
   // The pull of a root file removes this name first; it does not look for others in the project.
   const tmp = p.rel === '' ? `${p.abs}${TMP_SUFFIX}` : temporaryFor(p.abs);
   try {
-    // Never through a link that has this name.
-    copyFileSync(join(state.repo, p.repoPath), tmp, constants.COPYFILE_EXCL);
-    chmodSync(tmp, modeOf(state, p));
+    const src = join(state.repo, p.repoPath);
+    if (isLink(src)) copyLink(src, tmp);
+    else {
+      // Never through a link that has this name.
+      copyFileSync(src, tmp, constants.COPYFILE_EXCL);
+      chmodSync(tmp, modeOf(state, p));
+    }
     backUp();
     if (idHere(state, p) !== p.seen) return false;
     renameAtomicRetry(tmp, p.abs);
@@ -181,6 +195,7 @@ function reportKept(failed: string[], why: string, edited: string[]): void {
  * Give this machine the synced version of `files`, each backed up and compared once more first. One
  * that fails stays as it is, and the pull goes on.
  *
+ * @param report - Names the files that are done.
  * @returns Local paths of the files that stay. They have been named.
  */
 export function applyUntouched(
@@ -188,8 +203,10 @@ export function applyUntouched(
   target: ExtrasTarget,
   files: Untouched[],
   ts: string,
+  report: (done: Untouched[], ts: string) => void = reportUntouched,
 ): string[] {
   if (files.length === 0) return [];
+  state.record ??= {};
   const done: Untouched[] = [];
   const [edited, failed]: string[][] = [[], []];
   let why = '';
@@ -220,7 +237,7 @@ export function applyUntouched(
     }
   }
   save([]);
-  reportUntouched(done, ts);
+  report(done, ts);
   reportKept(failed, why, edited);
   return [...failed, ...edited];
 }

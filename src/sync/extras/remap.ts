@@ -26,6 +26,7 @@ import { propagatePlanningDeletes } from './planning-deletes.ts';
 import { keptPlanning, privatePlanning } from './planning-private.ts';
 import { attempt, isKnown, pairsOf, replacedExtras, wereSynced } from './replaced.ts';
 import { assertNotLost, leadsTo, replaceWhole, strayRootCopies } from './root-file.ts';
+import { reportLeft, reportTaken, takeable } from './take.ts';
 import {
   applyUntouched,
   coming,
@@ -328,6 +329,7 @@ function keepsUnsent(synced: SyncedState, repoFile: string, file: string): boole
  * Copy one project's `.planning` here, after its backup. Returns `false` when it copies nothing.
  *
  * @param updates - Files nobody edited here, which take the synced version.
+ * @param taken - Other files that take it, see `takeable`.
  */
 function pullPlanning(
   src: string,
@@ -335,6 +337,7 @@ function pullPlanning(
   target: ExtrasTarget,
   synced: SyncedState,
   updates: Untouched[],
+  taken: Untouched[],
   ts: string,
 ): boolean {
   const planning = planningRoot(target.logical, target.localRoot);
@@ -356,11 +359,15 @@ function pullPlanning(
   const isKept = (repoFile: string, file: string): boolean => keepsUnsent(synced, repoFile, file);
   // What an earlier pull cut off is no edit. `updates` have their own step.
   const cut = cutFiles(planning, synced);
-  const own = new Set(updates.map(({ rel }) => rel));
-  const kept = new Set(diverged.filter((rel) => !cut.has(rel) || own.has(rel)));
+  const [folders, files] = [true, false].map((is) => taken.filter((p) => isGone(p) === is));
+  const own = new Set([...updates, ...files].map(({ rel }) => rel));
+  const kept = new Set([...diverged.filter((rel) => !cut.has(rel)), ...own]);
   if (!forgetOutdated(synced, target, kept)) return false;
+  // First, as a folder comes in their place.
+  applyUntouched(synced, target, folders, ts, reportTaken);
   copyExtrasOverlaySkipDiverged(src, dst, extrasDenySet(target.dirname), kept, isKept);
   applyUntouched(synced, target, updates, ts);
+  applyUntouched(synced, target, files, ts, reportTaken);
   synced.steps.set(folderKey(planning), 'done');
   return true;
 }
@@ -372,11 +379,13 @@ function pullRootFile(
   target: ExtrasTarget,
   synced: SyncedState,
   updates: Untouched[],
+  taken: Untouched[],
   ts: string,
 ): boolean {
   applyUntouched(synced, target, updates, ts);
+  applyUntouched(synced, target, taken, ts, reportTaken);
   // Not once more: an edit saved in between would be in no backup.
-  if (updates.length > 0) return true;
+  if (updates.length + taken.length > 0) return true;
   if (!lexists(dst) && !forgetOutdated(synced, target, new Set())) return false;
   copyExtrasFileSkipDiverged(src, dst);
   return true;
@@ -474,6 +483,8 @@ export function remapExtrasPull(
       const isSame = root === undefined ? leadsTo(dst, src) : isSyncedCopy(root, repo);
       // A linked root file is not left out: it gets a real file in its place.
       if (dryRun || (isSame && dirname !== 'CLAUDE.md')) return true;
+      const known = new Set(updates.map(({ abs }) => abs));
+      const taken = takeable(synced, target).files.filter((p) => !known.has(p.abs));
       const isRootExcluded = (name: string): boolean =>
         root?.isOwned(name) === true || extrasRootExcluder(dirname)(name);
       // Snapshot the host-side dst BEFORE the copy step touches it. Anchor on
@@ -486,8 +497,10 @@ export function remapExtrasPull(
         recordApplied(root, synced, () => namingUnsent(root, synced, ts, copy));
         return true;
       }
-      if (dirname === '.planning') return pullPlanning(src, dst, target, synced, updates, ts);
-      return pullRootFile(src, dst, target, synced, updates, ts);
+      if (dirname === '.planning') {
+        return pullPlanning(src, dst, target, synced, updates, taken, ts);
+      }
+      return pullRootFile(src, dst, target, synced, updates, taken, ts);
     },
   );
 
@@ -500,6 +513,7 @@ export function remapExtrasPull(
   if (!dryRun && prePostHeads !== undefined) {
     propagatePlanningDeletes(v, ts, prePostHeads, repo, named);
   }
+  if (!dryRun) reportLeft(v, synced);
 
   return { unmapped, skipped, pulled: done, wouldPull: would };
 }

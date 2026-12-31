@@ -31,7 +31,7 @@ to keep the empty scaffold. A non-interactive shell skips the question; share yo
 
 ## `pull`
 
-`nomad pull [--dry-run] [--force-remote]`
+`nomad pull [--dry-run | --force-remote] [--take-synced]`
 
 Fetch the sync repo and apply it to this machine: symlinks (real copies on native Windows),
 `settings.json`, sessions and the per-project extras you opted into.
@@ -40,7 +40,8 @@ Pull keeps your local copy of:
 
 - sessions that exist only on this machine, and sessions that grew here since your last push
 - a `.planning/` file or a project's root `CLAUDE.md` that you edited here and that differs from the
-  synced copy (it warns you; push to reconcile)
+  synced copy (it warns you; push to reconcile). Without a record of the last sync, nomad cannot tell
+  an edit from an old copy, so it keeps every one that differs and suggests `--take-synced` first
 - a `.planning/` file with changes you never sent that is a link or a folder in the sync repo (it
   warns you and says what to do)
 - a session or memory file that is a link or a folder in the sync repo, and a folder that is a file or
@@ -100,6 +101,29 @@ If a `.gitignore` in your skills or in a project's `.claude` is missing here, pu
 | ---- | ----------- |
 | `--dry-run` | Preview symlinks, the `settings.json` diff, sessions that would be overwritten or kept, extras and warnings. Takes the lock and updates the sync repo first, so the preview matches the remote. Writes nothing to `~/.claude/`, apart from what that update changes in [linked shared folders](#private-files-in-shared-folders). Exits 0 even when a real pull would stop because of your settings. |
 | `--force-remote` | Recover a stuck sync repo, then pull. **Stuck mid-rebase or mid-merge:** aborts it, parks your unsent commits on a `nomad/stranded-<ts>` branch and resets to `origin/main`. This undoes uncommitted changes, including edits in your own `sharedDirs` folders. Pull saves those files to the backup folder first, and names the ones that git changed or removed. It also saves and names staged versions that differ from the file on disk and from your last commit. Refuses if most other shared config differs from the remote. **Unmerged files with nothing in progress:** clears the index and keeps your files. Staged versions that differ from the file on disk and from your last commit are saved and named. If any of them still hold conflict content, it stops with exit code 4 and names them; resolve them, then pull again. If the repo is not stuck, or nomad cannot tell, it says so and pulls normally. Cannot be combined with `--dry-run`. See the [FAQ](/claude-nomad/faq/#state-1-stuck-mid-rebase-or-mid-merge). |
+| `--take-synced` | Replace every `.planning/` file and root `CLAUDE.md` that differs with the synced version, in all your mapped projects. See [below](#take-the-synced-versions). Goes with either of the other flags. |
+
+### Take the synced versions
+
+Use `nomad pull --take-synced` on a machine that you have not synced for a long time, when your other
+machines have the right versions. It is an ordinary pull that also replaces the `.planning/` files and
+root `CLAUDE.md` files that differ, **even ones you edited here**. To see their names first, add
+`--dry-run`: it replaces none of them.
+
+- **You get your copies back from the backup folder.** Pull saves each file first, and names every file
+  it replaced and the folder with the copies. If it cannot save a copy, it does not replace the file.
+- **Files that are only here stay.** That includes a file that another machine deleted, unless this
+  pull removes it anyway. If the sync repo had such files once, pull names up to ten and counts the
+  rest, because your next push sends them again. Delete the ones you do not need first.
+- **Private files stay.** If a `.gitignore` in `.planning/` hides a file, pull does not replace it, even
+  if the sync repo has a file with the same name. It also keeps a `.gitignore` if the synced one would
+  stop hiding such a file. It names such files, up to ten and a count of the rest. Your next push
+  sends them, as the sync repo has files with the same names, so move private ones out of `.planning/`
+  first.
+- **Links are not followed.** A `CLAUDE.md` that is a link here becomes a real file, and the file it led
+  to does not change. If the synced `CLAUDE.md` is a link, yours stays and pull names it.
+- **Everything else works as in any pull.** `nomad sync` does not have this flag. Once the pull is done,
+  you can go back to `nomad sync`.
 
 ### Shared config on native Windows
 
@@ -416,7 +440,8 @@ replace.
 - Push names a version only once, and says nothing about a file that only you changed.
 - On the first push after an install or upgrade, nomad does not know yet which versions this machine
   had. It then sends every file that differs, even an older one, and names every version it replaces
-  that this machine did not send itself.
+  that this machine did not send itself. To take the newer versions instead, run
+  [`nomad pull --take-synced`](#take-the-synced-versions) before that push.
 
 ### When nothing is left in a folder
 

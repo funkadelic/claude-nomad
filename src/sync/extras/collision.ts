@@ -181,12 +181,17 @@ function leadsToFolder(path: string): boolean {
   }
 }
 
+/** Make the link `src` again at `dst`, where nothing is yet. */
+export function copyLink(src: string, dst: string): void {
+  // Windows needs the kind, and could only guess it before the folder is copied here.
+  symlinkSync(readlinkSync(src), dst, leadsToFolder(src) ? 'dir' : undefined);
+}
+
 /** Put the link `src` in place of the file `dst`. If that fails, the file stays, with a warning. */
 function replaceWithLink(src: string, dst: string): void {
   const tmp = temporaryFor(dst);
   try {
-    // Windows needs the kind, and could only guess it before the folder is copied here.
-    symlinkSync(readlinkSync(src), tmp, leadsToFolder(src) ? 'dir' : undefined);
+    copyLink(src, tmp);
     try {
       renameAtomicRetry(tmp, dst);
     } catch (err) {
