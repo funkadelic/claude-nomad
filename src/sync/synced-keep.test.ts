@@ -285,6 +285,14 @@ describe('a pull with unsent changes in skills', () => {
     },
   );
 
+  it('does not keep a file that is in place of the whole folder', async () => {
+    rmSync(skills, { recursive: true });
+    writeFileSync(skills, 'mine\n');
+    await pull();
+    expect(kept()).toEqual({});
+    expect(here('x/a.md')).toBe('1\n');
+  });
+
   onPosix('keeps an edit in a skill the sync repo now spells in another case', async () => {
     w.upstreamEdit((clone) => {
       // In two steps, as macOS takes X for the folder that is there.

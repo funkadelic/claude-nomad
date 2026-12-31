@@ -90,7 +90,7 @@ const hasRecord = (root: SyncedRoot, state: SyncedState): boolean =>
  */
 export function keepUnsent(root: SyncedRoot, state: SyncedState): void {
   attempt(() => {
-    if (!hasRealFolder(root) || !hasRecord(root, state)) return;
+    if (!hasRecord(root, state)) return;
     const { rows, resent, added, dropped, ignored } = planFiles(root, state, true);
     const nameOf = (rel: string): string => rel.split(sep)[0];
     const skip = new Set([...dropped.flat(), ...ignored]);
