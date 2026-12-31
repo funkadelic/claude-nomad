@@ -49,7 +49,6 @@ const isLeftOut = (state: SyncedState, { dirname }: ExtrasTarget, root: SyncedRo
 function differing(state: SyncedState, target: ExtrasTarget): Untouched[] {
   const isRootFile = target.dirname !== '.planning';
   const root = rootOf(target);
-  if (isLeftOut(state, target, root)) return [];
   const pairs = pairsOf(state, target);
   const folders = toPairs(state, root, [...new Set(pairs.flatMap((p) => parentsOf(p.rel)))]);
   // The pull itself replaces a root file that is a broken link.
@@ -72,8 +71,6 @@ type Private = { hidden: string[]; rules: string[] };
 
 /** Find what is private in a project's `.planning`. Stops when git cannot say. */
 function privateIn(state: SyncedState, root: SyncedRoot, files: Pair[]): Private {
-  // A link or a file in its place stops the pull later.
-  if (!hasRealFolder(root)) return { hidden: [], rules: [] };
   const isGoneRule = (rel: string): boolean =>
     isRules(rel) && !state.theirs.has(repoPathOf(root, inGitForm(rel)));
   // The pull can delete a rule that upstream no longer has.

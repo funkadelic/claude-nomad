@@ -610,6 +610,8 @@ describe('links and folders with --take-synced', () => {
     const { out } = await pull();
     expect(out).toContain(`did not change 1 file: ${at('CLAUDE.md')}. `);
     expect(read('CLAUDE.md/x.md')).toBe('mine\n');
+    theirs({ 'CLAUDE.md': null });
+    expect((await pull()).out).not.toContain('did not change');
   });
 
   it.skipIf(isWin)('keep a root file that is a link in the sync repo', async () => {
