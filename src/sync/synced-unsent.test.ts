@@ -131,11 +131,11 @@ it('names each edited file that is removed, turned into a folder or replaced, an
   await pull({ dryRun: true });
   expect(named()).toEqual([]);
   await pull();
+  // Those in your own skills stay.
+  for (const name of ['a.md', 'b.md', 'c.md', 'new.md']) {
+    expect(readFileSync(join(skills, 'x', name), 'utf8')).toBe('mine\n');
+  }
   expect(named().sort()).toEqual([
-    'home/.claude/skills/x/a.md',
-    'home/.claude/skills/x/b.md',
-    'home/.claude/skills/x/c.md',
-    'home/.claude/skills/x/new.md',
     'proj/.claude/commands/a.md',
     'proj/.claude/commands/b.md',
     'proj/.claude/commands/new.md',
@@ -155,6 +155,8 @@ it.each([
   'names what it removed from $folder before it failed, and still fails',
   async ({ to, first }) => {
     changeBoth();
+    // With one, the edits in your own skills stay.
+    if (to() === skills) rmSync(recordFile());
     applyFiles(to(), { 'skills/gone/SKILL.md': 'mine\n', 'gone/SKILL.md': 'mine\n' });
     const target = to();
     vi.doMock('node:fs', async (importOriginal) => {
@@ -223,11 +225,13 @@ onPosix('names an edited file that a link replaced, but no link to its synced co
     });
   }
   await pull();
-  expect(named()).toEqual(['home/.claude/skills/x/a.md', 'proj/.claude/commands/a.md']);
+  expect(readFileSync(join(skills, 'x', 'a.md'), 'utf8')).toBe('mine\n');
+  expect(named()).toEqual(['proj/.claude/commands/a.md']);
 });
 
 onPosix('names a file that now lies below a link to itself', async () => {
   writeFileSync(join(skills, 'x', 'a.md'), 'mine\n');
+  rmSync(recordFile());
   w.upstreamEdit((clone) => {
     rmSync(join(clone, SKILLS, 'x'), { recursive: true });
     symlinkSync('x', join(clone, SKILLS, 'x'));
@@ -273,6 +277,7 @@ it.each([
   { what: 'the file', call: 'readFileSync' as const },
 ])('does not call a file replaced when $what cannot be read after the copy', async ({ call }) => {
   applyFiles(join(skills, 'x'), { 'a.md': 'mine\n', 'b.md': 'mine\n' });
+  rmSync(recordFile());
   const [target, closed] = [skills, join(skills, 'x', 'a.md')];
   vi.doMock('node:fs', async (importOriginal) => {
     const actual = await importOriginal<typeof nodeFs>();

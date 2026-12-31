@@ -16,7 +16,7 @@ import { remapExtrasPull } from '../../sync/extras/extras.ts';
 import { forgetMissing } from '../../sync/forget-missing.ts';
 import { applySharedLinks, regenerateSettings } from '../../sync/links.ts';
 import { writeSharedBaseline } from '../../sync/links.baseline.ts';
-import { skillsRoot, syncSkillsPull } from '../../sync/skills-sync.ts';
+import { planSkillsPull, skillsRoot, syncSkillsPull } from '../../sync/skills-sync.ts';
 import { reportPull } from '../../sync/synced-report.ts';
 import { markAll, recordApplied, recordSynced, restoreLost } from '../../sync/synced-record.ts';
 import { readForPull, type SyncedState } from '../../sync/synced-state.ts';
@@ -71,6 +71,9 @@ export function buildWetPullSections(
   // Without skills in the sync repo the step copies nothing, so the folder is not finished by it.
   if (existsSync(join(repoHome(), 'shared', 'skills'))) {
     recordApplied(skillsRoot(), synced, () => syncSkillsPull(ts, prePostHeads, synced));
+  } else {
+    // `recordSynced` still removes what another machine deleted, but not the edited skills.
+    planSkillsPull(synced, prePostHeads);
   }
   const remapResult = withSpinner('Syncing sessions', () => remapPull(ts, { missing }));
   const extrasResult = remapExtrasPull(ts, { prePostHeads, synced });

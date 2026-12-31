@@ -46,6 +46,7 @@ import {
   treeFiles,
   type SyncedRoot,
 } from './synced-roots.ts';
+import { asKept, isEdit } from './synced-pulled.ts';
 import { lostEntries, restoreRules } from './synced-lost.ts';
 import { findPrivate, keptPaths, noteKept, planKept } from './synced-private.ts';
 import {
@@ -144,7 +145,8 @@ function entryOf(
   const isUnknown = !hasRecord && row.isOld === undefined && theirs !== undefined;
   const isSynced = row.mine === undefined ? isUnknown : ids.includes(row.mine);
   const isKeptRule = isSynced && state.keptIgnores.has(row.abs);
-  const isMode = ids.some((id) => contentOf(id) === contentOf(theirs));
+  // An edit can also be of the exec bit alone.
+  const isMode = !isEdit(state, row) && ids.some((id) => contentOf(id) === contentOf(theirs));
   if (ids.length > 0 && ((isPull && isMode) || isKeptRule)) {
     return entry(theirs ?? ABSENT, ids[0]);
   }
@@ -295,6 +297,7 @@ export function recordSynced(
         r.verdict === 'leave' &&
         r.theirs === undefined &&
         r.isMaybeOwn !== true &&
+        !state.keptEdits.has(r.abs) &&
         (r.mine !== undefined || isCache(r.rel)) &&
         (r.isLost === true || !edited[i].has(skillOf(folders[i].root, r.rel, false))) &&
         !held.has(r.abs);
@@ -322,7 +325,8 @@ export function recordSynced(
       Object.assign(files, lostEntries(root, state));
       // Push has named the files of an emptied folder. Forgotten, they stay without a word.
       if (!isPull && plans[i].emptied > 0) return;
-      for (const row of rows[i]) {
+      for (const read of rows[i]) {
+        const row = isEdit(state, read) ? asKept(read) : read;
         const key = recordKey(row);
         // One that is still missing after the link is gone was not in the folder itself since. What it
         // had before the link tells an old copy put back later from an edit.

@@ -235,17 +235,14 @@ describe.each(TESTED)('a pull of $name', ({ name, repo, local, step }) => {
     expect(here('x/venv/.gitignore')).toBe('*\n');
   });
 
-  it('still removes and replaces everything a .gitignore does not hide', async () => {
+  it('still removes and replaces what a .gitignore does not hide, but for edits in skills', async () => {
     mine({ 'x/.gitignore': 'a.json\n', 'x/a.json': '1\n', 'x/k.md': 'k\n', 'x/gone.md': 'g\n' });
     await send();
     mine({ 'x/k.md': 'edited\n', 'x/new.md': 'new\n' });
     theirs({ 'x/gone.md': null });
     await pull();
-    expect([here('x/k.md'), here('x/new.md'), here('x/gone.md')]).toEqual([
-      'k\n',
-      undefined,
-      undefined,
-    ]);
+    const edits = name === 'skills' ? ['edited\n', 'new\n'] : ['k\n', undefined];
+    expect([here('x/k.md'), here('x/new.md'), here('x/gone.md')]).toEqual([...edits, undefined]);
   });
 
   it('keeps a hidden file when the sync repo has another one of that name', async () => {
@@ -261,7 +258,8 @@ describe.each(TESTED)('a pull of $name', ({ name, repo, local, step }) => {
     mine({ 'x/.gitignore': 'a.json\n', 'x/k.md': 'k\n' });
     await send();
     mine({ 'x/.gitignore': 'a.json\nb.json\n', 'x/b.json': 'mine\n' });
-    expect(kept(await pull())).toEqual({ 'x/.gitignore': 1 });
+    // In skills it stays as any other edit does.
+    expect(kept(await pull())).toEqual(name === 'skills' ? {} : { 'x/.gitignore': 1 });
     await send();
     expect(w.inOrigin(repo)).toEqual({ 'x/.gitignore': 'a.json\nb.json', 'x/k.md': 'k' });
   });
@@ -469,13 +467,14 @@ describe.each(TESTED)('a pull of $name', ({ name, repo, local, step }) => {
     mine({ 'z/a.json': 'mine\n', 'z/k.md': 'edited\n' });
     replaceZ(kind);
     expect(keptFolders(await pull())).toEqual({ z: ['a.json'] });
+    // A pull keeps an edit in your own skills.
     expect([here('z/a.json'), here('z/k.md'), here('new/k.md')]).toEqual([
       'mine\n',
-      undefined,
+      name === 'skills' ? 'edited\n' : undefined,
       'n\n',
     ]);
-    // What the message says to do. It leaves an empty folder.
-    mine({ 'z/a.json': null });
+    // What the messages say to do. It leaves an empty folder.
+    mine({ 'z/a.json': null, 'z/k.md': null });
     expect(keptFolders(await pull())).toEqual({});
     expectReplaced(kind);
   });
@@ -498,11 +497,12 @@ describe.each(TESTED)('a pull of $name', ({ name, repo, local, step }) => {
   });
 
   it.runIf(name === 'skills').each(KINDS)(
-    'puts %s in place of a skill that was never sent, saves that and names it',
+    'without a record, puts %s in place of a skill that was never sent, saves that and names it',
     async (kind) => {
       mine({ 'x/k.md': 'x\n' });
       await send();
       mine({ 'z/SKILL.md': 'mine\n' });
+      rmSync(join(w.home, '.cache/claude-nomad/synced-files-test-host.json'));
       replaceZ(kind);
       await pull();
       const ts = `pull-${runs - 1}`;
@@ -514,11 +514,12 @@ describe.each(TESTED)('a pull of $name', ({ name, repo, local, step }) => {
   );
 
   it.runIf(name === 'skills')(
-    'replaces what is of another kind in a skill that was never sent, and leaves its other files',
+    'without a record, replaces what is of another kind in a skill that was never sent, and leaves the rest',
     async () => {
       mine({ 'x/k.md': 'x\n' });
       await send();
       mine({ 'z/k.md': 'mine\n', 'z/synced/k.md': 'mine\n', 'z/f': 'mine\n' });
+      rmSync(join(w.home, '.cache/claude-nomad/synced-files-test-host.json'));
       theirs({ 'z/synced': 'file\n', 'z/f/k.md': 'theirs\n' });
       await pull();
       expect([here('z/k.md'), here('z/synced'), here('z/f/k.md')]).toEqual([
@@ -588,8 +589,8 @@ describe.each(TESTED)('a pull of $name', ({ name, repo, local, step }) => {
     ['nothing else that is sent', { 'z/k.md': 'k\n' }, { 'z/q/.env': 'K=1\n' }, false],
     ['a hidden file', { '.gitignore': 'a\n' }, { 'z/a': '1\n' }, false],
     ['a file in place of a synced one', { z: 'file\n' }, { z: null, 'z/.env': 'K=1\n' }, true],
-    // A pull removes these from `.claude`, and from a skill that was synced before.
-    ['an edit', { 'z/k.md': 'k\n' }, { 'z/k.md': 'edit\n', 'z/.env': 'K=1\n' }, false],
+    // A pull removes these from `.claude`.
+    ['an edit', { 'z/k.md': 'k\n' }, { 'z/k.md': 'edit\n', 'z/.env': 'K=1\n' }, name === 'skills'],
     ['a new file', {}, { 'z/k.md': 'mine\n', 'z/.env': 'K=1\n' }, name === 'skills'],
   ])('knows what the next push does with a kept folder that has %s', async (...row) => {
     const [, before, own, isReplaced] = row;
@@ -610,12 +611,13 @@ describe.each(TESTED)('a pull of $name', ({ name, repo, local, step }) => {
   it.runIf(name === 'skills').each([
     // Push decides a skill as a whole, so any file of its own that is left to send counts.
     ['a file of its own next to the folder', 'z/own.md', true],
-    ['a file next to it that the pull replaces', 'z/k.md', false],
+    ['an edit next to it', 'z/k.md', true],
+    ['a file next to it that the pull replaces', 'z/old.md', false],
   ])('says in a preview what may happen to a link in a skill with %s', async (_n, file, risk) => {
-    mine({ 'x/k.md': 'x\n' });
+    mine({ 'x/k.md': 'x\n', 'z/old.md': 'mine\n' });
     await send();
     mine({ 'z/sub/.env': 'K=1\n', [file]: 'mine\n' });
-    theirs({ 'z/k.md': 'theirs\n', 'z/sub': 'file\n' });
+    theirs({ 'z/k.md': 'theirs\n', 'z/old.md': 'theirs\n', 'z/sub': 'file\n' });
     const { runPullCore } = await import('../commands/pull/pull.ts');
     const { keptFolders: kept } = runPullCore({ dryRun: true });
     expect([...kept.values()].map((folder) => folder.mayBeAtRisk())).toEqual([risk]);
@@ -665,16 +667,17 @@ describe.each(TESTED)('a pull of $name', ({ name, repo, local, step }) => {
       expect(keptFolders(await pull())).toEqual({ z: [file] });
       for (const [rel, text] of Object.entries(files)) expect(here(rel)).toBe(text);
       expect(here('new/k.md')).toBe('n\n');
-      mine({ [`z/${file}`]: null });
+      // What the messages say to do.
+      mine({ [`z/${file}`]: null, 'z/k.md': null });
       await pull();
       expectReplaced('a file');
     },
   );
 
   it('takes a new folder with a .gitignore where a file of that name is here', async () => {
-    mine({ 'x/k.md': 'k\n' });
+    mine({ 'x/k.md': 'k\n', 'x/d': 'd\n' });
     await send();
-    mine({ 'x/d': 'mine\n' });
+    theirs({ 'x/d': null });
     theirs({ 'x/d/.gitignore': 'a.json\n' });
     await pull();
     expect(here('x/d/.gitignore')).toBe('a.json\n');

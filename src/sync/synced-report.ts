@@ -62,7 +62,7 @@ function reportSkills({ resent, spared, unsent }: SyncedState, dryRun: boolean):
   }
   if (unsent.length > 0) {
     warn(
-      `${dryRun ? 'would not send' : 'did not send'} your version of ${fileCount(unsent.length)}, because another machine changed the skill too: ${nameList(unsent)}. The next pull replaces or removes your version, after saving a copy. To send it, pull, make your change again, and push`,
+      `${dryRun ? 'would not send' : 'did not send'} your version of ${fileCount(unsent.length)}, because another machine changed the skill too: ${nameList(unsent)}. To send it, run \`nomad pull\`, make your change again if the pull replaced or removed it, then push. The pull saves a copy first`,
     );
   }
 }
@@ -197,9 +197,32 @@ export function reportOlder({ older }: SyncedState, verb?: string): void {
   );
 }
 
-/** Tell the user which old `.gitignore` files a pull kept for private files, and how to move on. */
+/** Tell the user which changes in skills a pull kept, as they were never sent. */
+function reportEdits({ keptEdits, keptSkills }: SyncedState, verb: string): void {
+  const [here, both] = (['here', 'both'] as const).map((how) =>
+    [...keptEdits].filter(([, own]) => own === how).map(([path]) => path),
+  );
+  if (here.length > 0) {
+    log(
+      `${verb} ${fileCount(here.length)} you changed here and did not send yet: ${nameList(here)}. The next push sends what no .gitignore hides`,
+    );
+  }
+  if (both.length > 0) {
+    warn(
+      `${verb} your version of ${fileCount(both.length)} that another machine changed or deleted too: ${nameList(both)}. The next push sends yours. The other version stays in the Git history of the sync repo. To take it instead, move your file out of the skill and run \`nomad pull\` before you push`,
+    );
+  }
+  if (keptSkills.size > 0) {
+    warn(
+      `${verb} ${keptSkills.size} ${keptSkills.size === 1 ? 'skill' : 'skills'} that another machine deleted, because of a change here that was never sent: ${nameList([...keptSkills.values()])}. The next push sends the whole skill again. To delete it here too, delete its folder and push`,
+    );
+  }
+}
+
+/** Tell the user what a pull kept here instead of taking the synced version, and how to move on. */
 export function reportPull(state: SyncedState, dryRun = false): void {
   const verb = dryRun ? 'would keep' : 'kept';
+  reportEdits(state, verb);
   if (state.keptIgnores.size > 0) {
     const isHere = (path: string): boolean => state.putBack.has(path) || lexists(path);
     const names = [...state.keptIgnores].map(

@@ -13,10 +13,10 @@ import { copyExtrasFilteredPreservingBy } from './extras/core.ts';
 import { trackedRootSkillsAt } from './skills-sync.tracked.ts';
 import { keepUpstream, pushFiles } from './synced-apply.ts';
 import { hasRealFolder, recordKey, syncedRoot, type SyncedRoot } from './synced-roots.ts';
-import { keepPrivate } from './synced-private.ts';
+import { keepPrivate, previewPrivate } from './synced-private.ts';
 import { readForPull, readSynced, type SyncedState } from './synced-state.ts';
 import { skillsBrought } from './synced-unfinished.ts';
-import { namingUnsent } from './synced-unsent.ts';
+import { keepUnsent, namingUnsent } from './synced-unsent.ts';
 import { backupBeforeWrite } from '../core/utils.fs.ts';
 
 /**
@@ -113,7 +113,7 @@ export function isRootSkillExcluded(name: string): boolean {
  * @param src - Source skills directory (`shared/skills/` on pull).
  * @param dst - Destination skills directory (`~/.claude/skills/` on pull).
  * @param isRootPreserved - Optional root-depth-only preserve predicate.
- * @param keep - Files in dst to neither remove nor write (`keepPrivate`).
+ * @param keep - Files in dst to neither remove nor write (`planSkillsPull`).
  */
 export function copySkillsPull(
   src: string,
@@ -156,6 +156,8 @@ export function copySkillsPull(
  *      entry that WAS tracked at the pre-rebase HEAD but is now absent from
  *      `shared/skills/` (a genuine upstream deletion) is still pruned, unless
  *      this machine's record says it never had that skill in sync (`removesSkill`).
+ *      Files changed here and never sent stay, and so does a skill with such a file
+ *      (`planSkillsPull`).
  *
  * No-op when `shared/skills/` does not exist (nothing to overlay; mirrors
  * `applySharedLinks`'s skip when the repo has no `shared/<name>` counterpart).
@@ -184,11 +186,36 @@ export function syncSkillsPull(
     rmSync(localSkills, { recursive: true, force: true });
     mkdirSync(localSkills, { recursive: true });
   }
-  const isRemoved = removesSkill(synced, prePostHeads);
-  const keep = keepPrivate(skillsRoot(), synced, isRemoved);
+  const { isRemoved, keep } = planSkillsPull(synced, prePostHeads);
   const copy = (): void =>
     copySkillsPull(sharedSkills, localSkills, (name) => !isRemoved(name), keep);
   namingUnsent(skillsRoot(), synced, ts, copy);
+}
+
+/**
+ * Plan what a pull keeps in `~/.claude/skills`, and note it in `synced` for `reportPull`: private
+ * files, and changes made here that were never sent.
+ *
+ * @param keepFiles - `previewPrivate` for a preview.
+ */
+export function planSkillsPull(
+  synced: SyncedState,
+  prePostHeads?: { pre: string; post: string },
+  keepFiles: typeof keepPrivate = keepPrivate,
+): { isRemoved: (rel: string) => boolean; keep: KeptPaths } {
+  keepUnsent(skillsRoot(), synced);
+  const removes = removesSkill(synced, prePostHeads);
+  const isRemoved = (rel: string): boolean =>
+    removes(rel) && !synced.keptSkills.has(rel.split(sep)[0]);
+  return { isRemoved, keep: keepFiles(skillsRoot(), synced, isRemoved) };
+}
+
+/** For the push half of a sync dry run: make `synced` stand for the state after the pull. */
+export function assumePulled(synced: SyncedState, isPulledFirst = false): void {
+  if (!isPulledFirst) return;
+  // First, as this has to see the files as they are now.
+  planSkillsPull(synced, undefined, previewPrivate);
+  synced.isPulledFirst = true;
 }
 
 /**

@@ -1,4 +1,4 @@
-import { removesSkill, skillsRoot } from '../sync/skills-sync.ts';
+import { planSkillsPull } from '../sync/skills-sync.ts';
 import { reportPull } from '../sync/synced-report.ts';
 import { previewPrivate } from '../sync/synced-private.ts';
 import { restoreLost } from '../sync/synced-record.ts';
@@ -344,7 +344,7 @@ export function computePreview(
   // upstream skill deletion. Changes nothing in ~/.claude or the sync repo;
   // previewPrivate writes only to a temp folder.
   const skills = buildSkillsPreviewSection();
-  previewPrivate(skillsRoot(), synced, removesSkill(synced, prePostHeads));
+  planSkillsPull(synced, prePostHeads, previewPrivate);
   // Not for a folder that cannot be read, where the real pull stops.
   attempt(() => restoreLost(map, synced, true), undefined);
 

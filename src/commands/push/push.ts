@@ -23,7 +23,7 @@ import type { DoctorSection } from '../../render/output-tree.ts';
 import { forgetMissingSessions } from '../../sync/forget-missing.ts';
 import { remapExtrasPush } from '../../sync/extras/extras.ts';
 import { syncSharedLinksPush } from '../../sync/links.mirror.ts';
-import { syncSkillsPush } from '../../sync/skills-sync.ts';
+import { assumePulled, syncSkillsPush } from '../../sync/skills-sync.ts';
 import { reportPush } from '../../sync/synced-report.ts';
 import { assertTracked, readSynced } from '../../sync/synced-state.ts';
 import { assertPushTarget } from './push-target.ts';
@@ -421,7 +421,7 @@ async function pushSteps(
   assertPushTarget(repo, true, isTargetKnown);
   const synced = readSynced(repo);
   synced.lostSessions = lost;
-  synced.isPulledFirst = opts.isPulledFirst === true;
+  assumePulled(synced, opts.isPulledFirst);
   // remapPush runs BEFORE the empty-status check: it produces the diffs status
   // observes, so swapping the order would short-circuit before anything is staged.
   // Wrapped in a spinner: the recursive cpSync session copy is the longest

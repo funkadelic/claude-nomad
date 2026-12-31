@@ -1,19 +1,21 @@
-/** Names the changes made here and never sent that a pull removes or replaces in one synced folder. */
+/** Finds the changes made here and never sent in one synced folder: a pull keeps or names them. */
 
-import { join } from 'node:path';
+import { basename, join, sep } from 'node:path';
 
 import { attempt, wereSynced } from './extras/replaced.ts';
 import { obstruction } from './remap.selective.ts';
 import { contentOf, isCache, isChangedHere, type SyncedRow } from './synced-decide.ts';
-import { planFiles } from './synced-files.ts';
+import { blockedBy, planFiles } from './synced-files.ts';
+import { historyOf } from './synced-history.ts';
 import {
   reportFromOthers,
   reportRemovals,
   reportReplaced,
   reportUnchecked,
 } from './synced-report.ts';
-import { hasRealFolder, type SyncedRoot } from './synced-roots.ts';
+import { folderKey, hasRealFolder, treeFiles, type SyncedRoot } from './synced-roots.ts';
 import { idsOnDisk, type SyncedState } from './synced-state.ts';
+import { markOf } from './synced-unfinished.ts';
 
 /**
  * Changes never sent (the changed files of each skill the pull removes, and all other files), and the
@@ -74,6 +76,46 @@ export function findUnsent(root: SyncedRoot, state: SyncedState): Unsent | undef
       files: changed.filter((r) => !old.has(r.abs)),
       updated: rows.filter(isUpdate),
     };
+  }, undefined);
+}
+
+/** Whether the record tells an edit from an old copy: a pull finished this folder once. */
+const hasRecord = (root: SyncedRoot, state: SyncedState): boolean =>
+  state.record?.[folderKey(root)] !== undefined && markOf(root, state)?.isFirst !== true;
+
+/**
+ * Note in `state` which files of the skills folder a pull keeps, as they were changed here and never
+ * sent, and which skills it keeps because of them. The next push must be able to send each one. Notes
+ * none when that cannot be told: `namingUnsent` then says what the pull replaced. Never throws.
+ */
+export function keepUnsent(root: SyncedRoot, state: SyncedState): void {
+  attempt(() => {
+    if (!hasRealFolder(root) || !hasRecord(root, state)) return;
+    const { rows, resent, added, dropped, ignored } = planFiles(root, state, true);
+    const nameOf = (rel: string): string => rel.split(sep)[0];
+    const skip = new Set([...dropped.flat(), ...ignored]);
+    const alone = new Set([...resent, ...added].map((files) => nameOf(files[0])));
+    const isInTheWay = blockedBy(root, state, treeFiles(root, state));
+    const isBoth = (r: SyncedRow): boolean =>
+      contentOf(r.theirs) !== contentOf(r.mine) || isInTheWay(r);
+    const wasSynced = historyOf(state);
+    // Of two changes, push does not send an old version, nor a .gitignore while theirs is in use.
+    const isSendable = (r: SyncedRow): boolean =>
+      basename(r.rel) === '.gitignore' ? !isBoth(r) : r.theirs === r.base || !wasSynced(r);
+    const kept = rows.filter(
+      (r) =>
+        r.ids.length > 0 &&
+        r.verdict !== 'hold' &&
+        isChangedHere(r) &&
+        !isCache(r.rel) &&
+        !skip.has(r.rel) &&
+        isSendable(r),
+    );
+    for (const r of kept) {
+      const how = isBoth(r) ? 'both' : 'here';
+      state.keptEdits.set(r.abs, alone.has(nameOf(r.rel)) ? 'skill' : how);
+    }
+    for (const [rel] of resent) state.keptSkills.set(nameOf(rel), join(root.local, rel));
   }, undefined);
 }
 

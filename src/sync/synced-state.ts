@@ -82,6 +82,13 @@ export type SyncedState = {
     string,
     { files: string[]; isAtRisk: () => boolean; mayBeAtRisk: () => boolean }
   >;
+  /**
+   * Local files a pull keeps because they were changed here and never sent. `both`: another machine
+   * changed or deleted it too. `skill`: the sync repo does not have its skill.
+   */
+  keptEdits: Map<string, 'here' | 'both' | 'skill'>;
+  /** A changed file of each skill a pull keeps although another machine deleted it, by skill name. */
+  keptSkills: Map<string, string>;
   /** Missing `.gitignore` files that a pull has put back. */
   putBack: Set<string>;
   /** Local files a pull has warned about before the copy, as they differ from the synced ones. */
@@ -390,6 +397,8 @@ const emptyState = (repo: string): SyncedState => ({
   sent: new Set(),
   keptIgnores: new Map(),
   keptFolders: new Map(),
+  keptEdits: new Map(),
+  keptSkills: new Map(),
   putBack: new Set(),
   announced: new Set(),
   unsure: new Set(),
