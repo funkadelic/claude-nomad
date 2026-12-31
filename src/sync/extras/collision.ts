@@ -183,7 +183,7 @@ function leadsToFolder(path: string): boolean {
 
 /** Make the link `src` again at `dst`, where nothing is yet. */
 export function copyLink(src: string, dst: string): void {
-  // Windows needs the kind, and could only guess it before the folder is copied here.
+  // Native Windows needs the kind, and could only guess it before the folder is copied here.
   symlinkSync(readlinkSync(src), dst, leadsToFolder(src) ? 'dir' : undefined);
 }
 
