@@ -9,6 +9,14 @@ import { unsentLeak } from './push/gitleaks.unsent.ts';
 import { isMissingWhereItPushes } from './push/push-target.ts';
 import { notingStaged } from './save-staged.ts';
 
+/** The files in git that differ on disk from the commit `base`, by repo path. */
+function changedSince(repo: string, base: string, ...flags: string[]): string[] {
+  const args = ['diff', '--name-only', '--no-renames', ...flags, '-z', base];
+  return orStop(repo, () => gitCaptureRaw(args, repo))
+    .split('\0')
+    .filter(Boolean);
+}
+
 /**
  * Take back the commits that pushes from this machine made and could not send. Their files stay
  * staged, so this push checks, scans, commits and names them like any others. Where git pushes to
@@ -46,15 +54,20 @@ export function takeBackUnsent(
     notingStaged(repo, () => gitOrFatal(['reset', '-q', '--soft', sent], 'git reset', repo));
     return undefined;
   }
-  log(
-    `an earlier push could not send its commit, so this one would send what is left of its changes to ${fileCount(paths.size)}: ${nameList([...paths])}`,
-  );
+  // Without what is as upstream again, as after `nomad pull --take-synced`.
+  const left = changedSince(repo, sent).filter((path) => paths.has(path));
+  if (left.length > 0) {
+    log(
+      `an earlier push could not send its commit, so this one would send what is left of its changes to ${fileCount(left.length)}: ${nameList(left)}`,
+    );
+  }
   return sent;
 }
 
-/** What `git status` would add for the files in the commits after `base`, if any, once those are taken back. */
+/** What `git status` would add once the commits after `base`, if any, are taken back. */
 export function takenBackStatus(repo: string, base: string | undefined): string {
   if (base === undefined) return '';
-  const args = ['diff', '--name-only', '--no-renames', '--diff-filter=d', '-z', base];
-  return orStop(repo, () => gitCaptureRaw(args, repo)).replace(/[^\0]+/g, 'A  $&');
+  return changedSince(repo, base, '--diff-filter=d')
+    .map((path) => `A  ${path}\0`)
+    .join('');
 }

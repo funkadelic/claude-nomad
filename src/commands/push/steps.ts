@@ -296,7 +296,7 @@ export function runDryRunPreview(
   repo: string,
   opts: PreviewOpts,
 ): void {
-  // Dry-run stages nothing, so diff against the last commit it would keep to capture working-tree changes.
+  // Dry-run stages nothing, so diff the working tree against the last commit a real push would keep.
   const held = new Set(readPushStatus(repo).paths);
   st.globalConfig = collectGlobalConfigChanges(repo, HOST, {
     staged: false,

@@ -86,7 +86,7 @@ function isHidden(repo: string, localDir: string, rel: string): boolean {
   return rest.length > 0 && hiddenIn(repo, join(localDir, top), [join(...rest)]).size > 0;
 }
 
-/** What the commits changed that pushes from here made and could not send. None if someone else made one. */
+/** The files in the commits that pushes from here could not send. None if someone else made one. */
 function ownUnsent(repo: string): string[] {
   if (upstreamRef(repo) === undefined) return [];
   const { paths, isOwn } = unsentCommits(repo);

@@ -114,7 +114,7 @@ program = ${JSON.stringify(signer)}
     const upstream = gitOut(['rev-parse', '@{u}'], w.repo);
     expect(await run(true)).toBe(upstream);
     expect(logged).toHaveLength(1);
-    expect(logged[0]).toMatch(/would send .* to 2 files: shared\/b\.md, shared\/a\.md$/);
+    expect(logged[0]).toMatch(/would send .* to 2 files: shared\/a\.md, shared\/b\.md$/);
     expect(unsent().split('\n')).toEqual([OWN, OWN]);
     expect(await run()).toBeUndefined();
     expect(unsent()).toBe('');
@@ -124,6 +124,10 @@ program = ${JSON.stringify(signer)}
     ]);
     expect(logged).toHaveLength(1);
     expect(await run(true)).toBeUndefined();
+    commit('shared/a.md', OWN);
+    for (const name of ['a.md', 'b.md']) rmSync(join(w.repo, 'shared', name));
+    expect(await run(true)).toBe(upstream);
+    expect(logged).toHaveLength(1);
   });
 
   it('stay when there is no upstream branch', async () => {

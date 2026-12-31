@@ -123,7 +123,7 @@ function warnIfUnsent(repo: string): void {
   if (!isUnsentClean(repo)) return;
   const git = `git -C ${shQuotePrintable(repo)}`;
   warn(
-    `the sync repo has commits that its remote branch does not have, and nomad did not send them, as you may have made one by hand. Review them with \`${git} log "@{u}.."\`, then send them with \`${git} push\` and run \`nomad push\` again so nomad records what was sent`,
+    `the sync repo has commits that its remote branch does not have, and this push did not send them, as you may have made one by hand. Review them with \`${git} log "@{u}.."\`, then send them with \`${git} push\` and run \`nomad push\` again so nomad records what was sent`,
   );
 }
 

@@ -164,7 +164,7 @@ describe.skipIf(!canPush)('a commit that an earlier push could not send', () => 
     g(['add', '-A'], a.repo);
     g(['commit', '-q', '-m', 'by hand'], a.repo);
     const said = nomad(a, ['push']);
-    expect(said).toContain('nomad did not send them, as you may have made one by hand');
+    expect(said).toContain('this push did not send them, as you may have made one by hand');
     expect(nomad(a, ['push', '--dry-run'])).not.toContain(WAITS);
     expect(nomad(a, ['sync'])).toContain('sync repo has unpushed commits');
     expect(waiting()).toBe('1');

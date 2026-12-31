@@ -732,7 +732,7 @@ describe('runPushCore compose mode', () => {
       const result = await runPushCore({});
       expect(result.tag).toBe('nothing');
       expect(errOutput(env)).toContain(
-        'commits that its remote branch does not have, and nomad did not send them',
+        'commits that its remote branch does not have, and this push did not send them',
       );
       expect(errOutput(env)).toMatch(
         /`git -C '[^']+' log "@\{u\}\.\."`, then send them with `git -C '[^']+' push` and run `nomad push` again/,
