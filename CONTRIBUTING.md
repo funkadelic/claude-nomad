@@ -88,6 +88,10 @@ When you add or extend a slow test:
   reuses only the empty Git repos and does the rest for each test.
 - **Run the whole CLI in one or two tests for each behavior,** and test the variations by calling
   the code directly. A test that runs the CLI often takes 15 to 40 seconds on native Windows.
+- **Leave repeats out on native Windows.** `itOffWindows` and `fewerOnWindows` from
+  [`src/test-support/windows-repeats.ts`](src/test-support/windows-repeats.ts) skip a test, or some
+  rows of an `it.each`, there. Keep the tests about paths, links, line endings, upper and lower
+  case, and files that become folders.
 
 If a shard gets close to the time limit:
 

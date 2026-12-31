@@ -16,6 +16,7 @@ import {
   tmp,
   useTwoHosts,
 } from '../test-support/two-hosts.ts';
+import { fewerOnWindows, itOffWindows } from '../test-support/windows-repeats.ts';
 
 // Each case chains several real nomad, git and gitleaks subprocesses (as with execFileSync).
 vi.setConfig({ testTimeout: 90_000, hookTimeout: 90_000 });
@@ -63,21 +64,20 @@ describe.skipIf(!canPush)('a private file that only a .gitignore on this machine
     nomad(a, ['push']);
   });
 
-  it.each([['push'], ['pull'], ['sync'], ['push', '--dry-run'], ['pull', '--dry-run']])(
-    'stops %s %s and changes nothing when another machine shares files of that name',
-    (...args) => {
-      here({ '.gitignore': RULE, 'n.private': 'x\n' });
-      there({ 'n.private': 'theirs\n' });
-      for (const said of [nomad(a, args, 1), nomad(a, args, 1)]) {
-        expect(said).toContain(stopped);
-        for (const folder of FOLDERS) expect(said).toContain(join(dirOf(folder), 'n.private'));
-      }
-      expect(read('n.private')).toEqual(both('x\n'));
-      expect(inOrigin('n.private')).toEqual(both('theirs\n'));
-    },
-  );
+  it.each(
+    fewerOnWindows([['push'], ['pull'], ['sync'], ['push', '--dry-run'], ['pull', '--dry-run']], 0),
+  )('stops %s %s and changes nothing when another machine shares files of that name', (...args) => {
+    here({ '.gitignore': RULE, 'n.private': 'x\n' });
+    there({ 'n.private': 'theirs\n' });
+    for (const said of [nomad(a, args, 1), nomad(a, args, 1)]) {
+      expect(said).toContain(stopped);
+      for (const folder of FOLDERS) expect(said).toContain(join(dirOf(folder), 'n.private'));
+    }
+    expect(read('n.private')).toEqual(both('x\n'));
+    expect(inOrigin('n.private')).toEqual(both('theirs\n'));
+  });
 
-  it.each([['push'], ['pull'], ['sync']])(
+  itOffWindows.each([['push'], ['pull'], ['sync']])(
     'stops %s when the change that brings the project here also has files of that name',
     (cmd) => {
       const map = gitOut(['show', 'main:path-map.json'], origin);
@@ -114,23 +114,26 @@ describe.skipIf(!canPush)('a private file that only a .gitignore on this machine
     },
   );
 
-  it('gives the other version once the files are moved away, and shares them from then on', () => {
-    here({ '.gitignore': RULE, 'n.private': 'x\n' });
-    there({ 'n.private': 'theirs\n' });
-    expect(nomad(a, ['pull'], 1)).toContain('copy yours back over it after that, then push.');
-    const move = (from: (f: string) => string, to: (f: string) => string): void =>
-      FOLDERS.forEach((folder) => renameSync(from(folder), to(folder)));
-    const synced = (folder: string): string => join(dirOf(folder), 'n.private');
-    const aside = (folder: string): string => join(tmp, encodePath(folder));
-    move(synced, aside);
-    nomad(a, ['pull']);
-    expect(read('n.private')).toEqual(both('theirs\n'));
-    move(aside, synced);
-    nomad(a, ['push']);
-    expect(inOrigin('n.private')).toEqual(both('x\n'));
-  });
+  itOffWindows(
+    'gives the other version once the files are moved away, and shares them from then on',
+    () => {
+      here({ '.gitignore': RULE, 'n.private': 'x\n' });
+      there({ 'n.private': 'theirs\n' });
+      expect(nomad(a, ['pull'], 1)).toContain('copy yours back over it after that, then push.');
+      const move = (from: (f: string) => string, to: (f: string) => string): void =>
+        FOLDERS.forEach((folder) => renameSync(from(folder), to(folder)));
+      const synced = (folder: string): string => join(dirOf(folder), 'n.private');
+      const aside = (folder: string): string => join(tmp, encodePath(folder));
+      move(synced, aside);
+      nomad(a, ['pull']);
+      expect(read('n.private')).toEqual(both('theirs\n'));
+      move(aside, synced);
+      nomad(a, ['push']);
+      expect(inOrigin('n.private')).toEqual(both('x\n'));
+    },
+  );
 
-  it('replaces the other version once the lines are deleted after a push stopped', () => {
+  itOffWindows('replaces the other version once the lines are deleted after a push stopped', () => {
     here({ '.gitignore': RULE, 'n.private': 'x\n' });
     there({ 'n.private': 'theirs\n' });
     nomad(a, ['push'], 1);
@@ -149,23 +152,26 @@ describe.skipIf(!canPush)('a private file that only a .gitignore on this machine
     expect(inOrigin('n.private/f')).toEqual(both('theirs\n'));
   });
 
-  it('says nothing without a clash, and shares the files once the user removes the rule', () => {
-    here({ '.gitignore': RULE, 'n.private': 'x\n' });
-    for (const args of [['push', '--dry-run'], ['pull', '--dry-run'], ['pull']]) {
-      expect(nomad(a, args)).not.toContain('n.private');
+  itOffWindows(
+    'says nothing without a clash, and shares the files once the user removes the rule',
+    () => {
+      here({ '.gitignore': RULE, 'n.private': 'x\n' });
+      for (const args of [['push', '--dry-run'], ['pull', '--dry-run'], ['pull']]) {
+        expect(nomad(a, args)).not.toContain('n.private');
+        expect(existsSync(listOf())).toBe(false);
+      }
+      const allowPushes = refusePushes();
+      nomad(a, ['push'], 1);
       expect(existsSync(listOf())).toBe(false);
-    }
-    const allowPushes = refusePushes();
-    nomad(a, ['push'], 1);
-    expect(existsSync(listOf())).toBe(false);
-    allowPushes();
-    here({ '.gitignore': null });
-    applyFiles(a.repo, Object.fromEntries(FOLDERS.map((f) => [`${f}/.gitignore`, null])));
-    nomad(a, ['push']);
-    expect(inOrigin('n.private')).toEqual(both('x\n'));
-  });
+      allowPushes();
+      here({ '.gitignore': null });
+      applyFiles(a.repo, Object.fromEntries(FOLDERS.map((f) => [`${f}/.gitignore`, null])));
+      nomad(a, ['push']);
+      expect(inOrigin('n.private')).toEqual(both('x\n'));
+    },
+  );
 
-  it('still sends changes to a file that was shared from here before the rule', () => {
+  itOffWindows('still sends changes to a file that was shared from here before the rule', () => {
     here({ 'n.private': '1\n' });
     nomad(a, ['push']);
     here({ '.gitignore': RULE, 'n.private': '2\n' });
@@ -173,20 +179,23 @@ describe.skipIf(!canPush)('a private file that only a .gitignore on this machine
     expect(inOrigin('n.private')).toEqual(both('2\n'));
   });
 
-  it.each([['pull'], ['sync']])('is not sent after %s replaced the .gitignore here', (cmd) => {
-    here({ '.gitignore': '*.log\n' });
-    nomad(a, ['push']);
-    here({ '.gitignore': `*.log\n${RULE}`, 'n.private': 'x\n' });
-    nomad(a, [cmd]);
-    // A pull keeps an edited file in `.planning`, but not in the session folder.
-    expect(read('.gitignore')).toEqual([`*.log\n${RULE}`, '*.log\n']);
-    expect(nomad(a, ['push'])).toContain(`did not send 1 private file or folder`);
-    expect(inOrigin('n.private')).toEqual(both(undefined));
-    expect(read('n.private')).toEqual(both('x\n'));
-    expect(readFileSync(listOf(), 'utf8')).toBe(`${FILES[1]}\n`);
-  });
+  it.each(fewerOnWindows([['pull'], ['sync']], 1))(
+    'is not sent after %s replaced the .gitignore here',
+    (cmd) => {
+      here({ '.gitignore': '*.log\n' });
+      nomad(a, ['push']);
+      here({ '.gitignore': `*.log\n${RULE}`, 'n.private': 'x\n' });
+      nomad(a, [cmd]);
+      // A pull keeps an edited file in `.planning`, but not in the session folder.
+      expect(read('.gitignore')).toEqual([`*.log\n${RULE}`, '*.log\n']);
+      expect(nomad(a, ['push'])).toContain(`did not send 1 private file or folder`);
+      expect(inOrigin('n.private')).toEqual(both(undefined));
+      expect(read('n.private')).toEqual(both('x\n'));
+      expect(readFileSync(listOf(), 'utf8')).toBe(`${FILES[1]}\n`);
+    },
+  );
 
-  it('is not sent, without a message, while push holds back an old .gitignore', () => {
+  itOffWindows('is not sent, without a message, while push holds back an old .gitignore', () => {
     here({ '.gitignore': RULE });
     nomad(a, ['push']);
     there({ '.gitignore': '# none\n' });

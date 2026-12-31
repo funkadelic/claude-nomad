@@ -16,6 +16,7 @@ import {
   tmp,
   useTwoHosts,
 } from '../test-support/two-hosts.ts';
+import { fewerOnWindows, itOffWindows } from '../test-support/windows-repeats.ts';
 
 // Each case chains several real nomad, git and gitleaks subprocesses (as with execFileSync).
 vi.setConfig({ testTimeout: 180_000, hookTimeout: 90_000 });
@@ -58,28 +59,34 @@ describe.skipIf(!canPush)('a file that a stopped push left staged and that is pr
     expect(readFileSync(join(projOf(a), '.planning', 'late.md'), 'utf8')).toBe('x\n');
   });
 
-  it.each([['push'], ['pull'], ['sync']])('is saved, not sent, when it is gone here: %s', (cmd) => {
-    here({ '.gitignore': 'late.md\n', 'late.md': null });
-    const said = nomad(a, [cmd]);
-    expect(said.split(TOOK)).toHaveLength(2);
-    const [, dir] = /: (?:\S+)\. Copies are in (\S+)\. To share/.exec(said)!;
-    expect(readFileSync(join(dir, 'repo', LATE), 'utf8')).toBe('x\n');
-    // Its rule goes too.
-    here({ '.gitignore': null });
-    nomad(a, ['push']);
-    expect([sent(LATE), existsSync(join(a.repo, LATE))]).toEqual(['', false]);
-    expect(gitOut(['show', `main:${PLANNING}/open.md`], origin)).toBe('now');
-  });
+  it.each(fewerOnWindows([['push'], ['pull'], ['sync']], 2))(
+    'is saved, not sent, when it is gone here: %s',
+    (cmd) => {
+      here({ '.gitignore': 'late.md\n', 'late.md': null });
+      const said = nomad(a, [cmd]);
+      expect(said.split(TOOK)).toHaveLength(2);
+      const [, dir] = /: (?:\S+)\. Copies are in (\S+)\. To share/.exec(said)!;
+      expect(readFileSync(join(dir, 'repo', LATE), 'utf8')).toBe('x\n');
+      // Its rule goes too.
+      here({ '.gitignore': null });
+      nomad(a, ['push']);
+      expect([sent(LATE), existsSync(join(a.repo, LATE))]).toEqual(['', false]);
+      expect(gitOut(['show', `main:${PLANNING}/open.md`], origin)).toBe('now');
+    },
+  );
 
-  it.each([['push'], ['pull'], ['sync']])('stays staged on a dry run, named once: %s', (cmd) => {
-    here({ '.gitignore': 'late.md\n', 'late.md': null });
-    const said = nomad(a, [cmd, '--dry-run']);
-    expect(said.split(`would take 1 file ${TOOK}`)).toHaveLength(2);
-    expect(inIndex()).toContain(LATE);
-    expect(existsSync(join(a.repo, LATE))).toBe(true);
-  });
+  itOffWindows.each([['push'], ['pull'], ['sync']])(
+    'stays staged on a dry run, named once: %s',
+    (cmd) => {
+      here({ '.gitignore': 'late.md\n', 'late.md': null });
+      const said = nomad(a, [cmd, '--dry-run']);
+      expect(said.split(`would take 1 file ${TOOK}`)).toHaveLength(2);
+      expect(inIndex()).toContain(LATE);
+      expect(existsSync(join(a.repo, LATE))).toBe(true);
+    },
+  );
 
-  it('is not scanned by a dry run when only another machine has the rule', () => {
+  itOffWindows('is not scanned by a dry run when only another machine has the rule', () => {
     here({ 'late.md': TOKEN });
     nomad(a, ['push', '--dry-run'], 5);
     pushUpstreamChange(origin, tmp, `${PLANNING}/.gitignore`, 'late.md\n', 'rule');
@@ -117,7 +124,7 @@ describe.skipIf(!canPush)('a file that a stopped push left staged and that is pr
       nomad(a, ['push']);
     });
 
-    it.each([
+    itOffWindows.each([
       ['here', 'x\n'],
       ['gone here', null],
     ])('is not sent when another machine adds its name to that rule, %s', (_, text) => {
@@ -136,12 +143,17 @@ describe.skipIf(!canPush)('a file that a stopped push left staged and that is pr
       ]);
     });
 
-    it.each([
-      ['push', 'x\n'],
-      ['pull', 'x\n'],
-      ['sync', 'x\n'],
-      ['push', 'staged by hand\n'],
-    ])('is not deleted where the folder links to the sync repo: %s first, %j', (cmd, text) => {
+    it.each(
+      fewerOnWindows(
+        [
+          ['push', 'x\n'],
+          ['pull', 'x\n'],
+          ['sync', 'x\n'],
+          ['push', 'staged by hand\n'],
+        ],
+        0,
+      ),
+    )('is not deleted where the folder links to the sync repo: %s first, %j', (cmd, text) => {
       const [local, copy] = [join(sessions(), 'memory'), join(a.repo, MEMORY)];
       rmSync(local, { recursive: true });
       symlinkSync(copy, local, 'junction');
@@ -161,7 +173,7 @@ describe.skipIf(!canPush)('a file that a stopped push left staged and that is pr
       expect([read(), sent(FILE), now(`${MEMORY}/new.md`)]).toEqual([text, '', 'now']);
     });
 
-    it('is saved when the user staged it, and can be shared as the message says', () => {
+    itOffWindows('is saved when the user staged it, and can be shared as the message says', () => {
       pushUpstreamChange(origin, tmp, `${MEMORY}/.gitignore`, '*.log\nlate.md\n', 'rule');
       applyFiles(a.repo, { [FILE]: 'mine\n' });
       g(['add', '-f', FILE], a.repo);
@@ -175,17 +187,20 @@ describe.skipIf(!canPush)('a file that a stopped push left staged and that is pr
       expect(sent(FILE)).toContain('+mine');
     });
 
-    it('is sent, scanned first and not named, when the user emptied the rule here', () => {
-      mine({ '.gitignore': 'late.md\n' });
-      nomad(a, ['push']);
-      applyFiles(a.repo, { [FILE]: 'mine\n' });
-      g(['add', '-f', FILE], a.repo);
-      mine({ '.gitignore': '', 'late.md': TOKEN });
-      expect(nomad(a, ['push', '--dry-run'], 5)).not.toContain(TOOK);
-      mine({ 'late.md': 'mine\n' });
-      expect(nomad(a, ['push'])).not.toContain(TOOK);
-      expect(sent(FILE)).toContain('+mine');
-    });
+    itOffWindows(
+      'is sent, scanned first and not named, when the user emptied the rule here',
+      () => {
+        mine({ '.gitignore': 'late.md\n' });
+        nomad(a, ['push']);
+        applyFiles(a.repo, { [FILE]: 'mine\n' });
+        g(['add', '-f', FILE], a.repo);
+        mine({ '.gitignore': '', 'late.md': TOKEN });
+        expect(nomad(a, ['push', '--dry-run'], 5)).not.toContain(TOOK);
+        mine({ 'late.md': 'mine\n' });
+        expect(nomad(a, ['push'])).not.toContain(TOOK);
+        expect(sent(FILE)).toContain('+mine');
+      },
+    );
   });
 
   it('does not end the sharing of a folder on native Windows that has nothing else yet', () => {
@@ -204,7 +219,7 @@ describe.skipIf(!canPush)('a file that a stopped push left staged and that is pr
     ]);
   });
 
-  it('is scanned by a dry run when the user emptied the rule in .claude here', () => {
+  itOffWindows('is scanned by a dry run when the user emptied the rule in .claude here', () => {
     const claude = (files: Record<string, string | null>): void =>
       applyFiles(join(projOf(a), '.claude'), files);
     claude({ '.gitignore': 'hand.md\n', 'open.md': 'x\n' });

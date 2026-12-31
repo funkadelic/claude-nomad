@@ -18,6 +18,7 @@ import {
   tmp,
   useTwoHosts,
 } from '../test-support/two-hosts.ts';
+import { fewerOnWindows, itOffWindows } from '../test-support/windows-repeats.ts';
 
 // Each case chains several real nomad, git and gitleaks subprocesses (as with execFileSync).
 vi.setConfig({ testTimeout: 90_000, hookTimeout: 90_000 });
@@ -72,13 +73,16 @@ describe.skipIf(!canPush)('a private file made after the last push', () => {
     expect(privateInOrigin()).toEqual(FILES);
   });
 
-  it.each([['push'], ['sync']])('stays here when %s is what brings the change', (cmd) => {
-    nomad(a, [cmd]);
-    expect(privateInOrigin()).toEqual([]);
-    expect(readFileSync(listOf(), 'utf8').split('\n').filter(Boolean).sort()).toEqual(FILES);
-  });
+  it.each(fewerOnWindows([['push'], ['sync']], 1))(
+    'stays here when %s is what brings the change',
+    (cmd) => {
+      nomad(a, [cmd]);
+      expect(privateInOrigin()).toEqual([]);
+      expect(readFileSync(listOf(), 'utf8').split('\n').filter(Boolean).sort()).toEqual(FILES);
+    },
+  );
 
-  it('stays here when a pull brings the change first', () => {
+  itOffWindows('stays here when a pull brings the change first', () => {
     nomad(a, ['pull']);
     // The pull took away those in folders it mirrors, and saved them.
     write();
@@ -86,7 +90,7 @@ describe.skipIf(!canPush)('a private file made after the last push', () => {
     expect(privateInOrigin()).toEqual([]);
   });
 
-  it('is sent when the rule went before it was made', () => {
+  itOffWindows('is sent when the rule went before it was made', () => {
     applyFiles(projOf(a), { '.planning/n.private': null });
     nomad(a, ['push']);
     applyFiles(projOf(a), { '.planning/n.private': 'x\n' });
@@ -103,25 +107,24 @@ describe.skipIf(!canPush)('a private file made after the last push', () => {
     return join(path.startsWith('shared/projects') ? sessions : projOf(a), ...rest);
   };
 
-  it.each([['push'], ['pull'], ['sync'], ['push', '--dry-run'], ['pull', '--dry-run']])(
-    'stops %s %s and changes nothing when another machine shares files of that name',
-    (...args) => {
-      theirs(FILES);
-      // Also when the clash is there from the start.
-      for (const said of [nomad(a, args, 1), nomad(a, args, 1)]) {
-        expect(said).toContain('shared something with the same name as 4 private files here');
-        for (const path of FILES) expect(said).toContain(here(path));
-      }
-      for (const path of FILES) {
-        expect(inOrigin(path)).toBe('theirs');
-        expect(readFileSync(here(path), 'utf8')).toBe('x\n');
-        const copy = join(a.repo, path);
-        if (existsSync(copy)) expect(readFileSync(copy, 'utf8')).toBe('theirs\n');
-      }
-    },
-  );
+  it.each(
+    fewerOnWindows([['push'], ['pull'], ['sync'], ['push', '--dry-run'], ['pull', '--dry-run']], 2),
+  )('stops %s %s and changes nothing when another machine shares files of that name', (...args) => {
+    theirs(FILES);
+    // Also when the clash is there from the start.
+    for (const said of [nomad(a, args, 1), nomad(a, args, 1)]) {
+      expect(said).toContain('shared something with the same name as 4 private files here');
+      for (const path of FILES) expect(said).toContain(here(path));
+    }
+    for (const path of FILES) {
+      expect(inOrigin(path)).toBe('theirs');
+      expect(readFileSync(here(path), 'utf8')).toBe('x\n');
+      const copy = join(a.repo, path);
+      if (existsSync(copy)) expect(readFileSync(copy, 'utf8')).toBe('theirs\n');
+    }
+  });
 
-  it('finds a clash that is there already before it brings or copies anything', () => {
+  itOffWindows('finds a clash that is there already before it brings or copies anything', () => {
     theirs(FILES);
     const shared = 'shared/commands/n.private';
     upstream(shared, 'theirs\n');
@@ -136,20 +139,23 @@ describe.skipIf(!canPush)('a private file made after the last push', () => {
     }
   });
 
-  it.each([false, true])('goes on once the files are moved away (pushed before: %s)', (isLater) => {
-    if (isLater) nomad(a, ['push']);
-    theirs(FILES);
-    nomad(a, ['push'], 1);
-    for (const path of FILES) renameSync(here(path), join(tmp, encodePath(path)));
-    nomad(a, ['pull']);
-    for (const path of FILES) expect(readFileSync(here(path), 'utf8')).toBe('theirs\n');
-    // They are ordinary shared files now.
-    for (const path of FILES) writeFileSync(here(path), 'mine\n');
-    nomad(a, ['push']);
-    for (const path of FILES) expect(inOrigin(path)).toBe('mine');
-  });
+  it.each(fewerOnWindows([false, true], 1))(
+    'goes on once the files are moved away (pushed before: %s)',
+    (isLater) => {
+      if (isLater) nomad(a, ['push']);
+      theirs(FILES);
+      nomad(a, ['push'], 1);
+      for (const path of FILES) renameSync(here(path), join(tmp, encodePath(path)));
+      nomad(a, ['pull']);
+      for (const path of FILES) expect(readFileSync(here(path), 'utf8')).toBe('theirs\n');
+      // They are ordinary shared files now.
+      for (const path of FILES) writeFileSync(here(path), 'mine\n');
+      nomad(a, ['push']);
+      for (const path of FILES) expect(inOrigin(path)).toBe('mine');
+    },
+  );
 
-  it('replaces the other version once the lines are deleted', () => {
+  itOffWindows('replaces the other version once the lines are deleted', () => {
     theirs(FILES);
     nomad(a, ['push'], 1);
     writeFileSync(listOf(), '');
@@ -157,7 +163,7 @@ describe.skipIf(!canPush)('a private file made after the last push', () => {
     for (const path of FILES) expect(inOrigin(path)).toBe('x');
   });
 
-  it('replaces the other version also when an earlier push sent something else', () => {
+  itOffWindows('replaces the other version also when an earlier push sent something else', () => {
     nomad(a, ['push']);
     applyFiles(projOf(a), { '.planning/open.md': 'x\n' });
     applyFiles(join(a.claudeHome, 'projects', encodePath(projOf(a))), { 'memory/open.md': 'x\n' });
@@ -169,24 +175,27 @@ describe.skipIf(!canPush)('a private file made after the last push', () => {
     for (const path of FILES) expect(inOrigin(path)).toBe('x');
   });
 
-  it.each(['push', 'sync'])('is not sent by %s from the sync repo once deleted here', (cmd) => {
-    nomad(a, ['push']);
-    const sessions = join(a.claudeHome, 'projects', encodePath(projOf(a)));
-    for (const text of ['x\n', 'y\n']) {
-      applyFiles(sessions, { 'memory/open.md': text });
+  itOffWindows.each(['push', 'sync'])(
+    'is not sent by %s from the sync repo once deleted here',
+    (cmd) => {
       nomad(a, ['push']);
-    }
-    for (const path of FILES) rmSync(here(path));
-    writeFileSync(listOf(), '');
-    applyFiles(sessions, { 'memory/open.md': 'z\n' });
-    nomad(a, [cmd]);
-    // A pull would remove the files of the other folders here without the copy in the sync repo.
-    const left = cmd === 'sync' ? [FILES[0], FILES[3]] : [];
-    expect(privateInOrigin()).toEqual(left);
-    expect(FILES.filter((path) => existsSync(here(path)))).toEqual(left);
-  });
+      const sessions = join(a.claudeHome, 'projects', encodePath(projOf(a)));
+      for (const text of ['x\n', 'y\n']) {
+        applyFiles(sessions, { 'memory/open.md': text });
+        nomad(a, ['push']);
+      }
+      for (const path of FILES) rmSync(here(path));
+      writeFileSync(listOf(), '');
+      applyFiles(sessions, { 'memory/open.md': 'z\n' });
+      nomad(a, [cmd]);
+      // A pull would remove the files of the other folders here without the copy in the sync repo.
+      const left = cmd === 'sync' ? [FILES[0], FILES[3]] : [];
+      expect(privateInOrigin()).toEqual(left);
+      expect(FILES.filter((path) => existsSync(here(path)))).toEqual(left);
+    },
+  );
 
-  it.each([['push'], ['pull'], ['sync']])(
+  itOffWindows.each([['push'], ['pull'], ['sync']])(
     'names the file here, not its older copy, when %s stops, and one step is enough',
     (cmd) => {
       nomad(a, ['push']);
@@ -201,7 +210,7 @@ describe.skipIf(!canPush)('a private file made after the last push', () => {
     },
   );
 
-  it('sends the edited file, not its older copy, once the lines are deleted', () => {
+  itOffWindows('sends the edited file, not its older copy, once the lines are deleted', () => {
     nomad(a, ['push']);
     for (const path of FILES) writeFileSync(here(path), 'edited\n');
     theirs(FILES);
@@ -247,7 +256,7 @@ describe.skipIf(!canPush)('a private file made after the last push', () => {
     },
   );
 
-  it('stops after a conflict was resolved by hand, for what that rebase brought', () => {
+  itOffWindows('stops after a conflict was resolved by hand, for what that rebase brought', () => {
     applyFiles(a.repo, { 'shared/settings.base.json': '{"a":1}\n' });
     g(['commit', '-q', '-am', 'mine'], a.repo);
     upstream('shared/settings.base.json', '{"b":1}\n');
@@ -263,26 +272,29 @@ describe.skipIf(!canPush)('a private file made after the last push', () => {
     for (const path of FILES) expect(inOrigin(path)).toBe('theirs');
   });
 
-  it.each([['push'], ['pull']])('does not stop %s for files a local rule still hides', (cmd) => {
-    const [claude, , , skill] = FILES;
-    for (const path of FILES) rmSync(here(path));
-    for (const path of [claude, skill]) {
-      const dir = path.replace('/n.private', '');
-      upstream(`${dir}/.gitignore`, '*.private\n');
-    }
-    nomad(a, ['pull']);
-    for (const path of [claude, skill]) writeFileSync(here(path), 'x\n');
-    for (const path of [claude, skill]) {
-      upstream(path.replace('n.private', '.gitignore'), '# none\n');
-      upstream(path, 'theirs\n');
-    }
-    nomad(a, [cmd]);
-    nomad(a, ['push']);
-    for (const path of [claude, skill]) {
-      expect(readFileSync(here(path), 'utf8')).toBe('x\n');
-      expect(inOrigin(path)).toBe('theirs');
-    }
-  });
+  itOffWindows.each([['push'], ['pull']])(
+    'does not stop %s for files a local rule still hides',
+    (cmd) => {
+      const [claude, , , skill] = FILES;
+      for (const path of FILES) rmSync(here(path));
+      for (const path of [claude, skill]) {
+        const dir = path.replace('/n.private', '');
+        upstream(`${dir}/.gitignore`, '*.private\n');
+      }
+      nomad(a, ['pull']);
+      for (const path of [claude, skill]) writeFileSync(here(path), 'x\n');
+      for (const path of [claude, skill]) {
+        upstream(path.replace('n.private', '.gitignore'), '# none\n');
+        upstream(path, 'theirs\n');
+      }
+      nomad(a, [cmd]);
+      nomad(a, ['push']);
+      for (const path of [claude, skill]) {
+        expect(readFileSync(here(path), 'utf8')).toBe('x\n');
+        expect(inOrigin(path)).toBe('theirs');
+      }
+    },
+  );
 
   it('names a file put into the sync repo by hand that a pull saves and moves away', () => {
     const path = 'shared/skills/tool/h.md';

@@ -28,6 +28,7 @@ import {
   canPush,
 } from '../test-support/two-hosts.ts';
 import type { Host } from '../test-support/world.ts';
+import { itOffWindows } from '../test-support/windows-repeats.ts';
 
 // Spawns real nomad, git and gitleaks: the word execFileSync keeps this file in the subprocess project.
 // Each case, and the setup before it, chains several of them.
@@ -165,20 +166,23 @@ describe.skipIf(!canPush)('two machines that push without pulling first', () => 
     expect(gitOut(['show', 'main:shared/commands/x.md'], origin)).toBe('3');
   });
 
-  it('a pull after such a push removes the unchanged files another machine deleted', () => {
-    applyFiles(skillsOf(a), { 'other/SKILL.md': '1\n' });
-    applyFiles(join(projOf(a), '.claude'), { 'other.md': '1\n' });
-    nomad(a, ['push']);
-    nomad(b, ['pull']);
-    change(b, { 'edit.md': null, 'gone.md': null, 'same.md': null });
-    nomad(b, ['push']);
-    nomad(a, ['push']);
-    expect(read(a, 'same.md')).toEqual(both('1\n'));
-    expect(nomad(a, ['pull'])).toContain('another machine deleted: ');
-    expect(existsSync(join(skillsOf(a), 'tool'))).toBe(false);
-    expect(read(a, 'same.md')).toEqual(both(undefined));
-    expect(nomad(a, ['push'])).not.toContain("another machine's");
-  });
+  itOffWindows(
+    'a pull after such a push removes the unchanged files another machine deleted',
+    () => {
+      applyFiles(skillsOf(a), { 'other/SKILL.md': '1\n' });
+      applyFiles(join(projOf(a), '.claude'), { 'other.md': '1\n' });
+      nomad(a, ['push']);
+      nomad(b, ['pull']);
+      change(b, { 'edit.md': null, 'gone.md': null, 'same.md': null });
+      nomad(b, ['push']);
+      nomad(a, ['push']);
+      expect(read(a, 'same.md')).toEqual(both('1\n'));
+      expect(nomad(a, ['pull'])).toContain('another machine deleted: ');
+      expect(existsSync(join(skillsOf(a), 'tool'))).toBe(false);
+      expect(read(a, 'same.md')).toEqual(both(undefined));
+      expect(nomad(a, ['push'])).not.toContain("another machine's");
+    },
+  );
 
   it('a push that finds its commit waiting after a refusal does not say it replaced anything', () => {
     change(b, { 'edit.md': 'b\n' });
@@ -222,7 +226,9 @@ describe.skipIf(!canPush)('two machines that push without pulling first', () => 
       expect(readFileSync(recordOf(a), 'utf8')).not.toBe(before);
     });
 
-    it.each<[string, Record<string, string | null>, Record<string, string | null>, unknown]>([
+    itOffWindows.each<
+      [string, Record<string, string | null>, Record<string, string | null>, unknown]
+    >([
       ['an edit undone here', { 'edit.md': '2\n' }, { 'edit.md': '1\n' }, '1\n'],
       ['a second edit', { 'edit.md': '2\n' }, { 'edit.md': '3\n' }, '3\n'],
       ['a new file deleted here', { 'edit.md': '1\n', 'n.md': 'n\n' }, { 'n.md': null }, '1\n'],
@@ -243,16 +249,19 @@ describe.skipIf(!canPush)('two machines that push without pulling first', () => 
     });
   });
 
-  it('sends every file under the new name of a renamed project, and loses none here', () => {
-    writeMap('q');
-    const said = nomad(a, ['push']);
-    expect(said).not.toContain("another machine's");
-    expect(inOrigin('gone.md', 'shared/extras/q/.claude')).toEqual(both('1\n'));
-    nomad(a, ['pull']);
-    expect(read(a, 'gone.md')).toEqual(both('1\n'));
-  });
+  itOffWindows(
+    'sends every file under the new name of a renamed project, and loses none here',
+    () => {
+      writeMap('q');
+      const said = nomad(a, ['push']);
+      expect(said).not.toContain("another machine's");
+      expect(inOrigin('gone.md', 'shared/extras/q/.claude')).toEqual(both('1\n'));
+      nomad(a, ['pull']);
+      expect(read(a, 'gone.md')).toEqual(both('1\n'));
+    },
+  );
 
-  it('sends everything and deletes nothing to a new, empty sync repo', () => {
+  itOffWindows('sends everything and deletes nothing to a new, empty sync repo', () => {
     const empty = join(tmp, 'empty.git');
     const repo = join(tmp, 'new-repo');
     g(['init', '-q', '-b', 'main', '--bare', empty], tmp);

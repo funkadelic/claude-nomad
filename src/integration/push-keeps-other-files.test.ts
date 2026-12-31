@@ -22,6 +22,7 @@ import {
   useTwoHosts,
   canPush,
 } from '../test-support/two-hosts.ts';
+import { fewerOnWindows, itOffWindows } from '../test-support/windows-repeats.ts';
 
 // Spawns real nomad, git and gitleaks: the word execFileSync keeps this file in the subprocess project.
 // Each case, and the setup before it, chains several of them.
@@ -76,7 +77,7 @@ describe.skipIf(!canPush)('two machines that push without pulling first', () => 
     expect(said).toContain(`${CLAUDE}/commands/edit.md`);
   });
 
-  it.each([[['push']], [['pull', 'push']]])(
+  itOffWindows.each([[['push']], [['pull', 'push']]])(
     'never sends a file it held back once the project is not synced here any more: %s',
     (commands) => {
       const upstream = (path: string, text: string): void => {
@@ -115,7 +116,7 @@ describe.skipIf(!canPush)('two machines that push without pulling first', () => 
     expect(about(dry)).toEqual(would);
   });
 
-  it('a dry run does not scan a file that would not be sent', () => {
+  itOffWindows('a dry run does not scan a file that would not be sent', () => {
     const secret = ['gh', 'p_', 'BCcU4rgWmX3aPlSt9bN6yKzD7vH2eF8oG1qZ'].join('');
     change(a, { '.env': `tok=${secret}\n` });
     expect(nomad(a, ['push', '--dry-run'])).toContain('nothing to scan');
@@ -123,26 +124,34 @@ describe.skipIf(!canPush)('two machines that push without pulling first', () => 
     nomad(a, ['push', '--dry-run'], 5);
   });
 
-  it('never sends what a .gitignore here keeps private after another machine drops it', () => {
-    const secret = ['gh', 'p_', 'BCcU4rgWmX3aPlSt9bN6yKzD7vH2eF8oG1qZ'].join('');
-    change(a, { '.gitignore': 'private.json\n', 'private.json': `tok=${secret}\n` });
-    nomad(a, ['push']);
-    nomad(b, ['pull']);
-    dropRule(b);
-    nomad(b, ['push']);
-    expect(nomad(a, ['push', '--dry-run'])).toContain('nothing to scan');
-    nomad(a, ['push']);
-    expect(inOrigin('private.json')).toEqual(both(undefined));
-    nomad(a, ['pull']);
-    nomad(a, ['push']);
-    expect(inOrigin('private.json')).toEqual(both(undefined));
-  });
+  itOffWindows(
+    'never sends what a .gitignore here keeps private after another machine drops it',
+    () => {
+      const secret = ['gh', 'p_', 'BCcU4rgWmX3aPlSt9bN6yKzD7vH2eF8oG1qZ'].join('');
+      change(a, { '.gitignore': 'private.json\n', 'private.json': `tok=${secret}\n` });
+      nomad(a, ['push']);
+      nomad(b, ['pull']);
+      dropRule(b);
+      nomad(b, ['push']);
+      expect(nomad(a, ['push', '--dry-run'])).toContain('nothing to scan');
+      nomad(a, ['push']);
+      expect(inOrigin('private.json')).toEqual(both(undefined));
+      nomad(a, ['pull']);
+      nomad(a, ['push']);
+      expect(inOrigin('private.json')).toEqual(both(undefined));
+    },
+  );
 
-  it.each<[string, Record<string, string | null>, string[], string | undefined]>([
-    ['drops', { '.gitignore': null }, ['pull', 'push'], undefined],
-    ['deletes all with', { '.gitignore': null, 'same.md': null }, ['sync'], undefined],
-    ['changes', { '.gitignore': 'other\n' }, ['push', 'pull', 'push'], 'other\n'],
-  ])(
+  it.each<[string, Record<string, string | null>, string[], string | undefined]>(
+    fewerOnWindows(
+      [
+        ['drops', { '.gitignore': null }, ['pull', 'push'], undefined],
+        ['deletes all with', { '.gitignore': null, 'same.md': null }, ['sync'], undefined],
+        ['changes', { '.gitignore': 'other\n' }, ['push', 'pull', 'push'], 'other\n'],
+      ],
+      2,
+    ),
+  )(
     'after another machine %s it, private files stay here and private',
     (_n, theirs, steps, rule) => {
       change(a, { '.gitignore': 'private.json\n', 'private.json': 'mine\n' });
@@ -165,7 +174,7 @@ describe.skipIf(!canPush)('two machines that push without pulling first', () => 
     },
   );
 
-  it.each(['pull', 'pull --dry-run', 'push --dry-run'])(
+  it.each(fewerOnWindows(['pull', 'pull --dry-run', 'push --dry-run'], 0))(
     'a copy of a private file an older nomad left does not come back or go out (%s first)',
     (first) => {
       change(a, { '.gitignore': 'private.json\n' });

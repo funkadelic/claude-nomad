@@ -16,6 +16,7 @@ import {
   tmp,
   useTwoHosts,
 } from '../test-support/two-hosts.ts';
+import { fewerOnWindows, itOffWindows } from '../test-support/windows-repeats.ts';
 
 // Spawns real nomad, git and gitleaks: the word execFileSync keeps this file in the subprocess project.
 vi.setConfig({ testTimeout: 90_000, hookTimeout: 90_000 });
@@ -57,7 +58,7 @@ describe.skipIf(!canPush)('a push that stops after Redact', () => {
   const continueElsewhere = (): void =>
     pushUpstreamChange(origin, tmp, S1, `${session}{"from":"other"}\n`, 'two');
 
-  it.each(['before', 'after'])(
+  itOffWindows.each(['before', 'after'])(
     'does not send the redacted old copy over a session continued elsewhere %s it',
     (when) => {
       const s1 = shareSession();
@@ -85,7 +86,7 @@ describe.skipIf(!canPush)('a push that stops after Redact', () => {
     expect(output).toBe('[REDACTED:github-pat]');
   });
 
-  describe.each(['git refuses it', 'a secret is left'])('when %s', (reason) => {
+  describe.each(fewerOnWindows(['git refuses it', 'a secret is left'], 0))('when %s', (reason) => {
     const OUTPUT = 'shared/projects/p/s1/tool-results/o.txt';
     const RULE = 'shared/rules/r.md';
 
@@ -118,7 +119,7 @@ describe.skipIf(!canPush)('a push that stops after Redact', () => {
       return nomad(b, ['pull']);
     }
 
-    it('nomad does not take its own staged files for those of the user', () => {
+    itOffWindows('nomad does not take its own staged files for those of the user', () => {
       prepare();
       pushAndStop();
       inRepo(OUTPUT, 'other\n');
@@ -127,19 +128,22 @@ describe.skipIf(!canPush)('a push that stops after Redact', () => {
       expect(nomad(b, ['push'])).not.toContain('staged for');
     });
 
-    it.each(['before', 'after'])('nomad saves and names what the user staged %s it', (when) => {
-      prepare();
-      if (when === 'before') inRepo(RULE, 'mine\n', true);
-      pushAndStop();
-      if (when === 'after') inRepo(RULE, 'mine\n', true);
-      inRepo(RULE, 'on disk\n');
-      const said = pullNews();
-      expect(said).toContain(`staged for 1 file: ${RULE}.`);
-      expect(said).not.toContain(OUTPUT);
-    });
+    it.each(fewerOnWindows(['before', 'after'], 0))(
+      'nomad saves and names what the user staged %s it',
+      (when) => {
+        prepare();
+        if (when === 'before') inRepo(RULE, 'mine\n', true);
+        pushAndStop();
+        if (when === 'after') inRepo(RULE, 'mine\n', true);
+        inRepo(RULE, 'on disk\n');
+        const said = pullNews();
+        expect(said).toContain(`staged for 1 file: ${RULE}.`);
+        expect(said).not.toContain(OUTPUT);
+      },
+    );
   });
 
-  it.each([true, false])(
+  itOffWindows.each([true, false])(
     'names no replaced session when only its secret went (sent from here: %s)',
     (isOwn) => {
       const s1 = shareSession();
@@ -190,28 +194,40 @@ describe.skipIf(!canPush)('a push that stops after Redact', () => {
     }
 
     const url = Buffer.from(`~~~${token}`).toString('base64url');
-    it.each([
-      ['on the same line', `{"t":"${token}","s":"out\\n${base64}"}\n`, 'line 1'],
-      ['on another line', plain + hidden, 'line 2'],
-      ['in base64url', `${plain}{"s":"x${url}"}\n`, 'line 2'],
-      ['in hex', `${plain}{"s":"a${Buffer.from(token).toString('hex')}"}\n`, 'line 2'],
-      ['next to one gitleaks decodes', `${apiKey.slice(0, -2)},"s":"\\n${base64}"}\n`, 'line 1'],
-    ])('push sends nothing, however often it is tried: %s', (_name, text, line) => {
+    it.each(
+      fewerOnWindows(
+        [
+          ['on the same line', `{"t":"${token}","s":"out\\n${base64}"}\n`, 'line 1'],
+          ['on another line', plain + hidden, 'line 2'],
+          ['in base64url', `${plain}{"s":"x${url}"}\n`, 'line 2'],
+          ['in hex', `${plain}{"s":"a${Buffer.from(token).toString('hex')}"}\n`, 'line 2'],
+          [
+            'next to one gitleaks decodes',
+            `${apiKey.slice(0, -2)},"s":"\\n${base64}"}\n`,
+            'line 1',
+          ],
+        ],
+        0,
+      ),
+    )('push sends nothing, however often it is tried: %s', (_name, text, line) => {
       const s1 = put('s1.jsonl', text);
       expectRefused(['push', '--redact-all'], EXIT.LEAK_BLOCKED, s1, `${s1}  ${line} [github-pat]`);
     });
 
-    it.each(['_', '-', '.', ''])('finds one joined to the name of the key by "%s"', (joint) => {
-      const value = ['x8Kq2Lm9Zr4', 'Tn7Vb1Wc6Yd3Ef5Gh0Jp'].join('');
-      const hex = Buffer.from(value).toString('hex');
-      const s1 = put('s1.jsonl', `{"t":"id ${hex}${joint}api_key=${value}\\n"}\n`);
-      const names = `${s1}  line 1 [generic-api-key] in hex`;
-      expectRefused(['push', '--redact-all'], EXIT.LEAK_BLOCKED, s1, names);
-      expectRefused(['redact', 's1'], EXIT.GENERIC_FAILURE, s1, names);
-      expect(gitOut(['log', '-p', 'main'], origin)).not.toContain(hex);
-    });
+    itOffWindows.each(['_', '-', '.', ''])(
+      'finds one joined to the name of the key by "%s"',
+      (joint) => {
+        const value = ['x8Kq2Lm9Zr4', 'Tn7Vb1Wc6Yd3Ef5Gh0Jp'].join('');
+        const hex = Buffer.from(value).toString('hex');
+        const s1 = put('s1.jsonl', `{"t":"id ${hex}${joint}api_key=${value}\\n"}\n`);
+        const names = `${s1}  line 1 [generic-api-key] in hex`;
+        expectRefused(['push', '--redact-all'], EXIT.LEAK_BLOCKED, s1, names);
+        expectRefused(['redact', 's1'], EXIT.GENERIC_FAILURE, s1, names);
+        expect(gitOut(['log', '-p', 'main'], origin)).not.toContain(hex);
+      },
+    );
 
-    it.each([
+    itOffWindows.each([
       ['a plain secret', plain],
       ['an encoded one that is also an API key', apiKey],
     ])('push looks in the other sessions for %s', (_name, text) => {
@@ -219,7 +235,7 @@ describe.skipIf(!canPush)('a push that stops after Redact', () => {
       expectRefused(['push', '--redact-all'], EXIT.LEAK_BLOCKED, s1, 's2.jsonl  line 1');
     });
 
-    it.each([
+    itOffWindows.each([
       ['a plain secret', plain, []],
       ['an encoded one that is also an API key', apiKey, []],
       ['one rule of two that report the same text', apiKey, ['--rule', 'generic-api-key']],
@@ -231,7 +247,7 @@ describe.skipIf(!canPush)('a push that stops after Redact', () => {
       nomad(b, ['push'], EXIT.LEAK_BLOCKED);
     });
 
-    it('goes on once the copy is gone', () => {
+    itOffWindows('goes on once the copy is gone', () => {
       const s1 = putTwo(plain);
       nomad(b, ['push', '--redact-all'], EXIT.LEAK_BLOCKED);
       put('s2.jsonl', '{"s":"out"}\n');
@@ -256,7 +272,7 @@ describe.skipIf(!canPush)('a push that stops after Redact', () => {
       expect(inOriginNow()).toBe('{"t":"[REDACTED:github-pat]"}');
     });
 
-    it('stops on one in a commit that was not sent, until that is taken back', () => {
+    itOffWindows('stops on one in a commit that was not sent, until that is taken back', () => {
       put('s2.jsonl', hidden);
       const allow = refusePushes();
       nomad(b, ['push'], EXIT.GENERIC_FAILURE);
@@ -277,7 +293,7 @@ describe.skipIf(!canPush)('a push that stops after Redact', () => {
       expect(gitOut(['log', '-p', 'main'], origin)).not.toContain(base64.slice(4, 40));
     });
 
-    it('goes on when the secret is allowed', () => {
+    itOffWindows('goes on when the secret is allowed', () => {
       putTwo(plain);
       const said = nomad(b, ['push', '--redact-all'], EXIT.LEAK_BLOCKED);
       const [, seen] = /allow it instead: nomad allow "(.*)"/.exec(said)!;
@@ -286,20 +302,23 @@ describe.skipIf(!canPush)('a push that stops after Redact', () => {
       expect(inOriginNow()).toBe(plain.trim());
     });
 
-    it('redacts next to a copy that gitleaks does decode, which still stops the push', () => {
-      put('s2.jsonl', `{"s":"${base64}"}\n`);
-      const s1 = put('s1.jsonl', plain);
-      for (let run = 1; run <= 2; run++) {
-        const said = nomad(b, ['push', '--redact-all'], EXIT.LEAK_BLOCKED);
-        expect(said).not.toContain('does not see');
-        age(join(dirname(s1), 's2.jsonl'));
-      }
-      expect(readFileSync(s1, 'utf8')).toContain('[REDACTED:github-pat]');
-      expect(gitOut(['ls-tree', '-r', '--name-only', 'main'], origin)).not.toContain('s2.jsonl');
-    });
+    itOffWindows(
+      'redacts next to a copy that gitleaks does decode, which still stops the push',
+      () => {
+        put('s2.jsonl', `{"s":"${base64}"}\n`);
+        const s1 = put('s1.jsonl', plain);
+        for (let run = 1; run <= 2; run++) {
+          const said = nomad(b, ['push', '--redact-all'], EXIT.LEAK_BLOCKED);
+          expect(said).not.toContain('does not see');
+          age(join(dirname(s1), 's2.jsonl'));
+        }
+        expect(readFileSync(s1, 'utf8')).toContain('[REDACTED:github-pat]');
+        expect(gitOut(['ls-tree', '-r', '--name-only', 'main'], origin)).not.toContain('s2.jsonl');
+      },
+    );
   });
 
-  it('still sends the redacted copy when no other machine changed the session', () => {
+  itOffWindows('still sends the redacted copy when no other machine changed the session', () => {
     shareSession();
     const output = put('s1/tool-results/o.txt', `${token}\n${encoded}\n`);
     nomad(b, ['push', '--redact-all'], EXIT.LEAK_BLOCKED);

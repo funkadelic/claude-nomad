@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { g, gitOut, pushUpstreamChange } from '../test-support/git.ts';
 import { applyFiles } from '../test-support/synced.ts';
 import { a, canPush, nomad, origin, projOf, tmp, useTwoHosts } from '../test-support/two-hosts.ts';
+import { fewerOnWindows, itOffWindows } from '../test-support/windows-repeats.ts';
 
 // Each case chains several real nomad, git and gitleaks subprocesses (as with execFileSync).
 vi.setConfig({ testTimeout: 180_000, hookTimeout: 90_000 });
@@ -53,7 +54,7 @@ describe.skipIf(!canPush)('a private .planning file that is deleted here with it
     expect(sent()).not.toContain(`${PLANNING}/n/f.md`);
   });
 
-  it.each([['pull'], ['push'], ['sync']])(
+  it.each(fewerOnWindows([['pull'], ['push'], ['sync']], 2))(
     'keeps one here that was shared until another machine deleted it: %s first',
     (cmd) => {
       const read = (): string => readFileSync(join(dir(), 'open.md'), 'utf8');
@@ -78,20 +79,23 @@ describe.skipIf(!canPush)('a private .planning file that is deleted here with it
   describe('with a copy from an older version', () => {
     beforeEach(() => leaveCopies({ 'n.private': 'x\n', 'own/d/f.md': 'x\n' }));
 
-    it.each([['push'], ['pull'], ['sync']])('is not sent and does not come back by %s', (cmd) => {
-      here({ '.gitignore': '*.log\n', 'n.private': null, own: null });
-      const said = nomad(a, [cmd]);
-      expect(said).toContain(`removed 2 files that a .gitignore hides from the sync repo folder`);
-      const [, saved] = /Copies are in (\S+)/.exec(said)!;
-      expect(readFileSync(join(saved, COPY), 'utf8')).toBe('x\n');
-      nomad(a, ['push']);
-      nomad(a, ['pull']);
-      expect(sent()).toEqual([`${PLANNING}/.gitignore`, `${PLANNING}/open.md`]);
-      expect([existsSync(join(dir(), 'n.private')), existsSync(join(dir(), 'own'))]).toEqual([
-        false,
-        false,
-      ]);
-    });
+    it.each(fewerOnWindows([['push'], ['pull'], ['sync']], 2))(
+      'is not sent and does not come back by %s',
+      (cmd) => {
+        here({ '.gitignore': '*.log\n', 'n.private': null, own: null });
+        const said = nomad(a, [cmd]);
+        expect(said).toContain(`removed 2 files that a .gitignore hides from the sync repo folder`);
+        const [, saved] = /Copies are in (\S+)/.exec(said)!;
+        expect(readFileSync(join(saved, COPY), 'utf8')).toBe('x\n');
+        nomad(a, ['push']);
+        nomad(a, ['pull']);
+        expect(sent()).toEqual([`${PLANNING}/.gitignore`, `${PLANNING}/open.md`]);
+        expect([existsSync(join(dir(), 'n.private')), existsSync(join(dir(), 'own'))]).toEqual([
+          false,
+          false,
+        ]);
+      },
+    );
 
     it('is not sent under its old name after it was renamed with its rule', () => {
       here({ '.gitignore': '*.mine\nown/\n', 'n.private': null, 'n.mine': 'x\n' });
@@ -100,7 +104,7 @@ describe.skipIf(!canPush)('a private .planning file that is deleted here with it
       expect([isCopied(), isCopied('n.mine')]).toEqual([false, false]);
     });
 
-    it('is not sent when another machine removes the rule', () => {
+    itOffWindows('is not sent when another machine removes the rule', () => {
       here({ 'n.private': null });
       pushUpstreamChange(origin, tmp, `${PLANNING}/.gitignore`, '*.log\n', 'rule');
       nomad(a, ['push']);
@@ -109,7 +113,7 @@ describe.skipIf(!canPush)('a private .planning file that is deleted here with it
       expect([sent().includes(COPY), isCopied()]).toEqual([false, false]);
     });
 
-    it('stays as it is here while the rule is here, with an edit or not', () => {
+    itOffWindows('stays as it is here while the rule is here, with an edit or not', () => {
       here({ 'n.private': 'edited\n' });
       // The file under `own` is the same on both sides, so only the edited one is named.
       expect(nomad(a, ['pull'])).toContain(`sync repo folder: ${COPY}. This machine`);
@@ -118,13 +122,13 @@ describe.skipIf(!canPush)('a private .planning file that is deleted here with it
       expect([isCopied(), isCopied('own')]).toEqual([false, false]);
     });
 
-    it('is sent as it is now when only the rule was removed', () => {
+    itOffWindows('is sent as it is now when only the rule was removed', () => {
       here({ '.gitignore': '*.log\nown/\n', 'n.private': 'now\n' });
       nomad(a, ['push']);
       expect(gitOut(['show', `main:${COPY}`], origin)).toBe('now');
     });
 
-    it('is not sent when the file goes too, after a pull without the rule', () => {
+    itOffWindows('is not sent when the file goes too, after a pull without the rule', () => {
       leaveCopies({ 's/.gitignore': '*\n', 's/f.md': 'x\n' });
       here({ 's/f.md': 'new\n' });
       nomad(a, ['pull']);
@@ -133,7 +137,7 @@ describe.skipIf(!canPush)('a private .planning file that is deleted here with it
       expect(sent()).toEqual([`${PLANNING}/.gitignore`, `${PLANNING}/open.md`]);
     });
 
-    it.each([
+    itOffWindows.each([
       ['pull', 'the rule is gone here too', { '.gitignore': '*.log\n' }, undefined],
       ['sync', 'the rule is gone here too', { '.gitignore': '*.log\n' }, undefined],
       ['sync', 'the same change removes the rule', {}, '*.log\n'],
@@ -153,7 +157,7 @@ describe.skipIf(!canPush)('a private .planning file that is deleted here with it
       expect(sent()).toEqual([`${PLANNING}/.gitignore`, `${PLANNING}/open.md`]);
     });
 
-    it.each([['pull'], ['push']])(
+    itOffWindows.each([['pull'], ['push']])(
       'is removed by %s after a dry run took in the end of its rule',
       (cmd) => {
         here({ 'n.private': null });
@@ -165,7 +169,7 @@ describe.skipIf(!canPush)('a private .planning file that is deleted here with it
       },
     );
 
-    it('is only named by a dry run, once', () => {
+    itOffWindows('is only named by a dry run, once', () => {
       here({ '.gitignore': '*.log\nown/\n', 'n.private': null });
       for (const cmd of ['push', 'pull', 'sync']) {
         const said = nomad(a, [cmd, '--dry-run']);
@@ -174,7 +178,7 @@ describe.skipIf(!canPush)('a private .planning file that is deleted here with it
       }
     });
 
-    it('is not called a difference by a dry run, as the pull does not', () => {
+    itOffWindows('is not called a difference by a dry run, as the pull does not', () => {
       here({ 'n.private': 'edited\n', 'open.md': 'edited\n' });
       const said = nomad(a, ['pull', '--dry-run']);
       expect(said).toContain('differs from the synced copy in 1 file;');

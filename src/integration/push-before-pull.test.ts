@@ -21,6 +21,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { encodePath } from '../core/utils.json.ts';
 import { g, gitOut, pushUpstreamChange } from '../test-support/git.ts';
 import { type Host, makeWorld, runNomad } from '../test-support/world.ts';
+import { fewerOnWindows, itOffWindows } from '../test-support/windows-repeats.ts';
 
 /** Whether `bin` runs on this machine; push needs both git and gitleaks. */
 const hasBinary = (bin: string, arg: string): boolean => {
@@ -33,7 +34,7 @@ const hasBinary = (bin: string, arg: string): boolean => {
 };
 
 // Each case chains several real nomad, git and gitleaks subprocesses.
-vi.setConfig({ testTimeout: 60_000 });
+vi.setConfig({ testTimeout: 120_000 });
 
 describe.skipIf(!hasBinary('git', '--version') || !hasBinary('gitleaks', 'version'))(
   'push before pulling what another machine synced',
@@ -108,7 +109,7 @@ describe.skipIf(!hasBinary('git', '--version') || !hasBinary('gitleaks', 'versio
       expect(inOrigin()).toEqual(['gone.jsonl', 'one.jsonl', 'other.jsonl']);
     });
 
-    it('a push whose record was lost keeps the other session and says so', () => {
+    itOffWindows('a push whose record was lost keeps the other session and says so', () => {
       push();
       rmSync(manifest);
       syncOther();
@@ -116,31 +117,36 @@ describe.skipIf(!hasBinary('git', '--version') || !hasBinary('gitleaks', 'versio
       expect(inOrigin()).toEqual(['gone.jsonl', 'one.jsonl', 'other.jsonl']);
     });
 
-    it.each<[string, () => void, string[]]>([
-      ['--full-scan', () => undefined, ['--full-scan']],
-      [
-        'a gitleaks version change',
-        () => {
-          const record = JSON.parse(readFileSync(manifest, 'utf8')) as Record<string, unknown>;
-          writeFileSync(manifest, JSON.stringify({ ...record, scannerVersion: 'old' }));
-        },
-        [],
-      ],
-      [
-        'a gitleaks config change',
-        () => appendFileSync(join(a.repo, '.gitleaksignore'), 'x:y:1\n'),
-        [],
-      ],
-      [
-        'a repo file where this machine has a folder',
-        () => {
-          pushUpstreamChange(origin, tmp, `${SESSIONS}/sub`, 'file\n', 'flip');
-          mkdirSync(join(local, 'sub'));
-          writeFileSync(join(local, 'sub', 'x.jsonl'), '{}\n');
-        },
-        [],
-      ],
-    ])('%s keeps the other session and still sends a deletion made here', (_n, trigger, args) => {
+    it.each<[string, () => void, string[]]>(
+      fewerOnWindows(
+        [
+          ['--full-scan', () => undefined, ['--full-scan']],
+          [
+            'a gitleaks version change',
+            () => {
+              const record = JSON.parse(readFileSync(manifest, 'utf8')) as Record<string, unknown>;
+              writeFileSync(manifest, JSON.stringify({ ...record, scannerVersion: 'old' }));
+            },
+            [],
+          ],
+          [
+            'a gitleaks config change',
+            () => appendFileSync(join(a.repo, '.gitleaksignore'), 'x:y:1\n'),
+            [],
+          ],
+          [
+            'a repo file where this machine has a folder',
+            () => {
+              pushUpstreamChange(origin, tmp, `${SESSIONS}/sub`, 'file\n', 'flip');
+              mkdirSync(join(local, 'sub'));
+              writeFileSync(join(local, 'sub', 'x.jsonl'), '{}\n');
+            },
+            [],
+          ],
+        ],
+        3,
+      ),
+    )('%s keeps the other session and still sends a deletion made here', (_n, trigger, args) => {
       push();
       syncOther();
       rmSync(join(local, 'gone.jsonl'));
@@ -149,7 +155,7 @@ describe.skipIf(!hasBinary('git', '--version') || !hasBinary('gitleaks', 'versio
       expect(inOrigin().filter((f) => !f.startsWith('sub'))).toEqual(['one.jsonl', 'other.jsonl']);
     });
 
-    it('keeps a session pulled and deleted here before any push from here', () => {
+    itOffWindows('keeps a session pulled and deleted here before any push from here', () => {
       push();
       syncOther();
       expect(runNomad(a, ['pull']).status).toBe(0);
@@ -172,7 +178,7 @@ describe.skipIf(!hasBinary('git', '--version') || !hasBinary('gitleaks', 'versio
       const continueThere = (): void => pushUpstreamChange(origin, tmp, path, NEW, 'continue');
       const synced = (): string => gitOut(['show', `main:${path}`], origin);
 
-      it.each<[string, () => void, string[]]>([
+      itOffWindows.each<[string, () => void, string[]]>([
         ['--full-scan', () => undefined, ['--full-scan']],
         ['a push without its record', () => rmSync(manifest), []],
       ])('%s keeps the longer copy and sends the rest', (_n, trigger, args) => {
@@ -202,7 +208,7 @@ describe.skipIf(!hasBinary('git', '--version') || !hasBinary('gitleaks', 'versio
         expect(synced()).toBe(NEW.trim());
       });
 
-      it.each([[[]], [['--full-scan']]])(
+      itOffWindows.each([[[]], [['--full-scan']]])(
         'lines cut here after a push are removed there (%j)',
         (args) => {
           writeFileSync(join(local, 'one.jsonl'), NEW);
@@ -214,7 +220,7 @@ describe.skipIf(!hasBinary('git', '--version') || !hasBinary('gitleaks', 'versio
         },
       );
 
-      it.each([[[]], [['--full-scan']]])(
+      itOffWindows.each([[[]], [['--full-scan']]])(
         'lines cut here after a push that could not reach the remote do not go out (%j)',
         (args) => {
           push();
@@ -228,7 +234,7 @@ describe.skipIf(!hasBinary('git', '--version') || !hasBinary('gitleaks', 'versio
         },
       );
 
-      it('says that lines cut here stay when the record of the last push is gone', () => {
+      itOffWindows('says that lines cut here stay when the record of the last push is gone', () => {
         writeFileSync(join(local, 'one.jsonl'), NEW);
         push();
         rmSync(manifest);
@@ -237,7 +243,7 @@ describe.skipIf(!hasBinary('git', '--version') || !hasBinary('gitleaks', 'versio
         expect(synced()).toBe(NEW.trim());
       });
 
-      it.each([[[]], [['--full-scan']]])(
+      itOffWindows.each([[[]], [['--full-scan']]])(
         'lines cut here after a push that stopped do not go out (%j)',
         (args) => {
           push();
@@ -285,22 +291,27 @@ describe.skipIf(!hasBinary('git', '--version') || !hasBinary('gitleaks', 'versio
         expect(readFileSync(join(tmp, 'other-version.jsonl'), 'utf8')).toBe(THEIRS);
       });
 
-      it('keeps a session deleted here until a pull brought it back and it is deleted again', () => {
-        push();
-        changeThere();
-        rmSync(join(local, 'one.jsonl'));
-        expect(push('--dry-run')).toContain('would keep 1 session file in the sync repo that you');
-        writeFileSync(join(local, 'new.jsonl'), '{}\n');
-        expect(push()).toContain(`because another machine changed it too: ${path}.`);
-        expect(synced()).toBe(THEIRS.trim());
-        expect(runNomad(a, ['pull']).status).toBe(0);
-        expect(readFileSync(join(local, 'one.jsonl'), 'utf8')).toBe(THEIRS);
-        rmSync(join(local, 'one.jsonl'));
-        expect(push()).not.toContain('kept');
-        expect(inOrigin()).toEqual(['gone.jsonl', 'new.jsonl']);
-      });
+      itOffWindows(
+        'keeps a session deleted here until a pull brought it back and it is deleted again',
+        () => {
+          push();
+          changeThere();
+          rmSync(join(local, 'one.jsonl'));
+          expect(push('--dry-run')).toContain(
+            'would keep 1 session file in the sync repo that you',
+          );
+          writeFileSync(join(local, 'new.jsonl'), '{}\n');
+          expect(push()).toContain(`because another machine changed it too: ${path}.`);
+          expect(synced()).toBe(THEIRS.trim());
+          expect(runNomad(a, ['pull']).status).toBe(0);
+          expect(readFileSync(join(local, 'one.jsonl'), 'utf8')).toBe(THEIRS);
+          rmSync(join(local, 'one.jsonl'));
+          expect(push()).not.toContain('kept');
+          expect(inOrigin()).toEqual(['gone.jsonl', 'new.jsonl']);
+        },
+      );
 
-      it('redacting a session leaves its newer files in the sync repo', () => {
+      itOffWindows('redacting a session leaves its newer files in the sync repo', () => {
         // Built at runtime so no secret sits in this file.
         const token = (tail: string): string => ['gh', 'p_', tail].join('');
         const [older, newer] = [
@@ -344,7 +355,7 @@ describe.skipIf(!hasBinary('git', '--version') || !hasBinary('gitleaks', 'versio
       /** The project's folder in this machine's sync repo. */
       const inRepo = (): string => join(a.repo, 'shared', 'projects', 'p');
 
-      it('--full-scan publishes nothing it left, and counts only the synced file', () => {
+      itOffWindows('--full-scan publishes nothing it left, and counts only the synced file', () => {
         syncOther();
         push();
         rmSync(manifest);
@@ -368,10 +379,15 @@ describe.skipIf(!hasBinary('git', '--version') || !hasBinary('gitleaks', 'versio
         expect(readdirSync(inRepo()).sort()).toEqual(after);
       });
 
-      it.each([
-        ['staged', false],
-        ['unstaged', true],
-      ])('a leak added here and then deleted never goes out (%s)', (_name, unstage) => {
+      it.each(
+        fewerOnWindows(
+          [
+            ['staged', false],
+            ['unstaged', true],
+          ],
+          0,
+        ),
+      )('a leak added here and then deleted never goes out (%s)', (_name, unstage) => {
         syncOther();
         expect(runNomad(a, ['pull']).status).toBe(0);
         // Built at runtime so no secret sits in this file.

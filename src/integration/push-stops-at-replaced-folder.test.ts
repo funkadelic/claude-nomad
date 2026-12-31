@@ -17,6 +17,7 @@ import {
   useTwoHosts,
 } from '../test-support/two-hosts.ts';
 import type { Host } from '../test-support/world.ts';
+import { fewerOnWindows, itOffWindows } from '../test-support/windows-repeats.ts';
 
 // Spawns real nomad, git and gitleaks: the word execFileSync keeps this file in the subprocess project.
 vi.setConfig({ testTimeout: 180_000, hookTimeout: 90_000 });
@@ -129,7 +130,7 @@ describe.skipIf(!canPush)('private files in a replaced memory folder', () => {
     expect(everSent()).not.toContain('PRIVATE');
   });
 
-  it.each(FOLDERS)('stops at a private file made after it: %s', (what, change) => {
+  itOffWindows.each(FOLDERS)('stops at a private file made after it: %s', (what, change) => {
     if (isSkipped(what)) return;
     upstream(change);
     session('one');
@@ -138,16 +139,19 @@ describe.skipIf(!canPush)('private files in a replaced memory folder', () => {
     stops(['z/x1.md']);
   });
 
-  it.each([...FOLDERS, ...RULES])('stops when the rule is lost here: %s', (what, change) => {
-    if (isSkipped(what)) return;
-    upstream(change);
-    here({ 'z/.gitignore': null });
-    // This pull makes nomad forget the rule.
-    if (what === 'a file') nomad(a, ['pull']);
-    else nomad(a, ['push']);
-    here({ 'z/x1.md': 'PRIVATE\n' });
-    stops(['z/x1.md'], `${FOLDER}/z${what.includes('as .gitignore') ? '/.gitignore' : ''}`);
-  });
+  it.each(fewerOnWindows([...FOLDERS, ...RULES], 4))(
+    'stops when the rule is lost here: %s',
+    (what, change) => {
+      if (isSkipped(what)) return;
+      upstream(change);
+      here({ 'z/.gitignore': null });
+      // This pull makes nomad forget the rule.
+      if (what === 'a file') nomad(a, ['pull']);
+      else nomad(a, ['push']);
+      here({ 'z/x1.md': 'PRIVATE\n' });
+      stops(['z/x1.md'], `${FOLDER}/z${what.includes('as .gitignore') ? '/.gitignore' : ''}`);
+    },
+  );
 
   it.each(RULES)('goes on while the rule is here: %s', (what, change) => {
     if (isSkipped(what)) return;
@@ -160,7 +164,7 @@ describe.skipIf(!canPush)('private files in a replaced memory folder', () => {
     expect(everSent()).not.toContain('PRIVATE');
   });
 
-  it('stops when a lost rule had hidden itself', () => {
+  itOffWindows('stops when a lost rule had hidden itself', () => {
     here({ 'h/.gitignore': '*\n!n.md\n', 'h/n.md': 'note\n' });
     nomad(a, ['push']);
     upstream((folder) => applyFiles(folder, { h: 'file\n' }));
@@ -170,11 +174,16 @@ describe.skipIf(!canPush)('private files in a replaced memory folder', () => {
     expect(nomad(a, ['push'], 1)).toContain(`private here: ${join(memoryOf(a), 'h', 'x.md')}.`);
   });
 
-  it.each([
-    [RULE, 'push'],
-    [null, 'push'],
-    [RULE, 'pull'],
-  ])('the files can be shared, as the message says (rule here: %j, after a %s)', (rule, first) => {
+  it.each(
+    fewerOnWindows(
+      [
+        [RULE, 'push'],
+        [null, 'push'],
+        [RULE, 'pull'],
+      ],
+      1,
+    ),
+  )('the files can be shared, as the message says (rule here: %j, after a %s)', (rule, first) => {
     here({ 'z/x0.md': 'old\n' });
     nomad(a, ['push']);
     here({ 'z/.gitignore': rule, 'z/x1.md': 'mine\n' });
@@ -202,24 +211,27 @@ describe.skipIf(!canPush)('private files in a replaced memory folder', () => {
     expect(readFileSync(join(memoryOf(b), 'z', 'x1.md'), 'utf8')).toBe('mine\n');
   });
 
-  it.each(['push', 'sync', 'pull'])('keeps a file whose new rule is lost after a %s', (command) => {
-    here({ 'y/n.md': 'note\n' });
-    nomad(a, ['push']);
-    upstream((folder) => applyFiles(folder, { y: 'file\n' }));
-    here({ 'y/.gitignore': RULE, 'y/x1.md': 'PRIVATE\n' });
-    nomad(a, [command], 1);
-    here({ 'y/.gitignore': null });
-    session('waiting');
-    stops(['y/x1.md'], `${FOLDER}/y`);
-    // Also once the other machine takes its change back.
-    upstream((folder) => applyFiles(folder, { y: null, 'y/n.md': 'back\n' }));
-    expect(nomad(a, ['push'])).toContain('did not send 1 private file');
-    nomad(a, ['push', '--full-scan']);
-    expect(gitOut(['show', 'main:shared/projects/p/waiting.jsonl'], origin)).toBe('{}');
-    expect(everSent()).not.toContain('PRIVATE');
-  });
+  itOffWindows.each(['push', 'sync', 'pull'])(
+    'keeps a file whose new rule is lost after a %s',
+    (command) => {
+      here({ 'y/n.md': 'note\n' });
+      nomad(a, ['push']);
+      upstream((folder) => applyFiles(folder, { y: 'file\n' }));
+      here({ 'y/.gitignore': RULE, 'y/x1.md': 'PRIVATE\n' });
+      nomad(a, [command], 1);
+      here({ 'y/.gitignore': null });
+      session('waiting');
+      stops(['y/x1.md'], `${FOLDER}/y`);
+      // Also once the other machine takes its change back.
+      upstream((folder) => applyFiles(folder, { y: null, 'y/n.md': 'back\n' }));
+      expect(nomad(a, ['push'])).toContain('did not send 1 private file');
+      nomad(a, ['push', '--full-scan']);
+      expect(gitOut(['show', 'main:shared/projects/p/waiting.jsonl'], origin)).toBe('{}');
+      expect(everSent()).not.toContain('PRIVATE');
+    },
+  );
 
-  it('keeps the files of a lost rule after a run that was stopped halfway', () => {
+  itOffWindows('keeps the files of a lost rule after a run that was stopped halfway', () => {
     upstream(asFile);
     session('one');
     nomad(a, ['push']);
@@ -233,7 +245,7 @@ describe.skipIf(!canPush)('private files in a replaced memory folder', () => {
     expect(everSent()).not.toContain('PRIVATE');
   });
 
-  it('goes on without a private file, as before', () => {
+  itOffWindows('goes on without a private file, as before', () => {
     here({ 'open/n.md': 'note\n' });
     nomad(a, ['push']);
     upstream((folder) => applyFiles(folder, { open: 'file\n', z: 'file\n' }));
@@ -244,11 +256,16 @@ describe.skipIf(!canPush)('private files in a replaced memory folder', () => {
   });
 
   describe('when the folder comes back without its rule', () => {
-    it.each([
-      ['z/.gitignore', true],
-      ['.gitignore', true],
-      ['z/.gitignore', false],
-    ])('a file that %s hid stays here (rule here: %s)', (rule, isHere) => {
+    it.each(
+      fewerOnWindows(
+        [
+          ['z/.gitignore', true],
+          ['.gitignore', true],
+          ['z/.gitignore', false],
+        ],
+        2,
+      ),
+    )('a file that %s hid stays here (rule here: %s)', (rule, isHere) => {
       here({ 'z/.gitignore': null, [rule]: RULE });
       nomad(a, ['push', '--full-scan']);
       upstream((folder) => applyFiles(folder, { '.gitignore': null, z: 'file\n' }));
@@ -269,7 +286,7 @@ describe.skipIf(!canPush)('private files in a replaced memory folder', () => {
     });
   });
 
-  it.each([false, true])(
+  it.each(fewerOnWindows([false, true], 0))(
     'goes on where only this machine changed the place (weaker: %s)',
     (weaker) => {
       here({ '.gitignore': RULE, y: 'file\n' });
@@ -287,25 +304,33 @@ describe.skipIf(!canPush)('private files in a replaced memory folder', () => {
     },
   );
 
-  it.each(RULES)('goes on where a rule above still hides the file: %s', (what, change) => {
-    if (isSkipped(what)) return;
-    here({ '.gitignore': RULE, y: null, 'y/n.md': 'note\n', 'y/x1.md': 'PRIVATE\n' });
-    nomad(a, ['push']);
-    upstream((folder) => {
-      applyFiles(folder, { 'z/.gitignore': 'x\n' });
-      change(folder);
-      renameSync(join(folder, 'z', '.gitignore'), join(folder, 'y', '.gitignore'));
-    });
-    for (const args of [['push'], ['pull', '--dry-run'], ['push', '--full-scan']]) nomad(a, args);
-    expect(everSent()).not.toContain('PRIVATE');
-  });
+  itOffWindows.each(RULES)(
+    'goes on where a rule above still hides the file: %s',
+    (what, change) => {
+      if (isSkipped(what)) return;
+      here({ '.gitignore': RULE, y: null, 'y/n.md': 'note\n', 'y/x1.md': 'PRIVATE\n' });
+      nomad(a, ['push']);
+      upstream((folder) => {
+        applyFiles(folder, { 'z/.gitignore': 'x\n' });
+        change(folder);
+        renameSync(join(folder, 'z', '.gitignore'), join(folder, 'y', '.gitignore'));
+      });
+      for (const args of [['push'], ['pull', '--dry-run'], ['push', '--full-scan']]) nomad(a, args);
+      expect(everSent()).not.toContain('PRIVATE');
+    },
+  );
 
-  it.each([
-    ['link', 'push'],
-    ['link', 'pull'],
-    ['file', 'push'],
-    ['file', 'pull'],
-  ])('a %s in place of the project folder stops, and can be undone after a %s', (kind, first) => {
+  it.each(
+    fewerOnWindows(
+      [
+        ['link', 'push'],
+        ['link', 'pull'],
+        ['file', 'push'],
+        ['file', 'pull'],
+      ],
+      2,
+    ),
+  )('a %s in place of the project folder stops, and can be undone after a %s', (kind, first) => {
     if (isSkipped(kind)) return;
     here({ '.gitignore': RULE });
     nomad(a, ['push']);
@@ -333,18 +358,21 @@ describe.skipIf(!canPush)('private files in a replaced memory folder', () => {
     expect(everSent()).not.toContain('PRIVATE');
   });
 
-  it('a project folder whose replacement a pull took in stops at a new private file', () => {
-    here({ '.gitignore': RULE });
-    nomad(a, ['push']);
-    upstream((folder) => {
-      rmSync(dirname(folder), { recursive: true });
-      writeFileSync(dirname(folder), 'file\n');
-    });
-    // This pull fails, but takes in the change.
-    nomad(a, ['pull'], 1);
-    here({ 'x1.md': 'PRIVATE\n' });
-    stops(['x1.md'], 'shared/projects/p');
-  });
+  itOffWindows(
+    'a project folder whose replacement a pull took in stops at a new private file',
+    () => {
+      here({ '.gitignore': RULE });
+      nomad(a, ['push']);
+      upstream((folder) => {
+        rmSync(dirname(folder), { recursive: true });
+        writeFileSync(dirname(folder), 'file\n');
+      });
+      // This pull fails, but takes in the change.
+      nomad(a, ['pull'], 1);
+      here({ 'x1.md': 'PRIVATE\n' });
+      stops(['x1.md'], 'shared/projects/p');
+    },
+  );
 
   it.skipIf(process.platform === 'win32')(
     'a memory folder that is a link here does not stop',

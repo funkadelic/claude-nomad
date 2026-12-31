@@ -18,6 +18,7 @@ import {
   tmp,
   useTwoHosts,
 } from '../test-support/two-hosts.ts';
+import { fewerOnWindows, itOffWindows } from '../test-support/windows-repeats.ts';
 
 // Each case chains several real nomad, git and gitleaks subprocesses (as with execFileSync).
 vi.setConfig({ testTimeout: 120_000, hookTimeout: 90_000 });
@@ -53,11 +54,16 @@ describe.skipIf(!canPush)('a private file that only a rule of another machine hi
     run(['push']);
   });
 
-  it.each<[string, string[][]]>([
-    ['made before the rule came, after one push', [['push']]],
-    ['made before the rule came, after two pushes', [['push'], ['push']]],
-    ['made after the rule came', [['push']]],
-  ])('stays here once that rule goes: %s', (when, before) => {
+  it.each<[string, string[][]]>(
+    fewerOnWindows(
+      [
+        ['made before the rule came, after one push', [['push']]],
+        ['made before the rule came, after two pushes', [['push'], ['push']]],
+        ['made after the rule came', [['push']]],
+      ],
+      2,
+    ),
+  )('stays here once that rule goes: %s', (when, before) => {
     if (when.startsWith('made before')) here('n.private', 'x\n');
     there('.gitignore', RULE);
     if (when.startsWith('made after')) {
@@ -81,14 +87,19 @@ describe.skipIf(!canPush)('a private file that only a rule of another machine hi
     expect(privateInOrigin()).toEqual(FILES);
   });
 
-  it.each([
-    [['push']],
-    [['sync']],
-    [['pull']],
-    [['push', '--dry-run']],
-    [['sync', '--dry-run']],
-    [['pull', '--dry-run']],
-  ])('stays here when %j brings the removal', (args) => {
+  it.each(
+    fewerOnWindows<[string[]]>(
+      [
+        [['push']],
+        [['sync']],
+        [['pull']],
+        [['push', '--dry-run']],
+        [['sync', '--dry-run']],
+        [['pull', '--dry-run']],
+      ],
+      1,
+    ),
+  )('stays here when %j brings the removal', (args) => {
     here('n.private', 'x\n');
     there('.gitignore', RULE);
     run(['push']);
@@ -100,27 +111,33 @@ describe.skipIf(!canPush)('a private file that only a rule of another machine hi
     expect(readFileSync(join(a.claudeHome, 'commands', 'n.private'), 'utf8')).toBe('x\n');
   });
 
-  it('stays here when the other machine only changed a .gitignore that is here too', () => {
-    here('.gitignore', '*.log\n');
-    run(['push']);
-    here('n.private', 'x\n');
-    there('.gitignore', `*.log\n${RULE}`);
-    run(['push']);
-    there('.gitignore', '*.log\n');
-    for (const args of [['push'], ['push']]) {
-      expect(run(args)).toContain('did not send 3 private files or folders');
-      expect(privateInOrigin()).toEqual([]);
-    }
-  });
+  itOffWindows(
+    'stays here when the other machine only changed a .gitignore that is here too',
+    () => {
+      here('.gitignore', '*.log\n');
+      run(['push']);
+      here('n.private', 'x\n');
+      there('.gitignore', `*.log\n${RULE}`);
+      run(['push']);
+      there('.gitignore', '*.log\n');
+      for (const args of [['push'], ['push']]) {
+        expect(run(args)).toContain('did not send 3 private files or folders');
+        expect(privateInOrigin()).toEqual([]);
+      }
+    },
+  );
 
-  it('is no reason to name a new rule here that the other machines do not have yet', () => {
-    there('b.md', 'x\n');
-    run(['pull']);
-    applyFiles(join(a.claudeHome, 'commands'), { '.gitignore': RULE, 'n.private': 'x\n' });
-    expect(run(['pull'])).not.toContain('did not change this .gitignore');
-    run(['push']);
-    expect(privateInOrigin()).toEqual([]);
-  });
+  itOffWindows(
+    'is no reason to name a new rule here that the other machines do not have yet',
+    () => {
+      there('b.md', 'x\n');
+      run(['pull']);
+      applyFiles(join(a.claudeHome, 'commands'), { '.gitignore': RULE, 'n.private': 'x\n' });
+      expect(run(['pull'])).not.toContain('did not change this .gitignore');
+      run(['push']);
+      expect(privateInOrigin()).toEqual([]);
+    },
+  );
 
   it('stops when the other machine also shares files of that name', () => {
     here('n.private', 'x\n');
@@ -138,7 +155,7 @@ describe.skipIf(!canPush)('a private file that only a rule of another machine hi
     run(['push']);
   });
 
-  it.each(['push', 'pull'])(
+  itOffWindows.each(['push', 'pull'])(
     '%s goes on when only the fetch can bring back the remote branch',
     (cmd) => {
       here('n.private', 'x\n');
@@ -169,7 +186,7 @@ describe.skipIf(!canPush)('a private file that only a rule of another machine hi
     }
   });
 
-  it('is sent when the user empties the rule here', () => {
+  itOffWindows('is sent when the user empties the rule here', () => {
     here('n.private', 'x\n');
     there('.gitignore', RULE);
     run(['push']);
@@ -181,7 +198,7 @@ describe.skipIf(!canPush)('a private file that only a rule of another machine hi
     expect(privateInOrigin()).toEqual(FILES);
   });
 
-  it('is sent when the user removed the rule here before the other machine did', () => {
+  itOffWindows('is sent when the user removed the rule here before the other machine did', () => {
     here('n.private', 'x\n');
     there('.gitignore', RULE);
     run(['push']);
@@ -195,7 +212,7 @@ describe.skipIf(!canPush)('a private file that only a rule of another machine hi
     expect(privateInOrigin()).toEqual(FILES);
   });
 
-  it('stays here while a rule here hides it', () => {
+  itOffWindows('stays here while a rule here hides it', () => {
     here('n.private', 'x\n');
     there('.gitignore', RULE);
     run(['push']);
