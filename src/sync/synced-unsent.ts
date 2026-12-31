@@ -80,10 +80,6 @@ export function findUnsent(root: SyncedRoot, state: SyncedState): Unsent | undef
   }, undefined);
 }
 
-/** Whether the record tells an edit from an old copy: a pull finished this folder once. */
-const hasRecord = (root: SyncedRoot, state: SyncedState): boolean =>
-  state.record?.[folderKey(root)] !== undefined && markOf(root, state)?.isFirst !== true;
-
 /** Whether `rel` is a file of a Git repo inside the folder, which no push can send. */
 const isInRepo = (rel: string): boolean => rel.toLowerCase().split(sep).includes('.git');
 
@@ -130,14 +126,16 @@ function findEdits(state: SyncedState, { rows, dropped, ignored }: SyncedPlan): 
  */
 export function keepUnsent(root: SyncedRoot, state: SyncedState): void {
   attempt(() => {
-    if (!hasRecord(root, state)) return;
+    const { record } = state;
+    // Only after a finished pull of this folder does the record tell an edit from an old copy.
+    if (record?.[folderKey(root)] === undefined || markOf(root, state)?.isFirst === true) return;
     const plan = planFiles(root, state, true);
     const nameOf = (rel: string): string => rel.split(sep)[0];
     const hidden = new Set(plan.hidden);
     const edits = findEdits(state, plan);
     const repos = new Set(plan.rows.filter((r) => isInRepo(r.rel)).map((r) => nameOf(r.rel)));
     const alone = new Set([...plan.resent, ...plan.added].map((files) => nameOf(files[0])));
-    const known = Object.keys(state.record ?? {});
+    const known = Object.keys(record);
     const wasHere = (name: string): boolean =>
       ['/', '\0'].some((end) => known.some((k) => k.startsWith(`${root.repo}/${name}${end}`)));
     const gone = new Set([...alone].filter(wasHere));

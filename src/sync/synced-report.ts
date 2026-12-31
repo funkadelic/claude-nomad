@@ -218,7 +218,7 @@ function reportEdits({ keptEdits, keptSkills }: SyncedState, verb: string): void
   }
   if (hidden.length > 0) {
     warn(
-      `${verb} ${fileCount(hidden.length)} here that another machine's .gitignore hides now: ${nameList(hidden)}. Push does not send ${hidden.length === 1 ? 'it' : 'them'}. To share such a file, change that .gitignore after the pull, then push`,
+      `${verb} ${fileCount(hidden.length)} here that another machine's .gitignore hides now: ${nameList(hidden)}. Push does not send such a file. To share one, change that .gitignore after the pull, then push`,
     );
   }
   if (keptSkills.size > 0) {
