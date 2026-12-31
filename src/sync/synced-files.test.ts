@@ -902,21 +902,28 @@ it('leaves an old copy without a record to the pull that follows, except in a sk
   for (const text of ['one\n', 'two\n']) {
     w.upstream({ [`${folder}/old.md`]: text, [`${folder}/own.md`]: text, [`${skill}/a.md`]: text });
   }
+  // With a file that only one side has, push sends the skill whole, its old files too.
+  const [md, gone] = [`${skill}/SKILL.md`, `${skill}/gone.md`];
+  w.upstream({ [md]: 'theirs\n', [gone]: 'one\n' });
+  w.upstream({ [gone]: null });
   w.rebase();
   const here = join(w.proj, '.claude');
   applyFiles(here, { 'commands/old.md': 'one\n', 'commands/own.md': 'mine\n' });
-  applyFiles(here, { 'skills/s/a.md': 'mine\n' });
+  applyFiles(join(here, 'skills', 's'), {
+    'a.md': 'one\n',
+    'gone.md': 'one\n',
+    'SKILL.md': 'mine\n',
+  });
   const { planFiles } = await import('./synced-files.ts');
   const { readSynced } = await import('./synced-state.ts');
   const { claudeExtraRoot } = await import('./extras/core.ts');
   const root = claudeExtraRoot('p', w.proj, { projects: { p: { 'test-host': w.proj } } });
   const plan = (isBeforePull: boolean): string[] =>
     planFiles(root, { ...readSynced(w.repo), isBeforePull }).replaced.sort();
-  const [old, own, inSkill] = ['commands/old.md', 'commands/own.md', 'skills/s/a.md'].map((rel) =>
-    join(...rel.split('/')),
-  );
-  expect(plan(false)).toEqual([old, own, inSkill]);
-  expect(plan(true)).toEqual([own, inSkill]);
+  const [old, own] = ['old.md', 'own.md'].map((name) => join('commands', name));
+  const whole = ['SKILL.md', 'a.md'].map((name) => join('skills', 's', name));
+  expect(plan(false)).toEqual([old, own, ...whole]);
+  expect(plan(true)).toEqual([own, ...whole]);
   applyFiles(here, { 'commands/old.md': null, 'commands/own.md': null });
-  expect(plan(true)).toEqual([inSkill]);
+  expect(plan(true)).toEqual(whole);
 });
