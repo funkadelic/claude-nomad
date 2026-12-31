@@ -61,7 +61,8 @@ other version, move your file out of the skill and pull again before you push.
 
 Pull takes the synced version of a skill file in these cases, after saving yours in the backup folder:
 
-- No pull ever finished on this machine, or nomad's record of the last sync is missing or damaged.
+- Nothing was synced on this machine yet, its first pull did not finish, or nomad's record of the last
+  sync is missing or damaged.
 - Both machines changed a `.gitignore`.
 - Yours is an older synced version, and another machine changed the file since. Pull does not name it.
 - You only changed whether the file is executable. Pull does not name it.

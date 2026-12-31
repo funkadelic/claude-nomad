@@ -112,7 +112,7 @@ back.
 4. They stop when both changed the same lines. Edits in different places of a file are combined.
    Follow the message, or see
    [the steps in the FAQ](/claude-nomad/faq/#state-3-conflicted-autostash-pop).
-5. Pull takes the synced version, and names yours, if no pull ever finished on this machine or
+5. Pull takes the synced version, and names yours, if nothing was synced here yet or
    nomad's record of the last sync is missing or damaged. It does the same for a `.gitignore` that
    both machines changed. If yours is an older synced version and another machine changed the file
    since, pull takes the synced one and does not name it. See
