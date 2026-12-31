@@ -42,6 +42,7 @@ const state = (replaced: string[], left: number, more: Partial<SyncedState> = {}
   keptFolders: new Map(),
   keptEdits: new Map(),
   keptSkills: new Map(),
+  goneSkills: new Set(),
   putBack: new Set(),
   announced: new Set(),
   unsure: new Set(),

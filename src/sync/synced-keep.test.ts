@@ -207,6 +207,93 @@ describe('a pull with unsent changes in skills', () => {
     expect(Object.keys(w.inOrigin(`${SKILLS}/x`))).toEqual(['SKILL.md', 'a.md', 'b.md', 'c.md']);
   });
 
+  it.each([
+    ['', false, 1],
+    [', the last one', true, 1],
+    [', after a preview that brought the deletion', false, 2],
+    [', the last one after such a preview', true, 2],
+  ])('removes a deleted skill that only has new files here%s', async (_name, isLast, previews) => {
+    mine({ 'x/new.md': 'mine\n', 'x/sub/new.md': 'mine\n', 'y/new.md': 'mine\n' });
+    theirs(isLast ? { x: null, y: null } : { x: null });
+    const others = isLast ? {} : { here: ['y/new.md'] };
+    for (let i = 0; i < previews - 1; i++) {
+      await pull({ dryRun: true });
+      expect(kept()).toEqual(others);
+    }
+    const before = previews === 2 ? await preview(true) : undefined;
+    await pull();
+    expect(kept()).toEqual(others);
+    expect(readdirSync(skills)).toEqual(isLast ? [] : ['y']);
+    const line = said.find((text) => text.includes('the sync repo does not have'));
+    expect(line).toContain(`removed ${isLast ? '2 skills' : '1 skill'} `);
+    expect(line).toContain(join(skills, 'x', 'new.md'));
+    const folder = /Copies are in (.*?)\. To keep/.exec(line!)![1];
+    expect(readFileSync(join(folder, 'skills', 'x', 'sub', 'new.md'), 'utf8')).toBe('mine\n');
+    if (before !== undefined) expect(before).toEqual(await preview(false));
+    const { resent } = await push();
+    expect(resent).toEqual([]);
+    expect(Object.keys(w.inOrigin(SKILLS)).filter((f) => f.startsWith('x/'))).toEqual([]);
+    await pull();
+    expect(readdirSync(skills)).toEqual(isLast ? [] : ['y']);
+  });
+
+  it('sends a deleted skill again with its new files when a synced file was edited too', async () => {
+    mine({ 'x/a.md': 'mine\n', 'x/new.md': 'mine\n', 'one.md': '1\n' });
+    await push();
+    mine({ 'x/a.md': 'again\n', 'x/late.md': 'mine\n', 'one.md': 'mine\n' });
+    theirs({ x: null, 'one.md': null });
+    for (const opts of [{ dryRun: true }, {}, {}]) {
+      await pull(opts);
+      expect(kept()).toEqual({ skills: ['one.md', 'x/a.md'] });
+    }
+    expect((await push()).resent).toHaveLength(2);
+    expect(w.inOrigin(SKILLS)).toMatchObject({
+      'one.md': 'mine',
+      'x/a.md': 'again',
+      'x/b.md': '1',
+      'x/late.md': 'mine',
+      'x/new.md': 'mine',
+    });
+  });
+
+  it('keeps a private file of a deleted skill, but not a new one next to it', async () => {
+    theirs({ 'x/.gitignore': 'secret\n' });
+    await pull();
+    mine({ 'x/secret': 'private\n', 'x/new.md': 'mine\n' });
+    theirs({ x: null });
+    await pull();
+    expect(readdirSync(join(skills, 'x'))).toEqual(['.gitignore', 'secret']);
+    expect(said.join('\n')).toContain('did not change this .gitignore');
+    expect(said.join('\n')).toContain(join(skills, 'x', 'new.md'));
+    await push();
+    expect(Object.keys(w.inOrigin(SKILLS))).toEqual(['y/SKILL.md', 'y/a.md']);
+    // What is made there after that is a skill of this machine.
+    mine({ 'x/SKILL.md': 'mine\n' });
+    await pull();
+    expect(here('x/SKILL.md')).toBe('mine\n');
+  });
+
+  it('keeps a new file in a folder of a skill that another machine deleted only in part', async () => {
+    theirs({ 'x/d/a.md': '1\n', 'x/d/b.md': '1\n' });
+    await pull();
+    mine({ 'x/d/new.md': 'mine\n' });
+    theirs({ 'x/d': null });
+    await pull();
+    expect([kept(), readdirSync(join(skills, 'x', 'd'))]).toEqual([
+      { here: ['x/d/new.md'] },
+      ['new.md'],
+    ]);
+  });
+
+  it('keeps a skill made only here, also with a text that was synced once', async () => {
+    mine({ 'own/SKILL.md': 'mine\n', 'z/SKILL.md': '1\n' });
+    theirs({ 'z/SKILL.md': '1\n' });
+    theirs({ z: null });
+    await pull();
+    await pull();
+    expect([kept(), readdirSync(skills)]).toEqual([{}, ['own', 'x', 'y', 'z']]);
+  });
+
   it('keeps a deleted skill also while others are left, and deletes it with a push', async () => {
     mine({ 'x/a.md': 'mine\n' });
     theirs({ x: null });

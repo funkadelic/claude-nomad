@@ -205,8 +205,11 @@ export function planSkillsPull(
 ): { isRemoved: (rel: string) => boolean; keep: KeptPaths } {
   keepUnsent(skillsRoot(), synced);
   const removes = removesSkill(synced, prePostHeads);
-  const isRemoved = (rel: string): boolean =>
-    removes(rel) && !synced.keptSkills.has(rel.split(sep)[0]);
+  const isRemoved = (rel: string): boolean => {
+    const name = rel.split(sep)[0];
+    // An earlier push or dry run can have taken the deletion in, which `removesSkill` does not see.
+    return synced.goneSkills.has(name) || (removes(rel) && !synced.keptSkills.has(name));
+  };
   return { isRemoved, keep: keepFiles(skillsRoot(), synced, isRemoved) };
 }
 

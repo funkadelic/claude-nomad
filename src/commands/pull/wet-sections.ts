@@ -3,7 +3,7 @@
  * command entry file stays focused on lock/lifecycle orchestration.
  */
 
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
 import {
@@ -69,11 +69,15 @@ export function buildWetPullSections(
     process.exitCode = EXIT.SETTINGS_BLOCKED;
   }
   // Without skills in the sync repo the step copies nothing, so the folder is not finished by it.
-  if (existsSync(join(repoHome(), 'shared', 'skills'))) {
-    recordApplied(skillsRoot(), synced, () => syncSkillsPull(ts, prePostHeads, synced));
-  } else {
-    // `recordSynced` still removes what another machine deleted, but not the edited skills.
+  // `recordSynced` still removes what another machine deleted, but no skill with a new file: that
+  // needs the step, and so an empty folder.
+  const shared = join(repoHome(), 'shared', 'skills');
+  if (!existsSync(shared)) {
     planSkillsPull(synced, prePostHeads);
+    if (synced.goneSkills.size > 0) mkdirSync(shared, { recursive: true });
+  }
+  if (existsSync(shared)) {
+    recordApplied(skillsRoot(), synced, () => syncSkillsPull(ts, prePostHeads, synced));
   }
   const remapResult = withSpinner('Syncing sessions', () => remapPull(ts, { missing }));
   const extrasResult = remapExtrasPull(ts, { prePostHeads, synced });

@@ -85,10 +85,12 @@ never sent the change, even if it then stops because of an error. [Some files go
 unnamed](/claude-nomad/when-copies-differ/#what-nomad-does-not-name).
 
 When another machine deleted a whole skill or everything in a project's `.claude`, and you pushed
-before pulling, pull names up to ten of the files it removes and counts the rest. If you changed or
-added a file in the skill, pull keeps a skill in `~/.claude/skills` and says so, and the next push
-sends it again. It still removes one in a project's `.claude`, and names one of the files you
-changed in each such skill. `nomad diff` and `--dry-run` do not list removals.
+before pulling, pull names up to ten of the files it removes and counts the rest. If you
+changed a synced file of a skill in `~/.claude/skills`, pull keeps the whole skill and says so, and
+the next push sends it again. If you only added files to it, pull removes the skill, after saving it,
+and names one of the new files and the backup folder. It always removes a deleted skill in a
+project's `.claude`, and names one of the files you changed or added there. `nomad diff` and
+`--dry-run` do not list removals.
 
 If you ran `git add` in the sync repo and then changed or deleted the file, Git has a second, staged
 version of it. Git drops that version when the pull brings new commits, also with `--dry-run`. If it
@@ -315,7 +317,8 @@ When you and another machine both changed the same skill and you push first:
 - If you only deleted files, or put back versions that were synced before, their copy stays. Push
   names your changes that were not sent, and the next pull replaces them, after saving a copy.
 - If one of you deleted the skill and the other changed or added a file in it, the skill stays, and
-  push names the file. Files in `__pycache__`, system files such as `.DS_Store`, and new files that
+  push names the file. If you pull first or use `nomad sync`, a skill in `~/.claude/skills` with only
+  new files goes away instead (see [`pull`](#pull)). Files in `__pycache__`, system files such as `.DS_Store`, and new files that
   Git ignores do not count.
 
 Push your changes in a project's `.claude` before you pull or sync. A pull takes the deletion of a

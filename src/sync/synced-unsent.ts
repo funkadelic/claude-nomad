@@ -5,7 +5,14 @@ import { basename, join, sep } from 'node:path';
 import { attempt, wereSynced } from './extras/replaced.ts';
 import { parentsOf } from './remap.mirror.ts';
 import { obstruction } from './remap.selective.ts';
-import { contentOf, isCache, isChangedHere, UNKNOWN, type SyncedRow } from './synced-decide.ts';
+import {
+  ABSENT,
+  contentOf,
+  isCache,
+  isChangedHere,
+  UNKNOWN,
+  type SyncedRow,
+} from './synced-decide.ts';
 import { planFiles, type SyncedPlan } from './synced-files.ts';
 import { historyOf } from './synced-history.ts';
 import {
@@ -125,8 +132,8 @@ function findEdits(state: SyncedState, { rows, dropped, ignored }: SyncedPlan): 
 
 /**
  * Note in `state` which files of the skills folder a pull keeps, as they were changed here and never
- * sent, and which skills it keeps because of them. Notes none when that cannot be told: `namingUnsent`
- * then says what the pull replaced. Never throws.
+ * sent, and which skills that another machine deleted it keeps or removes. Notes none when that cannot
+ * be told: `namingUnsent` then says what the pull replaced. Never throws.
  */
 export function keepUnsent(root: SyncedRoot, state: SyncedState): void {
   attempt(() => {
@@ -136,21 +143,28 @@ export function keepUnsent(root: SyncedRoot, state: SyncedState): void {
     const hidden = new Set(plan.hidden);
     const edits = findEdits(state, plan);
     const repos = new Set(plan.rows.filter((r) => isInRepo(r.rel)).map((r) => nameOf(r.rel)));
-    // Which change makes a pull keep a skill that another machine deleted: an edit or a new file.
-    const isReason = (r: SyncedRow): boolean => !hidden.has(r.rel) && !repos.has(nameOf(r.rel));
-    const gone = new Set(plan.resent.map((files) => nameOf(files[0])));
+    const alone = new Set([...plan.resent, ...plan.added].map((files) => nameOf(files[0])));
+    const wasHere = (name: string): boolean =>
+      Object.entries(state.record ?? {}).some(
+        ([key, entry]) =>
+          entry?.hash !== ABSENT &&
+          ['/', '\0'].some((end) => key.startsWith(`${root.repo}/${name}${end}`)),
+      );
+    const gone = new Set([...alone].filter(wasHere));
+    // Only an edit of a file that was synced makes a pull keep a skill that another machine deleted.
+    const isReason = (r: SyncedRow): boolean =>
+      r.mine !== undefined && !hidden.has(r.rel) && !repos.has(nameOf(r.rel));
     for (const r of edits.filter((r) => gone.has(nameOf(r.rel)) && isReason(r))) {
       state.keptSkills.set(nameOf(r.rel), r.abs);
     }
-    const added = new Set(plan.added.map((files) => nameOf(files[0])));
+    for (const name of gone) if (!state.keptSkills.has(name)) state.goneSkills.add(name);
     const howFor = (r: SyncedRow): 'here' | 'both' | 'hidden' | 'skill' => {
-      if (gone.has(nameOf(r.rel)) || added.has(nameOf(r.rel))) return 'skill';
+      if (alone.has(nameOf(r.rel))) return 'skill';
       if (hidden.has(r.rel)) return 'hidden';
       return r.theirs === r.base && r.mine !== UNKNOWN ? 'here' : 'both';
     };
     for (const r of edits) {
-      if (gone.has(nameOf(r.rel)) && !state.keptSkills.has(nameOf(r.rel))) continue;
-      state.keptEdits.set(r.abs, howFor(r));
+      if (!state.goneSkills.has(nameOf(r.rel))) state.keptEdits.set(r.abs, howFor(r));
     }
   }, undefined);
 }

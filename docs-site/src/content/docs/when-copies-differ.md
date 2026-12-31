@@ -91,7 +91,7 @@ push replaces.
 | --------- | ------------------------------- | --------------- | ------------ | -------------------------- |
 | Sessions | Push leaves it alone. Pull takes it. | Push sends yours and names it. Pull replaces yours. | Push deletes it. Other machines keep their copy. | Yours stays. Push sends it again only if you change it (1). |
 | Memory notes | Same as sessions. | Same as sessions. | Same as sessions, but a `.gitignore` stays in the sync repo, and pull brings it back. | Same as sessions. |
-| Your own skills | Push leaves it alone. Pull takes it. | Push sends yours and names it (2). Pull keeps yours and names it (5). | Push deletes it. Other machines delete it when they pull. A `.gitignore` goes only with its whole folder, otherwise pull brings it back. | Pull removes it. If you edited it, pull keeps it and names it (5), and push sends it again. |
+| Your own skills | Push leaves it alone. Pull takes it. | Push sends yours and names it (2). Pull keeps yours and names it (5). | Push deletes it. Other machines delete it when they pull. A `.gitignore` goes only with its whole folder, otherwise pull brings it back. | Pull removes it. If you edited it, pull keeps it and names it (5), and push sends it again. A skill that only has new files here goes away. |
 | Project files: `.claude` | Same as skills. | Push sends yours and names it (2). Pull replaces yours and names it. | Same as skills. | Pull removes it, even if you edited it, and then names it. Push sends it again if you edited it. |
 | Project files: `.planning` | Push leaves it alone. Pull takes it and names it. | Push sends yours and names it. Pull keeps yours. | Push does not delete it. Pull brings it back. | Nothing changes here (3). |
 | Project files: root `CLAUDE.md` | Same as `.planning`. | Same as `.planning`. | Same as `.planning`. | Nothing changes here. |
@@ -122,8 +122,9 @@ More cases:
 
 - **A session only grew here since its last push:** a pull keeps yours.
 - **Another machine deleted a whole skill that you changed here:** push sends the whole skill again.
-  If you pull first, pull keeps a skill in `~/.claude/skills` and names your changes, and the next
-  push sends it again. Pull removes one in a project's `.claude`, and names one of the changed
+  If you pull first, pull keeps a skill in `~/.claude/skills` if you edited one of its synced files,
+  and the next push sends it again. If you only added files, pull removes the skill, after saving
+  it, and names one of them. Pull removes one in a project's `.claude`, and names one of the changed
   files.
 - **Another machine put a link or a file in place of a folder that has private files here:** if it is a
   memory folder, push, pull and sync stop before they copy or send anything. If it is a skill or a
