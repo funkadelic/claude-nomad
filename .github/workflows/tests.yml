@@ -23,11 +23,13 @@ env:
   # Named once so the step that writes the report and the step that uploads
   # it cannot drift apart. Gitignored, so it never lands in a commit.
   JUNIT_REPORT: ./test-report.junit.xml
+  # Results and coverage of one shard, for the `test` job to merge.
+  BLOB_DIR: blob-reports
 
-# The steps marked with an anchor (`&name`) run in the `windows` job too.
+# The steps marked with an anchor (`&name`) run in other jobs too.
 jobs:
-  test:
-    name: test (${{ matrix.os }}, node ${{ matrix.node-version }})
+  linux:
+    name: test (${{ matrix.os }}, node ${{ matrix.node-version }}, shard ${{ matrix.shard }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     strategy:
@@ -38,6 +40,7 @@ jobs:
         # If the floor moves, bump the '22' entry.
         node-version: ['22', '24', '26']
         os: [ubuntu-latest]
+        shard: ['1/2', '2/2']
     # Every leg diffs the same commits, so it does not matter which one sets this.
     outputs:
       skip: ${{ steps.gate.outputs.skip }}
@@ -148,12 +151,11 @@ jobs:
       # rollups stale. `npm ci` tolerates that drift; `--package-lock-only`
       # regenerates the lockfile against the manifest without touching
       # node_modules, then the diff assertion fails the PR before merge.
-      # Single node version since lockfile is one file; matches the coverage
-      # upload's gating below.
+      # One leg only, since the lockfile is one file.
       - name: Verify lockfile in sync with manifest
         if: >-
           ${{ steps.gate.outputs.skip != 'true'
-          && matrix.node-version == '24' }}
+          && matrix.node-version == '24' && matrix.shard == '1/2' }}
         run: |
           npm install --package-lock-only --ignore-scripts --no-audit --no-fund
           git diff --exit-code package-lock.json
@@ -186,7 +188,11 @@ jobs:
       # test file path, which is how Codecov identifies a test across runs.
       - name: Run tests with coverage
         if: steps.gate.outputs.skip != 'true'
-        run: npm run coverage -- --reporter=default --reporter=junit --outputFile.junit=${{ env.JUNIT_REPORT }}
+        run: >-
+          npm run coverage -- --shard=${{ matrix.shard }}
+          --reporter=default
+          --reporter=junit --outputFile.junit=${{ env.JUNIT_REPORT }}
+          --reporter=blob --outputFile.blob=${{ env.BLOB_DIR }}/${{ strategy.job-index }}.json
 
       # Codecov Test Analytics: failure rates, flake detection and per-test
       # timing over the JUnit XML the steps above write. Same action and pin as
@@ -214,10 +220,74 @@ jobs:
           fail_ci_if_error: false
           token: ${{ secrets.CODECOV_TOKEN }}
 
-      - name: Upload coverage for Sonar
+      - name: Upload the shard's report
         if: >-
           ${{ steps.gate.outputs.skip != 'true'
           && matrix.node-version == '24' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: blob-${{ strategy.job-index }}
+          path: ${{ env.BLOB_DIR }}
+          if-no-files-found: error
+
+  # Reports the Linux shards under the names branch protection requires. A failed
+  # shard fails all three. `always()` because a skipped required check counts as
+  # passed. The node 24 leg also merges the coverage of its shards.
+  test:
+    name: test (${{ matrix.os }}, node ${{ matrix.node-version }})
+    needs: linux
+    if: always()
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        node-version: ['22', '24', '26']
+        os: [ubuntu-latest]
+    outputs:
+      skip: ${{ needs.linux.outputs.skip }}
+    env:
+      MERGE: ${{ needs.linux.outputs.skip != 'true' && matrix.node-version == '24' }}
+    steps:
+      - name: Check the Linux shards
+        env:
+          LINUX: ${{ needs.linux.result }}
+        run: |
+          echo "linux shards: $LINUX"
+          [ "$LINUX" = "success" ]
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: env.MERGE == 'true'
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        if: env.MERGE == 'true'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v6
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: npm
+
+      - name: Install deps
+        if: env.MERGE == 'true'
+        run: npm ci
+
+      - name: Download the shards' reports
+        if: env.MERGE == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: blob-*
+          path: ${{ env.BLOB_DIR }}
+          merge-multiple: true
+
+      - name: Merge the shards' coverage
+        if: env.MERGE == 'true'
+        run: >-
+          npm run coverage -- --merge-reports=${{ env.BLOB_DIR }}
+          --reporter=junit --outputFile.junit=${{ env.JUNIT_REPORT }}
+
+      - name: Upload coverage for Sonar
+        if: env.MERGE == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage
@@ -226,8 +296,7 @@ jobs:
 
       - name: Upload coverage to Codecov
         if: >-
-          ${{ steps.gate.outputs.skip != 'true'
-          && matrix.node-version == '24'
+          ${{ env.MERGE == 'true'
           && !contains(github.event.pull_request.labels.*.name, 'autorelease: pending') }}
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
@@ -245,8 +314,7 @@ jobs:
         id: test-count
         if: >-
           ${{ github.event_name == 'push' && github.ref == 'refs/heads/main'
-          && steps.gate.outputs.skip != 'true'
-          && matrix.node-version == '24' }}
+          && env.MERGE == 'true' }}
         env:
           GIST_TOKEN: ${{ secrets.GIST_TOKEN }}
         run: |
