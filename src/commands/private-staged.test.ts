@@ -64,13 +64,14 @@ const runFirst = async (
 const runLast = async (
   would?: { changed?: string[]; withheld?: string[] },
   known: string[] = [],
+  base?: string,
 ): Promise<string[]> => {
   const { dropPrivateLast } = await import('./private-staged.ts');
   const [changed, withheld] = [would?.changed, would?.withheld].map(
     (paths) => paths && new Set(paths),
   );
   const selection = changed && { changed };
-  const opts = { dryRun: would !== undefined };
+  const opts = { dryRun: would !== undefined, base };
   return [...dropPrivateLast(w.repo, 'ts', opts, new Set(known), { selection, withheld })];
 };
 /** Stage `files` as a push does, which nomad remembers as its own. */
@@ -340,6 +341,16 @@ describe('a rule that push finds in the sync repo', () => {
     await runLast();
     expect([staged(), isCopied(FILE)]).toEqual([[], true]);
     expect(saved()).toEqual({ 'repo-staged/projects/p/memory/n.md': 'x\n' });
+  });
+
+  it('counts in a dry run for a commit that the real push would take back', async () => {
+    const base = gitOut(['rev-parse', 'HEAD'], w.repo);
+    await stagedByNomad(MEMORY, { 'n.md': 'x\n' });
+    g(['commit', '-q', '-m', 'not sent'], w.repo);
+    theirRule();
+    const would = { changed: [local('n.md')] };
+    expect(await runLast(would)).toEqual([]);
+    expect(await runLast(would, [], base)).toEqual([FILE]);
   });
 
   it('is told in a dry run from one that push would send or leave', async () => {

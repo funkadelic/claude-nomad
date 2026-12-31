@@ -20,6 +20,7 @@ import { dirname, join, relative } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { encodePath } from '../core/utils.json.ts';
+import { g } from '../test-support/git.ts';
 import { tmpIgnoresCase } from '../test-support/ignores-case.ts';
 import {
   applyFiles,
@@ -33,6 +34,7 @@ import { applyMirror } from './remap.mirror.ts';
 import { ownCopies, staleCopies } from './remap.own.ts';
 import { applySelective } from './remap.selective.ts';
 import type { RemapPullPreviewEvent } from './remap.ts';
+import { pushSubject } from './synced-history.ts';
 
 // Runs real git; the word execFileSync keeps this file in the subprocess project.
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
@@ -191,6 +193,39 @@ describe('staleCopies', () => {
     rmSync(join(local, X));
     linkSync(join(synced, X), join(local, X));
     expect(ask()).toEqual([]);
+  });
+
+  describe('with a commit that was not sent', () => {
+    const TOP = 'top.jsonl';
+    const commit = (subject: string, files: Record<string, string | null>): void => {
+      applyFiles(dirname(synced), files);
+      g(['add', '-A'], w.repo);
+      g(['commit', '-q', '-m', subject], w.repo);
+    };
+
+    beforeEach(() => {
+      here({ [TOP]: 'mine\n', [X]: 'old\n' });
+      g(['push', '-q'], w.repo);
+    });
+
+    it('names a file that it changed or deleted', () => {
+      commit(pushSubject(), { [`p/${TOP}`]: 'undone\n' });
+      expect(ask()).toEqual([join(local, TOP)]);
+      commit(pushSubject(), { [`p/${TOP}`]: null });
+      expect(ask()).toEqual([join(local, TOP)]);
+      commit('by hand', { 'p/other.jsonl': 'x\n' });
+      expect(ask()).toEqual([]);
+    });
+
+    it('names no file for a change in another project, or to a `.gitignore`', () => {
+      here({ 'memory/.gitignore': 'mine\n' });
+      commit(pushSubject(), { [`q/${TOP}`]: 'x\n', 'p/memory/.gitignore': '*.log\n' });
+      const known = Object.fromEntries(
+        [TOP, join('memory', '.gitignore')].map((rel) => [join(local, rel), entry()]),
+      );
+      const dirs = new Map([[local, 'p']]);
+      expect(staleCopies(w.repo, dirname(synced), dirs, known, (abs) => abs)).toEqual([]);
+    });
   });
 
   it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(

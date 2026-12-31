@@ -7,6 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { g, gitOut } from '../test-support/git.ts';
 import { applyFiles, makeSyncedWorld, type SyncedWorld } from '../test-support/synced.ts';
 
+import type { PushState } from './push/sections.ts';
+
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
 const OWN = 'chore: sync from test-host';
@@ -146,6 +148,27 @@ program = ${JSON.stringify(signer)}
     const { takenBackStatus } = await import('./unsent-commits.ts');
     expect(takenBackStatus(w.repo, '@{u}')).toBe('A  shared/a.md\0');
     expect(takenBackStatus(w.repo, undefined)).toBe('');
+  });
+
+  it('are in the list of a dry run, without the files it would take out', async () => {
+    const [kept, taken] = ['shared/skills/s/a.md', 'shared/skills/s/late.md'];
+    commit(kept, OWN);
+    commit(taken, OWN);
+    const { runDryRunPreview } = await import('./push/steps.ts');
+    const none = { unmapped: 0, pushed: [], wouldPush: [] };
+    const st: PushState = {
+      dryRun: true,
+      remap: { ...none, collisions: 0 },
+      extras: { ...none, skipped: 0 },
+      globalConfig: [],
+    };
+    const { readSynced } = await import('../sync/synced-state.ts');
+    const synced = readSynced(w.repo);
+    const opts = { selection: undefined, synced, withheld: undefined, linked: undefined };
+    runDryRunPreview(st, null, w.repo, { ...opts, base: '@{u}', taken: new Set([taken]) });
+    expect(st.globalConfig.map(({ path }) => path)).toEqual([kept]);
+    runDryRunPreview(st, null, w.repo, { ...opts, base: '@{u}' });
+    expect(st.globalConfig.map(({ path }) => path)).toEqual([kept, taken]);
   });
 
   describe('where git pushes to a fork', () => {
