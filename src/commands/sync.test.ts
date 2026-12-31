@@ -342,7 +342,7 @@ describe('cmdSync while a commit of an earlier push waits', () => {
     };
     pullSpy.mockImplementation(stop);
     expect(await sync()).not.toContain(ROW);
-    pushSpy.mockReturnValueOnce(pushedResult());
+    pushSpy.mockReturnValueOnce({ tag: 'pushed' });
     const said = await sync();
     expect(said).toContain(ROW);
     expect(said).toContain('no pull');

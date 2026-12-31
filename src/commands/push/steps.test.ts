@@ -747,6 +747,30 @@ describe('runPushCore compose mode', () => {
     },
   );
 
+  it.each([true, false])(
+    'before the pull of a sync, says whether the rebase brought something (%s)',
+    async (isNew) => {
+      mockPipeline('');
+      const { gitProbe } = await import('../../core/git-probe.ts');
+      const upstream = ['before', isNew ? 'after' : 'before'];
+      vi.doMock('../../core/git-probe.ts', () => ({
+        gitProbe: (args: string[], repo: string) =>
+          args.includes('@{u}') ? (upstream.shift() ?? 'later') : gitProbe(args, repo),
+      }));
+      vi.doMock('./kept-folders.ts', () => ({ assertNoneAtRisk: vi.fn() }));
+      vi.resetModules();
+      try {
+        const { runPushCore } = await import('./push.ts');
+        const push = { compose: true, isBeforePull: true };
+        expect(await runPushCore(push)).toMatchObject({ tag: 'nothing', isUpstreamNew: isNew });
+        expect(await runPushCore({ compose: true })).not.toHaveProperty('isUpstreamNew');
+      } finally {
+        vi.doUnmock('../../core/git-probe.ts');
+        vi.doUnmock('./kept-folders.ts');
+      }
+    },
+  );
+
   it('standalone push tells a commit of nomad that waits from one made by hand', async () => {
     const { pushSubject } = await import('../../sync/synced-history.ts');
     mockPipeline('', { revListCount: '1\n', subject: pushSubject().trim() });
