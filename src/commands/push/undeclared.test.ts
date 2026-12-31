@@ -97,6 +97,14 @@ describe('staged files that path-map.json no longer has a place for', () => {
     expect(inRepo(SESSION)).toBeUndefined();
   });
 
+  it('are saved from what is staged when they are gone from disk', async () => {
+    stage({ [SESSION]: 'staged\n' });
+    rmSync(join(w.repo, SESSION));
+    expect(await run()).toEqual([SESSION]);
+    expect([saved(SESSION), saved(SESSION, 'repo-staged')]).toEqual([undefined, 'staged\n']);
+    expect(staged()).toEqual([]);
+  });
+
   it('are found in a commit that the push goes back behind', async () => {
     stage({ [SESSION]: '2\n' });
     g(['commit', '-q', '-m', 'waits'], w.repo);

@@ -176,7 +176,13 @@ program = ${JSON.stringify(signer)}
     const { encodePath } = await import('../core/utils.json.ts');
     const session = join(w.home, '.claude', 'projects', encodePath(w.proj), 'memory');
     const [same, other, fresh] = ['same.md', 'other.md', 'new.md'];
-    applyFiles(w.repo, { [`${skill}/${same}`]: '1\n', [`${skill}/${other}`]: '1\n' });
+    // Deleted here, which goes out, and new and still here.
+    const [gone, kept] = [`${skill}/gone.md`, `${skill}/kept.md`];
+    applyFiles(w.repo, {
+      [`${skill}/${same}`]: '1\n',
+      [`${skill}/${other}`]: '1\n',
+      [gone]: '1\n',
+    });
     w.commit();
     g(['push', '-q'], w.repo);
     applyFiles(w.repo, {
@@ -184,18 +190,22 @@ program = ${JSON.stringify(signer)}
       [`${skill}/${other}`]: '2\n',
       [`${skill}/${fresh}`]: '2\n',
       [`${memory}/${fresh}`]: '2\n',
+      [gone]: '2\n',
+      [kept]: '2\n',
     });
     commit('shared/skills/gsd-x/SKILL.md', OWN);
-    applyFiles(skills, { [same]: '1\n', [other]: '3\n' });
+    applyFiles(skills, { [same]: '1\n', [other]: '3\n', 'kept.md': '2\n' });
     applyFiles(join(w.home, '.claude', 'skills', 'gsd-x'), { 'SKILL.md': 'x\n' });
     applyFiles(session, { 'n.md': '1\n' });
     const undone = async (): Promise<string[]> => [...(await run(true))!.undone].sort();
-    const gone = ['shared/skills/gsd-x/SKILL.md', `${skill}/${fresh}`];
-    expect(await undone()).toEqual([...gone, `${skill}/${same}`]);
-    // What git cannot read here is not taken for undone.
-    rmSync(join(skills, same));
-    mkdirSync(join(skills, same));
-    expect(await undone()).toEqual(gone);
+    const out = ['shared/skills/gsd-x/SKILL.md', `${skill}/${fresh}`];
+    expect(await undone()).toEqual([...out, `${skill}/${same}`]);
+    // Something else than a file is not taken for undone.
+    for (const name of [same, 'kept.md']) {
+      rmSync(join(skills, name));
+      mkdirSync(join(skills, name));
+    }
+    expect(await undone()).toEqual(out);
   });
 
   it('are named before a pull that no push follows, once each time they wait', async () => {
