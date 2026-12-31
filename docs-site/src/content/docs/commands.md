@@ -94,12 +94,13 @@ that finished.
 
 Pull never removes or replaces a file that exists only here and that a `.gitignore` inside one of
 these folders hides, nor one in skills or `.claude` that nomad never syncs, such as `.env` or
-`settings.local.json`. The same goes for shared folders on native Windows. If another machine changes
-that `.gitignore` so the file would show, pull leaves that change out and tells you how many files
-it concerns. To take the new version, move or delete those files and pull again. A folder with such a
-private file also stays when another machine puts a link or a file in its place, and pull says so. To
-take the link or file, move or delete the private files and pull again before you push: `nomad push`
-sends the other files of the folder in its place, and names that.
+`settings.local.json`. The same goes for shared folders on native Windows. If another machine
+changes that `.gitignore` so the file would show, pull leaves that change out and tells you how many
+files it concerns. To take the new version, move or delete those files and pull again. A folder with
+such a private file also stays when another machine puts a link or a file in its place, and pull
+says so. To take the link or file, move or delete the private files, and in your own skills also
+your changes, and pull again before you push: `nomad push` sends the other files of the folder in
+its place, and names that.
 
 If a `.gitignore` in your skills or in a project's `.claude` is missing here, pull
 [puts it back](#private-files-in-shared-folders) and keeps the files it hides.
@@ -662,12 +663,12 @@ run `nomad push` first.
   sync again.
 - If the pull half kept a folder with private files where the sync repo has a link or a file, sync
   names it. If the push half would replace that link or file with other files of the folder, or
-  nomad cannot tell, sync stops there, pushes nothing and exits 1. The rest of the pull is done. Move
-  or delete the private files and sync again, or run `nomad push` to send the other files of the
-  folder instead. Otherwise sync goes on and pushes the rest. This does not apply where pull kept a
-  `.gitignore` in that folder: then sync always goes on to push. With `--dry-run`, sync
-  says that it could stop, also where the real one may go on, as that depends on what the pull leaves
-  here. It then leaves out the push preview and exits 0.
+  nomad cannot tell, sync stops there, pushes nothing and exits 1. The rest of the pull is done.
+  Move or delete the private files, and your own changes in a skill, and sync again, or run
+  `nomad push` to send the other files of the folder instead. Otherwise sync goes on and pushes the rest.
+  This does not apply where pull kept a `.gitignore` in that folder: then sync always goes on to
+  push. With `--dry-run`, sync says that it could stop, also where the real one may go on, as that
+  depends on what the pull leaves here. It then leaves out the push preview and exits 0.
 - If the push half fails, sync reports `pull: applied, push: failed (<reason>)` and exits non-zero.
   What was pulled stays.
 - If the pull half left `settings.json` alone (see [`pull`](#pull)), the summary says

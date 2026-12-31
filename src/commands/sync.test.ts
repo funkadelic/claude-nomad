@@ -523,7 +523,7 @@ describe('cmdSync: wet composition', () => {
     expect(pushSpy).not.toHaveBeenCalled();
     expect(process.exitCode).toBe(EXIT.GENERIC_FAILURE);
     expect(errOut(env)).toContain('sync stopped before its push');
-    expect(errOut(env)).toContain('in place of /h/z, /h/y with what is here. Move or delete');
+    expect(errOut(env)).toContain('in place of /h/z, /h/y with what is here. To take');
     expect(existsSync(env.lockPath)).toBe(false);
   });
 

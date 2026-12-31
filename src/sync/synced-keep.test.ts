@@ -49,9 +49,8 @@ const pull = async (opts: { dryRun?: boolean } = {}): Promise<void> => {
 const preview = async (isPulledFirst: boolean): Promise<object> => {
   vi.resetModules();
   const { readSynced } = await import('./synced-state.ts');
-  const { assumePulled, skillsRoot, syncSkillsPush } = await import('./skills-sync.ts');
-  const state = readSynced(w.repo);
-  assumePulled(state, isPulledFirst);
+  const { skillsRoot, syncSkillsPush } = await import('./skills-sync.ts');
+  const state = { ...readSynced(w.repo), isPulledFirst };
   syncSkillsPush('preview', { synced: state, dryRun: true });
   const tree = mkdtempSync(join(tmp, 'tree-'));
   (await import('./synced-apply.ts')).stageFiles(skillsRoot(), state, tree);
@@ -492,8 +491,8 @@ describe('the push preview of a sync', () => {
     w.rebase();
     applyFiles(join(w.home, '.claude'), { 'commands/a.md': 'mine\n' });
     vi.resetModules();
-    const state = (await import('./synced-state.ts')).readSynced(w.repo);
-    (await import('./skills-sync.ts')).assumePulled(state, true);
+    const { readSynced } = await import('./synced-state.ts');
+    const state = { ...readSynced(w.repo), isPulledFirst: true };
     const root = (await import('./links.mirror.ts')).sharedNameRoot('commands');
     const { planFiles } = await import('./synced-files.ts');
     expect(planFiles(root, state).copy).toEqual(['a.md']);

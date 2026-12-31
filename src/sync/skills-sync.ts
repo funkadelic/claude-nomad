@@ -210,14 +210,6 @@ export function planSkillsPull(
   return { isRemoved, keep: keepFiles(skillsRoot(), synced, isRemoved) };
 }
 
-/** For the push half of a sync dry run: make `synced` stand for the state after the pull. */
-export function assumePulled(synced: SyncedState, isPulledFirst = false): void {
-  if (!isPulledFirst) return;
-  // First, as this has to see the files as they are now.
-  planSkillsPull(synced, undefined, previewPrivate);
-  synced.isPulledFirst = true;
-}
-
 /**
  * Which local skills a pull removes when the sync repo lacks them: those the repo had before the
  * rebase and, with a usable record, that this machine once had in sync, and those a stopped pull
@@ -270,6 +262,10 @@ export function syncSkillsPush(
 ): void {
   const root = skillsRoot();
   const synced = opts.synced ?? readSynced(repoHome());
+  // For the preview of a sync, note what its pull keeps, going by the files as they are now.
+  if (synced.isPulledFirst) {
+    planSkillsPull({ ...synced, isPulledFirst: false }, undefined, previewPrivate);
+  }
   if (hasRealFolder(root)) pushFiles(root, synced, ts, opts.dryRun);
   else keepUpstream(root, synced, ts, opts.dryRun);
 }

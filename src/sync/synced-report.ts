@@ -204,7 +204,7 @@ function reportEdits({ keptEdits, keptSkills }: SyncedState, verb: string): void
   );
   if (here.length > 0) {
     log(
-      `${verb} ${fileCount(here.length)} you changed here and did not send yet: ${nameList(here)}. The next push sends what no .gitignore hides`,
+      `${verb} ${fileCount(here.length)} you changed here and did not send yet: ${nameList(here)}. The next push sends them, except files nomad keeps private`,
     );
   }
   if (both.length > 0) {
@@ -239,7 +239,7 @@ export function reportPull(state: SyncedState, dryRun = false): void {
   for (const [folder, { files }] of state.keptFolders) {
     warn(
       `${verb} the folder ${escapeUnsafe(folder)}. The sync repo has a link or a file in its place, but a pull does not remove files that are or may be private: ${nameList(files)}. ` +
-        'To take the synced version, move or delete those files, then run `nomad pull`. If the folder has other files, do that before your next push, which can replace the synced version with them',
+        'To take the synced version, move or delete those files and any changes of your own there, then run `nomad pull`. If the folder has other files, do that before your next push, which can replace the synced version with them',
     );
   }
   if (state.unsure.size > 0) {
