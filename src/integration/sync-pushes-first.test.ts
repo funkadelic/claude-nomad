@@ -140,8 +140,7 @@ describe.skipIf(!canPush)('a sync while a commit of an earlier push waits', () =
       expect(here(a, 'theirs')).toEqual(ALL.map(() => undefined));
     }
     accept();
-    // The push takes the other machine's change in, and the pull half brings it here.
-    expect(nomad(a, ['sync'])).toContain('pull: upstream changes applied');
+    nomad(a, ['sync']);
     expect(there()).toEqual(all('fixed'));
     expect(here(a, 'theirs')).toEqual(all('theirs'));
     expect(history().includes('refused text')).toBe(false);
@@ -155,7 +154,8 @@ describe.skipIf(!canPush)('a sync while a commit of an earlier push waits', () =
       put(b, 'newer');
       nomad(b, ['push']);
       if (!hasRecord) rmSync(recordOf(a));
-      nomad(a, ['sync']);
+      // The first push takes the other machine's change in, and the pull half brings it here.
+      expect(nomad(a, ['sync'])).toContain('pull: upstream changes applied');
       expect(there('mine')).toEqual(all('mine'));
       const newer = all('newer');
       // Without a record, a copy in `.planning` counts as edited, as in any push.

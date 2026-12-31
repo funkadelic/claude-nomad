@@ -70,7 +70,8 @@ describe.skipIf(!canPush)('a commit that an earlier push could not send', () => 
       expect(said).toContain(
         `replaced 2 files that another machine may have changed: ${PLACES.join(', ')}`,
       );
-      expect(said).not.toContain('nothing to');
+      expect(said).not.toContain('nothing to commit');
+      expect(said).not.toContain('already in sync');
       expect(inOrigin('edit.md')).toEqual(both('mine\n'));
       expect(waiting()).toBe('0');
       expect(nomad(a, ['sync'])).toContain('already in sync');
