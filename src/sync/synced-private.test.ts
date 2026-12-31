@@ -623,6 +623,17 @@ describe.each(TESTED)('a pull of $name', ({ name, repo, local, step }) => {
     expect([...kept.values()].map((folder) => folder.mayBeAtRisk())).toEqual([risk]);
   });
 
+  it.runIf(name === 'skills')('says so without a record too, for a skill never sent', async () => {
+    mine({ 'x/k.md': 'x\n' });
+    await send();
+    rmSync(join(w.home, '.cache/claude-nomad/synced-files-test-host.json'));
+    mine({ 'z/sub/.env': 'K=1\n', 'z/own.md': 'mine\n' });
+    theirs({ 'z/sub': 'file\n' });
+    const { runPullCore } = await import('../commands/pull/pull.ts');
+    const { keptFolders: kept } = runPullCore({ dryRun: true });
+    expect([...kept.values()].map((folder) => folder.mayBeAtRisk())).toEqual([true]);
+  });
+
   it('takes a push for one that replaces the file when nobody can tell', async () => {
     mine({ 'x/k.md': 'x\n', 'z/.gitignore': 'a\n' });
     await send();
