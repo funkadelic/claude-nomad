@@ -3,9 +3,10 @@
 import { basename, join, sep } from 'node:path';
 
 import { attempt, wereSynced } from './extras/replaced.ts';
+import { parentsOf } from './remap.mirror.ts';
 import { obstruction } from './remap.selective.ts';
 import { contentOf, isCache, isChangedHere, type SyncedRow } from './synced-decide.ts';
-import { blockedBy, planFiles } from './synced-files.ts';
+import { planFiles } from './synced-files.ts';
 import { historyOf } from './synced-history.ts';
 import {
   reportFromOthers,
@@ -13,7 +14,7 @@ import {
   reportReplaced,
   reportUnchecked,
 } from './synced-report.ts';
-import { folderKey, hasRealFolder, treeFiles, type SyncedRoot } from './synced-roots.ts';
+import { folderKey, hasRealFolder, type SyncedRoot } from './synced-roots.ts';
 import { idsOnDisk, type SyncedState } from './synced-state.ts';
 import { markOf } from './synced-unfinished.ts';
 
@@ -95,7 +96,10 @@ export function keepUnsent(root: SyncedRoot, state: SyncedState): void {
     const nameOf = (rel: string): string => rel.split(sep)[0];
     const skip = new Set([...dropped.flat(), ...ignored]);
     const alone = new Set([...resent, ...added].map((files) => nameOf(files[0])));
-    const isInTheWay = blockedBy(root, state, treeFiles(root, state));
+    const news = rows.filter((r) => r.theirs !== r.base);
+    // Another machine changed something in the folder that was in place of the file, or the other way round.
+    const isInTheWay = ({ rel }: SyncedRow): boolean =>
+      news.some((r) => parentsOf(r.rel).includes(rel) || parentsOf(rel).includes(r.rel));
     const isBoth = (r: SyncedRow): boolean =>
       contentOf(r.theirs) !== contentOf(r.mine) || isInTheWay(r);
     const wasSynced = historyOf(state);

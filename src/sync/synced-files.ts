@@ -278,7 +278,7 @@ const isEmptied = (
   rows.every((r) => r.ids.length === 0 || r.verdict === 'hold' || isIgnored(r));
 
 /** Whether another machine's file is in the way of a new one. */
-export function blockedBy(
+function blockedBy(
   root: SyncedRoot,
   state: SyncedState,
   inGit: string[],

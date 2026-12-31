@@ -265,15 +265,27 @@ describe('a pull with unsent changes in skills', () => {
   });
 
   it('keeps a file where the sync repo has a folder now, and the other way round', async () => {
-    mine({ 'x/a.md': 'mine\n', 'x/d/mine.md': 'mine\n' });
-    theirs({ 'x/a.md': null, 'x/d': 'file\n' });
+    mine({ 'x/a.md': 'mine\n', 'x/d/mine.md': 'mine\n', 'x/f': 'mine\n' });
+    theirs({ 'x/a.md': null, 'x/d': 'file\n', 'x/f/k.md': '2\n' });
     theirs({ 'x/a.md/deep.md': '2\n' });
     await pull();
-    expect(kept()).toEqual({ both: ['x/a.md', 'x/d/mine.md'] });
+    expect(kept()).toEqual({ both: ['x/a.md', 'x/d/mine.md', 'x/f'] });
     expect([here('x/a.md'), here('x/d/mine.md')]).toEqual(['mine\n', 'mine\n']);
     const { replaced } = await push();
-    expect([...replaced].sort()).toEqual([`${SKILLS}/x/a.md/deep.md`, `${SKILLS}/x/d`]);
+    const others = ['a.md/deep.md', 'd', 'f/k.md'].map((rel) => `${SKILLS}/x/${rel}`);
+    expect([...replaced].sort()).toEqual(others);
     expect(w.inOrigin(`${SKILLS}/x`)).toMatchObject({ 'a.md': 'mine', 'd/mine.md': 'mine' });
+  });
+
+  it('does not blame another machine for a folder that was turned into a file here', async () => {
+    theirs({ 'x/d/k.md': '1\n', 'x/e': '1\n' });
+    await pull();
+    mine({ 'x/d': 'mine\n', 'x/e': null });
+    mine({ 'x/e/k.md': 'mine\n' });
+    await pull();
+    expect(kept()).toEqual({ here: ['x/d', 'x/e/k.md'] });
+    await push();
+    expect(w.inOrigin(`${SKILLS}/x`)).toMatchObject({ d: 'mine', 'e/k.md': 'mine' });
   });
 
   onPosix('keeps a change of the exec bit alone, and a link', async () => {
