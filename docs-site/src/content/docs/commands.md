@@ -118,9 +118,10 @@ root `CLAUDE.md` files that differ, **even ones you edited here**. To see their 
   and counts the rest, because your next push sends them again. Delete the ones you do not need first.
 - **Private files are not replaced because of this flag.** If a `.gitignore` in `.planning/` hides a file
   that differs, pull leaves it and names it. It also keeps the `.gitignore` files that such a file needs,
-  even if they were changed or deleted in the sync repo. Your next push may send a file that it named
-  like this, as the sync repo has or had one with that name. Move private files out of `.planning/`
-  before you push.
+  even if they were changed or deleted in the sync repo. Your next push sends such a `.gitignore` again,
+  so its rules apply on your other machines too. That push may also send a file that pull named like
+  this, as the sync repo has or had one with that name. Move private files out of `.planning/` before
+  you push.
 - **A few hidden files are replaced by every pull**, also without the flag: one you did not change since
   it was last in sync, one that an earlier pull left cut off, a link, one whose name differs only in
   upper and lower case or in how an accent is stored, and one that was synced before and is a folder or

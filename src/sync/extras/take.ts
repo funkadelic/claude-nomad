@@ -1,6 +1,7 @@
 /**
  * What `nomad pull --take-synced` does with a project's `.planning` and root file: every file that
- * differs from the synced one takes the synced version, edited here or not. Private files stay.
+ * differs from the synced one takes the synced version, edited here or not. Private files are treated
+ * as in a plain pull.
  */
 
 import { existsSync } from 'node:fs';
