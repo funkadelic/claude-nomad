@@ -97,8 +97,9 @@ describe('staged files that path-map.json no longer has a place for', () => {
     expect(inRepo(SESSION)).toBeUndefined();
   });
 
-  it('are saved from what is staged when they are gone from disk', async () => {
-    stage({ [SESSION]: 'staged\n' });
+  it('are saved from what nomad staged when they are gone from disk', async () => {
+    const { notingStaged } = await import('../save-staged.ts');
+    notingStaged(w.repo, () => stage({ [SESSION]: 'staged\n' }));
     rmSync(join(w.repo, SESSION));
     expect(await run()).toEqual([SESSION]);
     expect([saved(SESSION), saved(SESSION, 'repo-staged')]).toEqual([undefined, 'staged\n']);
@@ -120,6 +121,12 @@ describe('staged files that path-map.json no longer has a place for', () => {
     setMap({ projects: {} });
     g(['add', '-A'], w.repo);
     expect(await run()).toEqual(['shared/projects/q/s.jsonl']);
+  });
+
+  it('are known without a reflog, as in a new clone', async () => {
+    g(['reflog', 'expire', '--expire=now', '--all'], w.repo);
+    stage({ [SESSION]: '2\n' });
+    expect(await run()).toEqual([SESSION]);
   });
 
   it('leave the rest to the check that stops the push', async () => {

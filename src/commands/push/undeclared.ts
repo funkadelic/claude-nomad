@@ -14,7 +14,7 @@ import { fileCount, nameList } from '../../sync/synced-report.ts';
 import { orStop } from '../../sync/synced-state.ts';
 import { isOnDisk } from '../private-staged.ts';
 import { attempt, notingStaged, saveByHand, unusedStamp } from '../save-staged.ts';
-import { buildAllowList, isAllowed, isGsdDropped } from './allowlist.ts';
+import { buildAllowList, isAllowed } from './allowlist.ts';
 import { headResolves } from './first-push.ts';
 
 /** Those of `paths` that the path-map.json of an earlier commit allowed. */
@@ -57,7 +57,7 @@ export function dropUndeclared(
     const diff = ['diff', '--cached', '--name-only', '--no-renames', '--diff-filter=d', '-z', base];
     const staged = gitCaptureRaw(diff, repo).split('\0').filter(Boolean);
     const isLeft = (path: string): boolean =>
-      isAllowed(path, allowed) || taken.has(path) || isNeverSync(path) || isGsdDropped(path);
+      isAllowed(path, allowed) || taken.has(path) || isNeverSync(path);
     return onceAllowed(
       repo,
       staged.filter((path) => !isLeft(path)),

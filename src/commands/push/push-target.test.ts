@@ -76,6 +76,13 @@ function useFork(): string {
 describe('assertPushTarget, with an older branch as upstream', () => {
   beforeEach(followOlder);
 
+  it('passes when the push would create the branch', async () => {
+    const fork = useFork();
+    config('push.default', 'current');
+    g(['update-ref', '-d', 'refs/heads/main'], fork);
+    expect(await refusal(true)).toBe('');
+  });
+
   it.each<[string, () => void]>([
     ['push.default current', () => config('push.default', 'current')],
     ['push.default matching', () => config('push.default', 'matching')],
@@ -423,6 +430,25 @@ describe('lastArrived', () => {
     expect([await last(), await hasAll()]).toEqual([id('@{u}'), false]);
     config('push.default', 'nothing');
     expect(await hasAll()).toBe(false);
+  });
+
+  it('is what upstream has when a fork is behind that', async () => {
+    useFork();
+    config('push.default', 'current');
+    w.upstream({ 'shared/skills/theirs.md': 'theirs\n' });
+    w.rebase();
+    commit(OWN);
+    expect(await last()).toBe(id('@{u}'));
+  });
+
+  it('is unknown when a forced push would replace a commit there', async () => {
+    useFork();
+    config('remote.fork.push', '+refs/heads/main:refs/heads/main');
+    commit(OWN);
+    g(['push', '-q'], w.repo);
+    g(['reset', '-q', '--hard', 'HEAD~1'], w.repo);
+    commit(OWN, 'shared/skills/y.md');
+    expect([await last(), await hasAll()]).toEqual([undefined, false]);
   });
 
   it('is unknown when two places have different ones, or none gets this branch', async () => {
