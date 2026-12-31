@@ -895,6 +895,34 @@ describe('Redact for files outside a session', () => {
       expect(message).not.toContain(other);
     });
 
+    describe('that turned up after the Redact', () => {
+      /** What stops the push for a copy in the staged files. */
+      const checkStaged = async (): Promise<() => void> => {
+        git('add', '-A');
+        const { assertNoCopies } = await import('./copies-left.ts');
+        return () => assertNoCopies(repo, map, scanText(SECRET, 'x'));
+      };
+
+      it.runIf(isPosix)('is found in a file whose name git reads back as two lines', async () => {
+        put(join(repo, 'shared/a\nb.md'), `was ${SECRET}\n`);
+        expect(await checkStaged()).toThrow(String.raw`a\u000ab.md  line 1 [fake-rule]`);
+      });
+
+      it.each([
+        ['here, at its own line', `a\nb\nwas ${SECRET}\n`, 3],
+        ['in the sync repo when only that has it', 'mine\n', 1],
+        ['in the sync repo when a folder is in its place here', null, 1],
+      ])('is named %s', async (_name, mine, line) => {
+        const [local, staged] = putBoth('.planning/n.md', mine ?? '', `was ${SECRET}\n`);
+        if (mine === null) {
+          rmSync(local);
+          mkdirSync(local);
+        }
+        const named = line === 3 ? local : staged;
+        expect(await checkStaged()).toThrow(`still here:\n  ${named}  line ${line} [fake-rule]\n`);
+      });
+    });
+
     it('passes on that a scan failed', async () => {
       const { notingScan } = await import('./copies-left.ts');
       expect(notingScan(() => null, new Map())('x')).toBeNull();

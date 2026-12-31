@@ -326,6 +326,17 @@ describe.each(TESTED)('push of $name', (folder) => {
       }
     });
 
+    it('never sends what a new .gitignore there hides when it was deleted in the sync repo', async () => {
+      theirs(inX({ '.gitignore': '.secret\n', 'b.md': null }));
+      mine(inX({ '.secret': 'private\n', 'SKILL.md': 'mine\n' }));
+      w.rebase();
+      rmSync(join(w.repo, repo, x, '.gitignore'));
+      for (let i = 0; i < 2; i++) {
+        expect((await send()).hidden).toEqual([`${repo}/${x}/.secret`]);
+        expect(after()).toEqual({ '.gitignore': '.secret', 'SKILL.md': 'mine', 'b.md': 'b' });
+      }
+    });
+
     it('keeps their .gitignore over one changed here while it hides a file, and says so', async () => {
       mine(inX({ '.gitignore': 'a\n' }));
       await send();

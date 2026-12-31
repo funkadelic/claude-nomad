@@ -991,6 +991,15 @@ describe('remapExtrasPull: prePostHeads delete-propagation (TDD acceptance)', ()
     expect(existsSync(join(projectRoot, '.planning', 'PLAN.md'))).toBe(true);
   });
 
+  it('deletes nothing when the folder of the target is gone', async () => {
+    const root = join(projectRoot, '.planning');
+    mkdirSync(root, { recursive: true });
+    writeFileSync(join(root, 'PLAN.md'), '# anchor\n');
+    const { deletePlanningTarget } = await import('./planning-deletes.ts');
+    deletePlanningTarget(join(root, 'sub', 'FILE.md'), root);
+    expect(readFileSync(join(root, 'PLAN.md'), 'utf8')).toBe('# anchor\n');
+  });
+
   it('delete-pass is a no-op when the planning root itself is missing (line 158 branch)', async () => {
     // Simulate a D record that targets a file under .planning, but the local
     // .planning directory was already removed before the delete pass runs (e.g.

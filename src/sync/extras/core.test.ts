@@ -1070,6 +1070,24 @@ describe('copyExtrasOverlaySkipDiverged divergence-skip overlay copy', () => {
 
     expect(readFileSync(join(tmpDst, 'STATE.md'), 'utf8')).toBe('trusted local\n');
   });
+
+  it.each([
+    ['replaced', false],
+    ['kept when the caller says so', true],
+  ])('a file here where src has a folder is %s', async (_name, isKept) => {
+    mkdirSync(join(tmpSrc, 'n'), { recursive: true });
+    writeFileSync(join(tmpSrc, 'n', 'x.md'), 'theirs\n');
+    mkdirSync(tmpDst, { recursive: true });
+    writeFileSync(join(tmpDst, 'n'), 'mine\n');
+
+    const { copyExtrasOverlaySkipDiverged } = await import('./core.ts');
+    copyExtrasOverlaySkipDiverged(tmpSrc, tmpDst, new Set(), new Set(), () => isKept);
+
+    const [path, text] = isKept
+      ? [join(tmpDst, 'n'), 'mine\n']
+      : [join(tmpDst, 'n/x.md'), 'theirs\n'];
+    expect(readFileSync(path, 'utf8')).toBe(text);
+  });
 });
 
 // copyExtrasFilteredPreservingBy: repo-side dir/file type-flip guard

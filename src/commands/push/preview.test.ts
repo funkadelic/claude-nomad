@@ -245,20 +245,29 @@ describe('previewPushLeaks: nothing staged (no mapped sessions, no extras)', () 
     expect(verdict.verdictRow).toMatch(/nothing to scan, no leaks/i);
   });
 
-  it.each([true, false])('a session push does not send is not staged (%s)', async (isWithheld) => {
-    const localPath = join(env.testHome, 'proj');
-    const { sid } = plantSession(env, 'p', localPath, '{"a":1}\n');
-    const scanMock = vi.fn((): scanModule.Finding[] | null => []);
-    vi.doMock('./gitleaks.ts', async (importOriginal) => {
-      const actual = await importOriginal<typeof scanModule>();
-      return { ...actual, scanStagedTree: scanMock };
-    });
-    const { previewPushLeaks } = await import('./preview.ts');
-    const session = join(env.claudeHome, 'projects', encodePath(localPath), `${sid}.jsonl`);
-    const withheld = new Set(isWithheld ? [session] : []);
-    previewPushLeaks({ projects: { p: { 'test-host': localPath } } }, { withheld });
-    expect(scanMock).toHaveBeenCalledTimes(isWithheld ? 0 : 1);
-  });
+  it.each([
+    [true, false],
+    [true, true],
+    [false, false],
+    [false, true],
+  ])(
+    'stages no session that push holds back (%s, changed files only: %s)',
+    async (isWithheld, isSelected) => {
+      const localPath = join(env.testHome, 'proj');
+      const { sid } = plantSession(env, 'p', localPath, '{"a":1}\n');
+      const scanMock = vi.fn((): scanModule.Finding[] | null => []);
+      vi.doMock('./gitleaks.ts', async (importOriginal) => {
+        const actual = await importOriginal<typeof scanModule>();
+        return { ...actual, scanStagedTree: scanMock };
+      });
+      const { previewPushLeaks } = await import('./preview.ts');
+      const session = join(env.claudeHome, 'projects', encodePath(localPath), `${sid}.jsonl`);
+      const withheld = new Set(isWithheld ? [session] : []);
+      const selection = isSelected ? { changed: new Set([session]), deleted: [] } : undefined;
+      previewPushLeaks({ projects: { p: { 'test-host': localPath } } }, { withheld, selection });
+      expect(scanMock).toHaveBeenCalledTimes(isWithheld ? 0 : 1);
+    },
+  );
 
   it('returns a clean no-leaks verdict (not a nothing-to-scan row) when a session scans clean', async () => {
     // Covers the empty-findings branch of verdictFromFindings: a mapped session

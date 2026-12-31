@@ -333,6 +333,18 @@ describe('what push names of .planning and root files', () => {
     return synced.replaced;
   };
 
+  it('previews for a sync the edits of both machines to one file', async () => {
+    edit('1\n');
+    await push();
+    theirs('2\n');
+    edit('3\n');
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const preview = await previewSync();
+    expect(preview).toEqual([PLAN, DOC]);
+    await pull();
+    expect(await push()).toEqual(preview);
+  });
+
   it.skipIf(isWin)('previews for a sync what its push names after the pull', async () => {
     const at = (name: string): string => `${EXTRAS}/.planning/${name}`;
     here({ '.planning/old.md': '1\n', '.planning/new.md': '1\n', 'CLAUDE.md': '1\n' });
