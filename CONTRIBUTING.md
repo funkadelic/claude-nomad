@@ -243,8 +243,8 @@ npm run coverage
 ```
 
 If the deletion uncovers lines in the touched source file, revert it. The test was load-bearing for
-coverage, not dead weight. The project coverage gate must not regress: a fully covered file is
-absent from the coverage text table (`skipFull`), so absence is the pass signal.
+coverage, not dead weight. CI fails when the whole suite covers less than 100% of the statements,
+branches, functions or lines in `src/`. The coverage table names the lines that no test ran.
 
 ## Branch naming
 

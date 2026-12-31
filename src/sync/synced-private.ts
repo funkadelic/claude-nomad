@@ -147,7 +147,7 @@ function rulesAbove(
 export function planKept(
   root: SyncedRoot,
   state: SyncedState,
-  isRemoved: (rel: string) => boolean = () => true,
+  isRemoved: (rel: string) => boolean,
   priv: Private = findPrivate(root, state),
 ): Kept {
   // A never-sync name is never sent, so no rule has to hide it.
