@@ -230,6 +230,24 @@ describe('a pull with --take-synced', () => {
     expect(BOTH.map(read)).toEqual(['2\n', '2\n']);
   });
 
+  it('leaves .claude as a stopped push left it in the sync repo', async () => {
+    theirs({ '.claude/a.md': '1\n' });
+    await pull();
+    const copy = join(w.repo, EXTRAS, '.claude', 'a.md');
+    writeFileSync(copy, 'left\n');
+    const { undoStoppedPush } = await import('./take.ts');
+    undoStoppedPush(await stateFor(true), 'none');
+    expect(readFileSync(copy, 'utf8')).toBe('left\n');
+  });
+
+  it.skipIf(isWin)('keeps edits in a project folder that is its own synced copy', async () => {
+    rmSync(w.proj, { recursive: true });
+    symlinkSync(join(w.repo, EXTRAS), w.proj);
+    here(both('mine\n'));
+    await pull();
+    expect(BOTH.map(read)).toEqual(['mine\n', 'mine\n']);
+  });
+
   it('puts a synced folder back where the sync repo folder has a file in its place', async () => {
     here({ '.planning/d': 'mine\n' });
     theirs({ '.planning/d/x.md': 'x\n' });
