@@ -152,6 +152,14 @@ program = ${JSON.stringify(signer)}
     expect(gitOut(['rev-list', '--count', 'origin/main..HEAD'], w.repo)).toBe('1');
   });
 
+  it('are none before the first commit here', async () => {
+    const { ownWaiting } = await import('./unsent-commits.ts');
+    commit('shared/a.md', OWN);
+    expect(ownWaiting(w.repo)?.paths).toEqual(['shared/a.md']);
+    g(['update-ref', '-d', 'HEAD'], w.repo);
+    expect(ownWaiting(w.repo)).toBeUndefined();
+  });
+
   it('are what a dry run checks along with the files on disk', async () => {
     commit('shared/a.md', OWN);
     commit('shared/b.md', OWN);
