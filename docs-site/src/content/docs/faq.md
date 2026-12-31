@@ -369,8 +369,9 @@ machine on a first run:
    that differ from the synced ones.
 2. Run `nomad pull --take-synced`. It replaces those files with the synced versions, even ones you
    edited, and saves your copies in the backup folder first. A `.claude` file that differs is replaced
-   too, as in every pull. [Files that are only here and private files
-   stay](/claude-nomad/commands/#take-the-synced-versions).
+   too, as in every pull. [Files that are only here stay, and private
+   files are not replaced because of the flag](/claude-nomad/commands/#take-the-synced-versions).
+   Delete the files it names as no longer in the sync repo, unless you want to send them again.
 3. If you want an edit back, copy it from the backup folder into your project.
 4. Run `nomad push`.
 

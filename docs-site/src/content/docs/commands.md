@@ -112,16 +112,24 @@ root `CLAUDE.md` files that differ, **even ones you edited here**. To see their 
 
 - **You get your copies back from the backup folder.** Pull saves each file first, and names every file
   it replaced and the folder with the copies. If it cannot save a copy, it does not replace the file.
-- **Files that are only here stay.** That includes a file that another machine deleted, unless this
-  pull removes it anyway. If the sync repo had such files once, pull names up to ten and counts the
-  rest, because your next push sends them again. Delete the ones you do not need first.
-- **Private files stay.** If a `.gitignore` in `.planning/` hides a file, pull does not replace it, even
-  if the sync repo has a file with the same name. It also keeps a `.gitignore` if the synced one would
-  stop hiding such a file. It names such files, up to ten and a count of the rest. Your next push
-  sends them, as the sync repo has files with the same names, so move private ones out of `.planning/`
-  first.
-- **Links are not followed.** A `CLAUDE.md` that is a link here becomes a real file, and the file it led
-  to does not change. If the synced `CLAUDE.md` is a link, yours stays and pull names it.
+- **Files that are only here stay.** If a file was deleted from the sync repo and you did not edit it, the
+  pull that brings the deletion can remove it, as any pull does, and names it. After a `--dry-run` it
+  may stay instead. Of the files that stay although the sync repo had them once, pull names up to ten
+  and counts the rest, because your next push sends them again. Delete the ones you do not need first.
+- **Private files are not replaced because of this flag.** If a `.gitignore` in `.planning/` hides a file
+  that differs, pull leaves it and names it. It also keeps the `.gitignore` files that such a file needs,
+  even if they were changed or deleted in the sync repo. Your next push may send a file that it named
+  like this, as the sync repo has or had one with that name. Move private files out of `.planning/`
+  before you push.
+- **A few hidden files are replaced by every pull**, also without the flag: one you did not change since
+  it was last in sync, one that an earlier pull left cut off, a link, one whose name differs only in
+  upper and lower case or in how an accent is stored, and one that was synced before and is a folder or
+  a link in the sync repo now. With the flag, pull names them with the others and saves a copy.
+- **If another machine adds a file with the name of a private file here,** pull stops before it replaces
+  anything, and says what to do. Use `--take-synced` again for the pull after that.
+- **Links are not followed.** A `CLAUDE.md` or `.planning/` file that is a link here is replaced, and what
+  it led to does not change. If the synced `CLAUDE.md` is a link, or yours is a folder, yours stays and
+  pull names it.
 - **Everything else works as in any pull.** `nomad sync` does not have this flag. Once the pull is done,
   you can go back to `nomad sync`.
 

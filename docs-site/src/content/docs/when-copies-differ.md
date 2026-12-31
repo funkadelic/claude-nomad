@@ -61,9 +61,9 @@ If you want the synced versions, do this before anything else:
    backup folder, then replaces it with the synced version, even if you edited it here.
 4. If you want an edit back, copy it from the backup folder. The pull prints where that is.
 
-[Files that are only on this machine stay, and so do private
-files](/claude-nomad/commands/#take-the-synced-versions). If another machine deleted a file that you still
-have, the pull names it: delete it here too, or your next push sends it again.
+[Files that are only on this machine stay, and private files are not replaced because of the
+flag](/claude-nomad/commands/#take-the-synced-versions). If a file was deleted from the sync repo and you
+still have it after the pull, the pull names it: delete it here too, or your next push sends it again.
 
 If you already ran a plain `nomad pull`, nothing is lost. It kept your files and said that they may
 simply be old. Follow the steps above before you push.
