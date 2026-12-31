@@ -2,6 +2,38 @@
 
 ## [0.71.5](https://github.com/funkadelic/claude-nomad/compare/v0.71.4...v0.71.5) (2026-12-31)
 
+### What's new
+
+This release fixes a case where `nomad push` could send a secret without scanning it. It also makes `nomad push --dry-run` faster and fixes several misleading messages.
+
+Version 0.71.4 was never published to npm. Its changes are all in this release.
+
+**Commits you made by hand**
+
+* If you committed something yourself in the sync repo, `nomad push` sent that commit without scanning it. It now scans every unsent commit on the current branch, including the commit messages. If one has a secret, push sends nothing and gives you the command to undo the commits and keep your files. `nomad push --dry-run` and `nomad sync` do the same check.
+* When there is nothing else to send, nomad scans such commits before it tells you to send them with `git push`.
+
+**Secret scan**
+
+* `nomad push --dry-run` scans only what a push would send. It is faster with many sessions, and it no longer reports secrets in text that is already synced.
+* Git commit ids are no longer reported as Sourcegraph tokens. Sourcegraph tokens from before the `sgp_` prefix look the same as commit ids, so nomad now finds those older tokens only in some places, such as an `Authorization` header.
+* When the scan runs out of time, nomad says so. Before, it showed a raw error or said that it had found a secret.
+
+**Pull**
+
+* `nomad pull` no longer says that you edited a `.claude` file that only another machine changed. It lists those files separately.
+
+**Check what was already sent**
+
+If you ever committed by hand in the sync repo, look at those commits. Replace any password, token or key in them with a new one, because it stays in the Git history. This command, run in your sync repo, lists the commits that nomad did not make:
+
+```bash
+git log --format='%h %ad %s' --date=short --invert-grep --grep='^chore: sync from '
+```
+
+**Still open**
+
+* If Git is set to push all matching branches (`push.default=matching`), a push can still send unsent commits on your other branches without scanning them.
 
 ### Testing
 
