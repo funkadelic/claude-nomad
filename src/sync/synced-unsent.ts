@@ -5,14 +5,7 @@ import { basename, join, sep } from 'node:path';
 import { attempt, wereSynced } from './extras/replaced.ts';
 import { parentsOf } from './remap.mirror.ts';
 import { obstruction } from './remap.selective.ts';
-import {
-  ABSENT,
-  contentOf,
-  isCache,
-  isChangedHere,
-  UNKNOWN,
-  type SyncedRow,
-} from './synced-decide.ts';
+import { contentOf, isCache, isChangedHere, UNKNOWN, type SyncedRow } from './synced-decide.ts';
 import { planFiles, type SyncedPlan } from './synced-files.ts';
 import { historyOf } from './synced-history.ts';
 import {
@@ -144,12 +137,9 @@ export function keepUnsent(root: SyncedRoot, state: SyncedState): void {
     const edits = findEdits(state, plan);
     const repos = new Set(plan.rows.filter((r) => isInRepo(r.rel)).map((r) => nameOf(r.rel)));
     const alone = new Set([...plan.resent, ...plan.added].map((files) => nameOf(files[0])));
+    const known = Object.keys(state.record ?? {});
     const wasHere = (name: string): boolean =>
-      Object.entries(state.record ?? {}).some(
-        ([key, entry]) =>
-          entry?.hash !== ABSENT &&
-          ['/', '\0'].some((end) => key.startsWith(`${root.repo}/${name}${end}`)),
-      );
+      ['/', '\0'].some((end) => known.some((k) => k.startsWith(`${root.repo}/${name}${end}`)));
     const gone = new Set([...alone].filter(wasHere));
     // Only an edit of a file that was synced makes a pull keep a skill that another machine deleted.
     const isReason = (r: SyncedRow): boolean =>
