@@ -277,6 +277,8 @@ describe.skipIf(!canPush)('a push that stops after Redact', () => {
       const allow = refusePushes();
       nomad(b, ['push'], EXIT.GENERIC_FAILURE);
       allow();
+      // With one made by hand, push does not take them back itself.
+      g(['commit', '-q', '--allow-empty', '-m', 'by hand'], b.repo);
       const s2 = put('s2.jsonl', `${hidden}{"x":1}\n`);
       const s1 = put('s1.jsonl', plain);
       const both = nomad(b, ['push', '--redact-all'], EXIT.LEAK_BLOCKED);
@@ -288,6 +290,20 @@ describe.skipIf(!canPush)('a push that stops after Redact', () => {
       const said = nomad(b, ['push', '--redact-all'], EXIT.LEAK_BLOCKED);
       const [, sent] = /\n {2}git -C .* reset --soft (\w+)\n/.exec(said)!;
       g(['reset', '--soft', sent], b.repo);
+      nomad(b, ['push', '--redact-all']);
+      expect(inOriginNow()).toBe('{"t":"[REDACTED:github-pat]"}');
+      expect(gitOut(['log', '-p', 'main'], origin)).not.toContain(base64.slice(4, 40));
+    });
+
+    itOffWindows('sends none of it from a commit that push takes back itself', () => {
+      put('s2.jsonl', hidden);
+      const allow = refusePushes();
+      nomad(b, ['push'], EXIT.GENERIC_FAILURE);
+      allow();
+      put('s1.jsonl', plain);
+      const said = nomad(b, ['push', '--redact-all'], EXIT.LEAK_BLOCKED);
+      expect(said).toContain('s2.jsonl  line 1 [github-pat] in base64');
+      put('s2.jsonl', '{"s":"out"}\n');
       nomad(b, ['push', '--redact-all']);
       expect(inOriginNow()).toBe('{"t":"[REDACTED:github-pat]"}');
       expect(gitOut(['log', '-p', 'main'], origin)).not.toContain(base64.slice(4, 40));
