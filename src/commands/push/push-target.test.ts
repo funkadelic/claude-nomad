@@ -433,7 +433,8 @@ describe('lastArrived', () => {
       config('--add', 'remote.origin.pushurl', dir);
     }
     expect(await last()).toBe(id('@{u}'));
-    g(['push', '-q', one, 'main'], w.repo);
+    // Not the first one, as the answer must not depend on the order.
+    g(['push', '-q', two, 'main'], w.repo);
     expect([await last(), await hasAll()]).toEqual([undefined, false]);
     config('--unset-all', 'remote.origin.pushurl');
     config('remote.origin.push', 'refs/tags/*:refs/tags/*');
