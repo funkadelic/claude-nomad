@@ -460,4 +460,16 @@ describe('the push preview of a sync', () => {
     await pull();
     expect(before).toEqual(await preview(false));
   });
+
+  it('is that also for an older version next to an edit of a deleted file', async () => {
+    theirs({ 'x/SKILL.md': '2\n' });
+    await pull();
+    mine({ 'x/SKILL.md': '1\n', 'x/b.md': 'mine\n' });
+    theirs({ 'x/b.md': null });
+    w.rebase();
+    const before = await preview(true);
+    await pull();
+    expect(before).toEqual(await preview(false));
+    expect(before).toMatchObject({ unsent: [], sent: { length: 2 } });
+  });
 });
