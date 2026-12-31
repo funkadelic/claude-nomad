@@ -398,6 +398,20 @@ describe('a pull with a .gitignore in a skill', () => {
     expect(w.inOrigin(`${SKILLS}/x`)).not.toHaveProperty(['new.md']);
   });
 
+  it('previews the rule it keeps for a private file in a skill another machine deleted', async () => {
+    theirs({ 'x/.gitignore': 'secret\n' });
+    await pull();
+    mine({ 'x/secret': 'private\n' });
+    theirs({ x: null });
+    // A dry run rebases the sync repo too, so go back before the real one.
+    await pull({ dryRun: true });
+    expect(said.join('\n')).toContain('would not change this .gitignore');
+    g(['reset', '-q', '--hard', 'HEAD~1'], w.repo);
+    await pull();
+    expect(said.join('\n')).toContain('did not change this .gitignore');
+    expect(readdirSync(join(skills, 'x'))).toEqual(['.gitignore', 'secret']);
+  });
+
   it('does not let a private file show because of an edited .gitignore', async () => {
     theirs({ 'x/.gitignore': 'secret\n', 'x/sub/.gitignore': 'secret\n', 'x/sub/k.md': '1\n' });
     await pull();
@@ -471,5 +485,17 @@ describe('the push preview of a sync', () => {
     await pull();
     expect(before).toEqual(await preview(false));
     expect(before).toMatchObject({ unsent: [], sent: { length: 2 } });
+  });
+
+  it('still sends an edit in a shared folder, which native Windows takes in before the pull', async () => {
+    w.upstream({ 'shared/commands/a.md': '1\n' });
+    w.rebase();
+    applyFiles(join(w.home, '.claude'), { 'commands/a.md': 'mine\n' });
+    vi.resetModules();
+    const state = (await import('./synced-state.ts')).readSynced(w.repo);
+    (await import('./skills-sync.ts')).assumePulled(state, true);
+    const root = (await import('./links.mirror.ts')).sharedNameRoot('commands');
+    const { planFiles } = await import('./synced-files.ts');
+    expect(planFiles(root, state).copy).toEqual(['a.md']);
   });
 });

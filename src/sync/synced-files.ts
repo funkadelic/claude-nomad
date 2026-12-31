@@ -202,7 +202,6 @@ function readRows(root: SyncedRoot, state: SyncedState, theirs: string[]): Synce
     ...row,
     verdict: decide(row),
   }));
-  if (isPulled) return rows;
   return brought === undefined ? rows : settleRows(root, state, rows, brought);
 }
 
