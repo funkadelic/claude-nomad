@@ -28,7 +28,7 @@ import { TMP_SUFFIX } from '../remap.mirror.ts';
 import { obstruction } from '../remap.selective.ts';
 import { contentOf } from '../synced-decide.ts';
 import { standingOf, type Standing } from '../synced-history.ts';
-import { fileCount, nameList, reportFromOthers, reportStuck } from '../synced-report.ts';
+import { fileCount, nameList, pullAgain, reportFromOthers, reportStuck } from '../synced-report.ts';
 import { patchRecord, recordProblem } from '../synced-record.ts';
 import { recordKey } from '../synced-roots.ts';
 import { BATCH, idsOnDisk, type SyncedState } from '../synced-state.ts';
@@ -182,8 +182,8 @@ function apply(
 }
 
 /** Warn about files that stay as they are here because of an error, or an edit made meanwhile. */
-function reportKept(failed: string[], why: string, edited: string[]): void {
-  reportStuck(failed, why);
+function reportKept(failed: string[], why: string, edited: string[], again: string): void {
+  reportStuck(failed, why, again);
   if (edited.length > 0) {
     warn(
       `kept ${fileCount(edited.length)} that changed here during the pull: ${nameList(edited)}. Push to send your version`,
@@ -238,7 +238,7 @@ export function applyUntouched(
   }
   save([]);
   report(done, ts);
-  reportKept(failed, why, edited);
+  reportKept(failed, why, edited, pullAgain(state));
   return [...failed, ...edited];
 }
 

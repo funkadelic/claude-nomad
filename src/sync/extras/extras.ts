@@ -28,14 +28,8 @@ import { cutFiles } from '../synced-unfinished.ts';
 import { finderOf, keptPlanning } from './planning-private.ts';
 import { updatedFiles } from '../synced-unsent.ts';
 import type { Pair } from './replaced.ts';
-import {
-  reportLeft,
-  reportNotTaken,
-  reportTaken,
-  takeable,
-  warnUnrecorded,
-  type Taking,
-} from './take.ts';
+import { takeable, type Taking } from './take.ts';
+import { reportLeft, reportNotTaken, reportTaken, warnUnrecorded } from './take-report.ts';
 import { isGone, pullable, reportUntouched, untouchedFiles } from './untouched.ts';
 import { encodePath } from '../../core/utils.json.ts';
 
@@ -121,19 +115,19 @@ function compareExtra(
 ): { coming: Pair[]; cut: string[]; modified: string[]; taking: Taking } {
   const local = join(t.localRoot, t.dirname);
   const repoEntry = join(repoHome(), 'shared', 'extras', t.logical, t.dirname);
-  const taking = takeable(synced, t);
-  if (!existsSync(local)) return { coming: [], cut: [], modified: [], taking };
+  if (!existsSync(local)) {
+    return { coming: [], cut: [], modified: [], taking: takeable(synced, t, []) };
+  }
   const differing = existsSync(repoEntry)
     ? divergingFor(local, repoEntry, t.logical, t.dirname, dryRun)
     : [];
   const coming = comingFor(t, map, synced, differing);
-  const isComing = new Set(coming.map((p) => p.rel));
-  taking.files = taking.files.filter((p) => !isComing.has(p.rel));
+  const taking = takeable(synced, t, coming);
   // Those are named on their own.
   const named = new Set([
     ...[...coming, ...taking.files].map((p) => p.abs),
     ...taking.kept,
-    ...taking.links,
+    ...taking.stuck,
   ]);
   const isKept = keptHere(t, map, synced);
   const others = withoutPrivate(t, differing, synced).filter(
@@ -235,20 +229,22 @@ function warnCut(logical: string, cut: string[], backup: string, dryRun: boolean
 }
 
 /**
- * Say which other `.planning` files deleted upstream than the `named` ones a pull removes or keeps.
- *
- * @returns Local paths of the removed ones.
+ * Say which other files than the `named` ones are gone from the sync repo, and whether a pull removes
+ * them. `nomad diff` has no `prePostHeads` and cannot tell. The pull after a dry run no longer sees those
+ * deletions, so with `--take-synced` this says that the files stay.
  */
-function previewDeletes(
+function previewGone(
   v: ValidatedExtras,
-  prePostHeads: { pre: string; post: string },
-  dryRun: boolean,
+  synced: SyncedState,
+  prePostHeads: { pre: string; post: string } | undefined,
   named: ReadonlySet<string>,
-): string[] {
-  const { kept, removed } = keptDeletePreview(v, prePostHeads, repoHome(), dryRun, named);
+): void {
+  if (synced.takeSynced === true) return reportLeft(v, synced, named);
+  if (prePostHeads === undefined) return;
+  const known = new Set([...named, ...keptPlanning(synced)]);
+  const { kept, removed } = keptDeletePreview(v, prePostHeads, repoHome(), true, known);
   reportFromOthers([], removed);
   for (const line of kept) warn(line);
-  return removed;
 }
 
 /**
@@ -309,10 +305,9 @@ export function divergenceCheckExtras(
       reportTaken(taking.files);
     }
     reportNotTaken(taking, dryRun);
-    for (const p of [...coming, ...taking.files]) {
-      named.add(p.abs);
-      synced.older.delete(p.abs);
-    }
+    for (const { abs } of [...coming, ...taking.files]) named.add(abs);
+    for (const path of taking.stay) named.add(path);
+    for (const path of named) synced.older.delete(path);
     const projectBackupRoot = join(backupRoot, encodePath(localRoot));
     warnCut(logical, cut, projectBackupRoot, dryRun);
     if (isClaudeExtraName(dirname)) total.replaced += modified.length;
@@ -322,12 +317,6 @@ export function divergenceCheckExtras(
 
   reportOlder(synced);
 
-  // Delete-vs-edit keep-local preview (dry-run only; see the JSDoc note above).
-  if (prePostHeads !== undefined) {
-    const known = new Set([...named, ...keptPlanning(synced)]);
-    for (const path of previewDeletes(v, prePostHeads, dryRun, known)) named.add(path);
-  }
-  // The real pull does it at its end.
-  if (dryRun) reportLeft(v, synced, named);
+  if (dryRun) previewGone(v, synced, prePostHeads, named);
   return total;
 }

@@ -43,7 +43,7 @@ import { recoverUnmergedIndex } from './recovery.unmerged.ts';
 import { errorText } from '../../core/error-text.ts';
 import { escapeUnsafe } from '../../core/escape-unsafe.ts';
 import { EXIT } from '../../core/exit-codes.ts';
-import { die, fail, gitCaptureRaw, log, NomadFatal } from '../../core/utils.ts';
+import { die, fail, gitCaptureRaw, log, NomadFatal, warn } from '../../core/utils.ts';
 import { discardEmptyBackupDir, ensureClaudeHome, freshBackupTs } from '../../core/utils.fs.ts';
 import { acquireLock, releaseLock } from '../../core/utils.lockfile.ts';
 import { readPathMap } from '../../core/utils.json.ts';
@@ -589,6 +589,9 @@ export function cmdPull(opts: PullOpts = {}): void {
     // lock. Throwing through process.exit() would skip finally.
     if (err instanceof NomadFatal) {
       fail(err.message);
+      if (opts.takeSynced === true) {
+        warn('to take the synced versions, use `nomad pull --take-synced` for the next pull too');
+      }
       process.exitCode = err.code;
     } else {
       throw err;

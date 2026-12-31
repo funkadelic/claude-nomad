@@ -321,5 +321,16 @@ describe('pull with --take-synced', () => {
       'before it replaced any of your files',
     );
     expect(here()).toBe('mine\n');
+    // The command itself also says that the next pull needs the flag.
+    const { cmdPull } = await import('./pull.ts');
+    const before = process.exitCode;
+    for (const takeSynced of [true, false]) {
+      writeFileSync(join(w.repo, 'path-map.json'), '{');
+      said = [];
+      cmdPull({ takeSynced });
+      expect(process.exitCode).toBe(1);
+      expect(said.join('\n').includes('for the next pull too')).toBe(takeSynced);
+    }
+    process.exitCode = before;
   });
 });

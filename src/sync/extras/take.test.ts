@@ -37,7 +37,7 @@ let said: string[];
 const here = (files: Record<string, string | null>): void => applyFiles(w.proj, files);
 const theirs = (files: Record<string, string | null>): void =>
   w.upstream(Object.fromEntries(Object.entries(files).map(([f, c]) => [`${EXTRAS}/${f}`, c])));
-const both = (text: string): Record<string, string> =>
+const both = (text: string | null): Record<string, string | null> =>
   Object.fromEntries(BOTH.map((f) => [f, text]));
 const at = (file: string): string => join(w.proj, file);
 const read = (file: string): string | undefined =>
@@ -220,15 +220,27 @@ describe('a pull with --take-synced', () => {
     expect(await wouldPush()).toBe('');
   });
 
-  it('leaves a file that is in place of a synced folder in the sync repo', async () => {
+  it('brings the synced version of files that are missing here after a stopped push', async () => {
+    theirs(both('2\n'));
+    here(both(null));
+    await forget();
+    const heads = rebase();
+    for (const f of BOTH) writeFileSync(join(w.repo, EXTRAS, f), 'left\n');
+    await pull(true, heads);
+    expect(BOTH.map(read)).toEqual(['2\n', '2\n']);
+  });
+
+  it('puts a synced folder back where the sync repo folder has a file in its place', async () => {
     here({ '.planning/d': 'mine\n' });
     theirs({ '.planning/d/x.md': 'x\n' });
     const heads = rebase();
     const own = join(w.repo, EXTRAS, '.planning', 'd');
     rmSync(own, { recursive: true });
     writeFileSync(own, 'by hand\n');
-    await pull(true, heads);
-    expect(readFileSync(own, 'utf8')).toBe('by hand\n');
+    const { saved } = await pull(true, heads);
+    expect(read('.planning/d/x.md')).toBe('x\n');
+    const copy = join(saved, '..', '..', 'repo', EXTRAS, '.planning', 'd');
+    expect(readFileSync(copy, 'utf8')).toBe('by hand\n');
   });
 
   it('replaces nothing when the copy cannot be saved', async () => {
@@ -245,6 +257,7 @@ describe('a pull with --take-synced', () => {
     });
     const { out } = await pull();
     expect(out).toContain('could not update 1 file');
+    expect(out).toContain('then run `nomad pull --take-synced` again');
     expect(BOTH.map(read)).toEqual(['mine\n', '2\n']);
   });
 
@@ -322,12 +335,17 @@ describe('a pull with --take-synced', () => {
     expect((await pull()).out).toContain('1 file here is no longer in the sync repo');
   });
 
-  it('does not name a file as deleted that its dry run removes', async () => {
+  it('says in a dry run that a file stays, as the pull after it no longer sees the deletion', async () => {
     theirs({ [X]: null });
     await forget();
-    const dry = await preview(true, rebase());
-    expect(dry).toContain('would remove 1 file');
-    expect(dry).not.toContain('no longer in the sync repo');
+    const heads = rebase();
+    const dry = await preview(true, heads);
+    const { out } = await pull(true, { pre: heads.post, post: heads.post });
+    for (const line of [dry, out]) {
+      expect(line).toContain('1 file here is no longer in the sync repo');
+      expect(line).not.toContain('did not edit');
+    }
+    expect(read(X)).toBe('1\n');
   });
 
   it('leaves .claude to the pull', async () => {
@@ -348,7 +366,7 @@ describe('a pull with --take-synced', () => {
     rebase();
     const { takeable } = await import('./take.ts');
     const target = { logical: 'p', localRoot: w.proj, dirname: '.claude' };
-    expect(takeable(await stateFor(true), target).files).toEqual([]);
+    expect(takeable(await stateFor(true), target, []).files).toEqual([]);
   });
 
   it('does nothing without a path map', async () => {
@@ -366,9 +384,9 @@ describe('private files with --take-synced', () => {
     theirs({ '.planning/secret.md': 'shared\n', [X]: '2\n' });
     await forget();
     const heads = rebase();
-    expect(await preview(true, heads)).toContain('would not replace 1 file in .planning');
+    expect(await preview(true, heads)).toContain('would not change 1 file in .planning');
     const { out } = await pull(true, heads);
-    expect(out).toContain(`did not replace 1 file in .planning: ${at('.planning/secret.md')}`);
+    expect(out).toContain(`did not change 1 file in .planning: ${at('.planning/secret.md')}`);
     expect(out).not.toContain('will keep your local copy');
     expect(['.planning/secret.md', X].map(read)).toEqual(['private\n', '2\n']);
   });
@@ -377,7 +395,7 @@ describe('private files with --take-synced', () => {
     here({ [RULES]: 'secret*\n', '.planning/secret.md': 'private\n' });
     theirs({ [RULES]: 'other\n' });
     const { out } = await pull();
-    expect(out).toContain(`did not replace 1 file in .planning: ${at(RULES)}`);
+    expect(out).toContain(`did not change 1 file in .planning: ${at(RULES)}`);
     expect(read(RULES)).toBe('secret*\n');
     expect(await wouldPush()).not.toContain('secret.md');
   });
@@ -395,7 +413,7 @@ describe('private files with --take-synced', () => {
     here({ [RULES]: 'secret*\n', [inner]: 'a\n', '.planning/d/secret.md': 'private\n' });
     theirs({ [RULES]: 'other\n', [inner]: 'secret*\n' });
     const { out } = await pull();
-    expect(out).toContain('did not replace 2 files in .planning');
+    expect(out).toContain('did not change 2 files in .planning');
     expect([RULES, inner].map(read)).toEqual(['secret*\n', 'a\n']);
   });
 
@@ -405,6 +423,118 @@ describe('private files with --take-synced', () => {
     theirs({ [RULES]: 'other\n', [inner]: 'secret*\n' });
     await pull();
     expect([RULES, inner].map(read)).toEqual(['other\n', 'secret*\n']);
+  });
+
+  it.each(['synced', 'edited here'])(
+    'keep both rules when one is deleted and one %s',
+    async (how) => {
+      const inner = '.planning/d/.gitignore';
+      theirs({ [RULES]: how === 'synced' ? 'secret*\n' : 'old\n', [inner]: 'secret*\n' });
+      await pull();
+      here({ [RULES]: 'secret*\n', '.planning/d/secret.md': 'private\n' });
+      theirs({ [RULES]: 'other\n', [inner]: null });
+      const heads = rebase();
+      const dry = await preview(true, heads);
+      const { out } = await pull(true, heads);
+      expect([dry, out].map((line) => line.includes('not change 2 files in .planning'))).toEqual([
+        true,
+        true,
+      ]);
+      expect(dry + out).not.toContain('no longer in the sync repo');
+      expect([RULES, inner].map(read)).toEqual(['secret*\n', 'secret*\n']);
+    },
+  );
+
+  it('keep the only rule, also when another machine deletes all of .planning', async () => {
+    theirs({ [RULES]: 'secret*\n' });
+    await pull();
+    here({ '.planning/secret.md': 'private\n' });
+    theirs({ [X]: null, [RULES]: null });
+    const { out } = await pull();
+    expect(out).toContain(`did not change 1 file in .planning: ${at(RULES)}`);
+    expect([RULES, '.planning/secret.md', X].map(read)).toEqual([
+      'secret*\n',
+      'private\n',
+      undefined,
+    ]);
+  });
+
+  it('do not keep a deleted rule that hides nothing here', async () => {
+    theirs({ [RULES]: 'secret*\n' });
+    await pull();
+    theirs({ [RULES]: null });
+    expect((await pull()).out).toContain('removed 1 file');
+    expect(read(RULES)).toBeUndefined();
+  });
+
+  it('are named as updated when every pull updates them', async () => {
+    here({ [RULES]: 'x.md\n' });
+    theirs({ [X]: '2\n' });
+    const heads = rebase();
+    const dry = await preview(true, heads);
+    const { out } = await pull(true, heads);
+    expect([dry, out].map((line) => line.includes('d not change'))).toEqual([false, false]);
+    expect(out).toContain('updated 1 file another machine changed');
+    expect(read(X)).toBe('2\n');
+  });
+
+  it('are named as replaced, with a copy, when they were synced and are a folder now', async () => {
+    here({ [RULES]: 'x.md\n' });
+    theirs({ [X]: null });
+    theirs({ [`${X}/y.md`]: 'y\n' });
+    await forget();
+    const heads = rebase();
+    const now = { pre: heads.post, post: heads.post };
+    const dry = await preview(true, now);
+    const { saved, out } = await pull(true, now);
+    expect([dry, out].map(named)).toEqual([[at(X)], [at(X)]]);
+    expect(out).not.toContain('did not change');
+    expect(read(`${X}/y.md`)).toBe('y\n');
+    expect(readFileSync(join(saved, X), 'utf8')).toBe('1\n');
+  });
+
+  it('stay, with one message, when they were never synced and are a folder there', async () => {
+    here({ [RULES]: 'x.md\n', [X]: 'private\n' });
+    theirs({ [X]: null });
+    theirs({ [`${X}/y.md`]: 'y\n' });
+    const { out } = await pull();
+    expect(out).toContain(`did not change 1 file in .planning: ${at(X)}`);
+    expect(out).not.toContain('kept ');
+    expect(read(X)).toBe('private\n');
+  });
+
+  it('are named as replaced when an earlier pull left them cut off', async () => {
+    here({ [RULES]: 'x.md\n' });
+    theirs({ [X]: 'long text\n' });
+    const heads = rebase();
+    const { startPlanning } = await import('../synced-unfinished.ts');
+    const { planningRoot } = await import('./core.ts');
+    startPlanning(planningRoot('p', w.proj), await stateFor(true));
+    here({ [X]: 'long' });
+    const { out } = await pull(true, heads);
+    expect(named(out)).toEqual([at(X)]);
+    expect(out).not.toContain('did not change');
+    expect(read(X)).toBe('long text\n');
+  });
+
+  it('are named as replaced when the disk has the name in another case', async () => {
+    here({ [X]: null, '.planning/X.md': 'private\n', [RULES]: 'X.md\n' });
+    // Two files on a disk that tells the names apart.
+    const isOne = existsSync(at(X));
+    const { saved, out } = await pull();
+    expect(named(out)).toEqual(isOne ? [at(X)] : []);
+    expect(out).not.toContain('did not change');
+    expect(read(X)).toBe('1\n');
+    if (isOne) expect(readFileSync(join(saved, '.planning/X.md'), 'utf8')).toBe('private\n');
+  });
+
+  it('keep a rules file whose name has another case', async () => {
+    here({ '.planning/.GITIGNORE': 'own.md\n', '.planning/own.md': 'private\n' });
+    const isOne = existsSync(at(RULES));
+    theirs({ [RULES]: 'other\n' });
+    const { out } = await pull();
+    expect(read(RULES)).toBe(isOne ? 'own.md\n' : 'other\n');
+    expect(out.includes('did not change')).toBe(isOne);
   });
 
   it('stop the pull before it replaces anything when git cannot tell which they are', async () => {
@@ -444,12 +574,35 @@ describe('links and folders with --take-synced', () => {
     expect(await wouldPush()).toBe('');
   });
 
+  it.skipIf(isWin)('name and replace a link in .planning, private or not', async () => {
+    here({ [X]: null, [RULES]: 'x.md\n' });
+    symlinkSync('mine.md', at(X));
+    linkUpstream('.planning/l.md', 'theirs.md');
+    symlinkSync('mine.md', at('.planning/l.md'));
+    const heads = rebase();
+    const dry = await preview(true, heads);
+    const { saved, out } = await pull(true, heads);
+    expect(named(out)).toEqual([at('.planning/l.md'), at(X)]);
+    expect(named(dry)).toEqual(named(out));
+    expect(readlinkSync(at('.planning/l.md'))).toBe('theirs.md');
+    expect(read(X)).toBe('1\n');
+    expect(readlinkSync(join(saved, X))).toBe('mine.md');
+  });
+
+  it('name a folder that is in place of a root file', async () => {
+    here({ 'CLAUDE.md': null });
+    here({ 'CLAUDE.md/x.md': 'mine\n' });
+    const { out } = await pull();
+    expect(out).toContain(`did not change 1 file: ${at('CLAUDE.md')}. `);
+    expect(read('CLAUDE.md/x.md')).toBe('mine\n');
+  });
+
   it.skipIf(isWin)('keep a root file that is a link in the sync repo', async () => {
     here({ 'CLAUDE.md': 'mine\n' });
     linkUpstream('CLAUDE.md', 'AGENTS.md');
     const { out } = await pull();
     expect(out).toContain(
-      `did not replace 1 file: ${at('CLAUDE.md')}. The synced version is a link`,
+      `did not change 1 file: ${at('CLAUDE.md')}. The synced version is a link`,
     );
     expect(read('CLAUDE.md')).toBe('mine\n');
   });
@@ -459,7 +612,7 @@ describe('links and folders with --take-synced', () => {
     linkUpstream(X, 'y.md');
     g(['config', 'core.symlinks', 'false'], w.repo);
     const { out } = await pull();
-    expect(out).toContain(`did not replace 1 file: ${at(X)}. The synced version is a link`);
+    expect(out).toContain(`did not change 1 file: ${at(X)}. The synced version is a link`);
     expect(out).not.toContain('will keep your local copy');
     expect(read(X)).toBe('mine\n');
   });
@@ -536,6 +689,27 @@ describe('a pull without --take-synced', () => {
     expect(out).toContain('local file CLAUDE.md in repo p differs from the synced copy in 1 file;');
   });
 
+  it('does not name the flag for a file that the flag would leave alone', async () => {
+    here({ [RULES]: 'x.md\n', [X]: 'private\n', 'CLAUDE.md': 'old\n' });
+    theirs(both('2\n'));
+    await forget();
+    const { out } = await pull(false);
+    expect(out).toContain('1 file of project p differs from the synced version');
+    expect(out).toContain('.planning/ in repo p differs from the synced copy in 1 file;');
+  });
+
+  it('names the flag for all files when git cannot tell which are private', async () => {
+    here(both('old\n'));
+    theirs(both('2\n'));
+    await forget();
+    vi.resetModules();
+    vi.doMock('../synced-private.ts', async (importOriginal) => ({
+      ...(await importOriginal<object>()),
+      planKept: () => ({ files: new Set(), ignores: new Map(), isSure: false }),
+    }));
+    expect((await pull(false)).out.split(HINT)).toHaveLength(3);
+  });
+
   it('says nothing about the flag for .claude, or when the sync repo cannot be read', async () => {
     theirs({ '.claude/a.md': '1\n' });
     await pull(false);
@@ -544,7 +718,7 @@ describe('a pull without --take-synced', () => {
     const { out } = await pull(false);
     expect(out).toContain('will replace your local copy with the synced one');
     expect(out).not.toContain(HINT);
-    const { warnUnrecorded } = await import('./take.ts');
+    const { warnUnrecorded } = await import('./take-report.ts');
     const target = { logical: 'p', localRoot: w.proj, dirname: '.planning' };
     const synced = { ...(await stateFor(false)), commit: '' };
     expect(warnUnrecorded(target, ['new.md'], synced)).toEqual(['new.md']);
