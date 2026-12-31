@@ -17,6 +17,7 @@ import {
   useTwoHosts,
 } from '../test-support/two-hosts.ts';
 import type { Host } from '../test-support/world.ts';
+import { itOffWindows } from '../test-support/windows-repeats.ts';
 
 // Spawns real nomad, git and gitleaks: the word execFileSync keeps this file in the subprocess project.
 // Each case, and the setup before it, chains several of them.
@@ -54,7 +55,7 @@ describe.skipIf(!canPush)('files another machine changed and nobody edited here'
     }
   });
 
-  it('are named by dry runs, which change nothing, and by the sync after them', () => {
+  itOffWindows('are named by dry runs, which change nothing, and by the sync after them', () => {
     write(a, STATE, 'newer\n');
     nomad(a, ['push']);
     const path = join(projOf(b), '.planning', 'STATE.md');
@@ -73,7 +74,7 @@ describe.skipIf(!canPush)('files another machine changed and nobody edited here'
     expect(read(b, STATE)).toBe('newer\n');
   });
 
-  it('are not what the user went back to after sending a refused push by hand', () => {
+  itOffWindows('are not what the user went back to after sending a refused push by hand', () => {
     write(b, STATE, 'try\n');
     const allow = refusePushes();
     nomad(b, ['push'], 1);
@@ -84,7 +85,7 @@ describe.skipIf(!canPush)('files another machine changed and nobody edited here'
     expect([read(b, STATE), inOrigin(STATE)]).toEqual(['first\n', 'first\n']);
   });
 
-  it('are not called sent by a push that only finds the commit of a refused one', () => {
+  itOffWindows('are not called sent by a push that only finds the commit of a refused one', () => {
     write(a, STATE, 'newer\n');
     nomad(a, ['push']);
     nomad(b, ['pull']);

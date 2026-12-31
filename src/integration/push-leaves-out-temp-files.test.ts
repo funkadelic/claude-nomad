@@ -17,6 +17,7 @@ import {
   useTwoHosts,
 } from '../test-support/two-hosts.ts';
 import { runNomad } from '../test-support/world.ts';
+import { fewerOnWindows, itOffWindows } from '../test-support/windows-repeats.ts';
 
 // Spawns real nomad, git and gitleaks: the word execFileSync keeps this file in the subprocess project.
 vi.setConfig({ testTimeout: 90_000, hookTimeout: 90_000 });
@@ -62,12 +63,17 @@ describe.skipIf(!canPush)('temporary files of a command that was stopped', () =>
     nomad(a, ['push']);
   });
 
-  it.each<[string, string[][]]>([
-    ['push', [['push']]],
-    ['pull, then push', [['pull'], ['push']]],
-    ['sync', [['sync']]],
-    ['dry run, then push', [['push', '--dry-run'], ['push']]],
-  ])('a private memory file is not sent: %s', (_name, next) => {
+  it.each<[string, string[][]]>(
+    fewerOnWindows(
+      [
+        ['push', [['push']]],
+        ['pull, then push', [['pull'], ['push']]],
+        ['sync', [['sync']]],
+        ['dry run, then push', [['push', '--dry-run'], ['push']]],
+      ],
+      0,
+    ),
+  )('a private memory file is not sent: %s', (_name, next) => {
     here({ 'x.md': 'private\n', '.gitignore': 'x.md\n', 'new.md': 'new\n' });
     pushStoppedAt('x.md');
     // Whatever a stopped push leaves in the project folder, a later one can take for a file to send.
@@ -82,23 +88,26 @@ describe.skipIf(!canPush)('temporary files of a command that was stopped', () =>
     expect(existsSync(join(a.repo, 'shared', '.nomad-tmp-session'))).toBe(false);
   });
 
-  it('do not block a push after a full copy, or once the project has no path here', () => {
-    here({ 'x.md': 'private\n', '.gitignore': 'x.md\n' });
-    pushStoppedAt('x.md');
-    // What a stopped full copy leaves is a folder.
-    applyFiles(join(a.repo, 'shared', 'projects', 'p.nomad-tmp'), { 'x.md': 'private\n' });
-    here({ 'n.md': 'newer\n' });
-    nomad(a, ['push']);
-    expect(readdirSync(join(a.repo, 'shared', 'projects'))).toEqual(['p']);
+  itOffWindows(
+    'do not block a push after a full copy, or once the project has no path here',
+    () => {
+      here({ 'x.md': 'private\n', '.gitignore': 'x.md\n' });
+      pushStoppedAt('x.md');
+      // What a stopped full copy leaves is a folder.
+      applyFiles(join(a.repo, 'shared', 'projects', 'p.nomad-tmp'), { 'x.md': 'private\n' });
+      here({ 'n.md': 'newer\n' });
+      nomad(a, ['push']);
+      expect(readdirSync(join(a.repo, 'shared', 'projects'))).toEqual(['p']);
 
-    here({ 'x.md': 'private 2\n' });
-    pushStoppedAt('x.md');
-    applyFiles(join(a.repo, FOLDER), { 'x.md.tmp.4711': 'private\n' });
-    setMap({ p: { 'host-b': '/x' }, q: { 'host-a': join(tmp, 'elsewhere') } });
-    nomad(a, ['push', '--dry-run']);
-    nomad(a, ['push']);
-    expect(gitOut(['log', '-p', '--format=', 'main'], origin)).not.toContain('+private');
-  });
+      here({ 'x.md': 'private 2\n' });
+      pushStoppedAt('x.md');
+      applyFiles(join(a.repo, FOLDER), { 'x.md.tmp.4711': 'private\n' });
+      setMap({ p: { 'host-b': '/x' }, q: { 'host-a': join(tmp, 'elsewhere') } });
+      nomad(a, ['push', '--dry-run']);
+      nomad(a, ['push']);
+      expect(gitOut(['log', '-p', '--format=', 'main'], origin)).not.toContain('+private');
+    },
+  );
 
   it('do not collide with a project named like the temp folder of another', () => {
     setMap({ p: { 'host-a': projOf(a) }, 'p.nomad-tmp': { 'host-b': '/x' } });
@@ -123,7 +132,7 @@ describe.skipIf(!canPush)('temporary files of a command that was stopped', () =>
     expect(state()).toEqual(before);
   });
 
-  it('do not go out with a commit that an earlier push could not send', () => {
+  itOffWindows('do not go out with a commit that an earlier push could not send', () => {
     const text = 'private\n';
     applyFiles(join(a.repo, FOLDER), { 'x.md.tmp.4711': text });
     g(['add', '-A'], a.repo);
@@ -136,19 +145,22 @@ describe.skipIf(!canPush)('temporary files of a command that was stopped', () =>
     expect(gitOut(['show', `main:${FOLDER}/n.md`], origin)).toBe('newer');
   });
 
-  it.each([[['push']], [['pull']], [['sync']]])('one of an older nomad goes on %j', (args) => {
-    here({ 'x.md': 'private\n', '.gitignore': 'x.md\n' });
-    applyFiles(join(a.repo, FOLDER), { 'x.md.tmp.4711': 'private\n' });
-    g(['add', '-A'], a.repo);
-    pushUpstreamChange(origin, tmp, `${FOLDER}/theirs.tmp.7`, 'theirs\n', 'change');
-    const preview = nomad(a, [...args, '--dry-run']);
-    expect(preview.split('would remove 1 file that an earlier push left')).toHaveLength(2);
-    expect(existsSync(join(a.repo, FOLDER, 'x.md.tmp.4711'))).toBe(true);
-    expect(nomad(a, args)).toContain(`left in the sync repo folder: ${FOLDER}/x.md.tmp.4711.`);
-    nomad(a, ['push']);
-    expect(sent()).toEqual(['.gitignore', 'n.md', 'notes.tmp.123', 'theirs.tmp.7']);
-    expect(existsSync(join(memory(), 'x.md.tmp.4711'))).toBe(false);
-  });
+  it.each(fewerOnWindows<[string[]]>([[['push']], [['pull']], [['sync']]], 1))(
+    'one of an older nomad goes on %j',
+    (args) => {
+      here({ 'x.md': 'private\n', '.gitignore': 'x.md\n' });
+      applyFiles(join(a.repo, FOLDER), { 'x.md.tmp.4711': 'private\n' });
+      g(['add', '-A'], a.repo);
+      pushUpstreamChange(origin, tmp, `${FOLDER}/theirs.tmp.7`, 'theirs\n', 'change');
+      const preview = nomad(a, [...args, '--dry-run']);
+      expect(preview.split('would remove 1 file that an earlier push left')).toHaveLength(2);
+      expect(existsSync(join(a.repo, FOLDER, 'x.md.tmp.4711'))).toBe(true);
+      expect(nomad(a, args)).toContain(`left in the sync repo folder: ${FOLDER}/x.md.tmp.4711.`);
+      nomad(a, ['push']);
+      expect(sent()).toEqual(['.gitignore', 'n.md', 'notes.tmp.123', 'theirs.tmp.7']);
+      expect(existsSync(join(memory(), 'x.md.tmp.4711'))).toBe(false);
+    },
+  );
 
   it('a link that a stopped pull left in a skill or `.claude` is not sent', () => {
     const name = '.nomad-link.01234567-89ab-4cde-8f01-23456789abcd';

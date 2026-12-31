@@ -18,6 +18,7 @@ import {
   useTwoHosts,
 } from '../test-support/two-hosts.ts';
 import { type Host, runNomad } from '../test-support/world.ts';
+import { itOffWindows } from '../test-support/windows-repeats.ts';
 
 // Spawns real nomad, git and gitleaks: the word execFileSync keeps this file in the subprocess project.
 vi.setConfig({ testTimeout: 120_000, hookTimeout: 90_000 });
@@ -82,7 +83,7 @@ describe.skipIf(!canPush)('an Allow covers only the secret it was given for', ()
       expect(entries(a)).toBe(before);
     });
 
-    it('is replaced by --redact-all, and the allowed one is not', () => {
+    itOffWindows('is replaced by --redact-all, and the allowed one is not', () => {
       write(a, `t ${TWO}\n`);
       nomad(a, ['push', '--redact-all']);
       expect(sent()).toBe('t [REDACTED:github-pat]');
@@ -91,7 +92,7 @@ describe.skipIf(!canPush)('an Allow covers only the secret it was given for', ()
       expect(sent()).toBe(`t ${ONE}\nu [REDACTED:github-pat]`);
     });
 
-    it('can be allowed too, and then both are', () => {
+    itOffWindows('can be allowed too, and then both are', () => {
       nomad(a, ['push', '--allow-all']);
       expect(sent()).toBe(`t ${TWO}`);
       write(a, `t ${ONE}\n`);
@@ -102,7 +103,7 @@ describe.skipIf(!canPush)('an Allow covers only the secret it was given for', ()
     });
   });
 
-  it('asks about a file edited while the menu was open', () => {
+  itOffWindows('asks about a file edited while the menu was open', () => {
     write(a, `t ${ONE}\n`);
     pushEditing(a, `t ${TWO}\n`);
     expect(sent()).toBe(`t ${ONE}`);
@@ -110,7 +111,7 @@ describe.skipIf(!canPush)('an Allow covers only the secret it was given for', ()
     expect(sent()).toBe(`t ${ONE}`);
   });
 
-  it('asks when one of two secrets on a line is replaced', () => {
+  itOffWindows('asks when one of two secrets on a line is replaced', () => {
     write(a, `t ${ONE} ${TWO}\n`);
     nomad(a, ['push', '--allow-all']);
     write(a, `t ${ONE} ${THREE}\n`);
@@ -166,7 +167,7 @@ describe.skipIf(!canPush)('an Allow covers only the secret it was given for', ()
       expect(entries(a).replace(/[0-9a-f]{64}/, '#')).toBe(`${before}\n# nomad-allow # ${ENTRY}\n`);
     });
 
-    it('do not cover a line that never was in the sync repo', () => {
+    itOffWindows('do not cover a line that never was in the sync repo', () => {
       appendFileSync(ignoreOf(a), `${ENTRY}\n`);
       write(a, `t ${ONE}\n`);
       nomad(a, ['push'], BLOCKED);
@@ -174,7 +175,7 @@ describe.skipIf(!canPush)('an Allow covers only the secret it was given for', ()
   });
 
   describe('nomad allow', () => {
-    it('covers what the last push asked about, not an edit made since', () => {
+    itOffWindows('covers what the last push asked about, not an edit made since', () => {
       write(a, `t ${ONE}\n`);
       nomad(a, ['push'], BLOCKED);
       const local = `t ${TWO}\n`;
@@ -194,16 +195,19 @@ describe.skipIf(!canPush)('an Allow covers only the secret it was given for', ()
       expect(sentEntries()).toEqual([`# nomad-allow # ${ENTRY}`, ENTRY]);
     });
 
-    it('does not cover an edit made since in a file that is in the sync repo itself', () => {
-      const shared = join(a.repo, 'shared', 'CLAUDE.md');
-      writeFileSync(shared, `t ${ONE}\n`);
-      nomad(a, ['push'], BLOCKED);
-      writeFileSync(shared, `t ${TWO}\n`);
-      nomad(a, ['allow', 'shared/CLAUDE.md:github-pat:1']);
-      nomad(a, ['push'], BLOCKED);
-      writeFileSync(shared, `t ${ONE}\n`);
-      nomad(a, ['push']);
-    });
+    itOffWindows(
+      'does not cover an edit made since in a file that is in the sync repo itself',
+      () => {
+        const shared = join(a.repo, 'shared', 'CLAUDE.md');
+        writeFileSync(shared, `t ${ONE}\n`);
+        nomad(a, ['push'], BLOCKED);
+        writeFileSync(shared, `t ${TWO}\n`);
+        nomad(a, ['allow', 'shared/CLAUDE.md:github-pat:1']);
+        nomad(a, ['push'], BLOCKED);
+        writeFileSync(shared, `t ${ONE}\n`);
+        nomad(a, ['push']);
+      },
+    );
 
     it('covers a file that git calls binary', () => {
       writeFileSync(join(a.repo, 'shared', '.gitattributes'), '*.md binary\n');
@@ -232,7 +236,7 @@ describe.skipIf(!canPush)('an Allow covers only the secret it was given for', ()
       nomad(a, ['push'], BLOCKED);
     });
 
-    it('writes nothing and says why when the scan cannot run', () => {
+    itOffWindows('writes nothing and says why when the scan cannot run', () => {
       write(a, `t ${ONE}\n`);
       nomad(a, ['push'], BLOCKED);
       writeFileSync(join(a.repo, '.gitleaks.toml'), 'title = \n');
@@ -242,7 +246,7 @@ describe.skipIf(!canPush)('an Allow covers only the secret it was given for', ()
       expect(existsSync(ignoreOf(a))).toBe(false);
     });
 
-    it('says so when no push asked about the line', () => {
+    itOffWindows('says so when no push asked about the line', () => {
       write(a, `t ${ONE}\n`);
       expect(nomad(a, ['allow', ENTRY])).toContain(`added ${ENTRY}, but the last push did not ask`);
       nomad(a, ['push'], BLOCKED);
@@ -253,7 +257,7 @@ describe.skipIf(!canPush)('an Allow covers only the secret it was given for', ()
     const other = (h: Host, text: string): void =>
       applyFiles(skillsOf(h), { 'other/SKILL.md': text });
 
-    it('share entries, and both ask about a replaced token', () => {
+    itOffWindows('share entries, and both ask about a replaced token', () => {
       write(a, `t ${ONE}\n`);
       nomad(a, ['push', '--allow-all']);
       nomad(b, ['pull']);
@@ -265,7 +269,7 @@ describe.skipIf(!canPush)('an Allow covers only the secret it was given for', ()
       nomad(b, ['push'], BLOCKED);
     });
 
-    it('keep a refused Allow for the next push', () => {
+    itOffWindows('keep a refused Allow for the next push', () => {
       write(a, `t ${ONE}\n`);
       const accept = refusePushes();
       expect(runNomad(a, ['push', '--allow-all']).status).not.toBe(EXIT.SUCCESS);
@@ -292,7 +296,7 @@ describe.skipIf(!canPush)('an Allow covers only the secret it was given for', ()
     expect(nomad(a, ['push'], BLOCKED)).toContain('own-rule');
   });
 
-  it('does not ask about the hash in its own comment', () => {
+  itOffWindows('does not ask about the hash in its own comment', () => {
     const overlay =
       "[[rules]]\nid = 'hex64'\ndescription = 'x'\nregex = '''\\b[0-9a-f]{64}\\b'''\n";
     writeFileSync(join(a.repo, '.gitleaks.overlay.toml'), overlay);
@@ -325,7 +329,7 @@ describe.skipIf(!canPush)('an Allow covers only the secret it was given for', ()
     for (const name of names) expect(said).toContain(`${SKILLS}/odd/${name}:1`);
   });
 
-  it('puts the file back when a push with --allow still finds something', () => {
+  itOffWindows('puts the file back when a push with --allow still finds something', () => {
     write(a, `t ${ONE}\n`);
     const key = `api_key = "${TWO.slice(4)}"`;
     applyFiles(skillsOf(a), { 'other/SKILL.md': key });
@@ -333,7 +337,7 @@ describe.skipIf(!canPush)('an Allow covers only the secret it was given for', ()
     expect(existsSync(ignoreOf(a))).toBe(false);
   });
 
-  it('covers a file that a git filter changes, once both forms are allowed', () => {
+  itOffWindows('covers a file that a git filter changes, once both forms are allowed', () => {
     g(['config', 'filter.strip.clean', 'git stripspace'], a.repo);
     appendFileSync(join(a.repo, '.git', 'info', 'attributes'), '*.md filter=strip\n');
     write(a, `t ${ONE}  \n`);

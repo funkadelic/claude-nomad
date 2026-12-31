@@ -16,6 +16,7 @@ import {
   tmp,
   useTwoHosts,
 } from '../test-support/two-hosts.ts';
+import { fewerOnWindows, itOffWindows } from '../test-support/windows-repeats.ts';
 
 // Spawns real nomad, git and gitleaks: the word execFileSync keeps this file in the subprocess project.
 vi.setConfig({ testTimeout: 180_000, hookTimeout: 90_000 });
@@ -55,7 +56,7 @@ describe.skipIf(!canPush)('private memory files after a push', () => {
     expect(sent()).toEqual({ '.gitignore': '', 'n.md': 'note', 'x.md': 'three' });
   });
 
-  it('an edit stays when another machine opens the file with its rule', () => {
+  itOffWindows('an edit stays when another machine opens the file with its rule', () => {
     here({ 'x.md': 'two\n' });
     pushUpstreamChange(origin, tmp, `${FOLDER}/.gitignore`, 'other\n', 'rule');
     nomad(a, ['pull']);
@@ -66,16 +67,19 @@ describe.skipIf(!canPush)('private memory files after a push', () => {
     expect(Object.keys(sent())).not.toContain('x.md');
   });
 
-  it('sends the version here, also when it is the one an earlier push had recorded', () => {
-    // This push sends nothing, so it records nothing, but it does copy the file.
-    here({ 'x.md': 'two\n' });
-    nomad(a, ['push']);
-    here({ 'x.md': 'one\n', '.gitignore': 'other\n' });
-    nomad(a, ['push']);
-    expect(sent()).toEqual({ '.gitignore': 'other', 'n.md': 'note', 'x.md': 'one' });
-  });
+  itOffWindows(
+    'sends the version here, also when it is the one an earlier push had recorded',
+    () => {
+      // This push sends nothing, so it records nothing, but it does copy the file.
+      here({ 'x.md': 'two\n' });
+      nomad(a, ['push']);
+      here({ 'x.md': 'one\n', '.gitignore': 'other\n' });
+      nomad(a, ['push']);
+      expect(sent()).toEqual({ '.gitignore': 'other', 'n.md': 'note', 'x.md': 'one' });
+    },
+  );
 
-  it('a lost memory folder does not open private files', () => {
+  itOffWindows('a lost memory folder does not open private files', () => {
     here({ '.gitignore': '*\n', 'x.md': 'mine\n' });
     nomad(a, ['push']);
     // The next file Claude writes makes the folder again.
@@ -105,12 +109,18 @@ describe.skipIf(!canPush)('private memory files after a push', () => {
       nomad(a, ['push']);
     });
 
-    it.each([
-      ['the memory folder', '.', '.gitignore', 'x.md', 'the same file again', 'one\n'],
-      ['the memory folder', '.', 'sub/.gitignore', 'sub/new.txt', 'a new file', 'new\n'],
-      ['only the file', '.gitignore', '.gitignore', 'x.md', 'the edited file', 'two\n'],
-      ['a subfolder', 'sub', 'sub/.gitignore', 'sub/x.txt', 'the edited file', TOKEN],
-    ])('keeps files private after losing %s (%#)', (_what, lost, rule, file, _which, text) => {
+    it.each(
+      fewerOnWindows(
+        [
+          ['the memory folder', '.', '.gitignore', 'x.md', 'the same file again', 'one\n'],
+          ['the memory folder', '.', 'sub/.gitignore', 'sub/new.txt', 'a new file', 'new\n'],
+          ['only the file', '.gitignore', '.gitignore', 'x.md', 'the edited file', 'two\n'],
+          ['a subfolder', 'sub', 'sub/.gitignore', 'sub/x.txt', 'the edited file', TOKEN],
+        ],
+        0,
+        3,
+      ),
+    )('keeps files private after losing %s (%#)', (_what, lost, rule, file, _which, text) => {
       lose(lost);
       here({ [file]: text, 'shared.md': 'shared\n' });
       expect(nomad(a, ['sync', '--dry-run'])).not.toContain(only);
@@ -131,7 +141,7 @@ describe.skipIf(!canPush)('private memory files after a push', () => {
       expect(Object.keys(sent())).not.toContain(file);
     });
 
-    it.each([
+    itOffWindows.each([
       ['empty', ''],
       ['edited', 'other\n'],
     ])('shares them once an %s one takes its place', (_what, text) => {
@@ -144,7 +154,7 @@ describe.skipIf(!canPush)('private memory files after a push', () => {
       expect(sent()).toMatchObject({ '.gitignore': text.trim(), 'x.md': 'one' });
     });
 
-    it('sends a rule that is written again after another machine removed it', () => {
+    itOffWindows('sends a rule that is written again after another machine removed it', () => {
       lose('.gitignore');
       nomad(b, ['pull']);
       rmSync(join(b.repo, FOLDER, '.gitignore'));
@@ -159,7 +169,7 @@ describe.skipIf(!canPush)('private memory files after a push', () => {
       expect(Object.keys(sent())).not.toContain('x.md');
     });
 
-    it.each([
+    itOffWindows.each([
       ['one', false],
       ['no', true],
     ])('shares by an empty .gitignore like an earlier one, with %s record', (_what, isLost) => {
@@ -178,7 +188,7 @@ describe.skipIf(!canPush)('private memory files after a push', () => {
       expect(sent()).toMatchObject({ 'late/.gitignore': '', 'late/x.txt': 'late' });
     });
 
-    it('names a file once when a stopped push left its rule', () => {
+    itOffWindows('names a file once when a stopped push left its rule', () => {
       here({ '.gitignore': 'x.md\nq.md\n', 'q.md': 'mine\n', 'bad.md': TOKEN });
       nomad(a, ['push'], 5);
       lose('.gitignore');
@@ -191,7 +201,7 @@ describe.skipIf(!canPush)('private memory files after a push', () => {
       expect(Object.keys(sent())).not.toContain('q.md');
     });
 
-    it('names a file that only the newer version of another machine hides', () => {
+    itOffWindows('names a file that only the newer version of another machine hides', () => {
       pushUpstreamChange(origin, tmp, `${FOLDER}/.gitignore`, 'x.md\nnew.md\n', 'rule');
       here({ 'new.md': 'new\n' });
       for (const args of [['push', '--dry-run'], ['push']]) {
@@ -200,7 +210,7 @@ describe.skipIf(!canPush)('private memory files after a push', () => {
       expect(Object.keys(sent())).not.toContain('new.md');
     });
 
-    it('keeps a rule that hides itself, and shares its files once it is empty', () => {
+    itOffWindows('keeps a rule that hides itself, and shares its files once it is empty', () => {
       here({ 'own/open.md': 'open\n' });
       nomad(a, ['push']);
       here({ 'own/.gitignore': '*\n', 'own/y.md': 'one\n', 'n.md': 'more\n' });
