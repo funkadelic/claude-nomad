@@ -24,7 +24,7 @@ file, it keeps one whole version.
 | Files | Pull | Push |
 | ----- | ---- | ---- |
 | Shared config: `~/.claude/CLAUDE.md`, `commands/`, `rules/` and your own `sharedDirs` | Merges both. Stops if they changed the same lines. | The same on macOS, Linux and WSL2. On native Windows, sends yours. |
-| `.planning` files and the `CLAUDE.md` in a project | Keeps yours. | Sends yours. |
+| `.planning` files and the `CLAUDE.md` in a project | Keeps yours. With `--take-synced`, takes the synced one and saves yours in the backup folder. | Sends yours. |
 | Sessions, memory notes, skills and a project's `.claude` | Takes the synced one and saves yours in the backup folder. | Sends yours. |
 
 So nomad merges the `CLAUDE.md` in `~/.claude/`, but not the one in a project. `nomad sync` is a pull and
@@ -55,24 +55,24 @@ every one that differs, and the next push or sync sends the old copies over the 
 If you want the synced versions, do this before anything else:
 
 1. Run `nomad update`.
-2. In each project, move `.planning` and `CLAUDE.md` out of the way. Move only the ones that
-   `path-map.json` lists under `extras` for that project, as a pull does not bring back the others. On
-   native Windows, use Git Bash.
+2. Run `nomad pull --take-synced --dry-run`. It names the `.planning` files and project `CLAUDE.md`
+   files that it would replace, in all your projects.
+3. Run `nomad pull --take-synced`, not `nomad sync`. It saves a copy of each of those files in the
+   backup folder, then replaces it with the synced version, even if you edited it here.
+4. If you want an edit back, copy it from the backup folder. The pull prints where that is.
 
-   ```bash
-   cd ~/my-project
-   mkdir -p ~/before-pull/my-project
-   mv .planning CLAUDE.md ~/before-pull/my-project/
-   ```
+[Files that are only on this machine stay, and private files are not replaced because of the
+flag](/claude-nomad/commands/#take-the-synced-versions). If a file was deleted from the sync repo and you
+still have it after the pull, the pull names it: delete it here too, or your next push sends it again.
 
-3. Run `nomad pull`, not `nomad sync`.
-4. Copy back what only this machine had, such as private files or an edit you want to keep.
+If you already ran a plain `nomad pull`, nothing is lost. It kept your files and said that they may
+simply be old. Follow the steps above before you push.
 
 ## How nomad decides
 
 | Question | How nomad decides | Good to know |
 | -------- | ----------------- | ------------ |
-| Who changed the file? | It remembers the version this machine last had in sync. | Without that record, as after a new install, push can [send an old copy](/claude-nomad/faq/#i-have-local-changes-to-push-and-remote-changes-to-pull-what-order-do-i-run-them-in). It names the newer file it replaced. |
+| Who changed the file? | It remembers the version this machine last had in sync. | Without that record, as after a new install, push can [send an old copy](/claude-nomad/faq/#i-have-local-changes-to-push-and-remote-changes-to-pull-what-order-do-i-run-them-in). It names the newer file it replaced. A pull before that says so, and how to [take the synced versions](#coming-back-to-a-machine-after-a-long-time). |
 | Is a missing file really deleted? | Push deletes a file only if nomad has a record that this machine had it at its last sync. | Without that record, as after a new install, or if [nothing is left in the folder](/claude-nomad/commands/#when-nothing-is-left-in-a-folder), the file stays in the sync repo. |
 | Was it meant to be shared? | A file that a `.gitignore` hides stays on this machine, also when another machine removes that rule, or when the `.gitignore` in a skill, a project's `.claude` or a memory folder is missing here. Files named like a credential, such as `.env`, are never sent. | See [private files](/claude-nomad/commands/#private-files-in-shared-folders) for the exceptions and how to share one. |
 | Is a secret really gone? | Push scans what it sends, and sends nothing if the scan finds a secret. | The scan can miss a secret, and one that was sent before stays in the Git history. [Replace every real secret](/claude-nomad/recovery/) with a new one at its provider. |

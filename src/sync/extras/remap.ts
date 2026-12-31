@@ -23,9 +23,11 @@ import {
 import { isTemporary } from './collision.ts';
 import { listDivergingModified } from './diff.ts';
 import { propagatePlanningDeletes } from './planning-deletes.ts';
-import { keptPlanning, privatePlanning } from './planning-private.ts';
+import { finderOf, keptPlanning, privatePlanning } from './planning-private.ts';
 import { attempt, isKnown, pairsOf, replacedExtras, wereSynced } from './replaced.ts';
 import { assertNotLost, leadsTo, replaceWhole, strayRootCopies } from './root-file.ts';
+import { takeable, type Taking } from './take.ts';
+import { reportLeft, reportTaken } from './take-report.ts';
 import {
   applyUntouched,
   coming,
@@ -56,6 +58,7 @@ import {
 } from '../synced-roots.ts';
 import { keepPrivate } from '../synced-private.ts';
 import { readForPull, readSynced, type SyncedState } from '../synced-state.ts';
+import { pullAgain } from '../synced-report.ts';
 import { cutFiles, startPlanning } from '../synced-unfinished.ts';
 import { namingUnsent } from '../synced-unsent.ts';
 
@@ -291,7 +294,7 @@ function forgetOutdated(
     return true;
   }
   warn(
-    `did not copy synced changes into ${escapeUnsafe(join(target.localRoot, target.dirname))}: ${escapeUnsafe(recordProblem())}. Check the free disk space and the permissions, then run \`nomad pull\` again`,
+    `did not copy synced changes into ${escapeUnsafe(join(target.localRoot, target.dirname))}: ${escapeUnsafe(recordProblem())}. Check the free disk space and the permissions, then run ${pullAgain(synced)} again`,
   );
   return false;
 }
@@ -319,15 +322,24 @@ function keepsUnsent(synced: SyncedState, repoFile: string, file: string): boole
     ? ['link', 'Otherwise your next push replaces the link with this file']
     : ['folder', '`nomad push` stops until you do'];
   warn(
-    `kept ${escapeUnsafe(file)}: it has changes that were never synced, and the synced version is now a ${kind}. To take that version, move your file aside and run \`nomad pull\` again. ${next}`,
+    `kept ${escapeUnsafe(file)}: it has changes that were never synced, and the synced version is now a ${kind}. To take that version, move your file aside and run ${pullAgain(synced)} again. ${next}`,
   );
   return true;
+}
+
+/** Paths in `src` whose place in `dst` is private, in whatever spelling the disk has. */
+function stayingIn(src: string, dst: string, { stay }: Taking): string[] {
+  if (stay.size === 0) return [];
+  const isPrivate = finderOf(stay);
+  const paths = new Set(listFiles(src).flatMap((rel) => [rel, ...parentsOf(rel)]));
+  return [...paths].filter((rel) => isPrivate(join(dst, rel)));
 }
 
 /**
  * Copy one project's `.planning` here, after its backup. Returns `false` when it copies nothing.
  *
  * @param updates - Files nobody edited here, which take the synced version.
+ * @param taking - What `--take-synced` does here.
  */
 function pullPlanning(
   src: string,
@@ -335,6 +347,7 @@ function pullPlanning(
   target: ExtrasTarget,
   synced: SyncedState,
   updates: Untouched[],
+  taking: Taking,
   ts: string,
 ): boolean {
   const planning = planningRoot(target.logical, target.localRoot);
@@ -349,18 +362,23 @@ function pullPlanning(
   if (diverged === null) {
     // Without the comparison any local file may be an edit: copy nothing.
     warn(
-      `did not copy synced changes into ${escapeUnsafe(dst)}: could not compare it with your copy. Run nomad pull again; if this repeats, check that git works`,
+      `did not copy synced changes into ${escapeUnsafe(dst)}: could not compare it with your copy. Run ${pullAgain(synced)} again; if this repeats, check that git works`,
     );
     return false;
   }
   const isKept = (repoFile: string, file: string): boolean => keepsUnsent(synced, repoFile, file);
   // What an earlier pull cut off is no edit. `updates` have their own step.
   const cut = cutFiles(planning, synced);
-  const own = new Set(updates.map(({ rel }) => rel));
-  const kept = new Set(diverged.filter((rel) => !cut.has(rel) || own.has(rel)));
+  const [folders, files] = [true, false].map((is) => taking.files.filter((p) => isGone(p) === is));
+  const own = [...updates, ...files].map(({ rel }) => rel);
+  const stay = new Set([...files.map(({ rel }) => rel), ...stayingIn(src, dst, taking)]);
+  const kept = new Set([...diverged.filter((rel) => !cut.has(rel)), ...own, ...stay]);
   if (!forgetOutdated(synced, target, kept)) return false;
-  copyExtrasOverlaySkipDiverged(src, dst, extrasDenySet(target.dirname), kept, isKept);
+  // First, as a folder comes in their place.
+  applyUntouched(synced, target, folders, ts, reportTaken);
+  copyExtrasOverlaySkipDiverged(src, dst, extrasDenySet(target.dirname), kept, isKept, stay);
   applyUntouched(synced, target, updates, ts);
+  applyUntouched(synced, target, files, ts, reportTaken);
   synced.steps.set(folderKey(planning), 'done');
   return true;
 }
@@ -372,11 +390,13 @@ function pullRootFile(
   target: ExtrasTarget,
   synced: SyncedState,
   updates: Untouched[],
+  taking: Taking,
   ts: string,
 ): boolean {
   applyUntouched(synced, target, updates, ts);
+  applyUntouched(synced, target, taking.files, ts, reportTaken);
   // Not once more: an edit saved in between would be in no backup.
-  if (updates.length > 0) return true;
+  if (updates.length + taking.files.length > 0) return true;
   if (!lexists(dst) && !forgetOutdated(synced, target, new Set())) return false;
   copyExtrasFileSkipDiverged(src, dst);
   return true;
@@ -464,6 +484,9 @@ export function remapExtrasPull(
       const isRootFile = dirname !== '.claude' && dirname !== '.planning';
       if (isRootFile && !dryRun) attempt(() => rmSync(`${dst}${TMP_SUFFIX}`), undefined);
       const untouched = dryRun ? [] : pullable(synced, untouchedFiles(synced, target));
+      // Before the first change, which can be to a `.gitignore`.
+      const taking = takeable(synced, target, untouched);
+      for (const path of taking.stay) named.add(path);
       // First, as the sync repo can have a folder in a file's place, or the other way round.
       const stay = applyUntouched(synced, target, untouched.filter(isGone), ts);
       for (const path of stay) named.add(path);
@@ -486,8 +509,10 @@ export function remapExtrasPull(
         recordApplied(root, synced, () => namingUnsent(root, synced, ts, copy));
         return true;
       }
-      if (dirname === '.planning') return pullPlanning(src, dst, target, synced, updates, ts);
-      return pullRootFile(src, dst, target, synced, updates, ts);
+      if (dirname === '.planning') {
+        return pullPlanning(src, dst, target, synced, updates, taking, ts);
+      }
+      return pullRootFile(src, dst, target, synced, updates, taking, ts);
     },
   );
 
@@ -500,6 +525,7 @@ export function remapExtrasPull(
   if (!dryRun && prePostHeads !== undefined) {
     propagatePlanningDeletes(v, ts, prePostHeads, repo, named);
   }
+  if (!dryRun) reportLeft(v, synced, named);
 
   return { unmapped, skipped, pulled: done, wouldPull: would };
 }

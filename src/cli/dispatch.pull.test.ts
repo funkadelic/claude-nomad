@@ -12,19 +12,35 @@ describe('parsePullArgs - boolean flags', () => {
   it('no flags parses to all defaults', async () => {
     const { parsePullArgs } = await import('./dispatch.pull.ts');
     const result = parsePullArgs(['node', 'nomad', 'pull']);
-    expect(result).toEqual({ dryRun: false, forceRemote: false });
+    expect(result).toEqual({ dryRun: false, forceRemote: false, takeSynced: false });
   });
 
   it('--dry-run parses to dryRun=true', async () => {
     const { parsePullArgs } = await import('./dispatch.pull.ts');
     const result = parsePullArgs(['node', 'nomad', 'pull', '--dry-run']);
-    expect(result).toEqual({ dryRun: true, forceRemote: false });
+    expect(result).toEqual({ dryRun: true, forceRemote: false, takeSynced: false });
   });
 
   it('--force-remote parses to forceRemote=true', async () => {
     const { parsePullArgs } = await import('./dispatch.pull.ts');
     const result = parsePullArgs(['node', 'nomad', 'pull', '--force-remote']);
-    expect(result).toEqual({ dryRun: false, forceRemote: true });
+    expect(result).toEqual({ dryRun: false, forceRemote: true, takeSynced: false });
+  });
+
+  it.each(['--dry-run', '--force-remote'])('--take-synced goes with %s', async (other) => {
+    const { parsePullArgs } = await import('./dispatch.pull.ts');
+    const args = {
+      dryRun: other === '--dry-run',
+      forceRemote: other === '--force-remote',
+      takeSynced: true,
+    };
+    expect(parsePullArgs(['node', 'nomad', 'pull', '--take-synced', other])).toEqual(args);
+    expect(parsePullArgs(['node', 'nomad', 'pull', other, '--take-synced'])).toEqual(args);
+  });
+
+  it('duplicate --take-synced returns null', async () => {
+    const { parsePullArgs } = await import('./dispatch.pull.ts');
+    expect(parsePullArgs(['node', 'nomad', 'pull', '--take-synced', '--take-synced'])).toBeNull();
   });
 
   it('--dry-run --force-remote returns null (contradiction)', async () => {

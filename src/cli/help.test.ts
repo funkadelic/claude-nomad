@@ -23,6 +23,11 @@ describe('DEFAULT_HELP version header', () => {
     expect(DEFAULT_HELP).toContain('--force-remote');
   });
 
+  it('--take-synced row says that edited files are replaced after a copy', () => {
+    const row = DEFAULT_HELP.slice(DEFAULT_HELP.indexOf('--take-synced')).slice(0, 500);
+    expect(row).toMatch(/also ones you edited, after saving a copy/);
+  });
+
   it('--force-remote row describes wedge recovery', () => {
     expect(DEFAULT_HELP).toMatch(/--force-remote.*[Rr]ecover/);
   });

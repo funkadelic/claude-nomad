@@ -355,7 +355,7 @@ this machine last had in sync. For `.planning/` files and a root `CLAUDE.md`, th
 your edit from an old copy you never touched: a pull replaces the old copy with the newer version, a
 push leaves the newer version alone, and both tell you. Without a record of a file, as on the first
 run after an install or upgrade, nomad keeps your copy, and `nomad sync` and `nomad push` send it
-over the newer one and name the file. What the other machines do depends on that copy:
+over the newer one and name the file. A plain `nomad pull` says that the file may simply be old. What the other machines do depends on that copy:
 
 - If it is exactly an earlier synced version, a machine that has the newer version keeps it and sends
   it again on its next push. Both can take turns until someone edits the file.
@@ -365,11 +365,15 @@ over the newer one and name the file. What the other machines do depends on that
 The first push can also send older copies of `.claude` files. If you expect an update from another
 machine on a first run:
 
-1. Run `nomad pull` on its own. It backs up your copy and warns about each file that differs.
-2. For a file you did not edit, copy the new version from `~/claude-nomad/shared/extras/<logical>/`
-   into your project. To see what changed, run
-   `git -C ~/claude-nomad log -p -- shared/extras/<logical>/`.
-3. Run `nomad push`.
+1. Run `nomad pull --take-synced --dry-run`. It names the `.planning/` files and root `CLAUDE.md` files
+   that differ from the synced ones.
+2. Run `nomad pull --take-synced`. It replaces those files with the synced versions, even ones you
+   edited, and saves your copies in the backup folder first. A `.claude` file that differs is replaced
+   too, as in every pull. [Files that are only here stay, and private
+   files are not replaced because of the flag](/claude-nomad/commands/#take-the-synced-versions).
+   Delete the files it names as no longer in the sync repo, unless you want to send them again.
+3. If you want an edit back, copy it from the backup folder into your project.
+4. Run `nomad push`.
 
 To get an older copy back, look in the backup folder. A project's extras are under `extras/`, in a
 folder named after its path with dashes instead of slashes. Use Git Bash on native Windows:
