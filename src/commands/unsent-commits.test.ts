@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -8,6 +8,7 @@ import { g, gitOut } from '../test-support/git.ts';
 import { applyFiles, makeSyncedWorld, type SyncedWorld } from '../test-support/synced.ts';
 
 import type { PushState } from './push/sections.ts';
+import type { TakenBack } from './unsent-commits.ts';
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
@@ -24,9 +25,15 @@ const commit = (path: string, subject: string): void => {
   g(['add', '-A'], w.repo);
   g(['commit', '-q', '-m', subject], w.repo);
 };
-const run = async (dryRun = false): Promise<string | undefined> => {
+const run = async (dryRun = false): Promise<TakenBack | undefined> => {
   const { takeBackUnsent } = await import('./unsent-commits.ts');
   return takeBackUnsent(w.repo, (path) => path === PRIVATE, dryRun);
+};
+/** What a dry run says about the files, once `taken` are out. */
+const named = async (back: TakenBack | undefined, taken: string[] = []): Promise<string[]> => {
+  logged.length = 0;
+  (await import('./unsent-commits.ts')).reportTakenBack(w.repo, back, new Set(taken));
+  return logged;
 };
 const unsent = (): string => gitOut(['log', '--format=%s', '@{u}..HEAD'], w.repo);
 
@@ -114,9 +121,17 @@ program = ${JSON.stringify(signer)}
     commit('shared/a.md', OWN);
     commit('shared/b.md', OWN);
     const upstream = gitOut(['rev-parse', '@{u}'], w.repo);
-    expect(await run(true)).toBe(upstream);
-    expect(logged).toHaveLength(1);
-    expect(logged[0]).toMatch(/would send .* to 2 files: shared\/a\.md, shared\/b\.md$/);
+    const back = await run(true);
+    expect(back?.base).toBe(upstream);
+    // Changed by hand since, so not a change of these commits.
+    applyFiles(w.repo, { 'path-map.json': '{ "projects": {} }' });
+    expect(await named(back)).toEqual([
+      expect.stringMatching(/would send .* to 2 files: shared\/a\.md, shared\/b\.md$/),
+    ]);
+    expect(await named(back, ['shared/a.md'])).toEqual([
+      expect.stringMatching(/ to 1 file: shared\/b\.md$/),
+    ]);
+    g(['checkout', '-q', '--', 'path-map.json'], w.repo);
     expect(unsent().split('\n')).toEqual([OWN, OWN]);
     expect(await run()).toBeUndefined();
     expect(unsent()).toBe('');
@@ -124,12 +139,10 @@ program = ${JSON.stringify(signer)}
       'shared/a.md',
       'shared/b.md',
     ]);
-    expect(logged).toHaveLength(1);
-    expect(await run(true)).toBeUndefined();
+    expect(await named(await run(true))).toEqual([]);
     commit('shared/a.md', OWN);
     for (const name of ['a.md', 'b.md']) rmSync(join(w.repo, 'shared', name));
-    expect(await run(true)).toBe(upstream);
-    expect(logged).toHaveLength(1);
+    expect(await named(await run(true))).toEqual([]);
   });
 
   it('stay when there is no upstream branch', async () => {
@@ -148,6 +161,63 @@ program = ${JSON.stringify(signer)}
     const { takenBackStatus } = await import('./unsent-commits.ts');
     expect(takenBackStatus(w.repo, '@{u}')).toBe('A  shared/a.md\0');
     expect(takenBackStatus(w.repo, undefined)).toBe('');
+  });
+
+  it('do not leave their files staged as if the user had done so', async () => {
+    commit('shared/a.md', OWN);
+    await run();
+    const { saveByHand } = await import('./save-staged.ts');
+    expect(saveByHand(w.repo, ['shared/a.md'], new Set())).toEqual([]);
+  });
+
+  it('are partly undone when files are as before here again, or gone', async () => {
+    const [skill, memory] = ['shared/skills/s', 'shared/projects/p/memory'];
+    const skills = join(w.home, '.claude', 'skills', 's');
+    const { encodePath } = await import('../core/utils.json.ts');
+    const session = join(w.home, '.claude', 'projects', encodePath(w.proj), 'memory');
+    const [same, other, fresh] = ['same.md', 'other.md', 'new.md'];
+    applyFiles(w.repo, { [`${skill}/${same}`]: '1\n', [`${skill}/${other}`]: '1\n' });
+    w.commit();
+    g(['push', '-q'], w.repo);
+    applyFiles(w.repo, {
+      [`${skill}/${same}`]: '2\n',
+      [`${skill}/${other}`]: '2\n',
+      [`${skill}/${fresh}`]: '2\n',
+      [`${memory}/${fresh}`]: '2\n',
+    });
+    commit('shared/skills/gsd-x/SKILL.md', OWN);
+    applyFiles(skills, { [same]: '1\n', [other]: '3\n' });
+    applyFiles(join(w.home, '.claude', 'skills', 'gsd-x'), { 'SKILL.md': 'x\n' });
+    applyFiles(session, { 'n.md': '1\n' });
+    const undone = async (): Promise<string[]> => [...(await run(true))!.undone].sort();
+    const gone = ['shared/skills/gsd-x/SKILL.md', `${skill}/${fresh}`];
+    expect(await undone()).toEqual([...gone, `${skill}/${same}`]);
+    // What git cannot read here is not taken for undone.
+    rmSync(join(skills, same));
+    mkdirSync(join(skills, same));
+    expect(await undone()).toEqual(gone);
+  });
+
+  it('are named before a pull that no push follows, once each time they wait', async () => {
+    const warnBeforePull = async (opts: {
+      isAlone?: boolean;
+      dryRun?: boolean;
+    }): Promise<string> => {
+      said.length = 0;
+      (await import('./unsent-commits.ts')).warnBeforePull(w.repo, opts);
+      return said.join('\n');
+    };
+    expect(await warnBeforePull({ isAlone: true })).toBe('');
+    commit('shared/a.md', OWN);
+    expect(await warnBeforePull({})).toBe('');
+    expect(await warnBeforePull({ isAlone: true })).toMatch(
+      /an earlier push did not go out: shared\/a\.md\. This pull can put/,
+    );
+    expect(await warnBeforePull({ isAlone: true, dryRun: true })).toContain('This pull could put');
+    commit('shared/b.md', 'by hand');
+    expect(await warnBeforePull({ isAlone: true })).toBe('');
+    g(['branch', '-q', '--unset-upstream'], w.repo);
+    expect(await warnBeforePull({ isAlone: true })).toBe('');
   });
 
   it('are in the list of a dry run, without the files it would take out', async () => {
@@ -199,6 +269,20 @@ program = ${JSON.stringify(signer)}
       expect(unsent()).toBe(left);
     });
 
+    it('are taken back as far as it does not have them', async () => {
+      useFork();
+      commit('shared/a.md', OWN);
+      g(['push', '-q'], w.repo);
+      commit('shared/b.md', OWN);
+      await run();
+      expect(unsent()).toBe(OWN);
+      expect(gitOut(['diff', '--cached', '--name-only'], w.repo)).toBe('shared/b.md');
+      const { ownWaiting, warnBeforePull } = await import('./unsent-commits.ts');
+      expect(ownWaiting(w.repo)).toBeUndefined();
+      warnBeforePull(w.repo, { isAlone: true });
+      expect(said).toEqual([]);
+    });
+
     it('are taken back when it does not have them', async () => {
       useFork();
       commit('shared/a.md', OWN);
@@ -229,11 +313,14 @@ program = ${JSON.stringify(signer)}
 
   it('are taken back without undoing what another machine sent meanwhile', async () => {
     commit('shared/a.md', OWN);
+    // Before nomad looks, and again while it does.
+    w.upstream({ 'shared/theirs.md': 'x\n' });
+    g(['fetch', '-q'], w.repo);
     vi.doMock('./push/push-target.ts', () => ({
-      isMissingWhereItPushes: () => {
-        w.upstream({ 'shared/theirs.md': 'x\n' });
+      lastArrived: (_repo: string, _upstream: string, sent: string) => {
+        w.upstream({ 'shared/theirs-2.md': 'x\n' });
         g(['fetch', '-q'], w.repo);
-        return true;
+        return sent;
       },
     }));
     vi.resetModules();

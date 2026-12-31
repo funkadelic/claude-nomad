@@ -12,8 +12,8 @@ import {
   upstreamRef,
 } from '../../sync/synced-state.ts';
 
-/** A branch git pushes to, with the commit it has now. */
-type Target = { ref: string; commit: string };
+/** A branch git pushes to, with the commit it has now. None if the push would create it. */
+type Target = { ref: string; commit: string | undefined };
 
 /** Folders push compares with the upstream branch. On native Windows, also the shared names. */
 const compared = (): string[] =>
@@ -101,11 +101,11 @@ function pushTargets(
       return undefined;
     }
   }
-  // `<flag>\t<from>:<to>\t<old>..<new>`. New and refused branches have other flags.
-  const line = /^[ +=]\t(\S+):refs\/heads\/(\S+)\t(?:([0-9a-f]{40,})\.\.)?/gm;
+  // `<flag>\t<from>:<to>\t<old>..<new>`. A refused branch has another flag.
+  const line = /^([ +=*])\t(\S+):refs\/heads\/(\S+)\t(?:([0-9a-f]{40,})\.\.)?/gm;
   return [...out.matchAll(line)]
-    .filter(([, from]) => from === 'HEAD' || from === `refs/heads/${branch}`)
-    .map(([, , ref, old]) => ({ ref, commit: old ?? 'HEAD' }));
+    .filter(([, , from]) => from === 'HEAD' || from === `refs/heads/${branch}`)
+    .map(([, flag, , ref, old]) => ({ ref, commit: flag === '*' ? undefined : (old ?? 'HEAD') }));
 }
 
 /** Stop when a place that git pushes to did not answer, so nobody can tell whether it has `what`. */
@@ -118,29 +118,46 @@ const dieForSilence = (repo: string, what: string): never =>
 const countAddresses = (repo: string, to: string | undefined): number =>
   to === undefined ? 1 : pushAddresses(repo, to).length;
 
+/** Whether `commit` is `of` or comes before it. Not when this repo does not know it. */
+const isBefore = (repo: string, commit: string, of: string): boolean =>
+  gitProbe(['merge-base', '--is-ancestor', commit, of], repo) !== null;
+
 /**
- * Whether no place a `git push` goes to has a commit after `sent`. Another branch or address than the
- * one that is pulled can have them all, and would then refuse other commits in place of those. Stops
- * when one does not answer.
+ * The commit after which nothing arrived where git pushes: `sent`, unless that is another branch or
+ * address than the one that is pulled, which can have later ones. None if it has them all or refuses
+ * them, or if several places have different ones. Stops when one does not answer.
  *
  * @param upstream - What `upstreamRef` returned.
  * @param sent - The last commit here that the upstream branch has.
  */
-export function isMissingWhereItPushes(repo: string, upstream: string, sent: string): boolean {
+export function lastArrived(repo: string, upstream: string, sent: string): string | undefined {
   const { branch, to, isHome } = readPlace(repo, upstream);
-  if (isHome) return true;
+  if (isHome) return sent;
   const targets = pushTargets(repo, branch, countAddresses(repo, to));
   if (targets === undefined) {
     return dieForSilence(repo, 'the commits that the branch it pulls from does not have');
   }
-  const isBefore = ({ commit }: Target): boolean =>
-    gitProbe(['merge-base', '--is-ancestor', commit, sent], repo) !== null;
-  return targets.length > 0 && targets.every(isBefore);
+  const found = targets.map(({ commit = sent }) => (isBefore(repo, commit, sent) ? sent : commit));
+  const [last, ...others] = new Set(found);
+  const isPart = others.length === 0 && last !== undefined && last !== 'HEAD';
+  return isPart && isBefore(repo, last, 'HEAD') ? last : undefined;
+}
+
+/** Whether git pushes to another place than it pulls from, and that has every commit from here. */
+export function hasArrivedElsewhere(repo: string): boolean {
+  const upstream = upstreamRef(repo);
+  if (upstream === undefined) return false;
+  const { branch, to, isHome } = readPlace(repo, upstream);
+  if (isHome) return false;
+  const quiet = { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: '' };
+  const targets = pushTargets(repo, branch, countAddresses(repo, to), quiet) ?? [];
+  return targets.length > 0 && targets.every(({ commit }) => commit === 'HEAD');
 }
 
 /** Whether the target has files from elsewhere. A commit this repo does not know is from elsewhere. */
 const isFromElsewhere = (repo: string, { commit }: Target): boolean =>
-  gitProbe(['cat-file', '-e', `${commit}^{commit}`], repo) === null || hasOthers(repo, commit);
+  commit !== undefined &&
+  (gitProbe(['cat-file', '-e', `${commit}^{commit}`], repo) === null || hasOthers(repo, commit));
 
 const WHY =
   'has files that no nomad push from this machine sent. nomad does not compare with those, so it could delete or undo them';

@@ -102,7 +102,7 @@ function privateStaged(repo: string, rulesAt: RulesAt, base?: string): Map<strin
 }
 
 /** Whether a file or link is at a repo path, and no link in a folder above it. */
-function isOnDisk(repo: string, path: string): boolean {
+export function isOnDisk(repo: string, path: string): boolean {
   const abs = join(repo, path);
   const isClear = obstruction(join(repo, 'shared'), abs) === undefined;
   return isClear && lstatSync(abs, { throwIfNoEntry: false }) !== undefined;

@@ -26,6 +26,7 @@ import { heldPlanning, readList } from '../held-files.ts';
 import { releaseOwn } from '../held-own.ts';
 import { dropOldTemps } from '../old-temps.ts';
 import { dropPrivateStaged } from '../private-staged.ts';
+import { warnBeforePull } from '../unsent-commits.ts';
 import { checkAtStart, finishPull, rebaseHolding } from '../held-rebase.ts';
 import { isSystemError } from '../push/copy-step.ts';
 import { pullWithCollisionRunbook } from './collision.ts';
@@ -206,6 +207,9 @@ export type PullCoreResult =
 /** The flags of `nomad pull`. */
 type PullOpts = { dryRun?: boolean; forceRemote?: boolean; takeSynced?: boolean };
 
+/** `isAlone`: whether no push follows in the same run, as in a sync. */
+type PullCoreOpts = PullOpts & { compose?: boolean; isAlone?: boolean };
+
 /**
  * Lock-free core of `nomad pull`: takes a backup timestamp, runs
  * `git pull --rebase --autostash` in `REPO_HOME`, re-probes for a
@@ -283,9 +287,10 @@ type PullOpts = { dryRun?: boolean; forceRemote?: boolean; takeSynced?: boolean 
  * @param opts.forceRemote - Wedge recovery mode; see above.
  * @param opts.compose - Composing-caller header suppression; see above.
  * @param opts.takeSynced - See above.
+ * @param opts.isAlone - Whether to warn about a push that did not go out; `nomad sync` sends it itself.
  * @returns A `PullCoreResult` tagged `dry` or `wet` (see `PullCoreResult`).
  */
-export function runPullCore(opts: PullOpts & { compose?: boolean } = {}): PullCoreResult {
+export function runPullCore(opts: PullCoreOpts = {}): PullCoreResult {
   const backup = backupBase();
   // Collision-resistant ts: nowTimestamp() is second-resolution, so two
   // pulls in the same wall-clock second would share `ts` and the second's
@@ -332,7 +337,7 @@ function readAfterRebase(repo: string, opts: PullOpts, ts: string): SyncedState 
  */
 function runPullWithBackupTs(
   ts: string,
-  opts: PullOpts & { compose?: boolean },
+  opts: PullCoreOpts,
   atEnd: { own: LocalFile[] },
 ): PullCoreResult {
   const dryRun = opts.dryRun === true;
@@ -443,6 +448,8 @@ function runPullWithBackupTs(
   dropLeftCopies(repo, [...left, ...heldPlanning(repo, dryRun)], ts);
   dropOldTemps(repo, ts, { dryRun });
   dropPrivateStaged(repo, ts, dryRun);
+  // After the rebase, as only that tells whether a push whose answer was lost arrived.
+  warnBeforePull(repo, opts);
   // Read path-map.json for sharedDirs/symlink threading. Falls back to a
   // no-sharedDirs map when the file is absent (fresh-clone before init).
   // A parse failure dies fatally, which propagates to the caller's
@@ -578,7 +585,7 @@ export function cmdPull(opts: PullOpts = {}): void {
   const handle = acquireLock('pull');
   if (handle === null) process.exit(EXIT.SUCCESS);
   try {
-    const result = runPullCore(opts);
+    const result = runPullCore({ ...opts, isAlone: true });
     if (result.tag === 'wet') renderTree(result.sections);
     // Scoped to ~/.claude/ rather than a blanket "no mutation": the dry path
     // has already rebased REPO_HOME by this point (that is what makes the

@@ -13,6 +13,7 @@ import { checkAtStart, rebaseHolding } from '../held-rebase.ts';
 import { assertPushPrivate } from './privacy-gate.ts';
 import { loadSelectionForPush } from './selection.ts';
 import { enforceAllowList } from './allowlist.ts';
+import { dropUndeclared } from './undeclared.ts';
 import { buildNoScanSections, type PushState, renderNoScanTree } from './sections.ts';
 import { reportSettingsAheadDrift, stripGsdHooksFromBase } from './settings.ts';
 import { guardGitlinks, guardResolutionModeConflicts } from './guards.ts';
@@ -24,9 +25,10 @@ import { forgetMissingSessions } from '../../sync/forget-missing.ts';
 import { remapExtrasPush } from '../../sync/extras/extras.ts';
 import { syncSharedLinksPush } from '../../sync/links.mirror.ts';
 import { syncSkillsPush } from '../../sync/skills-sync.ts';
+import { unsentCommits } from '../../sync/synced-history.ts';
 import { reportPush } from '../../sync/synced-report.ts';
 import { assertTracked, readSynced } from '../../sync/synced-state.ts';
-import { assertPushTarget } from './push-target.ts';
+import { assertPushTarget, hasArrivedElsewhere } from './push-target.ts';
 import { dropHiddenCopies, dropLeftCopies } from '../../sync/synced-clean.ts';
 import { recordSynced } from '../../sync/synced-record.ts';
 import { assertNotWedged, probeGitleaks, rebaseBeforePush } from './checks.ts';
@@ -34,7 +36,7 @@ import { dropOldTemps } from '../old-temps.ts';
 import { dropPrivateFirst, dropPrivateLast } from '../private-staged.ts';
 import { reportUnsent } from '../private-unsent.ts';
 import { savingStaged } from '../save-replaced.ts';
-import { takeBackUnsent, takenBackStatus } from '../unsent-commits.ts';
+import { reportTakenBack, takeBackUnsent, takenBackStatus } from '../unsent-commits.ts';
 import { remapPush } from '../../sync/remap.ts';
 import { shQuotePrintable } from '../../sync/resume.ts';
 import { withSpinner } from '../../render/spinner.ts';
@@ -104,11 +106,12 @@ function aheadOfUpstream(repo: string): boolean {
 }
 
 /**
- * Whether there are commits that this push leaves (`takeBackUnsent`), as {@link aheadOfUpstream}.
+ * Whether there are commits that this push leaves (`takeBackUnsent`), as {@link aheadOfUpstream}. Not
+ * when git pushes to a fork that has them all.
  * Throws when one has a secret: nomad then says to send them with git, which scans nothing.
  */
 function isUnsentClean(repo: string): boolean {
-  if (!aheadOfUpstream(repo)) return false;
+  if (!aheadOfUpstream(repo) || hasArrivedElsewhere(repo)) return false;
   const reason = unsentLeak(repo);
   if (reason !== null) throw leakBlockedFatal(reason);
   return true;
@@ -116,12 +119,17 @@ function isUnsentClean(repo: string): boolean {
 
 /**
  * Warn a standalone push that found nothing new but sits on commits that were made by hand, or that
- * only another place it pushes to can have. Not sent here.
+ * another place it pushes to refuses. Not sent here.
  * @param repo - Resolved repo root path for the ahead-of-upstream probe.
  */
 function warnIfUnsent(repo: string): void {
   if (!isUnsentClean(repo)) return;
   const git = `git -C ${shQuotePrintable(repo)}`;
+  if (unsentCommits(repo).isOwn) {
+    return warn(
+      `the sync repo has commits of nomad that did not go out, as git pushes to another place than it pulls from and that place does not take them. Run \`${git} push --dry-run\` to see why. Once git pushes to where it pulls from, \`nomad push\` sends them`,
+    );
+  }
   warn(
     `the sync repo has commits that its remote branch does not have, and this push did not send them, as you may have made one by hand. Review them with \`${git} log "@{u}.."\`, then send them with \`${git} push\` and run \`nomad push\` again so nomad records what was sent`,
   );
@@ -222,7 +230,8 @@ function toPushCoreResult(
  *      gitlink walk so produced paths reach both the walk and the allow-list).
  *      After the skills and shared files, `dropPrivateLast` does the same as
  *      `dropPrivateFirst` by the rules that are in the sync repo folder now
- *      In between, `takeBackUnsent` undoes the commits an earlier push could not send, files kept
+ *      In between, `takeBackUnsent` undoes the commits an earlier push could not send, files kept.
+ *      `dropUndeclared` then takes out the files whose project or folder left path-map.json
  *   5. `findGitlinks` walk of `shared/` (refuse to push nested .git entries)
  *   6. allow-list enforcement on the resulting `git status` (runtime
  *      `shared/extras/<logical>/` prefix per declared logical added)
@@ -465,10 +474,12 @@ async function pushSteps(
     // Last, as these copies follow what the steps above left in shared/.
     updateHomeCopies(map, synced, ts);
   });
-  const base = takeBackUnsent(repo, isTemp, dryRun);
+  const back = takeBackUnsent(repo, isTemp, dryRun);
+  const base = back?.base;
   const would = { ...remap, selection };
   const last = dropPrivateLast(repo, ts, { ...opts, base }, first, would);
   const unsent = reportUnsent(repo, would, opts);
+  const undeclared = dropUndeclared(repo, map, ts, { dryRun, base }, last);
   const st: PushState = { dryRun, remap, extras, globalConfig: [] };
   guardGitlinks(repo);
   // Untrimmed: `sh` would .trim() the leading status-space and shift parsePorcelainZ's offsets.
@@ -480,6 +491,12 @@ async function pushSteps(
   // lets the existing allow-list accept them while keeping the gate order.
   const found = readPushStatus(repo);
   const status = takenBackStatus(repo, base) + found.status;
+  const taken = new Set(
+    [last, unsent.paths, undeclared, found.paths, back?.undone ?? []].flatMap((paths) => [
+      ...paths,
+    ]),
+  );
+  reportTakenBack(repo, back, taken);
   settleHeld(repo, found, [...atEnd.own, ...unsent.files, ...synced.freed], newManifest, dryRun);
   // REAL-PUSH-ONLY early return: a dry-run copies nothing into shared/, so an
   // empty status is the normal headline case (clean repo, new mapped
@@ -501,7 +518,7 @@ async function pushSteps(
       synced,
       withheld: remap.withheld,
       linked: remap.linked,
-      taken: new Set([...last, ...unsent.paths]),
+      taken,
       base,
     });
   // A dry-run with no map cannot enforce nor scan: render the no-scan tree and
@@ -515,7 +532,7 @@ async function pushSteps(
   }
   // Classify only a non-empty status; an empty status (dry-run on a clean
   // repo) has nothing to gate.
-  if (status) enforceAllowList(status, map, dryRun);
+  if (status) enforceAllowList(status, map, dryRun, taken);
   // dryRun skips git add / commit / push: run the read-only leak preview,
   // which prints any recovery below the rendered tree. The manifest is never
   // written on a dry-run.

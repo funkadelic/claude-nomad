@@ -157,8 +157,8 @@ export function unsentLeak(repo: string, isOwn = false): string | null {
 }
 
 /**
- * As {@link unsentLeak}, for a preview. The real push takes its own commits back when they have a
- * secret (`takeBackUnsent`), and then scans their files.
+ * As {@link unsentLeak}, for a preview. The real push takes its own commits back (`takeBackUnsent`),
+ * and then scans their files.
  */
 export const previewUnsentLeak = (repo: string): string | null =>
   unsentLeak(repo, upstreamRef(repo) !== undefined && unsentCommits(repo).isOwn);

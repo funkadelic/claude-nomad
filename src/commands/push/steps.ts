@@ -106,7 +106,7 @@ function commitAndSend(repo: string, isRedacted: boolean): void {
     } catch (err) {
       if (before !== undefined) takeBackCommit(repo, before, err);
       throw new NomadFatal(
-        `${errorText(err)}. See what git says above, then run \`nomad push\` again`,
+        `${errorText(err)}. See what git says above, fix the cause, then run \`nomad push\` again`,
       );
     }
   });

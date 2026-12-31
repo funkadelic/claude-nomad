@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 
@@ -18,6 +18,69 @@ import {
 // session must also unstage the sibling `shared/projects/<logical>/<id>/...`
 // tree keyed by the same id. The flat-jsonl match/unstage cases live in
 // unstage.test.ts; validation/idempotency/lock in drop-session.test.ts.
+
+describe('cmdDropSession, with a commit that was not sent', () => {
+  let env: Env;
+  const git = (...args: string[]): string =>
+    execFileSync('git', args, { cwd: env.repoUnderHome, encoding: 'utf8' }).trim();
+  const [FLAT, AGENT] = ['s1.jsonl', 's1/subagents/agent-1.jsonl'].map(
+    (name) => `shared/projects/foo/${name}`,
+  );
+  const inIndex = (): string[] => git('ls-files').split('\n').filter(Boolean);
+
+  /** Commit an old transcript that was sent, then a new one and a subagent file under `subject`. */
+  const commitBoth = (subject: string): void => {
+    stageSession(env, 'foo', 's1', '1\n');
+    git('commit', '-q', '-m', 'sent');
+    const origin = join(env.testHome, 'origin.git');
+    git('clone', '-q', '--bare', env.repoUnderHome, origin);
+    git('remote', 'add', 'origin', origin);
+    git('fetch', '-q', 'origin');
+    git('branch', '-q', '--set-upstream-to=origin/main');
+    stageSession(env, 'foo', 's1', '2\n');
+    stageSessionDir(env, 'foo', 's1', 'subagents/agent-1.jsonl', '2\n');
+    git('commit', '-q', '-m', subject);
+  };
+  const drop = async (): Promise<string> => {
+    env.logSpy.mockClear();
+    (await import('./drop-session.ts')).cmdDropSession('s1');
+    expect(errOutput(env)).toBe('');
+    return env.logSpy.mock.calls.flat().join('\n').replaceAll('\\', '/');
+  };
+  const onDisk = (): (string | undefined)[] =>
+    [FLAT, AGENT].map((path) => {
+      const file = join(env.repoUnderHome, path);
+      return existsSync(file) ? readFileSync(file, 'utf8') : undefined;
+    });
+
+  beforeEach(() => {
+    env = makeDropSessionEnv();
+  });
+
+  afterEach(() => {
+    teardownDropSessionEnv(env);
+  });
+
+  it('goes back to what was sent, and says the same when run again', async () => {
+    commitBoth('chore: sync from test-host');
+    for (const suffix of ['', ' (already absent from index)']) {
+      const said = await drop();
+      expect(said.split(`dropped ${FLAT}`)).toHaveLength(2);
+      expect(said).toContain(`dropped ${AGENT}${suffix}`);
+      expect(onDisk()).toEqual(['1\n', undefined]);
+      expect(inIndex()).toEqual([FLAT]);
+    }
+    rmSync(env.sharedProjects, { recursive: true });
+    expect(await drop()).toContain(`dropped ${FLAT}`);
+  });
+
+  it('leaves a commit alone that was made by hand', async () => {
+    commitBoth('by hand');
+    await drop();
+    expect(onDisk()).toEqual(['2\n', '2\n']);
+    expect(inIndex()).toEqual([FLAT, AGENT]);
+  });
+});
 
 describe('cmdDropSession (subagent directory cascade)', () => {
   let env: Env;

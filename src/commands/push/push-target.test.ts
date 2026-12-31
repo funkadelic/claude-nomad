@@ -390,20 +390,57 @@ describe('assertPushTarget, elsewhere', () => {
   });
 });
 
-describe('isMissingWhereItPushes', () => {
-  const isMissing = async (): Promise<boolean> => {
-    const { isMissingWhereItPushes } = await import('./push-target.ts');
+describe('lastArrived', () => {
+  const id = (ref: string): string => gitOut(['rev-parse', ref], w.repo);
+  const last = async (): Promise<string | undefined> => {
+    const { lastArrived } = await import('./push-target.ts');
     const upstream = gitOut(['rev-parse', '--symbolic-full-name', '@{u}'], w.repo);
-    return isMissingWhereItPushes(w.repo, upstream, gitOut(['rev-parse', '@{u}'], w.repo));
+    return lastArrived(w.repo, upstream, id('@{u}'));
   };
+  const hasAll = async (): Promise<boolean> =>
+    (await import('./push-target.ts')).hasArrivedElsewhere(w.repo);
 
   it('asks no remote when git can only push to the branch it pulls from', async () => {
     commit(OWN);
     rmSync(w.origin, { recursive: true });
-    expect(await isMissing()).toBe(true);
+    expect(await last()).toBe(id('@{u}'));
+    expect(await hasAll()).toBe(false);
+    g(['branch', '-q', '--unset-upstream'], w.repo);
+    expect(await hasAll()).toBe(false);
   });
 
-  it('says no when the other place would refuse the commits', async () => {
+  it('is what a fork has, which can be all, a part, or nothing yet', async () => {
+    const fork = useFork();
+    config('push.default', 'current');
+    commit(OWN);
+    const first = id('HEAD');
+    expect([await last(), await hasAll()]).toEqual([id('@{u}'), false]);
+    g(['push', '-q'], w.repo);
+    expect([await last(), await hasAll()]).toEqual([undefined, true]);
+    commit(OWN, 'shared/skills/y.md');
+    expect([await last(), await hasAll()]).toEqual([first, false]);
+    g(['update-ref', '-d', 'refs/heads/main'], fork);
+    expect([await last(), await hasAll()]).toEqual([id('@{u}'), false]);
+    config('push.default', 'nothing');
+    expect(await hasAll()).toBe(false);
+  });
+
+  it('is unknown when two places have different ones, or none gets this branch', async () => {
+    commit(OWN);
+    const [one, two] = ['one.git', 'two.git'].map((name) => join(tmp, name));
+    for (const dir of [one, two]) {
+      g(['clone', '-q', '--bare', w.origin, dir], tmp);
+      config('--add', 'remote.origin.pushurl', dir);
+    }
+    expect(await last()).toBe(id('@{u}'));
+    g(['push', '-q', one, 'main'], w.repo);
+    expect([await last(), await hasAll()]).toEqual([undefined, false]);
+    config('--unset-all', 'remote.origin.pushurl');
+    config('remote.origin.push', 'refs/tags/*:refs/tags/*');
+    expect([await last(), await hasAll()]).toEqual([undefined, false]);
+  });
+
+  it('is unknown when the other place would refuse the commits', async () => {
     const fork = useFork();
     config('push.default', 'current');
     const clone = join(tmp, 'clone');
@@ -424,6 +461,6 @@ describe('isMissingWhereItPushes', () => {
     );
     g(['push', '-q'], clone);
     commit(OWN);
-    expect(await isMissing()).toBe(false);
+    expect([await last(), await hasAll()]).toEqual([undefined, false]);
   });
 });

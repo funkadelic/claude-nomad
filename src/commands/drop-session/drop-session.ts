@@ -1,11 +1,12 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, statSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { join, relative, sep } from 'node:path';
 
 import { repoHome } from '../../core/config.ts';
 import { expandStagedDir, isInIndex, isTrackedInHead } from './git.ts';
 import { reportScrubHint } from './scrub-hint.ts';
 import { warnIfSessionPushed } from '../pushed-history.ts';
+import { ownWaiting } from '../unsent-commits.ts';
 import { escapeUnsafe } from '../../core/escape-unsafe.ts';
 import { die, fail, gitErrorText, item, NomadFatal } from '../../core/utils.ts';
 import { acquireLock, releaseLock } from '../../core/utils.lockfile.ts';
@@ -20,6 +21,9 @@ import { EXIT } from '../../core/exit-codes.ts';
  * still shipped its subagent transcripts. A successful drop ends with
  * `reportScrubHint`, which reminds the operator that the unstage is per-push
  * only and points at the live transcript that still needs scrubbing.
+ *
+ * A session in a commit that nomad could not send goes back to the last sent version, as the next push
+ * takes that commit back and would send its files.
  *
  * Idempotent: entries not in the index are skipped silently. Exits 0 on
  * any drop (including an idempotent re-run); exits 1 with `✗ no staged
@@ -55,14 +59,18 @@ export function cmdDropSession(id: string): void {
   if (handle === null) process.exit(EXIT.SUCCESS);
   try {
     const repoProjects = join(repo, 'shared', 'projects');
-    if (!existsSync(repoProjects)) {
-      throw new NomadFatal(`no staged session matches ${id}`);
-    }
-    const matches = collectMatches(repoProjects, id, repo);
+    const waiting = ownWaiting(repo);
+    const matches = existsSync(repoProjects) ? collectMatches(repoProjects, id, repo) : [];
+    // A second run finds a new session only here, as the first one removed its copy.
+    const known = new Set(matches.map((rel) => rel.split(sep).join('/')));
+    const isOfSession = new RegExp(`^shared/projects/[^/]+/${id}(\\.jsonl$|/)`);
+    matches.push(
+      ...(waiting?.paths ?? []).filter((path) => isOfSession.test(path) && !known.has(path)),
+    );
     if (matches.length === 0) {
       throw new NomadFatal(`no staged session matches ${id}`);
     }
-    for (const rel of matches) unstageOne(rel, repo);
+    for (const rel of matches) unstageOne(rel, repo, waiting?.base);
     reportScrubHint(id, matches);
     // If a prior push already shipped this session, un-staging it locally does
     // not remove the secret from the remote; surface the history-rewrite path.
@@ -128,10 +136,14 @@ function collectMatches(repoProjects: string, id: string, repo: string): string[
  * (newly-staged). Git calls keep `execFileSync` argv-array form to avoid
  * shell interpretation of the path.
  *
+ * With `base`, it goes back to the version there: the last commit is then one that push takes back,
+ * and a file that is new since must not stay on disk, where push would find it.
+ *
  * @param rel Repo-relative path to unstage.
+ * @param base Commit the next push goes back to, see `ownWaiting`.
  * @throws NomadFatal when the underlying git invocation fails.
  */
-function unstageOne(rel: string, repo: string): void {
+function unstageOne(rel: string, repo: string, base?: string): void {
   // Skip files that are not in the index at all (the load-bearing guard
   // for the idempotent second-run case, where the first drop already
   // removed the entry from the index but left the working tree file in
@@ -141,8 +153,9 @@ function unstageOne(rel: string, repo: string): void {
     return;
   }
   try {
-    if (isTrackedInHead(rel, repo)) {
-      execFileSync('git', ['restore', '--staged', '--worktree', '--', rel], {
+    if (base !== undefined || isTrackedInHead(rel, repo)) {
+      const source = `--source=${base ?? 'HEAD'}`;
+      execFileSync('git', ['restore', source, '--staged', '--worktree', '--', rel], {
         cwd: repo,
         stdio: ['ignore', 'pipe', 'pipe'],
       });
