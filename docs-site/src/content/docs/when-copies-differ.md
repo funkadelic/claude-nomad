@@ -113,8 +113,10 @@ back.
    Follow the message, or see
    [the steps in the FAQ](/claude-nomad/faq/#state-3-conflicted-autostash-pop).
 5. Pull takes the synced version, and names yours, if no pull ever finished on this machine or
-   nomad's record of the last sync is missing or damaged. It does the same for a `.gitignore`. It
-   also takes the synced version if yours is an earlier synced one, and does not name that.
+   nomad's record of the last sync is missing or damaged. It does the same for a `.gitignore` that
+   both machines changed. If yours is an older synced version and another machine changed the file
+   since, pull takes the synced one and does not name it. See
+   [`pull`](/claude-nomad/commands/#pull) for a few rarer cases.
 
 More cases:
 
@@ -151,7 +153,8 @@ that, it says nothing when it:
 - replaces a file in a skill that you did not change, or whose content was synced before
 - removes a file from a skill or a project's `.claude` that you did not change, or whose content was
   synced before
-- replaces or removes a file in a skill or a project's `.claude` that is in `__pycache__`
+- replaces or removes a file in a skill or a project's `.claude` that is in `__pycache__`, or a
+  system file there such as `.DS_Store`
 - removes a file that is not in the sync repo and that a Git ignore rule outside your skills folder
   or the project's `.claude` hides
 - leaves out a root `CLAUDE.md` that is a link in the sync repo

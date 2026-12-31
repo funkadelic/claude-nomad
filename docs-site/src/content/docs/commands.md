@@ -57,10 +57,18 @@ that is in the sync repo again; see
 In your own skills in `~/.claude/skills`, pull also keeps the files you changed or added here and
 did not send yet, and names them. The next push sends them, and the push half of `nomad sync` does
 so right away. If another machine changed or deleted such a file too, pull says so. To take the
-other version, move your file out of the skill and pull again before you push. Pull cannot tell your
-changes if no pull ever finished on this machine, or if nomad's record of the last sync is missing
-or damaged. It then saves yours in the backup folder, takes the synced version, and names the files
-it replaced.
+other version, move your file out of the skill and pull again before you push.
+
+Pull takes the synced version of a skill file in these cases, after saving yours in the backup folder:
+
+- No pull ever finished on this machine, or nomad's record of the last sync is missing or damaged.
+- Both machines changed a `.gitignore`.
+- Yours is an older synced version, and another machine changed the file since. Pull does not name it.
+- You only changed whether the file is executable. Pull does not name it.
+- You put a link in place of a file or folder, or a file in place of a folder, or the other way round.
+  The same goes if another machine did that and you edited a file there.
+- Git changes the file when it stores it, as with git-crypt, Git LFS or another filter.
+- It is in a `.git` folder.
 
 A project's `.claude` and project memory files work differently: pull takes the synced version. A
 file you changed here is replaced, and in `.claude`, a file the sync repo does not have is removed,
@@ -94,13 +102,12 @@ that finished.
 
 Pull never removes or replaces a file that exists only here and that a `.gitignore` inside one of
 these folders hides, nor one in skills or `.claude` that nomad never syncs, such as `.env` or
-`settings.local.json`. The same goes for shared folders on native Windows. If another machine
-changes that `.gitignore` so the file would show, pull leaves that change out and tells you how many
-files it concerns. To take the new version, move or delete those files and pull again. A folder with
-such a private file also stays when another machine puts a link or a file in its place, and pull
-says so. To take the link or file, move or delete the private files, and in your own skills also
-your changes, and pull again before you push: `nomad push` sends the other files of the folder in
-its place, and names that.
+`settings.local.json`. The same goes for shared folders on native Windows. If another machine changes
+that `.gitignore` so the file would show, pull leaves that change out and tells you how many files
+it concerns. To take the new version, move or delete those files and pull again. A folder with such a
+private file also stays when another machine puts a link or a file in its place, and pull says so. To
+take the link or file, move or delete the private files and pull again before you push: `nomad push`
+sends the other files of the folder in its place, and names that.
 
 If a `.gitignore` in your skills or in a project's `.claude` is missing here, pull
 [puts it back](#private-files-in-shared-folders) and keeps the files it hides.
@@ -296,7 +303,9 @@ new one. It does not if someone else made a commit after it: push then warns, an
 an older version already pulled one into the session folder on this machine, nomad cannot tell it
 from a file of yours, and sends it: delete it there.
 
-**Push never sends part of a skill.** When you and another machine both changed the same skill:
+**A push without a pull before it never sends part of a skill.** After a pull, and in `nomad sync`,
+the skill already has the other machine's changes, so push sends only the files that the pull kept.
+When you and another machine both changed the same skill and you push first:
 
 - If neither of you removed a file, both changes are kept.
 - If one of you removed files, one copy replaces the other as a whole: theirs if only their
@@ -305,7 +314,8 @@ from a file of yours, and sends it: delete it there.
 - If you only deleted files, or put back versions that were synced before, their copy stays. Push
   names your changes that were not sent, and the next pull replaces them, after saving a copy.
 - If one of you deleted the skill and the other changed or added a file in it, the skill stays, and
-  push names the file. Files in `__pycache__` and new files that Git ignores do not count.
+  push names the file. Files in `__pycache__`, system files such as `.DS_Store`, and new files that
+  Git ignores do not count.
 
 Push your changes in a project's `.claude` before you pull or sync. A pull takes the deletion of a
 skill there, and removes one that was never sent. It names such a skill if it had changes you never
@@ -663,12 +673,12 @@ run `nomad push` first.
   sync again.
 - If the pull half kept a folder with private files where the sync repo has a link or a file, sync
   names it. If the push half would replace that link or file with other files of the folder, or
-  nomad cannot tell, sync stops there, pushes nothing and exits 1. The rest of the pull is done.
-  Move or delete the private files, and your own changes in a skill, and sync again, or run
-  `nomad push` to send the other files of the folder instead. Otherwise sync goes on and pushes the rest.
-  This does not apply where pull kept a `.gitignore` in that folder: then sync always goes on to
-  push. With `--dry-run`, sync says that it could stop, also where the real one may go on, as that
-  depends on what the pull leaves here. It then leaves out the push preview and exits 0.
+  nomad cannot tell, sync stops there, pushes nothing and exits 1. The rest of the pull is done. Move
+  or delete the private files and sync again, or run `nomad push` to send the other files of the
+  folder instead. Otherwise sync goes on and pushes the rest. This does not apply where pull kept a
+  `.gitignore` in that folder: then sync always goes on to push. With `--dry-run`, sync
+  says that it could stop, also where the real one may go on, as that depends on what the pull leaves
+  here. It then leaves out the push preview and exits 0.
 - If the push half fails, sync reports `pull: applied, push: failed (<reason>)` and exits non-zero.
   What was pulled stays.
 - If the pull half left `settings.json` alone (see [`pull`](#pull)), the summary says
