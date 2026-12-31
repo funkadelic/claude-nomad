@@ -578,7 +578,7 @@ export function cmdPull(opts: PullOpts = {}): void {
   const handle = acquireLock('pull');
   if (handle === null) process.exit(EXIT.SUCCESS);
   try {
-    const result = runPullCore({ ...opts, takeSynced: opts.takeSynced === true });
+    const result = runPullCore(opts);
     if (result.tag === 'wet') renderTree(result.sections);
     // Scoped to ~/.claude/ rather than a blanket "no mutation": the dry path
     // has already rebased REPO_HOME by this point (that is what makes the
