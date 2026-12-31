@@ -896,3 +896,27 @@ describe('names only one folder leaves out', () => {
     expect(readdirSync(join(w.repo, claude.repo))).toEqual(['a.md']);
   });
 });
+
+it('leaves an old copy without a record to the pull that follows, except in a skill', async () => {
+  const [folder, skill] = ['shared/extras/p/.claude/commands', 'shared/extras/p/.claude/skills/s'];
+  for (const text of ['one\n', 'two\n']) {
+    w.upstream({ [`${folder}/old.md`]: text, [`${folder}/own.md`]: text, [`${skill}/a.md`]: text });
+  }
+  w.rebase();
+  const here = join(w.proj, '.claude');
+  applyFiles(here, { 'commands/old.md': 'one\n', 'commands/own.md': 'mine\n' });
+  applyFiles(here, { 'skills/s/a.md': 'mine\n' });
+  const { planFiles } = await import('./synced-files.ts');
+  const { readSynced } = await import('./synced-state.ts');
+  const { claudeExtraRoot } = await import('./extras/core.ts');
+  const root = claudeExtraRoot('p', w.proj, { projects: { p: { 'test-host': w.proj } } });
+  const plan = (isBeforePull: boolean): string[] =>
+    planFiles(root, { ...readSynced(w.repo), isBeforePull }).replaced.sort();
+  const [old, own, inSkill] = ['commands/old.md', 'commands/own.md', 'skills/s/a.md'].map((rel) =>
+    join(...rel.split('/')),
+  );
+  expect(plan(false)).toEqual([old, own, inSkill]);
+  expect(plan(true)).toEqual([own, inSkill]);
+  applyFiles(here, { 'commands/old.md': null, 'commands/own.md': null });
+  expect(plan(true)).toEqual([inSkill]);
+});

@@ -636,7 +636,7 @@ nomad first ran here is not on the list, so it is sent like any other file.
 
 - **GitHub refuses it, or the connection drops:** fix what Git says, then run `nomad push` or
   `nomad sync` again. The commit that did not go out waits in the sync repo, and the next push sends
-  it, also when nothing else changed. It first takes the commit back and checks its files again, so it
+  it, also when nothing else changed. A sync then [pushes first](#sync). The push first takes the commit back and checks its files again, so it
   sends what you have now, leaves out what a `.gitignore` hides by then, and names what it replaces. A
   new file in a session folder or `.planning/` that you delete in between is still sent. To keep a new
   session out, delete it here and run [`nomad drop-session`](#drop-session).
@@ -689,7 +689,8 @@ nomad first ran here is not on the list, so it is sent like any other file.
 
 `nomad sync [--dry-run] [--verbose|--all|-v]`
 
-The everyday command: pull, then push, under one lock.
+The everyday command: pull, then push, under one lock. While a push of nomad waits to be sent, that one
+goes first; see below.
 
 The pull half keeps your local-only sessions and the `.planning/` files and root `CLAUDE.md` files you
 edited, and the push half then sends them. **It replaces unpushed edits to your own
@@ -702,7 +703,7 @@ up. The same goes for a session that you and another machine both continued. In 
   sync stops the same way. It also does if Git pushes to another branch or address that has files from
   elsewhere. See
   [When a push stops or is refused](#when-a-push-stops-or-is-refused).
-- If the pull half fails, nothing is pushed. For a stuck repo, run `nomad pull --force-remote`, then
+- If the pull half fails, nothing is pushed after it. For a stuck repo, run `nomad pull --force-remote`, then
   sync again.
 - If the pull half kept a folder with private files where the sync repo has a link or a file, sync
   names it. If the push half would replace that link or file with other files of the folder, or
@@ -717,7 +718,12 @@ up. The same goes for a session that you and another machine both continued. In 
 - If the pull half left `settings.json` alone (see [`pull`](#pull)), the summary says
   `settings.json not written` and sync exits 6.
 - If the secret scan finds something, you get the same menu as with `nomad push`.
-- If an earlier push could not send its commit, sync sends it. If a commit you made by hand is
+- While a commit waits that an earlier push could not send, sync pushes first, and then pulls and
+  pushes as usual. Otherwise the pull half would put the text of that commit back over what you
+  changed since. If the first push stops, for example at a secret, a conflict or another refusal, sync
+  stops too, and your own folders stay as they are. It also stops where that push would replace a file
+  or link of the sync repo with a folder that has private files here. `--dry-run` then previews only
+  the first push. If a commit you made by hand is
   waiting and there is nothing else to send, the summary says `sync repo has unpushed commits`. See
   [When a push stops or is refused](#when-a-push-stops-or-is-refused).
 

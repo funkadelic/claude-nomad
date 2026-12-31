@@ -98,6 +98,8 @@ export type SyncedState = {
   undecided: string[];
   /** Whether this previews a sync, whose pull takes over unsent changes, so that its push sends them. */
   isPulledFirst?: boolean;
+  /** Whether this push runs in a sync before its pull, which brings newer versions. */
+  isBeforePull?: boolean;
   /**
    * Whether `nomad pull` has `--take-synced`. Absent in a sync, which does not have the flag and does
    * not suggest it.

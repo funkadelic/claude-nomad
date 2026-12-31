@@ -13,6 +13,7 @@ import { fileCount, nameList } from '../sync/synced-report.ts';
 import { relOf } from '../sync/synced-roots.ts';
 import { orStop, upstreamRef } from '../sync/synced-state.ts';
 import { copiedRoots, treeOf } from './local-copies.ts';
+import { headResolves } from './push/first-push.ts';
 import { unsentLeak } from './push/gitleaks.unsent.ts';
 import { hasArrivedElsewhere, lastArrived } from './push/push-target.ts';
 import { attempt, notingStaged } from './save-staged.ts';
@@ -153,11 +154,12 @@ export function warnBeforePull(
 
 /**
  * The files in the commits that the next push takes back, and the commit it goes back to. Undefined
- * without such commits, as for one that someone else made.
+ * without such commits, as for one that someone else made or that a fork has or refuses. Only asks a
+ * remote where git pushes to another place than it pulls from.
  */
 export function ownWaiting(repo: string): { base: string; paths: string[] } | undefined {
   const upstream = upstreamRef(repo);
-  if (upstream === undefined) return undefined;
+  if (upstream === undefined || !headResolves(repo)) return undefined;
   const { paths, isOwn } = unsentCommits(repo);
   if (!isOwn || paths.size === 0) return undefined;
   const base = lastArrived(repo, upstream, lastSent(repo));

@@ -16,6 +16,7 @@ import { enforceAllowList } from './allowlist.ts';
 import { dropUndeclared } from './undeclared.ts';
 import { buildNoScanSections, type PushState, renderNoScanTree } from './sections.ts';
 import { reportSettingsAheadDrift, stripGsdHooksFromBase } from './settings.ts';
+import { assertNoneAtRisk } from './kept-folders.ts';
 import { guardGitlinks, guardResolutionModeConflicts } from './guards.ts';
 import { commitAndPush, runDryRunPreview } from './steps.ts';
 import { unsentLeak } from './gitleaks.unsent.ts';
@@ -40,6 +41,7 @@ import { reportTakenBack, takeBackUnsent, takenBackStatus } from '../unsent-comm
 import { remapPush } from '../../sync/remap.ts';
 import { shQuotePrintable } from '../../sync/resume.ts';
 import { withSpinner } from '../../render/spinner.ts';
+import { gitProbe } from '../../core/git-probe.ts';
 import { die, fail, gitCaptureRaw, log, NomadFatal, warn } from '../../core/utils.ts';
 import { freshBackupTs } from '../../core/utils.fs.ts';
 import { acquireLock, releaseLock } from '../../core/utils.lockfile.ts';
@@ -74,6 +76,9 @@ export { reportSettingsAheadDrift } from './settings.ts';
  * every compose-mode `nothing`/`pushed` arm so a composing caller
  * (`nomad sync`) can build its own summary row without re-deriving the counts
  * from `st`.
+ *
+ * `isUpstreamNew` is set under `opts.isBeforePull`: whether the push took in commits of other
+ * machines, which the pull after it then no longer sees as new.
  */
 export type PushCoreResult =
   | {
@@ -82,9 +87,16 @@ export type PushCoreResult =
       aheadOfOrigin?: boolean;
       globalConfigCount?: number;
       collisions?: number;
+      isUpstreamNew?: boolean;
     }
   | { tag: 'dry' }
-  | { tag: 'pushed'; sections?: DoctorSection[]; globalConfigCount?: number; collisions?: number };
+  | {
+      tag: 'pushed';
+      sections?: DoctorSection[];
+      globalConfigCount?: number;
+      collisions?: number;
+      isUpstreamNew?: boolean;
+    };
 
 /**
  * Best-effort probe for committed-but-unpushed state: count the commits the
@@ -312,6 +324,7 @@ function toPushCoreResult(
  * @param opts.privacyChecked - The caller already ran `assertPushPrivate`.
  * @param opts.targetChecked - What the caller's `assertPushTarget` returned.
  * @param opts.isPulledFirst - A dry run for a sync, whose real run pulls before it pushes.
+ * @param opts.isBeforePull - The push of a sync that runs before its pull half, see `assertNoneAtRisk`.
  * @returns A `PushCoreResult` tagged `nothing`, `dry`, or `pushed`.
  */
 export async function runPushCore(
@@ -325,11 +338,14 @@ export async function runPushCore(
     privacyChecked?: boolean;
     targetChecked?: boolean;
     isPulledFirst?: boolean;
+    isBeforePull?: boolean;
   } = {},
 ): Promise<PushCoreResult> {
-  const atEnd: AtEnd = { report: () => undefined, own: [] };
+  const atEnd: AtEnd = { report: () => undefined, own: [], isUpstreamNew: false };
   try {
-    return await pushSteps(opts, atEnd);
+    const result = await pushSteps(opts, atEnd);
+    if (opts.isBeforePull !== true || result.tag === 'dry') return result;
+    return { ...result, isUpstreamNew: atEnd.isUpstreamNew };
   } finally {
     releaseOwn(repoHome(), atEnd.own);
     atEnd.report();
@@ -342,6 +358,8 @@ type AtEnd = {
   report: () => void;
   /** See `releaseOwn`. */
   own: LocalFile[];
+  /** Whether the rebase brought commits of other machines. */
+  isUpstreamNew: boolean;
 };
 
 /** Name the private files this push holds, and leave nothing that would send one later. */
@@ -417,9 +435,12 @@ async function pushSteps(
   // now, and dropLeftCopies removes the rest): surfaces remote conflicts against the user's
   // committed state, not against in-flight remapPush copies. Runs under dryRun too so the network
   // round-trip mirrors a real push.
+  const upstreamNow = (): string | null => gitProbe(['rev-parse', '-q', '--verify', '@{u}'], repo);
+  const before = upstreamNow();
   atEnd.own = withSpinner('Rebasing onto origin', () =>
     rebaseHolding(repo, left, () => rebaseBeforePush(repo, dryRun, ts), true),
   );
+  atEnd.isUpstreamNew = upstreamNow() !== before;
   dropLeftCopies(repo, [...left, ...heldPlanning(repo, dryRun)], ts);
   const isTemp = dropOldTemps(repo, ts, opts);
   const first = dropPrivateFirst(repo, ts, opts);
@@ -429,9 +450,11 @@ async function pushSteps(
   // current, and before any copy, so a git failure stops the push with nothing written.
   assertTracked(repo, true);
   assertPushTarget(repo, true, isTargetKnown);
+  assertNoneAtRisk(repo, map, opts.isBeforePull);
   const synced = readSynced(repo);
   synced.lostSessions = lost;
   synced.isPulledFirst = opts.isPulledFirst === true;
+  synced.isBeforePull = opts.isBeforePull;
   // remapPush runs BEFORE the empty-status check: it produces the diffs status
   // observes, so swapping the order would short-circuit before anything is staged.
   // Wrapped in a spinner: the recursive cpSync session copy is the longest

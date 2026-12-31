@@ -13,6 +13,7 @@ import { parentsOf } from './remap.mirror.ts';
 import { listFiles } from './remap.size.ts';
 import {
   ABSENT,
+  contentOf,
   decide,
   decideSkill,
   isChangedHere,
@@ -21,7 +22,7 @@ import {
   type SyncedRow,
   type Verdict,
 } from './synced-decide.ts';
-import { historyOf } from './synced-history.ts';
+import { historyOf, pastBlobs } from './synced-history.ts';
 import { ignoredIn, ignoreRules, rulesOnDisk } from './synced-ignore.ts';
 import { findLost, type Lost } from './synced-lost.ts';
 import {
@@ -323,6 +324,23 @@ export function planFiles(root: SyncedRoot, state: SyncedState, isPull = false):
 }
 
 /**
+ * Leave a newer version alone where the file here is one that the sync repo had before, although no
+ * record says so. The pull that follows takes the newer one, as it would without this push. Skills are
+ * decided as a whole.
+ */
+function leaveOld(root: SyncedRoot, state: SyncedState, rows: SyncedRow[]): void {
+  const unknown = rows.filter(
+    (r) =>
+      r.verdict === 'replace' && r.mine === undefined && skillOf(root, r.rel, false) === undefined,
+  );
+  if (unknown.length === 0) return;
+  const past = pastBlobs(state, root.repo);
+  for (const r of unknown) {
+    if (r.ids.some((id) => past.get(r.repoPath)?.has(contentOf(id)!))) r.verdict = 'leave';
+  }
+}
+
+/**
  * One round of `planFiles`.
  *
  * @param lost - What missing `.gitignore` files hid.
@@ -379,6 +397,7 @@ function planOnce(
     state,
     counted.filter((r) => !root.isOwned(r.rel)),
   );
+  if (state.isBeforePull === true) leaveOld(root, state, rows);
   const keptRules = keepTheirRules(rows, new Set(hidden.values()));
 
   const pick = (...verdicts: Verdict[]): string[] =>
