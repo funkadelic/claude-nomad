@@ -140,7 +140,7 @@ export function keepUnsent(root: SyncedRoot, state: SyncedState): void {
     const isReason = (r: SyncedRow): boolean => !hidden.has(r.rel) && !repos.has(nameOf(r.rel));
     const gone = new Set(plan.resent.map((files) => nameOf(files[0])));
     for (const r of edits.filter((r) => gone.has(nameOf(r.rel)) && isReason(r))) {
-      if (!state.keptSkills.has(nameOf(r.rel))) state.keptSkills.set(nameOf(r.rel), r.abs);
+      state.keptSkills.set(nameOf(r.rel), r.abs);
     }
     const added = new Set(plan.added.map((files) => nameOf(files[0])));
     const howFor = (r: SyncedRow): 'here' | 'both' | 'hidden' | 'skill' => {

@@ -300,14 +300,11 @@ export function recordSynced(
           new Set(dropped.flat().map((rel) => skillOf(folders[i].root, rel, false))),
       );
       // Push would send these again as part of the skill, as a file next to them was kept.
-      const skillIn = (r: SyncedRow): string | undefined =>
-        /^shared\/skills\/([^/]+)/.exec(r.repoPath)?.[1];
-      const inUse = new Set(rows.flat().map((r) => r.theirs && skillIn(r)));
+      const skillIn = (r: SyncedRow): string =>
+        /^shared\/skills\/([^/]+)/.exec(r.repoPath)?.[1] ?? '';
+      const inUse = new Set(rows.flat().map((r) => (r.theirs === undefined ? '' : skillIn(r))));
       const isNextToKept = (r: SyncedRow): boolean =>
-        skillIn(r) !== undefined &&
-        inUse.has(skillIn(r)) &&
-        r.isUndecided !== true &&
-        !isChangedHere(r);
+        skillIn(r) !== '' && inUse.has(skillIn(r)) && !isChangedHere(r);
       const isGone = (r: SyncedRow, i: number): boolean =>
         (r.verdict === 'leave' || isNextToKept(r)) &&
         r.theirs === undefined &&

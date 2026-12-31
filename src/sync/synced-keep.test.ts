@@ -330,6 +330,15 @@ describe('a pull with unsent changes in skills', () => {
     expect((await push()).replaced).toEqual([`${SKILLS}/x/a.md`]);
   });
 
+  it('calls no file replaced where only the exec bit changed, or nothing was there', async () => {
+    theirs({ 'x/b.md': null });
+    await pull();
+    chmodSync(join(skills, 'x', 'a.md'), 0o755);
+    mine({ 'x/b.md': '1\n' });
+    expect((await push()).replaced).toEqual([]);
+    expect(w.inOrigin(`${SKILLS}/x`)).toHaveProperty(['b.md'], '1');
+  });
+
   onPosix('takes the synced exec bit where nothing else was changed here', async () => {
     chmodSync(join(skills, 'x', 'a.md'), 0o755);
     await pull();
@@ -358,7 +367,8 @@ describe('a pull with unsent changes in skills', () => {
   });
 
   it('takes the synced version of a file under a git filter', async () => {
-    w.upstream({ '.gitattributes': 'shared/skills/x/*.md filter=upper\n' });
+    const rules = 'shared/skills/** filter=upper\nshared/skills/y/** -filter\n';
+    w.upstream({ '.gitattributes': rules });
     mine({ 'x/a.md': 'mine\n', 'y/a.md': 'mine\n' });
     await pull();
     expect(kept()).toEqual({ here: ['y/a.md'] });
@@ -378,7 +388,7 @@ describe('a pull with unsent changes in skills', () => {
     expect(isThere(join(skills, 'y', '.git'))).toBe(false);
     expect(lost()[0]).toContain(join(skills, 'y', '.git', 'config'));
     // Also with an edit, a deleted skill goes when it has one.
-    mine({ 'y/.git/HEAD': 'mine\n' });
+    mine({ 'y/.GIT/HEAD': 'mine\n' });
     theirs({ y: null });
     await pull();
     expect([kept(), isThere(join(skills, 'y'))]).toEqual([{}, false]);
@@ -434,14 +444,19 @@ describe('a pull with unsent changes in skills', () => {
   });
 
   it('removes unedited files that the other machine left out when it made a skill again', async () => {
+    theirs({ 'x/c.md': '2\n' });
+    await pull();
     mine({ 'x/a.md': 'mine\n' });
     theirs({ x: null });
     await pull();
+    // Put back to an older text, which is no edit for a pull. But it is not theirs either.
+    mine({ 'x/c.md': '1\n' });
     theirs({ 'x/SKILL.md': '2\n' });
     await pull();
-    expect(readdirSync(join(skills, 'x'))).toEqual(['SKILL.md', 'a.md']);
+    expect(readdirSync(join(skills, 'x'))).toEqual(['SKILL.md', 'a.md', 'c.md']);
     await push();
-    expect(w.inOrigin(`${SKILLS}/x`)).toEqual({ 'SKILL.md': '2', 'a.md': 'mine' });
+    expect(w.inOrigin(`${SKILLS}/x`)).toMatchObject({ 'SKILL.md': '2', 'a.md': 'mine' });
+    expect(w.inOrigin(`${SKILLS}/x`)).not.toHaveProperty(['b.md']);
   });
 
   onPosix(

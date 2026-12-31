@@ -66,7 +66,7 @@ Pull takes the synced version of a skill file in these cases, after saving yours
 - Both machines changed a `.gitignore`.
 - Yours is an older synced version, and another machine changed the file since. Pull does not name it.
 - You only changed whether the file is executable. Pull does not name it.
-- You put a link in place of a file or folder, or a file in place of a folder, or the other way round.
+- You added a link, or turned a file into a folder or a folder into a file or link.
   The same goes if another machine did that and you edited a file there.
 - Git changes the file when it stores it, as with git-crypt, Git LFS or another filter.
 - It is in a `.git` folder.

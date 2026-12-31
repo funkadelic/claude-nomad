@@ -7,9 +7,9 @@ import type { SyncedState } from './synced-state.ts';
 
 type Read = Omit<SyncedRow, 'verdict'>;
 
-/** Whether the pull kept this file as an edit, in a skill the sync repo has. */
+/** Whether the pull kept this file as an edit that push sends, in a skill the sync repo has. */
 export const isEdit = (state: SyncedState, { abs }: Pick<SyncedRow, 'abs'>): boolean =>
-  /here|both|hidden/.test(state.keptEdits.get(abs) ?? '');
+  /here|both/.test(state.keptEdits.get(abs) ?? '');
 
 /**
  * The row of such a file as the record has it after the pull, which named both versions: the synced
@@ -30,10 +30,9 @@ export function rowsAfterPull(state: SyncedState, rows: Read[]): Read[] {
   const synced = new Set(known.filter((name) => !state.keptSkills.has(name)));
   return rows.map((row) => {
     const { rel, abs, theirs } = row;
-    // Push says nothing of a file that a .gitignore here hides.
-    const isHidden = state.keptEdits.get(abs) === 'hidden';
-    if (isEdit(state, row) && !isHidden) return asKept(row);
+    if (isEdit(state, row)) return asKept(row);
     if (state.keptIgnores.has(abs) || !synced.has(nameOf(rel))) return row;
+    // Push says nothing of a file that a .gitignore hides by then, so that one can count as gone too.
     return { ...row, ids: theirs === undefined ? [] : [theirs], base: theirs, mine: theirs };
   });
 }
