@@ -107,7 +107,8 @@ If a shard gets close to the time limit:
 to `main` that changes more than docs, not on pull requests, as free macOS runners can be hard to
 get. If your change affects how nomad handles file names, links or paths, start it by hand for your
 branch: macOS ignores upper and lower case, and takes both ways to write an accented letter for one
-name. Before you merge a release PR, check that the last run on `main` passed.
+name. A release PR runs the suite on Linux and native Windows only, so before you merge one, check
+that the last macOS run on `main` passed.
 
 If slow tests time out at random, lower `maxWorkers` for the `subprocess` project in
 [`vitest.config.ts`](vitest.config.ts).
