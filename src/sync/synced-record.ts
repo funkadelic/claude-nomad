@@ -301,10 +301,14 @@ export function recordSynced(
       );
       // Push would send these again as part of the skill, as a file next to them was kept.
       const skillIn = (r: SyncedRow): string =>
-        /^shared\/skills\/([^/]+)/.exec(r.repoPath)?.[1] ?? '';
-      const inUse = new Set(rows.flat().map((r) => (r.theirs === undefined ? '' : skillIn(r))));
-      const isNextToKept = (r: SyncedRow): boolean =>
-        skillIn(r) !== '' && inUse.has(skillIn(r)) && !isChangedHere(r);
+        /^shared\/skills\/[^/]+/.exec(r.repoPath)?.[0] ?? r.repoPath;
+      const inUse = new Set(
+        rows
+          .flat()
+          .filter((r) => r.theirs !== undefined)
+          .map(skillIn),
+      );
+      const isNextToKept = (r: SyncedRow): boolean => inUse.has(skillIn(r)) && !isChangedHere(r);
       const isGone = (r: SyncedRow, i: number): boolean =>
         (r.verdict === 'leave' || isNextToKept(r)) &&
         r.theirs === undefined &&
