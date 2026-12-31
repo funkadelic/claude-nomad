@@ -268,10 +268,12 @@ jobs:
           path: ${{ env.BLOB_DIR }}
           merge-multiple: true
 
+      # Fails under 100%. Only here, as one shard alone never gets there.
       - name: Merge the shards' coverage
         if: env.MERGE == 'true'
         run: >-
           npm run coverage -- --merge-reports=${{ env.BLOB_DIR }}
+          --coverage.thresholds.100
           --reporter=junit --outputFile.junit=${{ env.JUNIT_REPORT }}
 
       - name: Upload coverage for Sonar
