@@ -20,8 +20,8 @@ and continue the conversation. See [How it works](/claude-nomad/how-it-works/#pa
 ## One shared setup, per-machine exceptions
 
 Your skills, slash commands, rules, statusline and global `CLAUDE.md` are in the sync repo once.
-Edit one anywhere and run `nomad push`, and your other machines get it on their next sync. Push
-skill edits before you pull or sync, because a pull replaces them. GSD's own files are left to GSD.
+Edit one anywhere and run `nomad push`, and your other machines get it on their next sync. A pull
+keeps skill edits you did not send yet, and names them. GSD's own files are left to GSD.
 
 `~/.claude/settings.json` is built on every pull from a shared file and a file for this machine. So
 one machine can use a different model, MCP URL or environment variable. Single values override,

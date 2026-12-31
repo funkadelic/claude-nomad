@@ -54,24 +54,32 @@ so does `nomad diff` for changes this machine has already fetched. It does not t
 that is in the sync repo again; see
 [push](/claude-nomad/commands/#planning-files-and-a-root-claudemd).
 
-Your own skills, a project's `.claude` and project memory files work differently: pull takes the
-synced version. A file you changed here is replaced, and in skills and `.claude`, a file the sync
-repo does not have is removed, even if you only just added it. A new skill of your own, in its own
-folder, stays, unless the sync repo has a link or a file with its name. Pull saves what was there in
-`~/.cache/claude-nomad/backup/<timestamp>/` first. To keep your changes, push before you pull. A session or memory file that the last commit
-of the sync repo on this machine does not have, such as a private one, stays as you edited it, except a
-`.gitignore`. With `--dry-run`, pull names these files.
+In your own skills in `~/.claude/skills`, pull also keeps the files you changed or added here and
+did not send yet, and names them. The next push sends them, and the push half of `nomad sync` does
+so right away. If another machine changed or deleted such a file too, pull says so. To take the
+other version, move your file out of the skill and pull again before you push. Pull cannot tell your
+changes if no pull ever finished on this machine, or if nomad's record of the last sync is missing
+or damaged. It then saves yours in the backup folder, takes the synced version, and names the files
+it replaced.
 
-Pull warns about each `.claude` file whose content differs from the sync repo. It also names the files
-in skills and `.claude` that it replaced or removed although you had changed them here and never sent
-the change, even if it then stops because of an error. [Some files go
+A project's `.claude` and project memory files work differently: pull takes the synced version. A
+file you changed here is replaced, and in `.claude`, a file the sync repo does not have is removed,
+even if you only just added it. Pull saves what was there in
+`~/.cache/claude-nomad/backup/<timestamp>/` first. To keep your changes, push before you pull. A
+session or memory file that the last commit of the sync repo on this machine does not have, such as
+a private one, stays as you edited it, except a `.gitignore`. With `--dry-run`, pull names these
+files.
+
+Pull warns about each `.claude` file whose content differs from the sync repo. It also names the
+files in skills and `.claude` that it replaced or removed although you had changed them here and
+never sent the change, even if it then stops because of an error. [Some files go
 unnamed](/claude-nomad/when-copies-differ/#what-nomad-does-not-name).
 
 When another machine deleted a whole skill or everything in a project's `.claude`, and you pushed
 before pulling, pull names up to ten of the files it removes and counts the rest. If you changed or
-added a file in the skill after that push, pull leaves a skill in `~/.claude/skills` alone, and the
-next push sends it again. It still removes one in a project's `.claude`, and names one of the files
-you changed in each such skill. `nomad diff` and `--dry-run` do not list removals.
+added a file in the skill, pull keeps a skill in `~/.claude/skills` and says so, and the next push
+sends it again. It still removes one in a project's `.claude`, and names one of the files you
+changed in each such skill. `nomad diff` and `--dry-run` do not list removals.
 
 If you ran `git add` in the sync repo and then changed or deleted the file, Git has a second, staged
 version of it. Git drops that version when the pull brings new commits, also with `--dry-run`. If it
@@ -298,9 +306,10 @@ from a file of yours, and sends it: delete it there.
 - If one of you deleted the skill and the other changed or added a file in it, the skill stays, and
   push names the file. Files in `__pycache__` and new files that Git ignores do not count.
 
-Push your changes before you pull or sync. A pull takes the deletion of a skill, and removes a skill
-in a project's `.claude` that was never sent. It names such a skill if it had changes you never
-sent, and keeps your version only in the backup folder.
+Push your changes in a project's `.claude` before you pull or sync. A pull takes the deletion of a
+skill there, and removes one that was never sent. It names such a skill if it had changes you never
+sent, and keeps your version only in the backup folder. In `~/.claude/skills`, a pull keeps your
+changes.
 
 **The first push without a record** happens after you install or upgrade nomad, switch to another
 sync repo, or map a project to another folder:
@@ -543,9 +552,9 @@ rule can also come from another machine, but in `.planning` your own `.gitignore
 one. If a pull changes a `.gitignore` that you already have, the push after it takes the file out.
 Nomad first saves the version you staged, any copy without an identical file here, and a staged
 version that is the last one, and names those files. A pull can still put an older version from the
-sync repo folder over a file you edited in a skill or a project's `.claude`, and then names it and the
-backup folder. A session or memory file that the last commit of the sync repo on this machine does not
-have stays as you edited it, except a `.gitignore`. That one, and a file that the last commit has, are
+sync repo folder over a file you edited in a project's `.claude`, and then names it and the backup
+folder. A session or memory file that the last commit of the sync repo on this machine does not have
+stays as you edited it, except a `.gitignore`. That one, and a file that the last commit has, are
 replaced without a message, so push again before you pull.
 
 To share such a file, edit the rule that hides it, then push. If the rule is another machine's, run
@@ -583,10 +592,10 @@ file in a skill, a project's `.claude` or a native Windows shared folder that a 
 folder on this machine still hides stops nothing: it stays as it is, and so does the other version. In
 `.planning` and the memory folder, nomad stops for such a file too.
 
-A pull that finishes makes the files it syncs in your skills and each project's `.claude` the same as
-in the sync repo. Files that a `.gitignore` there hides stay as they are. If the pull removes a
-private file nomad keeps on the list, it saves the file first, names it and says where the copy
-is.
+A pull that finishes makes the files it syncs in your skills and each project's `.claude` the same
+as in the sync repo, apart from changes in your own skills that you did not send yet. Files that a
+`.gitignore` there hides stay as they are. If the pull removes a private file nomad keeps on the
+list, it saves the file first, names it and says where the copy is.
 
 If you remove the rule on this machine yourself, nomad takes that as your wish to share the file,
 and the next push sends it. In a skill, a project's `.claude` and a subfolder of a project's session
@@ -638,11 +647,11 @@ nomad first ran here is not on the list, so it is sent like any other file.
 
 The everyday command: pull, then push, under one lock.
 
-The pull half keeps your local-only sessions and the `.planning/` files and root `CLAUDE.md` files you
-edited, and the push half then sends them. **It replaces unpushed edits to your own
-skills, a project's `.claude` and project memory files** with the synced version, after backing them
-up. The same goes for a session that you and another machine both continued. In those cases, run
-`nomad push` first.
+The pull half keeps your local-only sessions, your edits in your own skills, and the `.planning/`
+files and root `CLAUDE.md` files you edited. The push half then sends them. **It replaces unpushed
+edits to a project's `.claude` and project memory files** with the synced version, after backing
+them up. The same goes for a session that you and another machine both continued. In those cases,
+run `nomad push` first.
 
 - If GitHub says the sync repo is not private, sync stops before it changes anything.
 - If Git does not keep track of the remote branch, or your sync repo follows a branch on this machine,
@@ -891,7 +900,7 @@ every check, the mapped projects, and local projects that are not in `path-map.j
 | Shared config | A `shared/<name>` link is broken or cannot be read. On native Windows, your copy differs from the synced one; doctor lists the files. |
 | Settings | See [settings drift](#settings-drift). |
 | Hooks | A Node script in a symlinked directory needs `--preserve-symlinks-main` (see the [FAQ](/claude-nomad/faq/#a-hook-that-worked-before-nomad-now-fails-with-cannot-find-module)), or a hook mixes ESM and CommonJS. |
-| Skills | A synced skill was edited here, so a pull would replace the edit. |
+| Skills | Files in a skill differ from the synced ones: you did not push a change made here, or did not pull one from another machine. |
 | Projects | A project mapped for this host no longer exists on disk. |
 | Host label | `NOMAD_HOST` is not set, and the hostname matches no host file or path-map entry. Set it, or per-host settings and sessions are skipped. |
 | Sync repo | A never-synced file is tracked by Git (with the command that stops tracking it), an autostash was left behind, no Git name or email is set, or `.gitattributes` lacks `* -text`. |
