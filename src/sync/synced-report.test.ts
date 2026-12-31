@@ -223,7 +223,7 @@ describe('reportPull', () => {
     );
     expect(lines[0]).toContain(String.raw`or may be private: /h/z/a\u000ab, /h/z/.env. `);
     expect(lines[0]).toContain(
-      'move or delete those files and any changes of your own there, then run `nomad pull`. If the folder has other files, do',
+      'move or delete those files, then run `nomad pull`. If the folder has other files, do',
     );
     expect(lines[1]).toContain('would keep the folder /h/z');
   });

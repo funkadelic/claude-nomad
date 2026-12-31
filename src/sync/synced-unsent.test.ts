@@ -131,11 +131,12 @@ it('names each edited file that is removed, turned into a folder or replaced, an
   await pull({ dryRun: true });
   expect(named()).toEqual([]);
   await pull();
-  // Those in your own skills stay.
-  for (const name of ['a.md', 'b.md', 'c.md', 'new.md']) {
+  // Those in your own skills stay, but for one that has a folder in its place.
+  for (const name of ['a.md', 'c.md', 'new.md']) {
     expect(readFileSync(join(skills, 'x', name), 'utf8')).toBe('mine\n');
   }
   expect(named().sort()).toEqual([
+    'home/.claude/skills/x/b.md',
     'proj/.claude/commands/a.md',
     'proj/.claude/commands/b.md',
     'proj/.claude/commands/new.md',
