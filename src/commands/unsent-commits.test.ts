@@ -106,8 +106,15 @@ program = ${JSON.stringify(signer)}
   });
 
   it('stay when they have none, or there is no upstream branch', async () => {
+    // The publish job runs the tests without gitleaks.
+    vi.doMock('./push/gitleaks.unsent.ts', () => ({ unsentLeak: () => null }));
+    vi.resetModules();
     commit('shared/a.md', OWN);
-    await run();
+    try {
+      await run();
+    } finally {
+      vi.doUnmock('./push/gitleaks.unsent.ts');
+    }
     expect(unsent()).toBe(OWN);
     commit(PRIVATE, OWN);
     g(['branch', '--unset-upstream'], w.repo);
