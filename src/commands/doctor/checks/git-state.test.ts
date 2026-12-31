@@ -114,7 +114,7 @@ describe('cmdDoctor gitleaks presence', () => {
 
   it('logs WARN (not FAIL) and does NOT set exitCode when gitleaks is absent (ENOENT)', async () => {
     // gitleaks is an optional dependency: its absence must degrade to WARN so
-    // `nomad doctor` exits 0 in environments (e.g. the npm-publish runner) that
+    // `nomad doctor` exits 0 in environments (e.g. a new machine) that
     // have not installed it. Only `nomad push` hard-requires gitleaks.
     // Populate path-map.json so the Path-map check does not set exitCode
     // independently of the probe under test.

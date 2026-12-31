@@ -53,8 +53,9 @@ jobs:
         run: npm ci --ignore-scripts
 
       - name: Run the prepublish checks
-        # Publishing a prebuilt tarball skips prepublishOnly, so run it here.
-        run: npm run prepublishOnly
+        # Publishing a prebuilt tarball skips prepublishOnly. This is that script without the
+        # tests. They already ran on main, and here the release is already public.
+        run: npm run lint && npm run typecheck && npm run build && node scripts/verify-tarball.cjs
 
       - name: Pack
         run: npm pack

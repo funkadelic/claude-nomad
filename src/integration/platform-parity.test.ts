@@ -53,10 +53,9 @@ const hasGit = ((): boolean => {
 
 /**
  * Returns `true` when the `gitleaks` binary is present on PATH. Gates the sync
- * journey below, whose push half hard-requires gitleaks. CI installs it; the
- * npm-publish prepublishOnly hook runs the suite without it, so the journey
- * skips cleanly there rather than failing the release. The pull journey above
- * drives no push and carries no such gate.
+ * journey below, whose push half hard-requires gitleaks. CI installs it, but a
+ * contributor may not have it, so the journey skips cleanly there. The pull
+ * journey above drives no push and carries no such gate.
  */
 const hasGitleaks = ((): boolean => {
   try {

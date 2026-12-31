@@ -34,9 +34,8 @@ const hasGit = ((): boolean => {
 /**
  * Returns `true` when the `gitleaks` binary is present on PATH. The push leg of
  * the round-trip runs the real `nomad push` pipeline, which hard-requires
- * gitleaks. CI test jobs install it, but the npm-publish prepublishOnly hook
- * runs the same suite without it, so gate the describe to skip cleanly there
- * instead of failing the release.
+ * gitleaks. CI installs it, but a contributor may not have it, so gate the
+ * describe to skip cleanly there.
  */
 const hasGitleaks = ((): boolean => {
   try {
