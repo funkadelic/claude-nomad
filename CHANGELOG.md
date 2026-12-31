@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.71.5](https://github.com/funkadelic/claude-nomad/compare/v0.71.4...v0.71.5) (2026-12-31)
+
+
+### Testing
+
+* let the test of unsent commits pass without gitleaks ([#891](https://github.com/funkadelic/claude-nomad/issues/891)) ([ed862fc](https://github.com/funkadelic/claude-nomad/commit/ed862fcd52462a8fcf73567e486f1c4c93f495a4))
+
+
+### Dependencies
+
+* bump js-yaml from 4.3.2 to 4.3.3 ([#890](https://github.com/funkadelic/claude-nomad/issues/890)) ([6f4cff9](https://github.com/funkadelic/claude-nomad/commit/6f4cff94b000435b18f2861eb6e9f9ef09ca821d))
+
 ## [0.71.4](https://github.com/funkadelic/claude-nomad/compare/v0.71.3...v0.71.4) (2026-12-30)
 
 ### What's new
