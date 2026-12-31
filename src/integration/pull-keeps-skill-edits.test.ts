@@ -3,7 +3,7 @@ import { join } from 'node:path';
 
 import { describe, expect, it, vi } from 'vitest';
 
-import { gitOut } from '../test-support/git.ts';
+import { gitOut, pushUpstreamChange } from '../test-support/git.ts';
 import { applyFiles } from '../test-support/synced.ts';
 import {
   a,
@@ -11,8 +11,10 @@ import {
   canPush,
   nomad,
   origin,
+  projOf,
   SKILLS,
   skillsOf,
+  tmp,
   useTwoHosts,
 } from '../test-support/two-hosts.ts';
 import type { Host } from '../test-support/world.ts';
@@ -75,5 +77,43 @@ describe.skipIf(!canPush)('a skill edited on two machines', () => {
     expect(['edit.md', 'new.md', 'same.md'].map(sent)).toEqual(['b\n', 'b\n', 'a\n']);
     nomad(a, ['pull']);
     expect(here(a, 'edit.md')).toBe('b\n');
+  });
+
+  it('is kept by a pull with --take-synced too, which replaces the .planning file next to it', () => {
+    const map = { projects: { p: { 'host-a': projOf(a), 'host-b': projOf(b) } } };
+    const text = JSON.stringify({ ...map, extras: { p: ['.planning'] } });
+    pushUpstreamChange(origin, tmp, 'path-map.json', text, 'map');
+    const state = (h: Host): string => join(projOf(h), '.planning', 'STATE.md');
+    const plan = (h: Host, content: string): void =>
+      applyFiles(projOf(h), { '.planning/STATE.md': content });
+    for (const h of [a, b]) nomad(h, ['pull']);
+    plan(a, 'first\n');
+    nomad(a, ['push']);
+    nomad(b, ['pull']);
+    plan(a, 'a\n');
+    mine(a, { 'edit.md': 'a\n' });
+    nomad(a, ['push']);
+    plan(b, 'b\n');
+    mine(b, { 'edit.md': 'b\n', 'new.md': 'b\n' });
+
+    const flag = ['pull', '--take-synced'];
+    for (const [args, planning] of [
+      [[...flag, '--dry-run'], 'b\n'],
+      [['pull', '--dry-run'], 'b\n'],
+      [['pull'], 'b\n'],
+      [[...flag, '--dry-run'], 'b\n'],
+      [flag, 'a\n'],
+    ] as const) {
+      const said = nomad(b, [...args]);
+      expect(about(said).filter((line) => line.includes(skillsOf(b)))).toEqual([
+        expect.stringContaining('keep 1 file you changed here'),
+        expect.stringContaining('keep your version of 1 file that another machine changed'),
+      ]);
+      expect(readFileSync(state(b), 'utf8')).toBe(planning);
+      expect([here(b, 'edit.md'), here(b, 'new.md')]).toEqual(['b\n', 'b\n']);
+    }
+    nomad(b, ['push']);
+    expect([sent('edit.md'), sent('new.md')]).toEqual(['b\n', 'b\n']);
+    expect(gitOut(['show', 'main:shared/extras/p/.planning/STATE.md'], origin)).toBe('a');
   });
 });

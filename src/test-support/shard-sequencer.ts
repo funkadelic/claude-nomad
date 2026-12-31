@@ -22,6 +22,7 @@ export const MINUTES: Record<string, number> = {
   'src/integration/push-keeps-other-files.test.ts': 3.1,
   'src/sync/synced-commits.test.ts': 3.1,
   'src/integration/push-before-pull.test.ts': 3,
+  'src/sync/extras/take.test.ts': 3,
   'src/integration/keeps-edited-private-memory.test.ts': 2.7,
   'src/sync/extras/replaced.test.ts': 2.6,
   'src/integration/push-keeps-lost-files.test.ts': 2.5,

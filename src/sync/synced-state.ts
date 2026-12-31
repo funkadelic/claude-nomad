@@ -108,6 +108,11 @@ export type SyncedState = {
   undecided: string[];
   /** Whether this previews a sync, whose pull takes over unsent changes, so that its push sends them. */
   isPulledFirst?: boolean;
+  /**
+   * Whether `nomad pull` has `--take-synced`. Absent in a sync, which does not have the flag and does
+   * not suggest it.
+   */
+  takeSynced?: boolean;
   /** Whether a pull could not read the sync repo; everything above is then empty. */
   isFailed: boolean;
 };

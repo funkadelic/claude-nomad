@@ -147,9 +147,11 @@ not deleted) and then pushes, under one lock, so there is no ordering to remembe
 by default: a run prints only a short Sync summary, not the full status tree; pass
 `nomad sync --verbose` (or `--all` / `-v`) to see the full tree. `nomad pull` and `nomad push` are
 still available as lower-level commands for cases `sync` does not cover: recovering a wedged repo
-with `nomad pull --force-remote`, or resolving a detected secret without the interactive menu via
-`nomad push --redact-all` / `--allow` / `--allow-all` (see [Changing settings](#changing-settings)
-and [Recovery flows](https://funkadelic.github.io/claude-nomad/recovery/)). The
+with `nomad pull --force-remote`, getting the synced `.planning/` files and project `CLAUDE.md` on a
+machine you have not used for a long time with `nomad pull --take-synced`, or resolving a detected
+secret without the interactive menu via `nomad push --redact-all` / `--allow` / `--allow-all` (see
+[Changing settings](#changing-settings) and
+[Recovery flows](https://funkadelic.github.io/claude-nomad/recovery/)). The
 [FAQ](https://funkadelic.github.io/claude-nomad/faq/) covers what `sync` does and the push/pull
 order it enforces.
 

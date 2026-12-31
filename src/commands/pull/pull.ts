@@ -12,6 +12,7 @@ import {
 } from '../../sync/synced-state.ts';
 import { notingPull } from '../../sync/synced-note.ts';
 import { divergenceCheckExtras } from '../../sync/extras/extras.ts';
+import { undoStoppedPush } from '../../sync/extras/take.ts';
 import {
   buildMirrorSection,
   describeSkippedMirrorDiscard,
@@ -42,7 +43,7 @@ import { recoverUnmergedIndex } from './recovery.unmerged.ts';
 import { errorText } from '../../core/error-text.ts';
 import { escapeUnsafe } from '../../core/escape-unsafe.ts';
 import { EXIT } from '../../core/exit-codes.ts';
-import { die, fail, gitCaptureRaw, log, NomadFatal } from '../../core/utils.ts';
+import { die, fail, gitCaptureRaw, log, NomadFatal, warn } from '../../core/utils.ts';
 import { discardEmptyBackupDir, ensureClaudeHome, freshBackupTs } from '../../core/utils.fs.ts';
 import { acquireLock, releaseLock } from '../../core/utils.lockfile.ts';
 import { readPathMap } from '../../core/utils.json.ts';
@@ -202,6 +203,9 @@ export type PullCoreResult =
       keptFolders: SyncedState['keptFolders'];
     };
 
+/** The flags of `nomad pull`. */
+type PullOpts = { dryRun?: boolean; forceRemote?: boolean; takeSynced?: boolean };
+
 /**
  * Lock-free core of `nomad pull`: takes a backup timestamp, runs
  * `git pull --rebase --autostash` in `REPO_HOME`, re-probes for a
@@ -272,14 +276,16 @@ export type PullCoreResult =
  * side effect and the returned sections are unchanged; standalone `cmdPull`
  * never sets it, so its output is byte-identical.
  *
+ * `opts.takeSynced`: whether the `.planning` files and root files that differ take the synced version
+ * after a backup (`src/sync/extras/take.ts`). Left out by `nomad sync`, which must not suggest the flag.
+ *
  * @param opts.dryRun - Preview mode; see above.
  * @param opts.forceRemote - Wedge recovery mode; see above.
  * @param opts.compose - Composing-caller header suppression; see above.
+ * @param opts.takeSynced - See above.
  * @returns A `PullCoreResult` tagged `dry` or `wet` (see `PullCoreResult`).
  */
-export function runPullCore(
-  opts: { dryRun?: boolean; forceRemote?: boolean; compose?: boolean } = {},
-): PullCoreResult {
+export function runPullCore(opts: PullOpts & { compose?: boolean } = {}): PullCoreResult {
   const backup = backupBase();
   // Collision-resistant ts: nowTimestamp() is second-resolution, so two
   // pulls in the same wall-clock second would share `ts` and the second's
@@ -303,6 +309,18 @@ export function runPullCore(
 }
 
 /**
+ * What the sync repo has after the rebase. For `--take-synced`, the files a stopped push left there
+ * make way for the upstream versions first.
+ */
+function readAfterRebase(repo: string, opts: PullOpts, ts: string): SyncedState {
+  const synced = { ...readForPull(repo), takeSynced: opts.takeSynced };
+  if (opts.takeSynced !== true) return synced;
+  if (synced.isFailed) die('the pull stopped before it replaced any of your files.');
+  if (opts.dryRun !== true) undoStoppedPush(synced, ts);
+  return synced;
+}
+
+/**
  * The pull itself, with this run's backup timestamp already resolved by
  * {@link runPullCore}. Split out so the empty-backup-dir cleanup can sit in a
  * `finally` around the whole body without indenting it.
@@ -314,7 +332,7 @@ export function runPullCore(
  */
 function runPullWithBackupTs(
   ts: string,
-  opts: { dryRun?: boolean; forceRemote?: boolean; compose?: boolean },
+  opts: PullOpts & { compose?: boolean },
   atEnd: { own: LocalFile[] },
 ): PullCoreResult {
   const dryRun = opts.dryRun === true;
@@ -440,7 +458,7 @@ function runPullWithBackupTs(
   // would double it. The return value counts the files the pull keeps here
   // although they differ, and those it replaces or removes, carried into the wet result.
   // What the sync repo has now, for every step that must keep private files.
-  const synced = readForPull(repo);
+  const synced = readAfterRebase(repo, opts, ts);
   const diverged = divergenceCheckExtras(ts, dryRun ? prePostHeads : undefined, dryRun, synced);
   if (dryRun) {
     // computePreview renders the full tree including the Summary row with
@@ -544,7 +562,7 @@ function runPullWithBackupTs(
  * `finally` and leak the lock, see `NomadFatal` JSDoc). Non-fatal errors
  * rethrow.
  */
-export function cmdPull(opts: { dryRun?: boolean; forceRemote?: boolean } = {}): void {
+export function cmdPull(opts: PullOpts = {}): void {
   // Resolve roots once per command invocation to avoid a time-of-check/
   // time-of-use race: resolving twice could observe a different filesystem
   // state between the check and the use.
@@ -571,6 +589,9 @@ export function cmdPull(opts: { dryRun?: boolean; forceRemote?: boolean } = {}):
     // lock. Throwing through process.exit() would skip finally.
     if (err instanceof NomadFatal) {
       fail(err.message);
+      if (opts.takeSynced === true) {
+        warn('to take the synced versions, use `nomad pull --take-synced` for the next pull too');
+      }
       process.exitCode = err.code;
     } else {
       throw err;

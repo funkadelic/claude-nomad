@@ -51,10 +51,11 @@ export function attempt<T>(read: () => T, fallback: T): T {
 export const isFile = (path: string): boolean => attempt(() => lstatSync(path).isFile(), false);
 
 /** Whether a link is at `path`. One that cannot be looked up is none. */
-const isLink = (path: string): boolean => attempt(() => lstatSync(path).isSymbolicLink(), false);
+export const isLink = (path: string): boolean =>
+  attempt(() => lstatSync(path).isSymbolicLink(), false);
 
 /** One extra as a synced folder. */
-const rootOf = ({ logical, localRoot, dirname }: ExtrasTarget): SyncedRoot =>
+export const rootOf = ({ logical, localRoot, dirname }: ExtrasTarget): SyncedRoot =>
   syncedRoot(
     join(localRoot, dirname),
     `shared/extras/${logical}/${dirname}`,
@@ -62,7 +63,7 @@ const rootOf = ({ logical, localRoot, dirname }: ExtrasTarget): SyncedRoot =>
   );
 
 /** Pairs for `rels` in one extra, without names that never sync. */
-function toPairs(state: SyncedState, root: SyncedRoot, rels: string[]): Pair[] {
+export function toPairs(state: SyncedState, root: SyncedRoot, rels: string[]): Pair[] {
   const links = new Map<string, boolean>();
   const isLinkedDir = (dir: string): boolean => {
     const known = links.get(dir) ?? isLink(join(root.local, dir));

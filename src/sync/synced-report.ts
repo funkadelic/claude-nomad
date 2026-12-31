@@ -172,11 +172,15 @@ export function reportFromOthers(updated: string[], removed: string[], ts?: stri
   say('remove', removed, `that ${were} deleted from the sync repo`);
 }
 
+/** The command that repeats a pull, with its flag. */
+export const pullAgain = ({ takeSynced }: SyncedState): string =>
+  takeSynced === true ? '`nomad pull --take-synced`' : '`nomad pull`';
+
 /** Warn about `.planning` and root files that a pull could not update or remove because of `why`. */
-export function reportStuck(files: string[], why: string): void {
+export function reportStuck(files: string[], why: string, again = '`nomad pull`'): void {
   if (files.length === 0) return;
   warn(
-    `could not update ${fileCount(files.length)}: ${nameList(files)} (${escapeUnsafe(why)}). What you have there stays. Check the free disk space and the permissions, then run \`nomad pull\` again`,
+    `could not update ${fileCount(files.length)}: ${nameList(files)} (${escapeUnsafe(why)}). What you have there stays. Check the free disk space and the permissions, then run ${again} again`,
   );
 }
 

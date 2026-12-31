@@ -194,9 +194,9 @@ shows what push and pull then do, for these and all other files. The exceptions 
 
 Without a record of a file, as on the first run after an install or upgrade, nomad cannot tell your
 edit from an older copy. If another machine changed the file, nomad then keeps your copy, and **your
-next push overwrites the newer version** in the repo. If the warning names a file you did not edit,
-copy the new version from `~/claude-nomad/shared/extras/<logical>/` into your project before you
-push.
+next push overwrites the newer version** in the repo. If the warning names files you did not edit,
+run [`nomad pull --take-synced`](/claude-nomad/commands/#take-the-synced-versions) before you push. It
+replaces every file that differs with the synced version, after saving a copy of yours.
 
 Pull backs up your local content under `~/.cache/claude-nomad/backup/<ts>/extras/` first.
 

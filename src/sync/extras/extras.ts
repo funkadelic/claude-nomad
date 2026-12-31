@@ -28,6 +28,8 @@ import { cutFiles } from '../synced-unfinished.ts';
 import { finderOf, keptPlanning } from './planning-private.ts';
 import { updatedFiles } from '../synced-unsent.ts';
 import type { Pair } from './replaced.ts';
+import { takeable, type Taking } from './take.ts';
+import { reportLeft, reportNotTaken, reportTaken, warnUnrecorded } from './take-report.ts';
 import { isGone, pullable, reportUntouched, untouchedFiles } from './untouched.ts';
 import { encodePath } from '../../core/utils.json.ts';
 
@@ -103,28 +105,36 @@ function comingFor(
 
 /**
  * What a pull does with the files of one extra: it takes the `coming` ones and replaces the `cut` ones,
- * and `modified` differ too.
+ * and `modified` differ too. `taking` is what `--take-synced` does with the others.
  */
 function compareExtra(
   t: ExtrasTarget,
   map: PathMap,
   synced: SyncedState,
   dryRun: boolean,
-): { coming: Pair[]; cut: string[]; modified: string[] } {
+): { coming: Pair[]; cut: string[]; modified: string[]; taking: Taking } {
   const local = join(t.localRoot, t.dirname);
   const repoEntry = join(repoHome(), 'shared', 'extras', t.logical, t.dirname);
-  if (!existsSync(local)) return { coming: [], cut: [], modified: [] };
+  if (!existsSync(local)) {
+    return { coming: [], cut: [], modified: [], taking: takeable(synced, t, []) };
+  }
   const differing = existsSync(repoEntry)
     ? divergingFor(local, repoEntry, t.logical, t.dirname, dryRun)
     : [];
   const coming = comingFor(t, map, synced, differing);
-  const taken = new Set(coming.map((p) => p.rel));
+  const taking = takeable(synced, t, coming);
+  // Those are named on their own.
+  const named = new Set([
+    ...[...coming, ...taking.files].map((p) => p.abs),
+    ...taking.kept,
+    ...taking.stuck,
+  ]);
   const isKept = keptHere(t, map, synced);
   const others = withoutPrivate(t, differing, synced).filter(
-    (file) => !isKept(file) && !taken.has(file),
+    (file) => !isKept(file) && !named.has(join(local, file)),
   );
   const cut = cutAmong(t, others, synced);
-  return { coming, cut, modified: others.filter((file) => !cut.includes(file)) };
+  return { coming, cut, modified: others.filter((file) => !cut.includes(file)), taking };
 }
 
 /**
@@ -179,6 +189,32 @@ function cutAmong(t: ExtrasTarget, modified: string[], synced: SyncedState): str
   return modified.filter((file) => cut.has(file));
 }
 
+/** Name the files of one extra that differ and what the pull does with them, if there are any. */
+function reportModified(
+  target: ExtrasTarget,
+  modified: string[],
+  synced: SyncedState,
+  projectBackupRoot: string,
+  dryRun: boolean,
+): void {
+  const { logical, localRoot, dirname } = target;
+  const local = join(localRoot, dirname);
+  for (const f of modified) synced.announced.add(join(local, f));
+  const recorded = warnUnrecorded(target, modified, synced, dryRun ? undefined : projectBackupRoot);
+  if (recorded.length === 0) return;
+  warn(
+    divergenceWarnLine({
+      dirname,
+      logical,
+      isDir: statSync(local).isDirectory(),
+      count: recorded.length,
+      projectBackupRoot,
+      dryRun,
+    }),
+  );
+  for (const f of recorded) warn(`  ${escapeUnsafe(f)}`);
+}
+
 /** Say that the pull replaces the cut-off `.planning` files `cut`, if there are any. */
 function warnCut(logical: string, cut: string[], backup: string, dryRun: boolean): void {
   if (cut.length === 0) return;
@@ -192,14 +228,23 @@ function warnCut(logical: string, cut: string[], backup: string, dryRun: boolean
   for (const file of cut) warn(`  ${escapeUnsafe(file)}`);
 }
 
-/** Say which other `.planning` files deleted upstream than the `named` ones a pull removes or keeps. */
-function previewDeletes(
+/**
+ * Say which other files than the `named` ones are gone from the sync repo, and whether a pull removes
+ * them. `nomad diff` has no `prePostHeads` and cannot tell. The pull after a dry run no longer sees those
+ * deletions, so with `--take-synced` this says that the files stay.
+ */
+function previewGone(
   v: ValidatedExtras,
-  prePostHeads: { pre: string; post: string },
+  synced: SyncedState,
+  prePostHeads: { pre: string; post: string } | undefined,
   dryRun: boolean,
   named: ReadonlySet<string>,
 ): void {
-  const { kept, removed } = keptDeletePreview(v, prePostHeads, repoHome(), dryRun, named);
+  // The real pull says it at its end.
+  if (synced.takeSynced === true && dryRun) reportLeft(v, synced, named);
+  if (synced.takeSynced === true || prePostHeads === undefined) return;
+  const known = new Set([...named, ...keptPlanning(synced)]);
+  const { kept, removed } = keptDeletePreview(v, prePostHeads, repoHome(), dryRun, known);
   reportFromOthers([], removed);
   for (const line of kept) warn(line);
 }
@@ -254,37 +299,26 @@ export function divergenceCheckExtras(
     // Repo-only (A) files are added by the pull and local-only (D) files survive
     // regardless, so neither is a conflict; counting them would over-state the
     // keep-local reassurance (the honest-count goal).
-    const { coming, cut, modified } = compareExtra(target, v.map, synced, dryRun);
-    total.replaced += coming.length + cut.length;
+    const { coming, cut, modified, taking } = compareExtra(target, v.map, synced, dryRun);
+    total.replaced += coming.length + cut.length + taking.files.length;
     // The real pull names them once it has them.
-    if (dryRun) reportUntouched(coming);
-    for (const p of coming) named.add(p.abs);
+    if (dryRun) {
+      reportUntouched(coming);
+      reportTaken(taking.files);
+    }
+    reportNotTaken(taking, dryRun);
+    for (const { abs } of [...coming, ...taking.files]) named.add(abs);
+    for (const path of taking.stay) named.add(path);
+    for (const path of named) synced.older.delete(path);
     const projectBackupRoot = join(backupRoot, encodePath(localRoot));
     warnCut(logical, cut, projectBackupRoot, dryRun);
-    if (modified.length === 0) continue;
     if (isClaudeExtraName(dirname)) total.replaced += modified.length;
     else total.keptLocal += modified.length;
-    warn(
-      divergenceWarnLine({
-        dirname,
-        logical,
-        isDir: statSync(join(localRoot, dirname)).isDirectory(),
-        count: modified.length,
-        projectBackupRoot,
-        dryRun,
-      }),
-    );
-    for (const f of modified) {
-      warn(`  ${escapeUnsafe(f)}`);
-      synced.announced.add(join(localRoot, dirname, f));
-    }
+    reportModified(target, modified, synced, projectBackupRoot, dryRun);
   }
 
   reportOlder(synced);
 
-  // Delete-vs-edit keep-local preview (dry-run only; see the JSDoc note above).
-  if (prePostHeads !== undefined) {
-    previewDeletes(v, prePostHeads, dryRun, new Set([...named, ...keptPlanning(synced)]));
-  }
+  previewGone(v, synced, prePostHeads, dryRun, named);
   return total;
 }

@@ -31,6 +31,8 @@ deleted from the sync repo.
   copy is kept, and nomad warns you to push. One you did not edit since it was last in sync takes
   the synced version, and nomad names it. If another machine changed a `.gitignore`, yours stays
   instead and the next push sends it.
+  [`nomad pull --take-synced`](/claude-nomad/commands/#take-the-synced-versions) takes the synced version
+  of files you edited too, and of a `.gitignore` if no private file here needs yours.
 - **Deletions:** deleting a file in your project does not delete it from the sync repo, and the next
   pull brings it back. If it was deleted from the sync repo itself and you did not edit it, the pull
   deletes it here too, and a push does not send it again. If you edited it, it stays and the next
