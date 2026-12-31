@@ -59,8 +59,8 @@ label to the PR to bypass the gate (locally, run the command with
 ## Slow tests and CI shards
 
 Starting a process is slow on native Windows, so tests that run git, gitleaks or nomad itself take
-most of the CI time there. CI splits the suite over several native Windows jobs, called shards. On
-Linux, each Node version runs the whole suite in one job.
+most of the CI time there. CI splits the suite over several jobs, called shards: five on native
+Windows, and two for each Node version on Linux.
 
 - `vitest.config.ts` finds the test files that start processes, directly or through a shared helper,
   and runs only a few of them at once. You don't need to list your file there.
@@ -88,14 +88,14 @@ If a shard gets close to the time limit:
 2. Split the longest test file if it takes most of the shard's time. The tests in one file run one
    after another, so more shards do not make it faster.
 3. Add a shard in `.github/workflows/tests.yml`. Each entry in the list names the total, so change
-   them all: `1/4` becomes `1/5`, and so on.
+   them all: `1/4` becomes `1/5`, and so on. Linux and native Windows each have their own list.
 
 `.github/workflows/macos.yml` runs the suite on macOS after each push to `main` that changes more than
 docs, not on pull requests,
 as free macOS runners can be hard to get. If your change affects how nomad handles file names, links
 or paths, start it by hand for your branch: macOS ignores upper and lower case, and takes both ways to
-write an accented letter for one name. Before you merge a release PR, check that the last run on
-`main` passed.
+write an accented letter for one name. A release PR runs the suite on Linux and native Windows only,
+so before you merge one, check that the last macOS run on `main` passed.
 
 If slow tests time out at random, lower `maxWorkers` for the `subprocess` project in
 `vitest.config.ts`.
