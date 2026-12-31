@@ -3,7 +3,7 @@
 import { sep } from 'node:path';
 
 import { parentsOf } from './remap.mirror.ts';
-import type { SyncedRow } from './synced-decide.ts';
+import { UNKNOWN, type SyncedRow } from './synced-decide.ts';
 import type { SyncedState } from './synced-state.ts';
 
 type Read = Omit<SyncedRow, 'verdict'>;
@@ -15,9 +15,13 @@ export const isEdit = (state: SyncedState, { abs }: Pick<SyncedRow, 'abs'>): boo
 /**
  * The row of such a file as the record has it after the pull, which named both versions: the synced
  * one is known here, so the next push sends the one here without deciding the skill as a whole.
+ * `UNKNOWN` stands for the version here before, in a file that both machines added.
  */
-export const asKept = <T extends Read>(row: T): T =>
-  row.mine === undefined ? row : { ...row, base: row.theirs };
+export const asKept = <T extends Read>(row: T): T => ({
+  ...row,
+  base: row.theirs,
+  mine: row.mine ?? (row.theirs === undefined ? undefined : UNKNOWN),
+});
 
 /** `rows` of the skills folder as they are after the pull that `state` has the plan of. */
 export function rowsAfterPull(state: SyncedState, rows: Read[]): Read[] {

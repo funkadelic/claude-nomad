@@ -242,6 +242,29 @@ describe('a pull with unsent changes in skills', () => {
     expect(w.inOrigin(`${SKILLS}/x`)).toMatchObject({ 'SKILL.md': '1', 'b.md': 'mine' });
   });
 
+  it('sends an older version next to a file that both machines added', async () => {
+    theirs({ 'x/a.md': '2\n' });
+    await pull();
+    mine({ 'x/a.md': '1\n', 'x/new.md': 'mine\n' });
+    theirs({ 'x/new.md': '2\n' });
+    await pull();
+    expect(kept()).toEqual({ here: ['x/a.md'], both: ['x/new.md'] });
+    const { unsent, replaced } = await push();
+    expect([unsent, replaced]).toEqual([[], [`${SKILLS}/x/new.md`]]);
+    expect(w.inOrigin(`${SKILLS}/x`)).toMatchObject({ 'a.md': '1', 'new.md': 'mine' });
+  });
+
+  it('sends a file added again with an old text, also when others change the skill then', async () => {
+    theirs({ 'x/b.md': null });
+    await pull();
+    mine({ 'x/b.md': '1\n' });
+    await pull();
+    expect(kept()).toEqual({ here: ['x/b.md'] });
+    theirs({ 'x/a.md': '2\n' });
+    expect((await push()).unsent).toEqual([]);
+    expect(w.inOrigin(`${SKILLS}/x`)).toMatchObject({ 'a.md': '2', 'b.md': '1' });
+  });
+
   it('keeps a file where the sync repo has a folder now, and the other way round', async () => {
     mine({ 'x/a.md': 'mine\n', 'x/d/mine.md': 'mine\n' });
     theirs({ 'x/a.md': null, 'x/d': 'file\n' });
