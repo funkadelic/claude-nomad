@@ -34,9 +34,9 @@ describe.skipIf(!canPush)(
       for (let run = 0; run < 2; run++) {
         const said = nomad(b, ['sync'], 1);
         expect(said).toContain(`kept the folder ${here('z')}.`);
-        for (const name of ['.env', 'SKILL.md']) expect(said).toContain(here(join('z', name)));
+        expect(said).toContain(here(join('z', '.env')));
         expect(said).toMatch(
-          /sync stopped before its push.* in place of .*z with what is here\. To take/,
+          /sync stopped before its push.* in place of .*z with what is here\. Move/,
         );
         expect(sent()).toBe('theirs');
         expect(readFileSync(here(join('z', '.env')), 'utf8')).toBe('K=1\n');
@@ -44,7 +44,6 @@ describe.skipIf(!canPush)(
       }
       // What the message says to do.
       rmSync(here(join('z', '.env')));
-      rmSync(here(join('z', 'SKILL.md')));
       nomad(b, ['sync']);
       expect(readFileSync(here('z'), 'utf8')).toBe('theirs\n');
       expect(sent()).toBe('theirs');

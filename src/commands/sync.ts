@@ -349,7 +349,7 @@ const atRisk = ({ tag, keptFolders }: PullCoreResult): string[] =>
 
 /** Why sync leaves out its push half because of `folders`, and how to go on. */
 const stopText = (folders: string[], dryRun = false): string =>
-  `sync ${dryRun ? 'could stop' : 'stopped'} before its push, which could replace what the sync repo has in place of ${nameList(folders)} with what is here.${dryRun ? ' Which files are left to send is only known after the pull, so the push is not previewed.' : ''} To take the synced version, move or delete the files named above, then run \`nomad sync\` again. To send the other files of the folder instead, run \`nomad push\``;
+  `sync ${dryRun ? 'could stop' : 'stopped'} before its push, which could replace what the sync repo has in place of ${nameList(folders)} with what is here.${dryRun ? ' Which files are left to send is only known after the pull, so the push is not previewed.' : ''} Move or delete the private files named above, then run \`nomad sync\` again. To send the other files of the folder instead, run \`nomad push\``;
 
 /**
  * Run the wet (real) sync: the pull half first, then the push half, both in

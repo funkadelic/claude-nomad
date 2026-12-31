@@ -1,6 +1,7 @@
 // Runs real git through the fixtures (execFileSync), so it belongs in the bounded project.
 import {
   chmodSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -56,8 +57,8 @@ const preview = async (isPulledFirst: boolean): Promise<object> => {
   (await import('./synced-apply.ts')).stageFiles(skillsRoot(), state, tree);
   const files = readdirSync(tree, { recursive: true }).map(String);
   const sent = files.filter((f) => !statSync(join(tree, f)).isDirectory()).sort();
-  const { replaced, unsent, resent, spared, left } = state;
-  return { sent, replaced: [...replaced].sort(), unsent, resent, spared, left };
+  const { replaced, unsent, resent, spared, hidden, left } = state;
+  return { sent, replaced: [...replaced].sort(), unsent, resent, spared, hidden, left };
 };
 
 /** Push the skills to origin, then update the record, as `nomad push` does. */
@@ -84,13 +85,14 @@ const kept = (): Record<string, string[]> => {
   const about = {
     here: /\d+ files? you changed here/,
     both: /your version of \d+ files? that another machine/,
+    hidden: /\d+ files? here that another machine's/,
     skills: /\d+ skills? that another machine deleted/,
   };
   return Object.fromEntries(
     Object.entries(about).flatMap(([name, re]) => {
       const line = said.find((text) => re.test(text) && /kept|would keep/.test(text));
       if (line === undefined) return [];
-      const list = /: (.*?)\. The next push/.exec(line)![1].split(', ');
+      const list = /: (.*?)\. (The next push|Push does)/.exec(line)![1].split(', ');
       return [[name, list.map((f) => f.slice(skills.length + 1).replaceAll('\\', '/')).sort()]];
     }),
   );
@@ -226,7 +228,7 @@ describe('a pull with unsent changes in skills', () => {
     await pull();
     expect(kept()).toEqual({ here: ['x/a.md'] });
     expect(here('x/b.md')).toBe('3\n');
-    await push();
+    expect((await push()).replaced).toEqual([`${SKILLS}/x/a.md`]);
     expect(w.inOrigin(`${SKILLS}/x`)).toMatchObject({ 'a.md': '1', 'b.md': '3' });
   });
 
@@ -249,7 +251,8 @@ describe('a pull with unsent changes in skills', () => {
     await pull();
     expect(kept()).toEqual({ here: ['x/a.md'], both: ['x/new.md'] });
     const { unsent, replaced } = await push();
-    expect([unsent, replaced]).toEqual([[], [`${SKILLS}/x/new.md`]]);
+    // The older text may be a restored copy, so what it replaces is named too.
+    expect([unsent, replaced]).toEqual([[], [`${SKILLS}/x/a.md`, `${SKILLS}/x/new.md`]]);
     expect(w.inOrigin(`${SKILLS}/x`)).toMatchObject({ 'a.md': '1', 'new.md': 'mine' });
   });
 
@@ -264,43 +267,181 @@ describe('a pull with unsent changes in skills', () => {
     expect(w.inOrigin(`${SKILLS}/x`)).toMatchObject({ 'a.md': '2', 'b.md': '1' });
   });
 
-  it('keeps a file where the sync repo has a folder now, and the other way round', async () => {
-    mine({ 'x/a.md': 'mine\n', 'x/d/mine.md': 'mine\n', 'x/f': 'mine\n' });
-    theirs({ 'x/a.md': null, 'x/d': 'file\n', 'x/f/k.md': '2\n' });
-    theirs({ 'x/a.md/deep.md': '2\n' });
+  it('takes a folder in place of an edited file, and the other way round, with all its files', async () => {
+    theirs({ 'x/d/a.md': '1\n', 'x/d/b.md': '1\n', 'y/d/a.md': '1\n' });
     await pull();
-    expect(kept()).toEqual({ both: ['x/a.md', 'x/d/mine.md', 'x/f'] });
-    expect([here('x/a.md'), here('x/d/mine.md')]).toEqual(['mine\n', 'mine\n']);
-    const { replaced } = await push();
-    const others = ['a.md/deep.md', 'd', 'f/k.md'].map((rel) => `${SKILLS}/x/${rel}`);
-    expect([...replaced].sort()).toEqual(others);
-    expect(w.inOrigin(`${SKILLS}/x`)).toMatchObject({ 'a.md': 'mine', 'd/mine.md': 'mine' });
+    mine({ 'x/a.md': 'mine\n', 'x/d/a.md': 'mine\n', 'x/d/mine.md': 'mine\n', 'x/f': 'mine\n' });
+    mine({ 'x/new.md': 'mine\n', 'y/a.md': 'mine\n' });
+    theirs({ 'x/a.md': null, 'x/d': null, y: null });
+    theirs({ 'x/a.md/deep.md': '2\n', 'x/d': 'file\n', 'x/f/k.md': '2\n', y: 'file\n' });
+    await pull();
+    expect(kept()).toEqual({ here: ['x/new.md'] });
+    for (const rel of ['x/a.md', 'x/d/a.md', 'x/d/mine.md', 'x/f', 'y/a.md']) {
+      expect(lost()[0]).toContain(join(skills, rel));
+    }
+    expect((await push()).replaced).toEqual([]);
+    expect(w.inOrigin(SKILLS)).toEqual({
+      'x/SKILL.md': '1',
+      'x/a.md/deep.md': '2',
+      'x/b.md': '1',
+      'x/c.md': '1',
+      'x/d': 'file',
+      'x/f/k.md': '2',
+      'x/new.md': 'mine',
+      y: 'file',
+    });
   });
 
-  it('does not blame another machine for a folder that was turned into a file here', async () => {
-    theirs({ 'x/d/k.md': '1\n', 'x/e': '1\n' });
+  it('puts back a folder that was turned into a file here, and names the file', async () => {
+    mine({ y: null });
+    mine({ y: 'mine\n' });
     await pull();
-    mine({ 'x/d': 'mine\n', 'x/e': null });
-    mine({ 'x/e/k.md': 'mine\n' });
-    await pull();
-    expect(kept()).toEqual({ here: ['x/d', 'x/e/k.md'] });
-    await push();
-    expect(w.inOrigin(`${SKILLS}/x`)).toMatchObject({ d: 'mine', 'e/k.md': 'mine' });
+    expect([kept(), here('y/a.md')]).toEqual([{}, '1\n']);
+    expect(lost()).toEqual([expect.stringContaining(join(skills, 'y'))]);
   });
 
-  onPosix('keeps a change of the exec bit alone, and a link', async () => {
+  onPosix('puts back a skill, a folder and a file that were replaced by links here', async () => {
+    theirs({ 'x/d/k.md': '1\n' });
+    await pull();
+    for (const rel of ['y', 'x/d', 'x/a.md']) {
+      renameSync(join(skills, rel), join(tmp, rel.replace('/', '-')));
+      symlinkSync(join(tmp, rel.replace('/', '-')), join(skills, rel));
+    }
+    symlinkSync('a.md', join(skills, 'x', 'link.md'));
+    w.rebase();
+    const before = await preview(true);
+    await pull();
+    expect(kept()).toEqual({});
+    for (const rel of ['y', 'x/d', 'x/a.md']) {
+      expect(lstatSync(join(skills, rel)).isSymbolicLink()).toBe(false);
+      expect(lost()[0]).toContain(join(skills, rel));
+    }
+    expect(before).toEqual(await preview(false));
+    expect(before).toMatchObject({ sent: [], replaced: [] });
+  });
+
+  onPosix('names the other version when another machine only changed the exec bit', async () => {
+    w.upstreamEdit((clone) => chmodSync(join(clone, SKILLS, 'x', 'a.md'), 0o755));
+    mine({ 'x/a.md': 'mine\n' });
+    for (const opts of [{ dryRun: true }, {}, {}]) {
+      await pull(opts);
+      expect(kept()).toEqual({ both: ['x/a.md'] });
+    }
+    expect((await push()).replaced).toEqual([`${SKILLS}/x/a.md`]);
+  });
+
+  onPosix('takes the synced exec bit where nothing else was changed here', async () => {
     chmodSync(join(skills, 'x', 'a.md'), 0o755);
-    rmSync(join(skills, 'x', 'b.md'));
-    symlinkSync('a.md', join(skills, 'x', 'b.md'));
     await pull();
+    expect(kept()).toEqual({});
+    expect(statSync(join(skills, 'x', 'a.md')).mode & 0o100).toBe(0);
+  });
+
+  it('names a file both added that another machine deleted since', async () => {
+    mine({ 'x/new.md': 'mine\n' });
+    theirs({ 'x/new.md': '2\n' });
     await pull();
-    expect(kept()).toEqual({ here: ['x/a.md', 'x/b.md'] });
+    theirs({ 'x/new.md': null });
+    for (const opts of [{ dryRun: true }, {}, {}]) {
+      await pull(opts);
+      expect(kept()).toEqual({ both: ['x/new.md'] });
+    }
+  });
+
+  it('says nothing about a file that is the same on both sides', async () => {
+    mine({ 'x/a.md': 'mine\n' });
+    theirs({ 'x/a.md': '2\n' });
+    await pull();
+    mine({ 'x/a.md': '2\n' });
+    await pull();
+    expect(kept()).toEqual({});
+  });
+
+  it('takes the synced version of a file under a git filter', async () => {
+    w.upstream({ '.gitattributes': 'shared/skills/x/*.md filter=upper\n' });
+    mine({ 'x/a.md': 'mine\n', 'y/a.md': 'mine\n' });
+    await pull();
+    expect(kept()).toEqual({ here: ['y/a.md'] });
+    expect(here('x/a.md')).toBe('1\n');
+    expect(lost()).toEqual([expect.stringContaining(join(skills, 'x', 'a.md'))]);
+    // Nor does such a file make the pull keep a deleted skill.
+    mine({ 'x/a.md': 'mine\n' });
+    theirs({ x: null });
+    await pull();
+    expect(isThere(join(skills, 'x'))).toBe(false);
+  });
+
+  it('takes a Git repo out of a skill, as push would stop at it', async () => {
+    mine({ 'y/.git/config': 'mine\n', 'y/.git/HEAD': 'mine\n', 'y/a.md': 'mine\n' });
+    await pull();
+    expect(kept()).toEqual({ here: ['y/a.md'] });
+    expect(isThere(join(skills, 'y', '.git'))).toBe(false);
+    expect(lost()[0]).toContain(join(skills, 'y', '.git', 'config'));
+    // Also with an edit, a deleted skill goes when it has one.
+    mine({ 'y/.git/HEAD': 'mine\n' });
+    theirs({ y: null });
+    await pull();
+    expect([kept(), isThere(join(skills, 'y'))]).toEqual([{}, false]);
+  });
+
+  it('counts system files as no change', async () => {
+    const junk = { '.DS_Store': 'mine\n', 'Thumbs.db': 'mine\n', 'sub/desktop.ini': 'mine\n' };
+    mine(Object.fromEntries(Object.entries(junk).map(([f, c]) => [`x/${f}`, c])));
+    theirs({ x: null });
+    await pull();
+    expect(kept()).toEqual({});
+    expect(isThere(join(skills, 'x'))).toBe(false);
+    mine({ 'y/.DS_Store': 'mine\n' });
     await push();
-    const tree = (await import('../test-support/git.ts')).gitOut(
-      ['ls-tree', 'main', '--', `${SKILLS}/x/a.md`, `${SKILLS}/x/b.md`],
-      w.origin,
-    );
-    expect(tree.match(/^\d+/gm)).toEqual(['100755', '120000']);
+    expect(Object.keys(w.inOrigin(SKILLS))).toEqual(['y/SKILL.md', 'y/a.md']);
+  });
+
+  it('leaves system files alone that were synced once, also next to the skills', async () => {
+    theirs({ '.DS_Store': '1\n', 'y/.DS_Store': '1\n' });
+    await pull();
+    mine({ '.DS_Store': 'mine\n', 'y/.DS_Store': 'mine\n' });
+    await push();
+    expect(w.inOrigin(SKILLS)).toMatchObject({ '.DS_Store': '1', 'y/.DS_Store': '1' });
+    mine({ y: null });
+    await push();
+    expect(Object.keys(w.inOrigin(SKILLS)).filter((f) => !f.startsWith('x/'))).toEqual([
+      '.DS_Store',
+    ]);
+  });
+
+  it("says that an edit is not sent when another machine's .gitignore hides it now", async () => {
+    mine({ 'x/a.md': 'mine\n' });
+    theirs({ 'x/a.md': null, 'x/.gitignore': 'a.md\n' });
+    g(['pull', '-q', '--rebase'], w.repo);
+    const before = await preview(true);
+    for (const opts of [{ dryRun: true }, {}]) {
+      await pull(opts);
+      expect(kept()).toEqual({ hidden: ['x/a.md'] });
+    }
+    expect(before).toEqual(await preview(false));
+    expect(before).toMatchObject({ sent: [], hidden: [] });
+    await push();
+    expect([here('x/a.md'), w.inOrigin(SKILLS)['x/a.md']]).toEqual(['mine\n', undefined]);
+  });
+
+  it('does not keep a deleted skill for a file that a new .gitignore hides', async () => {
+    mine({ 'x/x.log': 'mine\n' });
+    theirs({ x: null, '.gitignore': '*.log\n' });
+    await pull();
+    expect(kept()).toEqual({});
+    expect(isThere(join(skills, 'x'))).toBe(false);
+    expect(said.join('\n')).toContain('removed 1 skill');
+  });
+
+  it('removes unedited files that the other machine left out when it made a skill again', async () => {
+    mine({ 'x/a.md': 'mine\n' });
+    theirs({ x: null });
+    await pull();
+    theirs({ 'x/SKILL.md': '2\n' });
+    await pull();
+    expect(readdirSync(join(skills, 'x'))).toEqual(['SKILL.md', 'a.md']);
+    await push();
+    expect(w.inOrigin(`${SKILLS}/x`)).toEqual({ 'SKILL.md': '2', 'a.md': 'mine' });
   });
 
   onPosix(

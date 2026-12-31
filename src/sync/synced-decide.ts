@@ -82,9 +82,10 @@ export function decide(r: Pick<SyncedRow, 'ids' | 'theirs' | 'base' | 'mine'>): 
   return send(r);
 }
 
-/** Files that running a skill makes. They go along with it, but are no change to it. */
+/** Files that running a skill or opening its folder makes. They go along, but are no change to it. */
 export const isCache = (rel: string): boolean =>
-  rel.split(sep).slice(0, -1).includes('__pycache__');
+  rel.split(sep).slice(0, -1).includes('__pycache__') ||
+  /^(\.ds_store|thumbs\.db|desktop\.ini)$/i.test(basename(rel));
 
 const isHere = (r: SyncedRow): boolean => r.ids.length > 0;
 
@@ -152,7 +153,9 @@ function isTheirsBetter(
 }
 
 /** Remove the cache files of a skill that has no other file left in the sync repo. */
-function dropCache(rows: SyncedRow[]): void {
+function dropCache(folder: string, rows: SyncedRow[]): void {
+  // A `.DS_Store` next to the skills is in none.
+  if (isCache(folder)) return;
   const isLeft = (r: SyncedRow): boolean =>
     r.verdict === 'copy' ||
     r.verdict === 'replace' ||
@@ -180,7 +183,7 @@ export function decideSkill(
   wasSynced: (r: SyncedRow) => boolean,
 ): SkillNotes {
   const notes = decideFiles(folder, rows, hasRecord, wasSynced);
-  dropCache(rows);
+  dropCache(folder, rows);
   return notes;
 }
 
@@ -221,6 +224,16 @@ const canCombine = (folder: string, rows: SyncedRow[]): boolean =>
     .filter((r) => r.verdict !== 'same' && !isCache(r.rel))
     .every((r) => r.rel !== folder && !wasRemoved(r) && !isRemovedThere(r));
 
+/** An older text put back here can be a restored copy. It is sent, but counts as replacing theirs. */
+function nameNewer(changed: SyncedRow[], wasSynced: (r: SyncedRow) => boolean): void {
+  for (const r of changed) {
+    const isMode = r.ids.some((id) => contentOf(id) === contentOf(r.theirs));
+    if (r.verdict === 'copy' && r.theirs !== undefined && !isMode && wasSynced(r)) {
+      r.verdict = 'replace';
+    }
+  }
+}
+
 /** `decideSkill`, but for cache files that would be all that is left. */
 function decideFiles(
   folder: string,
@@ -241,7 +254,9 @@ function decideFiles(
   // Another machine deleted the skill, and a stopped pull may have left a part of it here.
   const isPartOfGone = isGoneThere && isPartOnly(rows);
   if (hasRecord && !isPartOfGone && !counted.some(isChangedThere)) {
-    return isGoneThere ? sendAgain(differing, changed, wasHere) : { unsent: [] };
+    if (isGoneThere) return sendAgain(differing, changed, wasHere);
+    nameNewer(changed, wasSynced);
+    return { unsent: [] };
   }
 
   // With a record, a file that neither it nor the other copy knows was put here on purpose.

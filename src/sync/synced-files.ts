@@ -346,7 +346,13 @@ function planOnce(
   );
   const linked = new Set(
     rows
-      .filter((r) => r.ids.length > 0 && isOwnLink(r.abs, join(state.repo, r.repoPath)))
+      // One that is as upstream need not be here, in the preview of a sync.
+      .filter(
+        (r) =>
+          r.ids.length > 0 &&
+          r.verdict !== 'same' &&
+          isOwnLink(r.abs, join(state.repo, r.repoPath)),
+      )
       .map((r) => r.rel),
   );
   for (const r of rows) if (isWithin(r.rel, linked)) r.verdict = 'hold';

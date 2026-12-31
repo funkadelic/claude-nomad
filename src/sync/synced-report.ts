@@ -199,7 +199,7 @@ export function reportOlder({ older }: SyncedState, verb?: string): void {
 
 /** Tell the user which changes in skills a pull kept, as they were never sent. */
 function reportEdits({ keptEdits, keptSkills }: SyncedState, verb: string): void {
-  const [here, both] = (['here', 'both'] as const).map((how) =>
+  const [here, both, hidden] = (['here', 'both', 'hidden'] as const).map((how) =>
     [...keptEdits].filter(([, own]) => own === how).map(([path]) => path),
   );
   if (here.length > 0) {
@@ -209,7 +209,12 @@ function reportEdits({ keptEdits, keptSkills }: SyncedState, verb: string): void
   }
   if (both.length > 0) {
     warn(
-      `${verb} your version of ${fileCount(both.length)} that another machine changed or deleted too: ${nameList(both)}. The next push sends yours. The other version stays in the Git history of the sync repo. To take it instead, move your file out of the skill and run \`nomad pull\` before you push`,
+      `${verb} your version of ${fileCount(both.length)} that another machine changed or deleted too: ${nameList(both)}. The next push sends yours, except files nomad keeps private. The other version stays in the Git history of the sync repo. To take it instead, move your file out of the skill and run \`nomad pull\` before you push`,
+    );
+  }
+  if (hidden.length > 0) {
+    warn(
+      `${verb} ${fileCount(hidden.length)} here that another machine's .gitignore hides now: ${nameList(hidden)}. Push does not send ${hidden.length === 1 ? 'it' : 'them'}. To share such a file, change that .gitignore after the pull, then push`,
     );
   }
   if (keptSkills.size > 0) {
@@ -239,7 +244,7 @@ export function reportPull(state: SyncedState, dryRun = false): void {
   for (const [folder, { files }] of state.keptFolders) {
     warn(
       `${verb} the folder ${escapeUnsafe(folder)}. The sync repo has a link or a file in its place, but a pull does not remove files that are or may be private: ${nameList(files)}. ` +
-        'To take the synced version, move or delete those files and any changes of your own there, then run `nomad pull`. If the folder has other files, do that before your next push, which can replace the synced version with them',
+        'To take the synced version, move or delete those files, then run `nomad pull`. If the folder has other files, do that before your next push, which can replace the synced version with them',
     );
   }
   if (state.unsure.size > 0) {

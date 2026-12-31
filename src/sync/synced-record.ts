@@ -34,7 +34,14 @@ import { pruneEmptyDirs } from './remap.mirror.ts';
 import { escapeUnsafe } from './settings-classify.ts';
 import { skillsRoot } from './skills-sync.ts';
 import { fileCount, nameList } from './synced-report.ts';
-import { ABSENT, contentOf, isCache, UNKNOWN, type SyncedRow } from './synced-decide.ts';
+import {
+  ABSENT,
+  contentOf,
+  isCache,
+  isChangedHere,
+  UNKNOWN,
+  type SyncedRow,
+} from './synced-decide.ts';
 import { planFiles } from './synced-files.ts';
 import {
   folderKey,
@@ -145,8 +152,7 @@ function entryOf(
   const isUnknown = !hasRecord && row.isOld === undefined && theirs !== undefined;
   const isSynced = row.mine === undefined ? isUnknown : ids.includes(row.mine);
   const isKeptRule = isSynced && state.keptIgnores.has(row.abs);
-  // An edit can also be of the exec bit alone.
-  const isMode = !isEdit(state, row) && ids.some((id) => contentOf(id) === contentOf(theirs));
+  const isMode = ids.some((id) => contentOf(id) === contentOf(theirs));
   if (ids.length > 0 && ((isPull && isMode) || isKeptRule)) {
     return entry(theirs ?? ABSENT, ids[0]);
   }
@@ -293,8 +299,17 @@ export function recordSynced(
         ({ dropped }, i) =>
           new Set(dropped.flat().map((rel) => skillOf(folders[i].root, rel, false))),
       );
+      // Push would send these again as part of the skill, as a file next to them was kept.
+      const skillIn = (r: SyncedRow): string | undefined =>
+        /^shared\/skills\/([^/]+)/.exec(r.repoPath)?.[1];
+      const inUse = new Set(rows.flat().map((r) => r.theirs && skillIn(r)));
+      const isNextToKept = (r: SyncedRow): boolean =>
+        skillIn(r) !== undefined &&
+        inUse.has(skillIn(r)) &&
+        r.isUndecided !== true &&
+        !isChangedHere(r);
       const isGone = (r: SyncedRow, i: number): boolean =>
-        r.verdict === 'leave' &&
+        (r.verdict === 'leave' || isNextToKept(r)) &&
         r.theirs === undefined &&
         r.isMaybeOwn !== true &&
         !state.keptEdits.has(r.abs) &&

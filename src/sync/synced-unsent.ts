@@ -5,8 +5,8 @@ import { basename, join, sep } from 'node:path';
 import { attempt, wereSynced } from './extras/replaced.ts';
 import { parentsOf } from './remap.mirror.ts';
 import { obstruction } from './remap.selective.ts';
-import { contentOf, isCache, isChangedHere, type SyncedRow } from './synced-decide.ts';
-import { planFiles } from './synced-files.ts';
+import { contentOf, isCache, isChangedHere, UNKNOWN, type SyncedRow } from './synced-decide.ts';
+import { planFiles, type SyncedPlan } from './synced-files.ts';
 import { historyOf } from './synced-history.ts';
 import {
   reportFromOthers,
@@ -15,7 +15,7 @@ import {
   reportUnchecked,
 } from './synced-report.ts';
 import { folderKey, hasRealFolder, type SyncedRoot } from './synced-roots.ts';
-import { idsOnDisk, type SyncedState } from './synced-state.ts';
+import { filteredPaths, idsOnDisk, type SyncedState } from './synced-state.ts';
 import { markOf } from './synced-unfinished.ts';
 
 /**
@@ -84,42 +84,74 @@ export function findUnsent(root: SyncedRoot, state: SyncedState): Unsent | undef
 const hasRecord = (root: SyncedRoot, state: SyncedState): boolean =>
   state.record?.[folderKey(root)] !== undefined && markOf(root, state)?.isFirst !== true;
 
+/** Whether `rel` is a file of a Git repo inside the folder, which no push can send. */
+const isInRepo = (rel: string): boolean => rel.toLowerCase().split(sep).includes('.git');
+
+/**
+ * The files of the skills folder that were surely edited or added here, and that a push can send: no
+ * link, and nothing where the sync repo has a folder for the file, or the other way round. Of two
+ * changes, push sends no older synced text, and no .gitignore while theirs is in use.
+ */
+function findEdits(state: SyncedState, { rows, dropped, ignored }: SyncedPlan): SyncedRow[] {
+  const skip = new Set([...dropped.flat(), ...ignored]);
+  const theirs = new Set(rows.filter((r) => r.theirs !== undefined).map((r) => r.rel));
+  const theirDirs = new Set([...theirs].flatMap(parentsOf));
+  const wasSynced = historyOf(state);
+  const isText = (r: SyncedRow): boolean =>
+    r.ids.length > 0 &&
+    !r.ids[0].startsWith('120000') &&
+    !r.ids.some((id) => [r.mine, r.theirs].map(contentOf).includes(contentOf(id)));
+  const isSendable = (r: SyncedRow): boolean =>
+    basename(r.rel) === '.gitignore'
+      ? contentOf(r.theirs) === contentOf(r.mine)
+      : r.theirs === r.base || !wasSynced(r);
+  const edits = rows.filter(
+    (r) =>
+      r.verdict !== 'hold' &&
+      isText(r) &&
+      !isCache(r.rel) &&
+      !isInRepo(r.rel) &&
+      !skip.has(r.rel) &&
+      !theirDirs.has(r.rel) &&
+      !parentsOf(r.rel).some((dir) => theirs.has(dir)) &&
+      isSendable(r),
+  );
+  const filtered = filteredPaths(
+    state,
+    edits.map((r) => r.repoPath),
+  );
+  return edits.filter((r) => !filtered.has(r.repoPath));
+}
+
 /**
  * Note in `state` which files of the skills folder a pull keeps, as they were changed here and never
- * sent, and which skills it keeps because of them. The next push must be able to send each one. Notes
- * none when that cannot be told: `namingUnsent` then says what the pull replaced. Never throws.
+ * sent, and which skills it keeps because of them. Notes none when that cannot be told: `namingUnsent`
+ * then says what the pull replaced. Never throws.
  */
 export function keepUnsent(root: SyncedRoot, state: SyncedState): void {
   attempt(() => {
     if (!hasRecord(root, state)) return;
-    const { rows, resent, added, dropped, ignored } = planFiles(root, state, true);
+    const plan = planFiles(root, state, true);
     const nameOf = (rel: string): string => rel.split(sep)[0];
-    const skip = new Set([...dropped.flat(), ...ignored]);
-    const alone = new Set([...resent, ...added].map((files) => nameOf(files[0])));
-    const news = rows.filter((r) => r.theirs !== r.base);
-    // Another machine changed something in the folder that was in place of the file, or the other way round.
-    const isInTheWay = ({ rel }: SyncedRow): boolean =>
-      news.some((r) => parentsOf(r.rel).includes(rel) || parentsOf(rel).includes(r.rel));
-    const isBoth = (r: SyncedRow): boolean =>
-      contentOf(r.theirs) !== contentOf(r.mine) || isInTheWay(r);
-    const wasSynced = historyOf(state);
-    // Of two changes, push does not send an old version, nor a .gitignore while theirs is in use.
-    const isSendable = (r: SyncedRow): boolean =>
-      basename(r.rel) === '.gitignore' ? !isBoth(r) : r.theirs === r.base || !wasSynced(r);
-    const kept = rows.filter(
-      (r) =>
-        r.ids.length > 0 &&
-        r.verdict !== 'hold' &&
-        isChangedHere(r) &&
-        !isCache(r.rel) &&
-        !skip.has(r.rel) &&
-        isSendable(r),
-    );
-    for (const r of kept) {
-      const how = isBoth(r) ? 'both' : 'here';
-      state.keptEdits.set(r.abs, alone.has(nameOf(r.rel)) ? 'skill' : how);
+    const hidden = new Set(plan.hidden);
+    const edits = findEdits(state, plan);
+    const repos = new Set(plan.rows.filter((r) => isInRepo(r.rel)).map((r) => nameOf(r.rel)));
+    // Which change makes a pull keep a skill that another machine deleted: an edit or a new file.
+    const isReason = (r: SyncedRow): boolean => !hidden.has(r.rel) && !repos.has(nameOf(r.rel));
+    const gone = new Set(plan.resent.map((files) => nameOf(files[0])));
+    for (const r of edits.filter((r) => gone.has(nameOf(r.rel)) && isReason(r))) {
+      if (!state.keptSkills.has(nameOf(r.rel))) state.keptSkills.set(nameOf(r.rel), r.abs);
     }
-    for (const [rel] of resent) state.keptSkills.set(nameOf(rel), join(root.local, rel));
+    const added = new Set(plan.added.map((files) => nameOf(files[0])));
+    const howFor = (r: SyncedRow): 'here' | 'both' | 'hidden' | 'skill' => {
+      if (gone.has(nameOf(r.rel)) || added.has(nameOf(r.rel))) return 'skill';
+      if (hidden.has(r.rel)) return 'hidden';
+      return r.theirs === r.base && r.mine !== UNKNOWN ? 'here' : 'both';
+    };
+    for (const r of edits) {
+      if (gone.has(nameOf(r.rel)) && !state.keptSkills.has(nameOf(r.rel))) continue;
+      state.keptEdits.set(r.abs, howFor(r));
+    }
   }, undefined);
 }
 
