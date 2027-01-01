@@ -77,7 +77,7 @@ type Recorded = {
 
 /** Whether `rel` is a cache file of a skill. One next to the skills is nobody's. */
 const isCacheInSkill = (root: SyncedRoot, rel: string): boolean =>
-  isCache(rel) && !isCache(skillOf(root, rel, false) ?? rel);
+  isCache(rel) && skillOf(root, rel, false) !== rel;
 
 /** The entry for the skills folder itself, with the files a git filter changes. */
 function skillsEntry(state: SyncedState, rows: SyncedRow[]): ManifestEntry {
