@@ -66,10 +66,13 @@ export function cmdDropSession(id: string): void {
     const matches = existsSync(repoProjects) ? collectMatches(repoProjects, id, repo) : [];
     // A second run finds a new session only here, as the first one removed its copy.
     const known = new Set(matches.map((rel) => rel.split(sep).join('/')));
-    const isOfSession = new RegExp(`^shared/projects/[^/]+/${id}(\\.jsonl$|/)`);
-    matches.push(
-      ...(waiting?.paths ?? []).filter((path) => isOfSession.test(path) && !known.has(path)),
-    );
+    const isOfSession = (path: string): boolean => {
+      const [, , , name, ...inside] = path.split('/');
+      return (
+        path.startsWith('shared/projects/') && name === (inside.length > 0 ? id : `${id}.jsonl`)
+      );
+    };
+    matches.push(...(waiting?.paths ?? []).filter((path) => isOfSession(path) && !known.has(path)));
     if (matches.length === 0) {
       throw new NomadFatal(`no staged session matches ${id}`);
     }

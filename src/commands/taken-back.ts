@@ -47,8 +47,10 @@ type Trust = 'sure' | 'unsure';
 function readNote(repo: string): { of: string; trust: Trust } {
   const read = (): string =>
     gitCaptureRaw(['for-each-ref', '--format=%(parent) %(subject)', HERE], repo).trim();
+  let note = attempt(read);
   // Twice, so that one failed call does not pass for a damaged note.
-  const [of, trust] = (attempt(read) ?? attempt(read) ?? '').split(' ');
+  note ??= attempt(read);
+  const [of, trust] = (note ?? '').split(' ');
   return { of, trust: trust === 'unsure' ? trust : 'sure' };
 }
 
