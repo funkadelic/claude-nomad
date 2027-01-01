@@ -65,12 +65,21 @@ Pull takes the synced version of a skill file in these cases, after saving yours
 - Nothing was synced on this machine yet, its first pull did not finish, or nomad's record of the last
   sync is missing or damaged.
 - Both machines changed a `.gitignore`.
-- Yours is an older synced version, and another machine changed the file since. Pull does not name it.
+- Yours is a text the file already had in the sync repo, for example because you undid a change or put
+  back a backup. nomad cannot tell it from an old copy, and does not name it. To go back to an older
+  text on purpose, push before you pull.
 - You only changed whether the file is executable. Pull does not name it.
 - You added a link, or turned a file into a folder or a folder into a file or link.
   The same goes if another machine did that and you edited a file there.
-- Git changes the file when it stores it, as with git-crypt, Git LFS or another filter.
+- Git changes the file when it stores it, as with git-crypt, Git LFS or another filter, or did so at
+  the last sync.
 - It is in a `.git` folder.
+- It is a system file such as `.DS_Store`, is in `__pycache__`, or is new and hidden by a Git ignore
+  rule outside your skills folder. Pull does not name it.
+- The sync repo on this machine is a shallow clone, so it lacks the older versions.
+
+If nomad cannot find out which skill files you changed, for example because the disk is full, pull
+stops before it changes anything in `~/.claude`.
 
 A project's `.claude` and project memory files work differently: pull takes the synced version. A
 file you changed here is replaced, and in `.claude`, a file the sync repo does not have is removed,
@@ -89,7 +98,8 @@ When another machine deleted a whole skill or everything in a project's `.claude
 before pulling, pull names up to ten of the files it removes and counts the rest. If you
 changed a synced file of a skill in `~/.claude/skills`, pull keeps the whole skill and says so, and
 the next push sends it again. If you only added files to it, pull removes the skill, after saving it,
-and names one of the new files and the backup folder. It always removes a deleted skill in a
+and names one of the new files and the backup folder. It does the same, and names an edited file, if
+the skill has a `.git` folder or another machine's `.gitignore` hides your edits. It always removes a deleted skill in a
 project's `.claude`, and names one of the files you changed or added there. `nomad diff` and
 `--dry-run` do not list removals.
 
@@ -340,7 +350,8 @@ an older version already pulled one into the session folder on this machine, nom
 from a file of yours, and sends it: delete it there.
 
 **A push without a pull before it never sends part of a skill.** After a pull, and in `nomad sync`,
-the skill already has the other machine's changes, so push sends only the files that the pull kept.
+the skill already has the other machine's changes, so push sends only the files that the pull kept,
+and of those none whose change you undid since.
 When you and another machine both changed the same skill and you push first:
 
 - If neither of you removed a file, both changes are kept.

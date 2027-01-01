@@ -114,8 +114,8 @@ back.
    [the steps in the FAQ](/claude-nomad/faq/#state-3-conflicted-autostash-pop).
 5. Pull takes the synced version, and names yours, if nothing was synced here yet or
    nomad's record of the last sync is missing or damaged. It does the same for a `.gitignore` that
-   both machines changed. If yours is an older synced version and another machine changed the file
-   since, pull takes the synced one and does not name it. See
+   both machines changed. If yours is a text the sync repo already had for that file, such as after you
+   undid a change, pull takes the synced one and does not name it. Push first to keep it. See
    [`pull`](/claude-nomad/commands/#pull) for a few rarer cases.
 
 More cases:
