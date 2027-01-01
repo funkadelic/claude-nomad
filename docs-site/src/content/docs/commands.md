@@ -76,7 +76,8 @@ Pull takes the synced version of a skill file in these cases, after saving yours
 - It is in a `.git` folder.
 - It is a system file such as `.DS_Store`, is in `__pycache__`, or is new and hidden by a Git ignore
   rule outside your skills folder. Pull does not name it.
-- The sync repo on this machine is a shallow clone, so it lacks the older versions.
+- nomad cannot read all older versions, as the sync repo on this machine is a shallow clone or its Git
+  history cannot be read.
 
 If nomad cannot find out which skill files you changed, for example because the disk is full, pull
 stops before it changes anything in `~/.claude`.
