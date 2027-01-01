@@ -42,7 +42,8 @@ function isDeleted(root: SyncedRoot, path: string): boolean {
  * @param opts.dryRun - Only name them.
  * @param opts.base - For a dry run, the commit a real push would go back to, if any.
  * @param synced - Tells whether all sessions are gone, which is no deletion either.
- * @param isOut - Whether this push leaves a file out anyway.
+ * @param left.isTemp - Finds temporary files, which push has removed already.
+ * @param left.out - Other files that this push leaves out anyway.
  * @returns Their repo paths.
  */
 export function dropDeleted(
@@ -50,7 +51,7 @@ export function dropDeleted(
   ts: string,
   { dryRun, base }: { dryRun: boolean; base: string | undefined },
   synced: Pick<SyncedState, 'lostSessions'>,
-  isOut: (path: string) => boolean,
+  { isTemp, out }: { isTemp: (path: string) => boolean; out: ReadonlySet<string> },
 ): string[] {
   const [from, waited] = dryRun ? [base, 'HEAD'] : ['HEAD', TAKEN];
   const isWaiting = gitProbe(['rev-parse', '--verify', '-q', waited], repo) !== null;
@@ -62,7 +63,7 @@ export function dropDeleted(
   // Not those that this push has taken out already.
   const staged = new Set(list('ls-files', '-z'));
   const diff = ['diff', '--name-only', '--no-renames', '--diff-filter=A', '-z', from, waited];
-  const added = list(...diff).filter((path) => staged.has(path) && !isOut(path));
+  const added = list(...diff).filter((path) => staged.has(path) && !isTemp(path) && !out.has(path));
   if (added.length === 0) return [];
   const { roots, sessions } = copiedRoots(repo);
   const extras = roots.filter((root) => /^shared\/extras\/[^/]+\/(?!\.claude$)/.test(root.repo));

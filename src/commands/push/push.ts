@@ -391,15 +391,6 @@ function settleHeld(
 const hasNew = (repo: string, before: string | null): boolean =>
   gitProbe(['rev-list', '-n', '1', `${before?.trim() ?? 'HEAD'}..@{u}`], repo) !== '';
 
-/** Whether a path is one that `isTemp` finds, or in one of `lists`. */
-const anyOf = (
-  isTemp: (path: string) => boolean,
-  ...lists: Iterable<string>[]
-): ((path: string) => boolean) => {
-  const all = new Set(lists.flatMap((paths) => [...paths]));
-  return (path) => isTemp(path) || all.has(path);
-};
-
 /** What the allow-list lets through. A dry run still sees the files that a real push has taken out. */
 const passing = (
   sent: string[],
@@ -538,8 +529,8 @@ async function pushSteps(
   const last = dropPrivateLast(repo, ts, { ...opts, base }, first, would);
   const unsent = reportUnsent(repo, would, opts);
   const undeclared = dropUndeclared(repo, map, ts, { dryRun, base }, last);
-  const isOut = anyOf(isTemp, last, undeclared.taken);
-  const gone = dropDeleted(repo, ts, { dryRun, base }, synced, isOut);
+  const out = new Set([...last, ...undeclared.taken]);
+  const gone = dropDeleted(repo, ts, { dryRun, base }, synced, { isTemp, out });
   const st: PushState = { dryRun, remap, extras, globalConfig: [], merged };
   guardGitlinks(repo);
   // Untrimmed: `sh` would .trim() the leading status-space and shift parsePorcelainZ's offsets.

@@ -55,7 +55,9 @@ const drop = async (
   const base = gitOut(['rev-parse', '@{u}'], w.repo);
   if (!dryRun && isTaken) takeBack(w.repo, base);
   const at = { dryRun, base: isTaken ? base : undefined };
-  return dropDeleted(w.repo, 'ts', at, { lostSessions }, (path) => out.includes(path)).sort();
+  const isTemp = (path: string): boolean => path.includes('.tmp.');
+  const left = { isTemp, out: new Set(out) };
+  return dropDeleted(w.repo, 'ts', at, { lostSessions }, left).sort();
 };
 const staged = (): string[] =>
   gitOut(['diff', '--cached', '--name-only', '@{u}'], w.repo).split('\n').filter(Boolean);
@@ -119,8 +121,9 @@ describe('files that were never sent and are deleted here', () => {
 
   it('are not those that were sent before, or that stay out anyway', async () => {
     const [old, fresh] = [`${PLAN}/old.md`, `${PLAN}/n.md`];
-    commit([old, `${SESSION}/memory/old.md`, fresh], 'changed\n');
-    for (const path of [old, `${SESSION}/memory/old.md`, fresh]) here(path, null);
+    const files = [old, `${SESSION}/memory/old.md`, fresh, `${SESSION}/memory/x.md.tmp.1`];
+    commit(files, 'changed\n');
+    for (const path of files) here(path, null);
     expect(await drop({ dryRun: true, out: [fresh] })).toEqual([]);
     expect(await drop({ dryRun: true })).toEqual([fresh]);
     expect(await drop({ isTaken: false })).toEqual([]);
