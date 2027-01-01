@@ -90,8 +90,9 @@ machines sent, and nomad could delete their files or replace your edits.
 ## What is the difference between nomad diff and nomad pull --dry-run?
 
 Both preview a pull. `nomad diff` works offline and compares against the sync repo as it is on this
-machine. `nomad pull --dry-run` fetches first, so it shows what the next pull would do. Neither one
-lists changes to your skills.
+machine. `nomad pull --dry-run` fetches first, so it shows what the next pull would do. Of your
+skills, both name only your own changes that the pull would keep, not what it would update or
+remove.
 
 ## Backups are piling up in ~/.cache/claude-nomad. Is that a problem?
 
@@ -336,13 +337,14 @@ it stops before changing anything; run `nomad pull` to restore it, then try agai
 
 ## I have local changes to push and remote changes to pull. What order do I run them in?
 
-Run `nomad sync`. It pulls first (only a push that could not go out earlier is sent before that), keeps your local sessions and the `.planning/` files and root
-`CLAUDE.md` you edited, and then pushes them. If this machine has not synced for a long time, read
-[these steps](/claude-nomad/when-copies-differ/#coming-back-to-a-machine-after-a-long-time) first.
+Run `nomad sync`. It pulls first (only a push that could not go out earlier is sent before that), keeps your local sessions, your skill edits, and the `.planning/`
+files and root `CLAUDE.md` you edited, and then pushes them. If this machine has not synced for a
+long time, read [these
+steps](/claude-nomad/when-copies-differ/#coming-back-to-a-machine-after-a-long-time) first.
 
-**Run `nomad push` first if you edited a skill, a project's `.claude` or a project memory file, or
-continued a session that another machine continued too.** The pull half of `sync` replaces those
-with the synced version. Your copy is then only in the backup folder.
+**Run `nomad push` first if you edited a project's `.claude` or a project memory file, or continued
+a session that another machine continued too.** The pull half of `sync` replaces those with the
+synced version. Your copy is then only in the backup folder.
 
 **If the same file changed on two machines, the last push wins.** There are two exceptions: a skill can
 be [decided as a whole](/claude-nomad/commands/#skills-project-claude-and-shared-config), and in shared

@@ -44,6 +44,8 @@ export type ManifestEntry = {
   linked?: true;
   /** Synced files only: a push wrote this entry after the pull that is still unfinished stopped. */
   settled?: boolean;
+  /** The skills folder only: repo paths that git stored with other content than on disk. */
+  filtered?: string[];
   /** Session files only: git blob of the version that was last in sync here. */
   blob?: string;
   /** Session files only: git blob of the local file after Redact changed nothing but its secrets. */

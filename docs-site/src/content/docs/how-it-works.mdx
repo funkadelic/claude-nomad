@@ -87,7 +87,8 @@ More detail:
 - **A pull keeps per-host and git-ignored files in a project's `.claude/`**, such as
   `settings.local.json`. Any other file the sync repo does not have is removed, even a new one, and
   an edited file is replaced. Pull backs them up first. Push before you pull to keep your changes.
-- **`nomad doctor` lists synced skills you edited here**, before a pull replaces them.
+- **`nomad doctor` lists synced skills you edited here.** A pull keeps those edits, and the next
+  push sends them.
 
 :::note[Which `.claude/`?]
 The `.claude` extra is a project's **own** `<repo>/.claude/` directory, next to your code. It is not

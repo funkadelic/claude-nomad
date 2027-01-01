@@ -25,11 +25,12 @@ file, it keeps one whole version.
 | ----- | ---- | ---- |
 | Shared config: `~/.claude/CLAUDE.md`, `commands/`, `rules/` and your own `sharedDirs` | Merges both. Stops if they changed the same lines. | The same on macOS, Linux and WSL2. On native Windows, sends yours. |
 | `.planning` files and the `CLAUDE.md` in a project | Keeps yours. With `--take-synced`, takes the synced one and saves yours in the backup folder. | Sends yours. |
-| Sessions, memory notes, skills and a project's `.claude` | Takes the synced one and saves yours in the backup folder. | Sends yours. |
+| Your own skills in `~/.claude/skills` | Keeps yours and names it. | Sends yours. |
+| Sessions, memory notes and a project's `.claude` | Takes the synced one and saves yours in the backup folder. | Sends yours. |
 
-So nomad merges the `CLAUDE.md` in `~/.claude/`, but not the one in a project. `nomad sync` is a pull and
-then a push, so it also sends the `.planning` files and the project `CLAUDE.md` that its pull kept. What a
-push replaces stays in the Git history of the sync repo.
+So nomad merges the `CLAUDE.md` in `~/.claude/`, but not the one in a project. `nomad sync` is a
+pull and then a push, so it also sends the `.planning` files, the project `CLAUDE.md` and the skill
+files that its pull kept. What a push replaces stays in the Git history of the sync repo.
 
 A later version is planned to merge project files too: `.planning`, a project's `CLAUDE.md` and its
 `.claude`. It will compare both versions with the last one they had in common (a three-way merge).
@@ -39,7 +40,7 @@ A later version is planned to merge project files too: `.planning`, a project's 
 ## The habit to follow
 
 1. **Update nomad on every machine.** An older version can send its old copies over newer ones.
-2. **Pull before you start work, and push when you stop.** If you already edited a skill, a project's
+2. **Pull before you start work, and push when you stop.** If you already edited a project's
    `.claude` or a memory note, push first. A pull puts the synced version back, even if no other
    machine changed the file. Also push first if you continued a session on two machines.
 3. **If a pull fails, fix what the message names and pull again.** Until a pull finishes, some files
@@ -90,8 +91,8 @@ push replaces.
 | --------- | ------------------------------- | --------------- | ------------ | -------------------------- |
 | Sessions | Push leaves it alone. Pull takes it. | Push sends yours and names it. Pull replaces yours. | Push deletes it. Other machines keep their copy. | Yours stays. Push sends it again only if you change it (1). |
 | Memory notes | Same as sessions. | Same as sessions. | Same as sessions, but a `.gitignore` stays in the sync repo, and pull brings it back. | Same as sessions. |
-| Your own skills | Push leaves it alone. Pull takes it. | Push sends yours and names it (2). Pull replaces yours and names it. | Push deletes it. Other machines delete it when they pull. A `.gitignore` goes only with its whole folder, otherwise pull brings it back. | Pull removes it, even if you edited it, and then names it. Push sends it again if you edited it. |
-| Project files: `.claude` | Same as skills. | Push sends yours and names it (2). Pull replaces yours and names it. | Same as skills. | Same as skills. |
+| Your own skills | Push leaves it alone. Pull takes it. | Push sends yours and names it (2). Pull keeps yours and names it (5). | Push deletes it. Other machines delete it when they pull. A `.gitignore` goes only with its whole folder, otherwise pull brings it back. | Pull removes it. If you edited it, pull keeps it and names it (5), and push sends it again. A skill that only has new files here goes away. |
+| Project files: `.claude` | Same as skills. | Push sends yours and names it (2). Pull replaces yours and names it. | Same as skills. | Pull removes it, even if you edited it, and then names it. Push sends it again if you edited it. |
 | Project files: `.planning` | Push leaves it alone. Pull takes it and names it. | Push sends yours and names it. Pull keeps yours. | Push does not delete it. Pull brings it back. | Nothing changes here (3). |
 | Project files: root `CLAUDE.md` | Same as `.planning`. | Same as `.planning`. | Same as `.planning`. | Nothing changes here. |
 | Shared folders on macOS, Linux and WSL2 | Push and pull both take it. | Push and pull merge both, or stop (4). | Push deletes it. Other machines delete it when they pull or push. | Pull and push remove it. If you edited it, they stop (4). |
@@ -111,13 +112,20 @@ back.
 4. They stop when both changed the same lines. Edits in different places of a file are combined.
    Follow the message, or see
    [the steps in the FAQ](/claude-nomad/faq/#state-3-conflicted-autostash-pop).
+5. Pull takes the synced version, and names yours, if nothing was synced here yet or
+   nomad's record of the last sync is missing or damaged. It does the same for a `.gitignore` that
+   both machines changed. If yours is a text the sync repo already had for that file, such as after you
+   undid a change, pull takes the synced one and does not name it. Push first to keep it. See
+   [`pull`](/claude-nomad/commands/#pull) for a few rarer cases.
 
 More cases:
 
 - **A session only grew here since its last push:** a pull keeps yours.
-- **Another machine deleted a whole skill that you changed here:** push sends the whole skill again. If
-  you pull first, pull removes the skill and names your changes. A skill in `~/.claude/skills` stays if
-  you changed it only after a push that already found it deleted. The next push then sends it again.
+- **Another machine deleted a whole skill that you changed here:** push sends the whole skill again.
+  If you pull first, pull keeps a skill in `~/.claude/skills` if you edited one of its synced files,
+  and the next push sends it again. If you only added files, pull removes the skill, after saving
+  it, and names one of them. Pull removes one in a project's `.claude`, and names one of the changed
+  files.
 - **Another machine put a link or a file in place of a folder that has private files here:** if it is a
   memory folder, push, pull and sync stop before they copy or send anything. If it is a skill or a
   folder in a project's `.claude`, pull keeps your folder. The message says how to take the link or
@@ -146,11 +154,13 @@ that, it says nothing when it:
 - replaces a file in a skill that you did not change, or whose content was synced before
 - removes a file from a skill or a project's `.claude` that you did not change, or whose content was
   synced before
-- replaces or removes a file in a skill or a project's `.claude` that is in `__pycache__`
+- replaces or removes a file in a skill or a project's `.claude` that is in `__pycache__`, or a
+  system file there such as `.DS_Store`
 - removes a file that is not in the sync repo and that a Git ignore rule outside your skills folder
   or the project's `.claude` hides
 - leaves out a root `CLAUDE.md` that is a link in the sync repo
 
-Of the files in skills and `.claude`, `nomad pull --dry-run` names only the `.claude` files whose
-content differs from the sync repo. It lists each project and skill, also when nothing in it changed.
-If something is missing after a pull, look in the newest backup folder.
+Of the files in skills and `.claude`, `nomad pull --dry-run` names the changes in your own skills
+that the pull would keep, and the `.claude` files whose content differs from the sync repo. It lists
+each project and skill, also when nothing in it changed. If something is missing after a pull, look
+in the newest backup folder.

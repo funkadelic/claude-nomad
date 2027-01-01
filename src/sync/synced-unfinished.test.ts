@@ -681,11 +681,13 @@ describe('a skill from a pull that failed, deleted on another machine since', ()
     skills.mine({ 'y/SKILL.md': 'mine\n' });
   });
 
-  it('goes in the next pull, which names the change, but not one it never brought', async () => {
+  it('stays in the next pull because of the change, and is sent again', async () => {
     await pull();
-    expect(said()).toMatch(/removed 1 skill .*y/);
-    await skills.send();
-    expect(Object.keys(w.inOrigin(SKILLS.repo))).toEqual(['x/SKILL.md', 'z/SKILL.md']);
+    expect(said()).not.toContain('removed 1 skill');
+    expect((await skills.send()).resent).toEqual([`${SKILLS.repo}/y/SKILL.md`]);
+    expect(Object.keys(w.inOrigin(SKILLS.repo))).toEqual(
+      ['x', 'y', 'z'].map((n) => `${n}/SKILL.md`),
+    );
   });
 
   it('still holds back what the failed pull lost', async () => {

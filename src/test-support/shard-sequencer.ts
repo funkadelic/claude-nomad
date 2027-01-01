@@ -4,6 +4,7 @@ import { BaseSequencer, type TestSpecification } from 'vitest/node';
 
 /** Estimated minutes per file on the Windows CI runners; only the slow ones. */
 export const MINUTES: Record<string, number> = {
+  'src/sync/synced-keep.test.ts': 20,
   'src/sync/synced-unfinished.test.ts': 12.4,
   'src/sync/remap.theirs.test.ts': 12.1,
   'src/sync/extras/untouched.test.ts': 9.2,
@@ -46,6 +47,7 @@ export const MINUTES: Record<string, number> = {
   'src/integration/extras-take-newer.test.ts': 1.8,
   'src/commands/private-staged.test.ts': 1.7,
   'src/integration/keeps-private-without-rule.test.ts': 1.7,
+  'src/integration/pull-keeps-skill-edits.test.ts': 1.7,
   'src/commands/push/push-target.test.ts': 1.5,
   'src/integration/push-leaves-out-temp-files.test.ts': 1.5,
   'src/integration/flows.test.ts': 1.5,

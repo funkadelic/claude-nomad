@@ -235,17 +235,14 @@ describe.each(TESTED)('a pull of $name', ({ name, repo, local, step }) => {
     expect(here('x/venv/.gitignore')).toBe('*\n');
   });
 
-  it('still removes and replaces everything a .gitignore does not hide', async () => {
+  it('still removes and replaces what a .gitignore does not hide, but for edits in skills', async () => {
     mine({ 'x/.gitignore': 'a.json\n', 'x/a.json': '1\n', 'x/k.md': 'k\n', 'x/gone.md': 'g\n' });
     await send();
     mine({ 'x/k.md': 'edited\n', 'x/new.md': 'new\n' });
     theirs({ 'x/gone.md': null });
     await pull();
-    expect([here('x/k.md'), here('x/new.md'), here('x/gone.md')]).toEqual([
-      'k\n',
-      undefined,
-      undefined,
-    ]);
+    const edits = name === 'skills' ? ['edited\n', 'new\n'] : ['k\n', undefined];
+    expect([here('x/k.md'), here('x/new.md'), here('x/gone.md')]).toEqual([...edits, undefined]);
   });
 
   it('keeps a hidden file when the sync repo has another one of that name', async () => {
@@ -261,7 +258,8 @@ describe.each(TESTED)('a pull of $name', ({ name, repo, local, step }) => {
     mine({ 'x/.gitignore': 'a.json\n', 'x/k.md': 'k\n' });
     await send();
     mine({ 'x/.gitignore': 'a.json\nb.json\n', 'x/b.json': 'mine\n' });
-    expect(kept(await pull())).toEqual({ 'x/.gitignore': 1 });
+    // In skills it stays as any other edit does.
+    expect(kept(await pull())).toEqual(name === 'skills' ? {} : { 'x/.gitignore': 1 });
     await send();
     expect(w.inOrigin(repo)).toEqual({ 'x/.gitignore': 'a.json\nb.json', 'x/k.md': 'k' });
   });
@@ -610,12 +608,13 @@ describe.each(TESTED)('a pull of $name', ({ name, repo, local, step }) => {
   it.runIf(name === 'skills').each([
     // Push decides a skill as a whole, so any file of its own that is left to send counts.
     ['a file of its own next to the folder', 'z/own.md', true],
-    ['a file next to it that the pull replaces', 'z/k.md', false],
+    ['an edit next to it', 'z/k.md', true],
+    ['a file next to it that the pull replaces', 'z/old.md', false],
   ])('says in a preview what may happen to a link in a skill with %s', async (_n, file, risk) => {
-    mine({ 'x/k.md': 'x\n' });
+    mine({ 'x/k.md': 'x\n', 'z/old.md': 'mine\n' });
     await send();
     mine({ 'z/sub/.env': 'K=1\n', [file]: 'mine\n' });
-    theirs({ 'z/k.md': 'theirs\n', 'z/sub': 'file\n' });
+    theirs({ 'z/k.md': 'theirs\n', 'z/old.md': 'theirs\n', 'z/sub': 'file\n' });
     const { runPullCore } = await import('../commands/pull/pull.ts');
     const { keptFolders: kept } = runPullCore({ dryRun: true });
     expect([...kept.values()].map((folder) => folder.mayBeAtRisk())).toEqual([risk]);
@@ -769,7 +768,9 @@ describe.each(TESTED)('a pull of $name', ({ name, repo, local, step }) => {
     expect(isThere(join(w.repo, repo, 'x/both.json'))).toBe(false);
   });
 
-  it.each(['cannot say', 'cannot compare'])('keeps all it may have to when git %s', async (how) => {
+  // For skills a pull that cannot compare stops (`synced-keep.test.ts`).
+  const ways = name === 'skills' ? ['cannot say'] : ['cannot say', 'cannot compare'];
+  it.each(ways)('keeps all it may have to when git %s', async (how) => {
     mine({ 'x/.gitignore': 'a.json\n', 'x/a.json': '1\n', 'x/new.md': 'n\n', 'x/k.md': 'k\n' });
     await send();
     mine({ 'x/mine.md': 'm\n' });

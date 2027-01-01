@@ -63,8 +63,7 @@ function isExcludedDiffLine(line: string, localBase: string, sharedBase: string)
  * `green(okGlyph)` row when the trees are identical, or a
  * `yellow(warnGlyph)` summary row plus one child item per diverging file
  * when differences exist. Never sets `process.exitCode`: divergence is a
- * nudge before a pull overwrites or a push carries a hand-edit, not a
- * hard failure.
+ * nudge that something here was not pushed or pulled yet, not a hard failure.
  *
  * @param section - The `Skills` doctor section to populate.
  */
