@@ -292,31 +292,36 @@ describe.skipIf(!canPush)('a commit that an earlier push could not send', () => 
     },
   );
 
-  itOffWindows('keeps a merged version after a push that could not be recorded', () => {
-    const lines = (mine: string, theirs: string): string =>
-      `a${mine}\n${'line\n'.repeat(9)}z${theirs}\n`;
-    change(a, { 'edit.md': lines('', '') });
-    nomad(a, ['push']);
-    nomad(b, ['pull']);
-    change(a, { 'edit.md': lines(' mine', '') });
-    refused();
-    change(b, { 'edit.md': lines('', ' theirs') });
-    nomad(b, ['push']);
-    // A folder in the place of the record: it cannot be written.
-    const record = recordOf(a);
-    applyFiles(join(record, '..'), { 'synced-files-host-a.json': null });
-    applyFiles(record, { 'in the way': 'x' });
-    expect(nomad(a, ['push'])).toContain('could not update the record of synced files');
-    rmSync(record, { recursive: true });
-    nomad(a, ['push']);
-    expect(inOrigin('edit.md')).toEqual(both(lines(' mine', ' theirs')));
-    expect(read(a, 'edit.md')).toEqual(both(lines(' mine', '')));
-    expect(notes()).toBe('here');
-    nomad(a, ['sync']);
-    expect(notes()).toBe('');
-    expect(read(a, 'edit.md')).toEqual(both(lines(' mine', ' theirs')));
-    expect(inOrigin('edit.md')).toEqual(both(lines(' mine', ' theirs')));
-  });
+  itOffWindows.each(['push', 'sync'])(
+    'keeps merged files when a %s follows one that could not be recorded',
+    (cmd) => {
+      const lines = (mine: string, theirs: string): string =>
+        `a${mine}\n${'line\n'.repeat(9)}z${theirs}\n`;
+      change(a, { 'edit.md': lines('', '') });
+      nomad(a, ['push']);
+      nomad(b, ['pull']);
+      change(a, { 'edit.md': lines(' mine', '') });
+      refused();
+      change(b, { 'edit.md': lines('', ' theirs') });
+      nomad(b, ['push']);
+      // A folder in the place of the record: it cannot be written.
+      const record = recordOf(a);
+      const old = readFileSync(record);
+      applyFiles(join(record, '..'), { 'synced-files-host-a.json': null });
+      applyFiles(record, { 'in the way': 'x' });
+      expect(nomad(a, ['push'])).toContain('could not update the record of synced files');
+      rmSync(record, { recursive: true });
+      writeFileSync(record, old);
+      nomad(a, [cmd]);
+      expect(inOrigin('edit.md')).toEqual(both(lines(' mine', ' theirs')));
+      expect(read(a, 'edit.md')[0]).toBe(lines(' mine', ''));
+      expect(notes()).toBe('here');
+      nomad(a, ['sync']);
+      expect(notes()).toBe('');
+      expect(read(a, 'edit.md')).toEqual(both(lines(' mine', ' theirs')));
+      expect(inOrigin('edit.md')).toEqual(both(lines(' mine', ' theirs')));
+    },
+  );
 
   /** A file of which each machine changes its own line. */
   const text = (mine = '', theirs = ''): string => `a${mine}\n${'line\n'.repeat(9)}z${theirs}\n`;

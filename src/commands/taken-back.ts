@@ -179,22 +179,23 @@ export function forgetTaken(repo: string, isRecorded: boolean): void {
 }
 
 /**
- * After a pull has brought the synced files: forget the note if no commit waits, or else note what is
- * here now, as a later change is made here. An unsure note stays, so that the next push names the files.
+ * After a pull has brought the synced files: note what is here now, as a later change is made here.
+ * Forget the note when no commit waits and nothing that git merged is left to bring. While a commit
+ * waits, an unsure note stays, so that the next push names the files.
  *
  * @param before - See `mergedSince`.
  */
 export function renewHere(repo: string, state: SyncedState, before: string | undefined): void {
   const unsent = attempt(() => unsentCommits(repo));
-  if (unsent === undefined) return;
-  if (unsent.paths.size === 0) forgetTaken(repo, true);
-  else if (before !== undefined && unsent.isOwn && !state.isFailed) {
-    attempt(() => {
-      // One that belongs to `before` is as good as a sure one, as this pull made the rebase.
-      if (noteState(repo) === 'unsure' && readNote(repo).of !== before) return;
-      noteHere(repo, mergedSince(repo, state, before));
-    });
-  }
+  if (before === undefined || state.isFailed || unsent?.isOwn !== true) return;
+  const isWaiting = unsent.paths.size > 0;
+  attempt(() => {
+    // One that belongs to `before` is as good as a sure one, as this pull made the rebase.
+    if (isWaiting && noteState(repo) === 'unsure' && readNote(repo).of !== before) return;
+    const merged = mergedSince(repo, state, before);
+    if (isWaiting || merged.size > 0) noteHere(repo, merged);
+    else forgetTaken(repo, true);
+  });
 }
 
 /**

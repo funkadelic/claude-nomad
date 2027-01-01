@@ -146,6 +146,11 @@ describe('the files that a rebase merged into a commit that waits', () => {
     const merged = await mergedSince();
     expect([...merged.keys()].sort()).toEqual([memory, gone].sort());
     expect(await unsure(merged)).toBe('');
+    // The pull kept both as they were here, and then brought them.
+    await pulled();
+    expect([...(await mergedSince()).keys()].sort()).toEqual([memory, gone].sort());
+    applyFiles(local[MEMORY], { 'm.md': '2\n' });
+    applyFiles(local[SKILL], { 'gone.md': null });
     await pulled();
     expect(refs()).toBe('');
     expect(await names()).toEqual([]);
