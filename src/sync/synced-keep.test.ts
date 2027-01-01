@@ -518,24 +518,28 @@ describe('a pull with unsent changes in skills', () => {
   );
 
   it.each([
-    ['filter=upper', '1\n'],
-    ['text eol=crlf', '1\r\n'],
-  ])('calls no file edited as another machine took out the rule %s', async (rule, text) => {
-    w.upstream({ '.gitattributes': `shared/skills/x/a.md ${rule}\n` });
-    // What git makes of the file when it checks it out.
-    if (rule.startsWith('filter')) theirs({ 'x/a.md': 'STORED\n' });
-    await pull();
-    mine({ 'x/a.md': rule.startsWith('filter') ? 'stored\n' : text, 'x/b.md': 'mine\n' });
-    w.upstream({ '.gitattributes': '# none\n' });
-    theirs({ 'x/a.md': '3\n' });
-    await pull();
-    expect(kept()).toEqual({ here: ['x/b.md'] });
-    expect(here('x/a.md')).toBe('3\n');
-    // Without the rule an edit of it counts again.
-    mine({ 'x/a.md': 'mine\n' });
-    await pull();
-    expect(kept()).toEqual({ here: ['x/a.md', 'x/b.md'] });
-  });
+    ['filter=upper', '1\n', '# none'],
+    ['text eol=crlf', '1\r\n', '# none'],
+    ['text eol=crlf', '1\r\n', '* -text'],
+  ])(
+    'calls no file edited as another machine changed %s, text %j, to %s',
+    async (rule, text, next) => {
+      w.upstream({ '.gitattributes': `shared/skills/x/a.md ${rule}\n` });
+      // What git makes of the file when it checks it out.
+      if (rule.startsWith('filter')) theirs({ 'x/a.md': 'STORED\n' });
+      await pull();
+      mine({ 'x/a.md': rule.startsWith('filter') ? 'stored\n' : text, 'x/b.md': 'mine\n' });
+      w.upstream({ '.gitattributes': `${next}\n` });
+      theirs({ 'x/a.md': '3\n' });
+      await pull();
+      expect(kept()).toEqual({ here: ['x/b.md'] });
+      expect(here('x/a.md')).toBe('3\n');
+      // Without the rule an edit of it counts again.
+      mine({ 'x/a.md': 'mine\n' });
+      await pull();
+      expect(kept()).toEqual({ here: ['x/a.md', 'x/b.md'] });
+    },
+  );
 
   it('takes a Git repo out of a skill, as push would stop at it', async () => {
     mine({ 'y/.git/config': 'mine\n', 'y/.git/HEAD': 'mine\n', 'y/a.md': 'mine\n' });

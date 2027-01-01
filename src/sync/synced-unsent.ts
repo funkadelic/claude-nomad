@@ -140,7 +140,7 @@ function noteUnsent(
   if (found.length > 0 && !isHistoryKnown(state)) return;
   // A text the sync repo once had can be an old copy, or an edit that was undone. With any line
   // endings, as the rule that converts them may be gone.
-  const wasSynced = historyOf({ ...state, autocrlf: 'true' });
+  const wasSynced = historyOf({ ...state, autocrlf: 'any' });
   const edits = found.filter((r) => !wasSynced(r));
   const repos = new Set(plan.rows.filter((r) => isInRepo(r.rel)).map((r) => nameOf(r.rel)));
   const alone = new Set([...plan.resent, ...plan.added].map((files) => nameOf(files[0])));

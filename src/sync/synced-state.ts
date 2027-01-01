@@ -37,7 +37,7 @@ export type SyncedState = {
   sessions: Map<string, string>;
   /** The record's entries, by `recordKey`; `undefined` without a usable record. */
   record: Record<string, ManifestEntry | undefined> | undefined;
-  /** `core.autocrlf`. */
+  /** `core.autocrlf`, or `any` to count the LF form of every file, whatever git's rules say. */
   autocrlf: string;
   /** Whether git tracks the exec bit here. */
   modes: boolean;
@@ -512,6 +512,7 @@ export const filteredPaths = (state: SyncedState, paths: string[]): Set<string> 
 
 /** Repo paths whose CRLF line endings git turns into LF when it stores the file. */
 function convertedPaths(state: SyncedState, paths: string[]): Set<string> {
+  if (state.autocrlf === 'any') return new Set(paths);
   const converted = new Set<string>();
   for (const [path, [text, eol, crlf]] of attributesOf(state, paths, ['text', 'eol', 'crlf'])) {
     const decides = text === 'unspecified' ? crlf : text;
