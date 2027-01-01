@@ -197,12 +197,13 @@ describe('the files that a rebase merged into a commit that waits', () => {
   });
 
   it('are named after a rebase or an amend by hand, also after a pull', async () => {
-    const { noteHere } = await import('./taken-back.ts');
+    const { followRebase, noteHere } = await import('./taken-back.ts');
     commit({ [edit]: 'mine\n' });
     noteHere(w.repo);
     const before = head();
     w.upstream({ [memory]: '2\n' });
     w.rebase();
+    followRebase(w.repo, head());
     await pulled();
     const merged = await mergedSince();
     expect([...merged.keys()]).toEqual([memory]);

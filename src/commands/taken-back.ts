@@ -155,8 +155,8 @@ function setHere(repo: string, tree: string): void {
 
 /** Let `HERE` belong to the rebased commit when it belonged to `before`, the last one until then. */
 export function followRebase(repo: string, before: string | null | undefined): void {
-  const noted = notedCommit(repo);
-  if (noted !== '' && noted === before?.trim()) attempt(() => setHere(repo, `${HERE}^{tree}`));
+  if (notedCommit(repo) !== before?.trim()) return;
+  attempt(() => setHere(repo, `${HERE}^{tree}`));
 }
 
 /** Undo the last commits back to `base`, and remember them until this push is over. */
