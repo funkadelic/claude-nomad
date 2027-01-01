@@ -142,9 +142,23 @@ describe('the files that a rebase merged into a commit that waits', () => {
     expect(await names(before)).toEqual([script]);
     chmodSync(join(local[SKILL], 'mode.sh'), 0o755);
     expect(await names(before)).toEqual([]);
+    chmodSync(join(local[SKILL], 'mode.sh'), 0o644);
     // Where git does not look at it, it says nothing.
     g(['config', 'core.fileMode', 'false'], w.repo);
     expect(await names(before)).toEqual([script]);
+  });
+
+  it.skipIf(process.platform === 'win32')('can be a program on both sides', async () => {
+    const script = `${SKILL}/mode.sh`;
+    for (const file of [join(w.repo, script), join(local[SKILL], 'mode.sh')])
+      chmodSync(file, 0o755);
+    commit({ [edit]: 'mine\n' });
+    const before = head();
+    w.upstream({ [gone]: '2\n' });
+    w.rebase();
+    applyFiles(w.repo, { [script]: '2\n' });
+    g(['commit', '-q', '-a', '--amend', '--no-edit'], w.repo);
+    expect(await names(before)).toEqual([gone, script]);
   });
 
   it('get their merged version back after the copy', async () => {
