@@ -239,6 +239,16 @@ describe('a pull with unsent changes in skills', () => {
     expect(readdirSync(skills)).toEqual(isLast ? [] : ['y']);
   });
 
+  it('removes a deleted skill of which only new files are left here', async () => {
+    mine({ x: null });
+    mine({ 'x/new.md': 'mine\n' });
+    theirs({ x: null });
+    await pull({ dryRun: true });
+    await pull();
+    expect([kept(), readdirSync(skills)]).toEqual([{}, ['y']]);
+    expect(said.join('\n')).toContain(join(skills, 'x', 'new.md'));
+  });
+
   it('names the unedited files when the last skill was deleted, and makes no folder for it', async () => {
     theirs({ x: null, y: null });
     await pull();

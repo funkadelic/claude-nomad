@@ -178,7 +178,6 @@ function noteUnsent(
  * anything else cannot be read.
  */
 export function keepUnsent(root: SyncedRoot, state: SyncedState): void {
-  for (const notes of [state.keptEdits, state.keptSkills, state.goneSkills]) notes.clear();
   const { record } = state;
   // Only after a finished pull of this folder does the record tell an edit from an old copy.
   if (record?.[folderKey(root)] === undefined || markOf(root, state)?.isFirst === true) return;
