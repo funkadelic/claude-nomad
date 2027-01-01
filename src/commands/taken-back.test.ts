@@ -358,6 +358,53 @@ describe('a commit that a push took back', () => {
     expect(head()).toBe(head('@{u}'));
   });
 
+  it('hands its note on to the commit that a stopped push made of it', async () => {
+    const { followRebase, noteHere, putBackTaken, reportUnsure, takeBack } =
+      await import('./taken-back.ts');
+    const memory = `${MEMORY}/m.md`;
+    const merging = (): string => {
+      commit({ [PATH]: 'mine\n' });
+      noteHere(w.repo);
+      w.upstream({ [memory]: `${head()}\n` });
+      const before = head();
+      w.rebase();
+      followRebase(w.repo, before);
+      takeBack(w.repo, '@{u}');
+      return head('refs/nomad/here^{tree}');
+    };
+    const tree = merging();
+    // Within the same second, it would be the same commit.
+    g(['commit', '-q', '-m', OWN, '--date=2001-01-01T00:00:00Z'], w.repo);
+    putBackTaken(w.repo);
+    expect(refs()).toBe('refs/nomad/here');
+    expect([head('refs/nomad/here^'), head('refs/nomad/here^{tree}')]).toEqual([head(), tree]);
+    const merged = await mergedSince();
+    expect([...merged.keys()]).toEqual([memory]);
+    // It may have been changed back here since, so it is named, also after the next rebase.
+    const said = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const before = head();
+    w.upstream({ [`${SKILL}/gone.md`]: null });
+    w.rebase();
+    followRebase(w.repo, before);
+    reportUnsure(w.repo, merged);
+    expect(said.mock.calls.join()).toContain(memory);
+    // Not to what someone else made, nor to what others sent.
+    g(['reset', '-q', '--hard', '@{u}'], w.repo);
+    merging();
+    const note = head('refs/nomad/here');
+    g(['commit', '-q', '-m', 'by hand'], w.repo);
+    putBackTaken(w.repo);
+    expect(head('refs/nomad/here')).toBe(note);
+    g(['reset', '-q', '--hard', '@{u}'], w.repo);
+    merging();
+    const last = head('refs/nomad/here');
+    w.upstream({ [`${SKILL}/same.md`]: '3\n' });
+    g(['fetch', '-q'], w.repo);
+    g(['reset', '-q', '--hard', '@{u}'], w.repo);
+    putBackTaken(w.repo);
+    expect(head('refs/nomad/here')).toBe(last);
+  });
+
   it('does not come back when nothing was taken back from it', async () => {
     const { putBackTaken, takeBack } = await import('./taken-back.ts');
     commit({ [PATH]: 'mine\n' });

@@ -37,24 +37,31 @@ export type Merged = ReadonlyMap<string, Entry | undefined>;
 const has = (repo: string, ref: string): boolean =>
   gitProbe(['rev-parse', '--verify', '-q', ref], repo) !== null;
 
-/** The commit that `HERE` belongs to, empty without one, or when `HERE` is damaged or only a tree. */
-function notedCommit(repo: string): string {
+/** How sure nomad is that `HERE` is about the commit it belongs to. Also its commit message. */
+type Trust = 'sure' | 'unsure';
+
+/**
+ * The commit that `HERE` belongs to, and its message. Empty without one, or when `HERE` is damaged or
+ * only a tree.
+ */
+function readNote(repo: string): { of: string; trust: Trust } {
   const read = (): string =>
-    gitCaptureRaw(['for-each-ref', '--format=%(parent)', HERE], repo).trim();
+    gitCaptureRaw(['for-each-ref', '--format=%(parent) %(subject)', HERE], repo).trim();
   // Twice, so that one failed call does not pass for a damaged note.
-  return attempt(read) ?? attempt(read) ?? '';
+  const [of, trust] = (attempt(read) ?? attempt(read) ?? '').split(' ');
+  return { of, trust: trust === 'unsure' ? trust : 'sure' };
 }
 
 /**
  * Whether `HERE` counts: `sure` while its commit is in the branch, and `unsure` when only a copy of
  * that is, as after a rebase or an amend by hand. Undefined once the commit was undone.
  */
-function noteState(repo: string): 'sure' | 'unsure' | undefined {
-  const noted = notedCommit(repo);
+function noteState(repo: string): Trust | undefined {
+  const { of: noted, trust } = readNote(repo);
   if (noted === '') return undefined;
   const ask = (...args: string[]): string[] =>
     orStop(repo, () => gitCaptureRaw([...args, '--'], repo)).split('\n');
-  if (ask('rev-list', '-n', '1', noted, '^HEAD')[0] === '') return 'sure';
+  if (ask('rev-list', '-n', '1', noted, '^HEAD')[0] === '') return trust;
   // Git keeps the author date of a commit that it copies.
   const list = ['rev-list', '--format=%at %ae %s'];
   const [, own] = ask(...list, '-n', '1', noted);
@@ -148,15 +155,16 @@ export function noteHere(repo: string, merged: Merged = new Map()): void {
 }
 
 /** Make `HERE` a commit with the files of `tree` that belongs to the last commit. */
-function setHere(repo: string, tree: string): void {
-  const note = gitCaptureRaw(['commit-tree', tree, '-p', 'HEAD', '-m', 'here'], repo).trim();
+function setHere(repo: string, tree: string, trust: Trust = 'sure'): void {
+  const note = gitCaptureRaw(['commit-tree', tree, '-p', 'HEAD', '-m', trust], repo).trim();
   gitCaptureRaw(['update-ref', HERE, note], repo);
 }
 
 /** Let `HERE` belong to the rebased commit when it belonged to `before`, the last one until then. */
 export function followRebase(repo: string, before: string | null | undefined): void {
-  if (notedCommit(repo) !== before?.trim()) return;
-  attempt(() => setHere(repo, `${HERE}^{tree}`));
+  const { of, trust } = readNote(repo);
+  if (of !== before?.trim()) return;
+  attempt(() => setHere(repo, `${HERE}^{tree}`, trust));
 }
 
 /** Undo the last commits back to `base`, and remember them until this push is over. */
@@ -183,7 +191,7 @@ export function renewHere(repo: string, state: SyncedState, before: string | und
   else if (before !== undefined && unsent.isOwn && !state.isFailed) {
     attempt(() => {
       // One that belongs to `before` is as good as a sure one, as this pull made the rebase.
-      if (noteState(repo) === 'unsure' && notedCommit(repo) !== before) return;
+      if (noteState(repo) === 'unsure' && readNote(repo).of !== before) return;
       noteHere(repo, mergedSince(repo, state, before));
     });
   }
@@ -199,6 +207,12 @@ export function putBackTaken(repo: string): void {
   const isBefore = gitProbe(['merge-base', '--is-ancestor', 'HEAD', TAKEN], repo) !== null;
   if (isBefore && head !== taken) {
     notingStaged(repo, () => gitOrFatal(['reset', '-q', '--soft', TAKEN], 'git reset', repo));
+  } else if (!isBefore && readNote(repo).of === taken?.trim()) {
+    // Stopped right after the new commit, which has the same merged files as the noted one.
+    const unsent = attempt(() => unsentCommits(repo));
+    if (unsent?.isOwn === true && unsent.paths.size > 0) {
+      attempt(() => setHere(repo, `${HERE}^{tree}`, 'unsure'));
+    }
   }
   forgetTaken(repo, false);
 }
