@@ -759,6 +759,8 @@ describe('a pull whose sync repo cannot answer', () => {
 
   it('takes the synced version in a shallow clone, as an edit looks like an old copy there', async () => {
     writeFileSync(join(w.repo, '.git', 'shallow'), `${gitOut(['rev-parse', 'HEAD~1'], w.repo)}\n`);
+    // A record of this clone: the one from before names another first commit.
+    await pull();
     mine({ 'x/a.md': 'mine\n' });
     await pull();
     expect([kept(), here('x/a.md')]).toEqual([{}, '1\n']);
