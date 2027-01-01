@@ -176,6 +176,8 @@ export function upstreamRef(repo: string): string | undefined {
  * line about ahead and behind only when it knows the upstream commit.
  */
 export function upstreamOrStop(repo: string): string | undefined {
+  // Without its own .git, git would answer for a repo further up.
+  if (!existsSync(join(repo, '.git'))) return undefined;
   const status = ask(repo, ['status', '--porcelain=v2', '--branch', '-uno']);
   return /^# branch\.ab /m.test(status) ? orStop(repo, () => askUpstream(repo)) : undefined;
 }
