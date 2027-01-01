@@ -18,6 +18,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { PathMap } from '../core/config.ts';
+import type { Manifest } from './manifest.ts';
 import type { SyncedState } from './synced-state.ts';
 import { g, gitOut } from '../test-support/git.ts';
 import {
@@ -874,9 +875,13 @@ describe('what a pull removes', () => {
       expect(readdirSync(skills())).toEqual(['y']);
     });
 
-    it('names a removed skill with changes that were never sent, and saves them', async () => {
+    it('names a removed skill with changes that were never sent when no pull ever finished', async () => {
       applyFiles(skills(), { 'x/S.md': 'mine\n' });
       deleteThere('x');
+      const old = JSON.parse(readFileSync(recordPath(), 'utf8')) as Manifest;
+      const key = `${SKILLS}/\0${skills()}`;
+      const unfinished = { [key]: { commits: [''], isFirst: true } };
+      writeFileSync(recordPath(), JSON.stringify({ ...old, unfinished }));
       await pull();
       expect(readdirSync(skills())).toEqual(['y']);
       expect(readFileSync(backup('skills/x/S.md'), 'utf8')).toBe('mine\n');

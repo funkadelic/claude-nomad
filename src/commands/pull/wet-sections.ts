@@ -3,7 +3,7 @@
  * command entry file stays focused on lock/lifecycle orchestration.
  */
 
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
 import {
@@ -16,10 +16,11 @@ import { remapExtrasPull } from '../../sync/extras/extras.ts';
 import { forgetMissing } from '../../sync/forget-missing.ts';
 import { applySharedLinks, regenerateSettings } from '../../sync/links.ts';
 import { writeSharedBaseline } from '../../sync/links.baseline.ts';
-import { skillsRoot, syncSkillsPull } from '../../sync/skills-sync.ts';
+import { planSkillsPull, skillsRoot, syncSkillsPull } from '../../sync/skills-sync.ts';
 import { reportPull } from '../../sync/synced-report.ts';
 import { markAll, recordApplied, recordSynced, restoreLost } from '../../sync/synced-record.ts';
 import { readForPull, type SyncedState } from '../../sync/synced-state.ts';
+import { keepUnsent } from '../../sync/synced-unsent.ts';
 import { section, addItem, type DoctorSection } from '../../render/output-tree.ts';
 import { remapPull, scanLocalOnly } from '../../sync/remap.ts';
 import { withSpinner } from '../../render/spinner.ts';
@@ -55,6 +56,8 @@ export function buildWetPullSections(
   unmapped: number;
   extrasSkipped: number;
 } {
+  // Before anything changes: it stops when nomad cannot tell what to keep. The skills step asks again.
+  keepUnsent(skillsRoot(), synced);
   markAll(map, synced);
   restoreLost(map, synced);
   const missing = forgetMissing(map);
@@ -69,7 +72,14 @@ export function buildWetPullSections(
     process.exitCode = EXIT.SETTINGS_BLOCKED;
   }
   // Without skills in the sync repo the step copies nothing, so the folder is not finished by it.
-  if (existsSync(join(repoHome(), 'shared', 'skills'))) {
+  // `recordSynced` still removes what another machine deleted, but no skill with a new file: that
+  // needs the step, and so an empty folder.
+  const shared = join(repoHome(), 'shared', 'skills');
+  if (!existsSync(shared)) {
+    planSkillsPull(synced, prePostHeads);
+    if (synced.goneSkills.size > 0) mkdirSync(shared, { recursive: true });
+  }
+  if (existsSync(shared)) {
     recordApplied(skillsRoot(), synced, () => syncSkillsPull(ts, prePostHeads, synced));
   }
   const remapResult = withSpinner('Syncing sessions', () => remapPull(ts, { missing }));

@@ -56,6 +56,19 @@ describe('readSynced', () => {
     expect(readSynced(w.repo).firstCommit).toBe(expected);
   });
 
+  it('makes the same ids as git in a repo with SHA-256 objects', async () => {
+    const repo = join(tmp, 'sha256');
+    g(['init', '-q', '--object-format=sha256', repo], tmp);
+    const abs = join(repo, 'a.md');
+    writeFileSync(abs, 'a\n');
+    const file = { abs, path: 'a.md', blob: gitOut(['hash-object', 'a.md'], repo) };
+    const { idsOnDisk, readSynced, withBlob } = await load();
+    expect(withBlob(repo, [file])).toEqual([file]);
+    const state = { ...readSynced(w.repo), commit: file.blob, modes: false };
+    const ids = idsOnDisk(state, [{ abs, repoPath: 'a.md', wanted: [] }]);
+    expect(ids).toEqual([[`100644 ${file.blob}`]]);
+  });
+
   it('is empty in a folder that is not a git repo, even inside one', async () => {
     applyFiles(w.repo, { 'inner/x': 'x\n' });
     const { readSynced } = await load();

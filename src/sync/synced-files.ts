@@ -36,6 +36,7 @@ import {
   type SyncedRoot,
 } from './synced-roots.ts';
 import { entriesOf, rename, respelledFolders } from './synced-spelling.ts';
+import { rowsAfterPull } from './synced-pulled.ts';
 import { idsOnDisk, type SyncedState } from './synced-state.ts';
 import { broughtInto, idsBrought, settleRows } from './synced-unfinished.ts';
 
@@ -195,10 +196,12 @@ function readRows(root: SyncedRoot, state: SyncedState, theirs: string[]): Synce
     })),
   );
   const idsOf = new Map(here.map((f, i) => [f.rel, ids[i]]));
-  const rows = files.map((f) => {
-    const row = { ...f, ids: idsOf.get(f.rel) ?? [] };
-    return { ...row, verdict: decide(row) };
-  });
+  const read = files.map((f) => ({ ...f, ids: idsOf.get(f.rel) ?? [] }));
+  const isPulled = state.isPulledFirst === true && root.skills === '';
+  const rows = (isPulled ? rowsAfterPull(state, read) : read).map((row) => ({
+    ...row,
+    verdict: decide(row),
+  }));
   return brought === undefined ? rows : settleRows(root, state, rows, brought);
 }
 
@@ -343,7 +346,13 @@ function planOnce(
   );
   const linked = new Set(
     rows
-      .filter((r) => r.ids.length > 0 && isOwnLink(r.abs, join(state.repo, r.repoPath)))
+      // One that is as upstream need not be here, in the preview of a sync.
+      .filter(
+        (r) =>
+          r.ids.length > 0 &&
+          r.verdict !== 'same' &&
+          isOwnLink(r.abs, join(state.repo, r.repoPath)),
+      )
       .map((r) => r.rel),
   );
   for (const r of rows) if (isWithin(r.rel, linked)) r.verdict = 'hold';

@@ -37,7 +37,7 @@ export type SyncedState = {
   sessions: Map<string, string>;
   /** The record's entries, by `recordKey`; `undefined` without a usable record. */
   record: Record<string, ManifestEntry | undefined> | undefined;
-  /** `core.autocrlf`. */
+  /** `core.autocrlf`, or `any` to count the LF form of every file, whatever git's rules say. */
   autocrlf: string;
   /** Whether git tracks the exec bit here. */
   modes: boolean;
@@ -82,6 +82,16 @@ export type SyncedState = {
     string,
     { files: string[]; isAtRisk: () => boolean; mayBeAtRisk: () => boolean }
   >;
+  /**
+   * Local files a pull keeps because they were changed here and never sent. `both`: another machine
+   * changed or deleted it too. `hidden`: a .gitignore the pull brings hides it. `skill`: the sync repo
+   * does not have its skill.
+   */
+  keptEdits: Map<string, 'here' | 'both' | 'hidden' | 'skill'>;
+  /** A changed file of each skill a pull keeps although another machine deleted it, by skill name. */
+  keptSkills: Map<string, string>;
+  /** Names of the other skills with files never sent that another machine deleted. A pull removes them. */
+  goneSkills: Set<string>;
   /** Missing `.gitignore` files that a pull has put back. */
   putBack: Set<string>;
   /** Local files a pull has warned about before the copy, as they differ from the synced ones. */
@@ -286,9 +296,9 @@ function isRemoteEmpty(repo: string): boolean {
 }
 
 /** Git's own name for file content: its mode and blob id. */
-function gitId(state: Pick<SyncedState, 'modes'>, mode: string, bytes: Buffer): string {
-  // eslint-disable-next-line sonarjs/hashing -- git's blob id, not used for security
-  const blob = createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
+function gitId(state: Pick<SyncedState, 'modes' | 'commit'>, mode: string, bytes: Buffer): string {
+  const kind = state.commit.length === 64 ? 'sha256' : 'sha1';
+  const blob = createHash(kind).update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
   return `${state.modes ? mode : '100644'} ${blob}`;
 }
 
@@ -395,6 +405,9 @@ const emptyState = (repo: string): SyncedState => ({
   sent: new Set(),
   keptIgnores: new Map(),
   keptFolders: new Map(),
+  keptEdits: new Map(),
+  keptSkills: new Map(),
+  goneSkills: new Set(),
   putBack: new Set(),
   announced: new Set(),
   unsure: new Set(),
@@ -456,29 +469,55 @@ export function withBlob<T extends { abs: string; path: string; blob: string }>(
 ): T[] {
   if (files.length === 0) return [];
   // Without modes, an id is this prefix and the blob for every kind of file.
-  const state = { ...emptyState(repo), modes: false, autocrlf: autocrlfOf(repo) };
+  // The length of `commit` tells `gitId` how the repo makes its ids.
+  const own = { modes: false, autocrlf: autocrlfOf(repo), commit: files[0].blob };
+  const state = { ...emptyState(repo), ...own };
   const idOf = ({ blob }: T): string => `100644 ${blob}`;
   const wanted = files.map((f) => ({ abs: f.abs, repoPath: f.path, wanted: [idOf(f)] }));
   const ids = idsOnDisk(state, wanted);
   return files.filter((f, i) => ids[i].includes(idOf(f)));
 }
 
-/** Repo paths whose CRLF line endings git turns into LF when it stores the file. */
-function convertedPaths(state: SyncedState, paths: string[]): Set<string> {
-  const converted = new Set<string>();
-  const args = ['check-attr', '--stdin', '-z', 'text', 'eol', 'crlf'];
+/** The values of three git attributes for each of `paths`. */
+function attributesOf(
+  state: SyncedState,
+  paths: string[],
+  names: [string, string, string],
+): Map<string, string[]> {
+  const values = new Map<string, string[]>();
+  const args = ['check-attr', '--stdin', '-z', ...names];
   for (let i = 0; i < paths.length; i += ATTR_BATCH) {
     const batch = paths.slice(i, i + ATTR_BATCH);
     const input = batch.map((path) => `${path}\0`).join('');
     const out = orStop(state.repo, () => gitCaptureRaw(args, state.repo, undefined, input));
     const fields = out.split('\0');
-    batch.forEach((path, n) => {
-      // Three path, attribute, value records per path.
-      const [text, eol, crlf] = [2, 5, 8].map((at) => fields[n * 9 + at]);
-      const decides = text === 'unspecified' ? crlf : text;
-      const byDefault = eol !== 'unspecified' || /^(true|input)$/.test(state.autocrlf);
-      if (decides === 'unspecified' ? byDefault : decides !== 'unset') converted.add(path);
-    });
+    // Three path, attribute, value records per path.
+    batch.forEach((path, n) =>
+      values.set(
+        path,
+        [2, 5, 8].map((at) => fields[n * 9 + at]),
+      ),
+    );
+  }
+  return values;
+}
+
+/** Repo paths that git stores with other content than on disk, so that `idsOnDisk` says nothing. */
+export const filteredPaths = (state: SyncedState, paths: string[]): Set<string> =>
+  new Set(
+    [...attributesOf(state, paths, ['filter', 'ident', 'working-tree-encoding'])]
+      .filter(([, values]) => values.some((value) => value !== 'unspecified' && value !== 'unset'))
+      .map(([path]) => path),
+  );
+
+/** Repo paths whose CRLF line endings git turns into LF when it stores the file. */
+function convertedPaths(state: SyncedState, paths: string[]): Set<string> {
+  if (state.autocrlf === 'any') return new Set(paths);
+  const converted = new Set<string>();
+  for (const [path, [text, eol, crlf]] of attributesOf(state, paths, ['text', 'eol', 'crlf'])) {
+    const decides = text === 'unspecified' ? crlf : text;
+    const byDefault = eol !== 'unspecified' || /^(true|input)$/.test(state.autocrlf);
+    if (decides === 'unspecified' ? byDefault : decides !== 'unset') converted.add(path);
   }
   return converted;
 }

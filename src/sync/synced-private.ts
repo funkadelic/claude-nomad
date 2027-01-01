@@ -1,10 +1,11 @@
 /**
  * What a pull must leave alone in one synced folder: files a local `.gitignore` hides, and the
  * `.gitignore` files themselves while another machine's version would stop hiding such a file.
+ * `planPrivate` adds the `keptEdits`.
  */
 
 import { lstatSync, readFileSync } from 'node:fs';
-import { basename, join, sep } from 'node:path';
+import { basename, join, relative, sep } from 'node:path';
 
 import { errorText } from '../core/error-text.ts';
 import { lexists } from '../core/fs-presence.ts';
@@ -157,7 +158,10 @@ export function planKept(
     state,
     open,
     priv.lost.texts,
-    (rel, incoming) => priv.files.has(rel) || (incoming === undefined && !isRemoved(rel)),
+    (rel, incoming) =>
+      priv.files.has(rel) ||
+      state.keptEdits.has(join(root.local, rel)) ||
+      (incoming === undefined && !isRemoved(rel)),
   );
   const incoming = new Map([...next].filter(([rel, text]) => text !== now.get(rel)));
   const ignores = new Map<string, number>();
@@ -249,20 +253,24 @@ export function planPrivate(
   noteKept(root, state, kept);
   const blockAt = blockedBy(root, state);
   const own = [...kept.files, ...left, ...unsentFiles(root, blockAt, isRemoved)];
-  const { files, dirs } = keptPaths({ ...kept, files: new Set(own) });
-  if (files.size === 0) return { files, dirs };
+  const { files } = keptPaths({ ...kept, files: new Set(own) });
+  const edits = [...state.keptEdits.keys()]
+    .filter((abs) => abs.startsWith(root.local + sep))
+    .map((abs) => relative(root.local, abs));
+  const { files: all, dirs } = keptPaths({ ...kept, files: new Set([...own, ...edits]) });
+  if (all.size === 0) return { files, dirs };
   const theirs = new Set(treeFiles(root, state).map(looseKey));
   // The pull leaves the kept files here, and in a skill it removes nothing from what the sync repo lacks.
   const isLeftHere = (rel: string): boolean =>
-    files.has(rel) || (!isRemoved(rel) && !theirs.has(looseKey(rel)));
+    all.has(rel) || (!isRemoved(rel) && !theirs.has(looseKey(rel)));
   const isHidden = (rel: string): boolean => kept.isSure && kept.files.has(rel);
   noteBlocked(root, state, blockAt, files, (rel) => isLeftHere(rel) && !isHidden(rel));
   // The copy step goes by the sync repo's spelling, which on a disk that ignores case may differ.
-  const respelled = respelledFolders(root, files, treeFiles(root, state));
+  const respelled = respelledFolders(root, all, treeFiles(root, state));
   const names = new Map([...respelled].map(([there, here]) => [here, there]));
   const both = (paths: ReadonlySet<string>): Set<string> =>
     new Set([...paths, ...[...paths].map((path) => rename(path, names))]);
-  return { files: both(files), dirs: both(dirs) };
+  return { files: both(all), dirs: both(dirs) };
 }
 
 /**

@@ -307,9 +307,13 @@ describe.skipIf(!canPush)('a private file made after the last push', () => {
     expect(readFileSync(join(dir, path), 'utf8')).toBe('by hand\n');
   });
 
-  it('names what a pull removes from the folders it mirrors', () => {
+  it('names what a pull removes from a .claude folder, and keeps and never sends one in a skill', () => {
     const said = nomad(a, ['pull']);
-    expect(said).toContain('removed 2 files that nomad keeps private');
+    expect(said).toContain('removed 1 file that nomad keeps private');
+    expect(said).toContain('kept 1 file you changed here');
     for (const path of [FILES[0], FILES[3]]) expect(said).toContain(here(path));
+    expect(readFileSync(here(FILES[3]), 'utf8')).toBe('x\n');
+    nomad(a, ['push']);
+    expect(privateInOrigin()).toEqual([]);
   });
 });

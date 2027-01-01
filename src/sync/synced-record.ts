@@ -20,7 +20,7 @@ import {
   loadValidatedExtras,
   planningRoots,
 } from './extras/core.ts';
-import { extrasEntries } from './extras/replaced.ts';
+import { attempt, extrasEntries } from './extras/replaced.ts';
 import { leadsTo } from './extras/root-file.ts';
 import { sharedNameRoot } from './links.mirror.ts';
 import {
@@ -34,7 +34,14 @@ import { pruneEmptyDirs } from './remap.mirror.ts';
 import { escapeUnsafe } from './settings-classify.ts';
 import { skillsRoot } from './skills-sync.ts';
 import { fileCount, nameList } from './synced-report.ts';
-import { ABSENT, contentOf, isCache, UNKNOWN, type SyncedRow } from './synced-decide.ts';
+import {
+  ABSENT,
+  contentOf,
+  isCache,
+  isChangedHere,
+  UNKNOWN,
+  type SyncedRow,
+} from './synced-decide.ts';
 import { planFiles } from './synced-files.ts';
 import {
   folderKey,
@@ -46,9 +53,11 @@ import {
   treeFiles,
   type SyncedRoot,
 } from './synced-roots.ts';
+import { asKept, isEdit } from './synced-pulled.ts';
 import { lostEntries, restoreRules } from './synced-lost.ts';
 import { findPrivate, keptPaths, noteKept, planKept } from './synced-private.ts';
 import {
+  filteredPaths,
   isRecordDamaged,
   marksIn,
   readRecord,
@@ -65,6 +74,18 @@ type Recorded = {
   /** Save a file before it is removed. Absent: a pull never removes files here. */
   backup?: (path: string, ts: string) => void;
 };
+
+/** Whether `rel` is a cache file of a skill. One next to the skills is nobody's. */
+const isCacheInSkill = (root: SyncedRoot, rel: string): boolean =>
+  isCache(rel) && skillOf(root, rel, false) !== rel;
+
+/** The entry for the skills folder itself, with the files a git filter changes. */
+function skillsEntry(state: SyncedState, rows: SyncedRow[]): ManifestEntry {
+  const paths = rows.map((r) => r.repoPath);
+  // If git cannot tell, it can be any of them.
+  const filtered = attempt(() => [...filteredPaths(state, paths)], paths);
+  return { size: 0, mtime: 0, hash: ABSENT, ...(filtered.length > 0 && { filtered }) };
+}
 
 /** Every synced folder of this machine. */
 export function recordedRoots(map: PathMap | null): Recorded[] {
@@ -291,11 +312,22 @@ export function recordSynced(
         ({ dropped }, i) =>
           new Set(dropped.flat().map((rel) => skillOf(folders[i].root, rel, false))),
       );
+      // Push would send these again as part of the skill, as a file next to them was kept.
+      const skillIn = (r: SyncedRow): string =>
+        /^shared\/skills\/[^/]+/.exec(r.repoPath)?.[0] ?? r.repoPath;
+      const inUse = new Set(
+        rows
+          .flat()
+          .filter((r) => r.theirs !== undefined)
+          .map(skillIn),
+      );
+      const isNextToKept = (r: SyncedRow): boolean => inUse.has(skillIn(r)) && !isChangedHere(r);
       const isGone = (r: SyncedRow, i: number): boolean =>
-        r.verdict === 'leave' &&
+        (r.verdict === 'leave' || isNextToKept(r)) &&
         r.theirs === undefined &&
         r.isMaybeOwn !== true &&
-        (r.mine !== undefined || isCache(r.rel)) &&
+        !state.keptEdits.has(r.abs) &&
+        (r.mine !== undefined || isCacheInSkill(folders[i].root, r.rel)) &&
         (r.isLost === true || !edited[i].has(skillOf(folders[i].root, r.rel, false))) &&
         !held.has(r.abs);
       folders.forEach((folder, i) =>
@@ -318,11 +350,13 @@ export function recordSynced(
       // A push can have made a record of a folder no pull ever finished.
       const hasRecord = state.record?.[folderKey(root)] !== undefined && mark?.isFirst !== true;
       const isMarked = !isPull && mark !== undefined;
-      files[folderKey(root)] = { size: 0, mtime: 0, hash: ABSENT };
+      files[folderKey(root)] =
+        root.skills === '' ? skillsEntry(state, rows[i]) : { size: 0, mtime: 0, hash: ABSENT };
       Object.assign(files, lostEntries(root, state));
       // Push has named the files of an emptied folder. Forgotten, they stay without a word.
       if (!isPull && plans[i].emptied > 0) return;
-      for (const row of rows[i]) {
+      for (const read of rows[i]) {
+        const row = isEdit(state, read) ? asKept(read) : read;
         const key = recordKey(row);
         // One that is still missing after the link is gone was not in the folder itself since. What it
         // had before the link tells an old copy put back later from an edit.
