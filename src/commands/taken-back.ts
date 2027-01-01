@@ -130,7 +130,9 @@ export function forgetHere(repo: string): void {
  */
 export function putBackTaken(repo: string): void {
   if (!has(repo, TAKEN)) return;
-  if (gitProbe(['merge-base', '--is-ancestor', 'HEAD', TAKEN], repo) !== null) {
+  const [head, taken] = ['HEAD', TAKEN].map((ref) => gitProbe(['rev-parse', ref], repo));
+  const isBefore = gitProbe(['merge-base', '--is-ancestor', 'HEAD', TAKEN], repo) !== null;
+  if (isBefore && head !== taken) {
     notingStaged(repo, () => gitOrFatal(['reset', '-q', '--soft', TAKEN], 'git reset', repo));
   }
   forgetTaken(repo, false);

@@ -35,6 +35,12 @@ describe.skipIf(!canPush)('a commit that an earlier push could not send', () => 
 
   const PLACES = [`${CLAUDE}/commands/edit.md`, `${SKILLS}/tool/edit.md`];
   const WAITS = 'an earlier push could not send its commit';
+  /** What nomad remembers in the sync repo about commits that did not go out. */
+  const notes = (): string =>
+    gitOut(['for-each-ref', '--format=%(refname:lstrip=2)', 'refs/nomad'], a.repo).replace(
+      /\n?synced$/,
+      '',
+    );
   const waiting = (): string => gitOut(['rev-list', '--count', '@{u}..HEAD'], a.repo);
   const sessions = (files: Record<string, string | null>): void =>
     applyFiles(join(a.claudeHome, 'projects', encodePath(projOf(a))), files);
@@ -132,8 +138,12 @@ describe.skipIf(!canPush)('a commit that an earlier push could not send', () => 
     sessions({ 's.jsonl': '{"n":2}\n', 'memory/m.md': '2\n', 'memory/gone.md': null });
     refused();
     sessions(before);
+    expect(notes()).toBe('here');
     expect(nomad(a, ['push'])).toContain('nothing to commit');
     expect(waiting()).toBe('0');
+    // Nor does the next command bring the commit back.
+    nomad(a, ['push']);
+    expect([waiting(), notes()]).toEqual(['0', 'here']);
     expect(gitOut(['log', '--format=%h', 'main', '--', 'shared/projects'], origin)).toMatch(
       /^\w+$/,
     );
@@ -301,6 +311,9 @@ describe.skipIf(!canPush)('a commit that an earlier push could not send', () => 
     nomad(a, ['push']);
     expect(inOrigin('edit.md')).toEqual(both(lines(' mine', ' theirs')));
     expect(read(a, 'edit.md')).toEqual(both(lines(' mine', '')));
+    expect(notes()).toBe('here');
+    nomad(a, ['pull']);
+    expect(notes()).toBe('');
   });
 
   itOffWindows('takes what was changed here since over a merged version', () => {
@@ -334,6 +347,8 @@ describe.skipIf(!canPush)('a commit that an earlier push could not send', () => 
         applyFiles(join(a.repo, '.git'), { 'index.lock': null });
       }
       change(a, { 'edit.md': '1\n' });
+      // Every command puts it back, and a pull then warns. This one changes nothing here.
+      expect(nomad(a, ['pull', '--dry-run'])).toContain('an earlier push did not go out');
       nomad(a, ['sync']);
       expect([read(a, 'edit.md'), inOrigin('edit.md')]).toEqual([both('1\n'), both('1\n')]);
       expect(gitOut(['log', '-p', '--format=', 'main'], origin)).not.toContain('refused text');
