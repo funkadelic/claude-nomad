@@ -312,8 +312,10 @@ describe.skipIf(!canPush)('a commit that an earlier push could not send', () => 
     expect(inOrigin('edit.md')).toEqual(both(lines(' mine', ' theirs')));
     expect(read(a, 'edit.md')).toEqual(both(lines(' mine', '')));
     expect(notes()).toBe('here');
-    nomad(a, ['pull']);
+    nomad(a, ['sync']);
     expect(notes()).toBe('');
+    expect(read(a, 'edit.md')).toEqual(both(lines(' mine', ' theirs')));
+    expect(inOrigin('edit.md')).toEqual(both(lines(' mine', ' theirs')));
   });
 
   /** A file of which each machine changes its own line. */

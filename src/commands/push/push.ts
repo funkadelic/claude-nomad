@@ -563,7 +563,7 @@ async function pushSteps(
   // sessions) and must still reach the dry-run preview below.
   if (dryRun) reportPush(synced, true);
   else if (!status) {
-    recordSynced(map);
+    recordSynced(map, { synced });
     // The new manifest, which does without them, is only saved after a push.
     forgetMissingSessions(lost > 0 ? undefined : isLinked);
     // Nothing new went out, so nothing was replaced or sent.
