@@ -56,8 +56,8 @@ function noteState(repo: string): 'sure' | 'unsure' | undefined {
     orStop(repo, () => gitCaptureRaw([...args, '--'], repo)).split('\n');
   if (ask('rev-list', '-n', '1', noted, '^HEAD')[0] === '') return 'sure';
   // Git keeps the author date of a commit that it copies.
-  const list = ['-c', 'log.showSignature=false', 'log', '--format=%at %ae %s'];
-  const [own] = ask(...list, '-n', '1', noted);
+  const list = ['rev-list', '--format=%at %ae %s'];
+  const [, own] = ask(...list, '-n', '1', noted);
   return ask(...list, `${noted}..HEAD`).includes(own) ? 'unsure' : undefined;
 }
 

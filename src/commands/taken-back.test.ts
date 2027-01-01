@@ -12,6 +12,7 @@ import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import type * as utils from '../core/utils.ts';
 import { g, gitOut } from '../test-support/git.ts';
 import { applyFiles, makeSyncedWorld, type SyncedWorld } from '../test-support/synced.ts';
 import type { Merged } from './taken-back.ts';
@@ -148,6 +149,27 @@ describe('the files that a rebase merged into a commit that waits', () => {
     await pulled();
     expect(refs()).toBe('');
     expect(await names()).toEqual([]);
+  });
+
+  it('are found when git fails once to read what was noted', async () => {
+    await noted();
+    let failed = 0;
+    vi.resetModules();
+    vi.doMock('../core/utils.ts', async (importOriginal) => {
+      const actual = await importOriginal<typeof utils>();
+      const gitCaptureRaw: typeof utils.gitCaptureRaw = (args, ...rest) => {
+        if (args[0] === 'for-each-ref' && failed++ === 0) throw new Error('git failed');
+        return actual.gitCaptureRaw(args, ...rest);
+      };
+      return { ...actual, gitCaptureRaw };
+    });
+    try {
+      // Without the note, they would be none: the rebase was before this.
+      expect(await names()).toEqual([memory, gone].sort());
+    } finally {
+      vi.doUnmock('../core/utils.ts');
+    }
+    expect(failed).toBe(2);
   });
 
   it('are not those changed back here after a pull', async () => {
