@@ -447,7 +447,6 @@ function runPullWithBackupTs(
     });
   };
   const prePostHeads = capturePrePostHeads(repo, () => notingPull(repo, dryRun, rebase));
-  followRebase(repo, prePostHeads?.pre);
   dropLeftCopies(repo, [...left, ...heldPlanning(repo, dryRun)], ts);
   dropOldTemps(repo, ts, { dryRun });
   dropPrivateStaged(repo, ts, dryRun);
@@ -471,6 +470,8 @@ function runPullWithBackupTs(
   const synced = readAfterRebase(repo, opts, ts);
   const diverged = divergenceCheckExtras(ts, dryRun ? prePostHeads : undefined, dryRun, synced);
   if (dryRun) {
+    // Else `renewHere` does, so that after a stop until then the next push names what it is not sure of.
+    followRebase(repo, prePostHeads?.pre);
     // computePreview renders the full tree including the Summary row with
     // verb='pull'; no separate emitSummary call (it would duplicate the row).
     // dryRun deliberately omits remapExtrasPull to preserve the

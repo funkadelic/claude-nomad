@@ -4,6 +4,7 @@ import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import type * as utils from '../core/utils.ts';
 import { g, gitOut } from '../test-support/git.ts';
 import { applyFiles, makeSyncedWorld, type SyncedWorld } from '../test-support/synced.ts';
 
@@ -27,12 +28,10 @@ const commit = (path: string, subject: string): void => {
 };
 const run = async (
   dryRun = false,
-  synced: Partial<Parameters<typeof takeBackUnsent>[3]> = {},
+  synced: Parameters<typeof takeBackUnsent>[3] = { spare: new Set() },
 ): Promise<TakenBack | undefined> => {
   const { takeBackUnsent } = await import('./unsent-commits.ts');
-  const commit = synced.commit ?? gitOut(['rev-parse', '@{u}'], w.repo);
-  const state = { repo: w.repo, spare: new Set<string>(), ...synced, commit };
-  return takeBackUnsent(w.repo, (path) => path === PRIVATE, dryRun, state);
+  return takeBackUnsent(w.repo, (path) => path === PRIVATE, dryRun, synced);
 };
 /** What a dry run says about the files, once `taken` are out. */
 const named = async (back: TakenBack | undefined, taken: string[] = []): Promise<string[]> => {
@@ -153,9 +152,46 @@ program = ${JSON.stringify(signer)}
   it('stay when there is no upstream branch', async () => {
     commit(PRIVATE, OWN);
     g(['branch', '--unset-upstream'], w.repo);
-    await run(false, { commit: '' });
+    await run();
     expect(gitOut(['rev-list', '--count', 'origin/main..HEAD'], w.repo)).toBe('1');
   });
+
+  it.each(['status', 'rev-parse'])(
+    'stop every step when git %s fails for the branch',
+    async (cmd) => {
+      commit('shared/a.md', OWN);
+      const waiting = gitOut(['rev-parse', 'HEAD'], w.repo);
+      const { readSynced } = await import('../sync/synced-state.ts');
+      const state = readSynced(w.repo);
+      vi.resetModules();
+      vi.doMock('../core/utils.ts', async (importOriginal) => {
+        const actual = await importOriginal<typeof utils>();
+        const gitCaptureRaw: typeof utils.gitCaptureRaw = (args, ...rest) => {
+          const isAsked =
+            args[0] === cmd && /^--(branch|symbolic-full-name)$/m.test(args.join('\n'));
+          if (isAsked) throw new Error('git failed');
+          return actual.gitCaptureRaw(args, ...rest);
+        };
+        return { ...actual, gitCaptureRaw };
+      });
+      try {
+        const { mergedSince } = await import('./taken-back.ts');
+        const { ownWaiting } = await import('./unsent-commits.ts');
+        const { staleCopies } = await import('../sync/remap.own.ts');
+        const failed = 'could not read what the other machines synced';
+        await expect(run()).rejects.toThrow(failed);
+        expect(() => mergedSince(w.repo, state, waiting)).toThrow(failed);
+        expect(() => ownWaiting(w.repo)).toThrow(failed);
+        const projects = join(w.repo, 'shared', 'projects');
+        expect(() =>
+          staleCopies(w.repo, projects, new Map([[w.proj, 'p']]), {}, (abs) => abs),
+        ).toThrow(failed);
+      } finally {
+        vi.doUnmock('../core/utils.ts');
+      }
+      expect(gitOut(['rev-parse', 'HEAD'], w.repo)).toBe(waiting);
+    },
+  );
 
   it('are none before the first commit here', async () => {
     const { ownWaiting } = await import('./unsent-commits.ts');
@@ -224,14 +260,6 @@ program = ${JSON.stringify(signer)}
       mkdirSync(join(skills, name));
     }
     expect(await undone()).toEqual(out);
-  });
-
-  it('stay when git no longer finds the upstream branch', async () => {
-    commit('shared/a.md', OWN);
-    const waiting = gitOut(['rev-parse', 'HEAD'], w.repo);
-    g(['branch', '-q', '--unset-upstream'], w.repo);
-    await expect(run(false, { commit: waiting })).rejects.toThrow('could not read what the other');
-    expect(gitOut(['rev-parse', 'HEAD'], w.repo)).toBe(waiting);
   });
 
   it('are named before a pull that no push follows, once each time they wait', async () => {

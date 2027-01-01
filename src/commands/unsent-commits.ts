@@ -11,9 +11,8 @@ import { isRootSkillExcluded } from '../sync/skills-sync.ts';
 import { unsentCommits } from '../sync/synced-history.ts';
 import { fileCount, nameList } from '../sync/synced-report.ts';
 import { relOf } from '../sync/synced-roots.ts';
-import { orStop, upstreamOf, upstreamRef, type SyncedState } from '../sync/synced-state.ts';
+import { orStop, upstreamOrStop, upstreamRef, type SyncedState } from '../sync/synced-state.ts';
 import { copiedRoots, treeOf } from './local-copies.ts';
-import { headResolves } from './push/first-push.ts';
 import { unsentLeak } from './push/gitleaks.unsent.ts';
 import { hasArrivedElsewhere, lastArrived } from './push/push-target.ts';
 import { attempt } from './save-staged.ts';
@@ -94,16 +93,16 @@ function undoneHere(
  * files.
  *
  * @param isPrivate - Tells whether a repo path must not go out.
- * @param synced - What `readSynced` found, and what this push left alone.
+ * @param synced - What this push left alone.
  * @returns For a dry run, what the real push would take back, if anything.
  */
 export function takeBackUnsent(
   repo: string,
   isPrivate: (path: string) => boolean,
   dryRun: boolean,
-  synced: Pick<SyncedState, 'repo' | 'commit' | 'spare' | 'merged'>,
+  synced: Pick<SyncedState, 'spare' | 'merged'>,
 ): TakenBack | undefined {
-  const upstream = upstreamOf(synced);
+  const upstream = upstreamOrStop(repo);
   if (upstream === undefined) return undefined;
   // Before the scan: `@{u}` can move on meanwhile, and a reset to it would undo what others sent.
   const sent = lastSent(repo);
@@ -178,8 +177,8 @@ export function ownWaiting(
   repo: string,
   isOffline = false,
 ): { base: string; paths: string[] } | undefined {
-  const upstream = upstreamRef(repo);
-  if (upstream === undefined || !headResolves(repo)) return undefined;
+  const upstream = upstreamOrStop(repo);
+  if (upstream === undefined) return undefined;
   const { paths, isOwn } = unsentCommits(repo);
   if (!isOwn || paths.size === 0) return undefined;
   const base = lastArrived(repo, upstream, lastSent(repo), isOffline);

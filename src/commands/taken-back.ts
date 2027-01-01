@@ -14,7 +14,13 @@ import { gitCaptureRaw, gitOrFatal, warn } from '../core/utils.ts';
 import { unsentCommits } from '../sync/synced-history.ts';
 import { fileCount, nameList } from '../sync/synced-report.ts';
 import { relOf, type SyncedRoot } from '../sync/synced-roots.ts';
-import { idsOnDisk, lsTree, orStop, upstreamOf, type SyncedState } from '../sync/synced-state.ts';
+import {
+  idsOnDisk,
+  lsTree,
+  orStop,
+  upstreamOrStop,
+  type SyncedState,
+} from '../sync/synced-state.ts';
 import { copiedRoots, trackedFiles } from './local-copies.ts';
 import { isOnDisk } from './private-staged.ts';
 import { attempt, notingStaged } from './save-staged.ts';
@@ -70,7 +76,7 @@ function isSame(state: SyncedState, abs: string, path: string, entry: Entry | un
  * @param before - The last commit before the rebase. It counts when `HERE` does not.
  */
 export function mergedSince(repo: string, state: SyncedState, before: string | null): Merged {
-  if (before === null || upstreamOf(state) === undefined) return new Map();
+  if (before === null || upstreamOrStop(repo) === undefined) return new Map();
   const { paths, isOwn } = unsentCommits(repo);
   const isNoted = noteState(repo) !== undefined;
   // Noted without a commit that waits: a push went out, and was stopped before it was recorded.
@@ -176,6 +182,7 @@ export function renewHere(repo: string, state: SyncedState, before: string | und
   if (unsent.paths.size === 0) forgetTaken(repo, true);
   else if (before !== undefined && unsent.isOwn && !state.isFailed) {
     attempt(() => {
+      followRebase(repo, before);
       if (noteState(repo) !== 'unsure') noteHere(repo, mergedSince(repo, state, before));
     });
   }

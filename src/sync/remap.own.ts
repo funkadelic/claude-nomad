@@ -17,7 +17,7 @@ import { escapeUnsafe } from './settings-classify.ts';
 import { hiddenIn } from './synced-clean.list.ts';
 import { isSameContent, isSameFile } from './synced-clean.ts';
 import { unsentCommits } from './synced-history.ts';
-import { upstreamRef } from './synced-state.ts';
+import { upstreamOrStop } from './synced-state.ts';
 
 /**
  * The copies in one project's folder of the sync repo, relative to it. Stops when git cannot tell them
@@ -88,7 +88,7 @@ function isHidden(repo: string, localDir: string, rel: string): boolean {
 
 /** The files in the commits that pushes from here could not send. None if someone else made one. */
 function ownUnsent(repo: string): string[] {
-  if (upstreamRef(repo) === undefined) return [];
+  if (upstreamOrStop(repo) === undefined) return [];
   const { paths, isOwn } = unsentCommits(repo);
   return isOwn ? [...paths] : [];
 }
@@ -112,14 +112,16 @@ export function staleCopies(
   nameOf: (abs: string) => string,
 ): string[] {
   const compareWithHead = headReader(repo);
-  const unsent = ownUnsent(repo);
+  let unsent: string[] | undefined;
   return [...dirs].flatMap(([localDir, logical]) => {
+    const leftover = ownCopies(join(projects, logical), compareWithHead);
+    unsent ??= ownUnsent(repo);
     const above = `shared/projects/${logical}/`;
     const inCommit = unsent
       .filter((path) => path.startsWith(above))
       .map((path) => path.slice(above.length).split('/').join(sep))
       .filter((rel) => !isIgnoreFile(rel));
-    const copies = new Set([...ownCopies(join(projects, logical), compareWithHead), ...inCommit]);
+    const copies = new Set([...leftover, ...inCommit]);
     const own = [...copies].flatMap((rel) => {
       const abs = nameOf(join(localDir, rel));
       const entry = known[abs];

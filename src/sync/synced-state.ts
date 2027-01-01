@@ -171,9 +171,14 @@ export function upstreamRef(repo: string): string | undefined {
   }
 }
 
-/** `upstreamRef` after `readSynced`, which had its commit. Stops when git does not find it now. */
-export const upstreamOf = ({ repo, commit }: Pick<SyncedState, 'repo' | 'commit'>) =>
-  commit === '' ? undefined : orStop(repo, () => askUpstream(repo));
+/**
+ * `upstreamRef` for a step that must not take a failure for a branch without one: that stops. Git has a
+ * line about ahead and behind only when it knows the upstream commit.
+ */
+export function upstreamOrStop(repo: string): string | undefined {
+  const status = ask(repo, ['status', '--porcelain=v2', '--branch', '-uno']);
+  return /^# branch\.ab /m.test(status) ? orStop(repo, () => askUpstream(repo)) : undefined;
+}
 
 /** The remotes with an address, but for those with a name that is not safe to print. */
 export const namedRemotes = (repo: string): string[] =>
