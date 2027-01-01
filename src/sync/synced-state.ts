@@ -296,9 +296,9 @@ function isRemoteEmpty(repo: string): boolean {
 }
 
 /** Git's own name for file content: its mode and blob id. */
-function gitId(state: Pick<SyncedState, 'modes'>, mode: string, bytes: Buffer): string {
-  // eslint-disable-next-line sonarjs/hashing -- git's blob id, not used for security
-  const blob = createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
+function gitId(state: Pick<SyncedState, 'modes' | 'commit'>, mode: string, bytes: Buffer): string {
+  const kind = state.commit.length === 64 ? 'sha256' : 'sha1';
+  const blob = createHash(kind).update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
   return `${state.modes ? mode : '100644'} ${blob}`;
 }
 
@@ -469,7 +469,9 @@ export function withBlob<T extends { abs: string; path: string; blob: string }>(
 ): T[] {
   if (files.length === 0) return [];
   // Without modes, an id is this prefix and the blob for every kind of file.
-  const state = { ...emptyState(repo), modes: false, autocrlf: autocrlfOf(repo) };
+  // The length of `commit` tells `gitId` how the repo makes its ids.
+  const own = { modes: false, autocrlf: autocrlfOf(repo), commit: files[0].blob };
+  const state = { ...emptyState(repo), ...own };
   const idOf = ({ blob }: T): string => `100644 ${blob}`;
   const wanted = files.map((f) => ({ abs: f.abs, repoPath: f.path, wanted: [idOf(f)] }));
   const ids = idsOnDisk(state, wanted);
