@@ -51,7 +51,10 @@ export function mergedSince(repo: string, state: SyncedState, before: string | n
   if (!isOwn || (paths.size === 0 && !isNoted)) return new Map();
   const here = isNoted ? HERE : before.trim();
   const diff = ['diff', '--name-only', '--no-renames', '-z', here, 'HEAD', '--', 'shared'];
-  const changed = orStop(repo, () => gitCaptureRaw(diff, repo)).split('\0');
+  const changed = orStop(repo, () => gitCaptureRaw(diff, repo))
+    .split('\0')
+    .filter(Boolean);
+  if (changed.length === 0) return new Map();
   const entries = new Map(lsTree(repo, here, 'shared/').map((e) => [e.path, e]));
   const { roots, sessions } = copiedRoots(repo);
   const isPulled = ({ repo: path }: SyncedRoot): boolean =>
