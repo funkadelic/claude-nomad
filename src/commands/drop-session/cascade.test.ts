@@ -74,6 +74,21 @@ describe('cmdDropSession, with a commit that was not sent', () => {
     expect(await drop()).toContain(`dropped ${FLAT}`);
   });
 
+  it('puts back a commit that a stopped push took back, but not during a rebase', async () => {
+    commitBoth('chore: sync from test-host');
+    const waiting = git('rev-parse', 'HEAD');
+    git('update-ref', 'refs/nomad/taken-back', 'HEAD');
+    git('reset', '-q', '--soft', '@{u}');
+    const rebase = join(env.repoUnderHome, '.git', 'rebase-merge');
+    mkdirSync(rebase);
+    await drop();
+    expect(git('rev-parse', 'HEAD')).toBe(git('rev-parse', '@{u}'));
+    rmSync(rebase, { recursive: true });
+    await drop();
+    expect(git('rev-parse', 'HEAD')).toBe(waiting);
+    expect(onDisk()[0]).toBe('1\n');
+  });
+
   it('leaves a commit alone that was made by hand', async () => {
     commitBoth('by hand');
     await drop();

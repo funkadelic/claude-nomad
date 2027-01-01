@@ -532,15 +532,17 @@ export function remapPush(
     reportSessions(projects, deleted === undefined, dryRun);
     const reportReplaced = replacedReporter(repo, projects, dryRun);
     if (dryRun) reportReplaced(false);
+    const withheld = [
+      ...links,
+      ...projects.flatMap((p) => [...p.judged.keep.keys()].map((rel) => join(p.localDir, rel))),
+    ];
+    for (const path of withheld) synced.spare.add(path);
     return {
       unmapped,
       collisions: 0,
       pushed,
       wouldPush,
-      withheld: new Set([
-        ...links,
-        ...projects.flatMap((p) => [...p.judged.keep.keys()].map((rel) => join(p.localDir, rel))),
-      ]),
+      withheld: new Set(withheld),
       linked,
       settle: (next, rewrites) => settleManifest(next, projects, theirs, rewrites),
       recordRedacted: (rewrites, at) => recordRedacted(projects, theirs, rewrites, at),

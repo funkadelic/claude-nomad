@@ -31,6 +31,7 @@ import { knownFiles, readManifest, writeManifest, type Manifest } from './manife
 import { noteRewrite, noteStaged, type Rewrites } from './remap.base.ts';
 import { blobInRepo } from './remap.theirs.ts';
 import { remapPull, remapPush } from './remap.ts';
+import { readSynced } from './synced-state.ts';
 
 describe('session files another machine changed', () => {
   const P = 'shared/projects/p';
@@ -113,6 +114,8 @@ describe('session files another machine changed', () => {
     isSent?: boolean;
     /** Whether the push stops after recovery. */
     isStopped?: boolean;
+    /** Files where the rebase merged both changes. */
+    merged?: string[];
   };
   const namesIn = (all: string, re: RegExp): string[] =>
     (re.exec(all)?.[1] ?? '').replaceAll(`${P}/`, '').split(', ').filter(Boolean).sort();
@@ -127,10 +130,13 @@ describe('session files another machine changed', () => {
    * Dry run and real push, as `nomad push` does them but for the leak scan. Both must say the same
    * and list the same projects, and the dry run must change nothing.
    */
-  const push = ({ full = false, meanwhile, recovery, isSent = true, isStopped }: Opts = {}) => {
+  const push = (o: Opts = {}) => {
+    const { full = false, meanwhile, recovery, isSent = true, isStopped, merged } = o;
     const old = readManifest(manifestPath());
     const sel = loadSelectionForPush(join(repo, 'path-map.json'), old, 'v', 'c', full);
-    const opts = { selection: sel.selection, deleted: sel.deleted, old };
+    const isMerged = merged && new Set(merged.map((rel) => `${P}/${rel}`));
+    const synced = isMerged && { ...readSynced(repo), merged: isMerged };
+    const opts = { selection: sel.selection, deleted: sel.deleted, old, synced };
     meanwhile?.();
     const status = (): string => gitOut(['status', '--porcelain', '-uall'], repo);
     const before = status();
@@ -162,6 +168,7 @@ describe('session files another machine changed', () => {
     if (recovery === undefined) expect(saidIn(dry.all)).toEqual(saidIn(real.all));
     expect(dry.result.wouldPush).toEqual(real.result.pushed);
     expect(dry.result.withheld).toEqual(real.result.withheld);
+    if (synced) expect(synced.spare).toEqual(real.result.withheld);
     return {
       ...saidIn(real.all),
       all: real.all,
@@ -1343,5 +1350,20 @@ describe('session files another machine changed', () => {
       expect(pull()).toContain('could not record which sessions this pull brought');
       expect(readFileSync(join(local, 'n/a.md'), 'utf8')).toBe('theirs');
     });
+  });
+
+  it('stay as a rebase merged them, now and in the next push', () => {
+    there({ 'a.jsonl': '1\n', 'b.jsonl': '1\n' });
+    pull();
+    here('a.jsonl', 'mine\n');
+    here('b.jsonl', 'mine\n');
+    there({ 'a.jsonl': 'both\n', 'b.jsonl': 'theirs\n' });
+    expect(push({ merged: ['a.jsonl'] })).toMatchObject({
+      kept: ['a.jsonl'],
+      replaced: ['b.jsonl'],
+    });
+    expect(['a.jsonl', 'b.jsonl'].map(inRepo)).toEqual(['both\n', 'mine\n']);
+    push();
+    expect(inRepo('a.jsonl')).toBe('both\n');
   });
 });

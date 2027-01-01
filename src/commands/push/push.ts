@@ -28,7 +28,7 @@ import { syncSharedLinksPush } from '../../sync/links.mirror.ts';
 import { syncSkillsPush } from '../../sync/skills-sync.ts';
 import { unsentCommits } from '../../sync/synced-history.ts';
 import { reportPush } from '../../sync/synced-report.ts';
-import { assertTracked, readSynced, type SyncedState } from '../../sync/synced-state.ts';
+import { assertTracked, readSynced } from '../../sync/synced-state.ts';
 import { assertPushTarget, hasArrivedElsewhere } from './push-target.ts';
 import { dropHiddenCopies, dropLeftCopies } from '../../sync/synced-clean.ts';
 import { recordSynced } from '../../sync/synced-record.ts';
@@ -382,11 +382,6 @@ function settleHeld(
 const hasNew = (repo: string, before: string | null): boolean =>
   gitProbe(['rev-list', '-n', '1', `${before?.trim() ?? 'HEAD'}..@{u}`], repo) !== '';
 
-/** Add the session files that push left alone. */
-function noteSpare(synced: SyncedState, withheld: ReadonlySet<string> = new Set()): void {
-  for (const path of withheld) synced.spare.add(path);
-}
-
 /** What the allow-list lets through. A dry run still sees the files that a real push has taken out. */
 const passing = (
   sent: string[],
@@ -519,7 +514,6 @@ async function pushSteps(
     updateHomeCopies(map, synced, ts);
   });
   restoreMerged(repo, merged, dryRun);
-  noteSpare(synced, remap.withheld);
   const back = takeBackUnsent(repo, isTemp, dryRun, synced);
   const base = back?.base;
   const would = { ...remap, selection };

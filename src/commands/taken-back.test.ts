@@ -94,14 +94,14 @@ describe('the files that a rebase merged into a commit that waits', () => {
     const { noteHere } = await import('./taken-back.ts');
     commit({ [edit]: 'mine\n' });
     noteHere(w.repo);
-    w.upstream({ [memory]: '2\n', [gone]: null });
+    w.upstream({ [memory]: '2\n', [gone]: null, [fresh]: 'x\n' });
     w.rebase();
     const merged = await mergedSince();
-    expect([...merged.keys()].sort()).toEqual([memory, gone].sort());
+    expect([...merged.keys()].sort()).toEqual([memory, gone, fresh].sort());
     // The next commit has the merged versions, and is noted with what is here.
     g(['commit', '-q', '--amend', '--no-edit', '--allow-empty'], w.repo);
     noteHere(w.repo, merged);
-    expect(await names()).toEqual([memory, gone].sort());
+    expect(await names()).toEqual([memory, gone, fresh].sort());
   });
 
   it('are none without such a commit', async () => {
@@ -126,6 +126,9 @@ describe('the files that a rebase merged into a commit that waits', () => {
     expect(await names(before)).toEqual([script]);
     chmodSync(join(local[SKILL], 'mode.sh'), 0o755);
     expect(await names(before)).toEqual([]);
+    // Where git does not look at it, it says nothing.
+    g(['config', 'core.fileMode', 'false'], w.repo);
+    expect(await names(before)).toEqual([script]);
   });
 
   it('get their merged version back after the copy', async () => {

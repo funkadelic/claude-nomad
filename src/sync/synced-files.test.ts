@@ -927,3 +927,41 @@ it('leaves an old copy without a record to the pull that follows, except in a sk
   applyFiles(here, { 'commands/old.md': null, 'commands/own.md': null });
   expect(plan(true)).toEqual(whole);
 });
+
+it('leaves files alone that a rebase merged, and remembers what is here as an old copy', async () => {
+  const skill = 'shared/skills/s';
+  const here = join(w.home, '.claude', 'skills', 's');
+  w.upstream({ [`${skill}/a.md`]: '1\n', [`${skill}/b.md`]: '1\n', [`${skill}/gone.md`]: '1\n' });
+  w.rebase();
+  applyFiles(here, { 'a.md': '1\n', 'b.md': '1\n', 'gone.md': '1\n' });
+  const { recordSynced } = await import('./synced-record.ts');
+  const { planFiles } = await import('./synced-files.ts');
+  const { readSynced } = await import('./synced-state.ts');
+  const { skillsRoot } = await import('./skills-sync.ts');
+  recordSynced(null);
+  applyFiles(here, { 'a.md': 'mine\n', 'b.md': 'mine\n', 'gone.md': 'mine\n' });
+  w.upstream({
+    [`${skill}/a.md`]: 'both\n',
+    [`${skill}/gone.md`]: null,
+    [`${skill}/new.md`]: '1\n',
+  });
+  w.rebase();
+  const paths = ['a.md', 'gone.md', 'new.md'].map((name) => `${skill}/${name}`);
+  const merged = new Set(paths);
+  const verdicts = (more: { merged?: ReadonlySet<string> } = {}): Record<string, string> =>
+    Object.fromEntries(
+      planFiles(skillsRoot(), { ...readSynced(w.repo), ...more }).rows.map((r) => [
+        r.repoPath.slice(skill.length + 1),
+        r.verdict,
+      ]),
+    );
+  const left = { 'a.md': 'leave', 'gone.md': 'leave', 'new.md': 'keep' };
+  expect(verdicts()).toMatchObject({ 'a.md': 'replace' });
+  expect(verdicts({ merged })).toEqual({ ...left, 'b.md': 'copy' });
+  // The next push still knows it, without being told.
+  recordSynced(null, { synced: { ...readSynced(w.repo), merged } });
+  expect(verdicts()).toMatchObject(left);
+  // One that is the same, or private, needs no word.
+  applyFiles(here, { 'a.md': 'both\n', '.gitignore': 'gone.md\n' });
+  expect(verdicts({ merged })).toMatchObject({ 'a.md': 'same', 'gone.md': 'hold' });
+});

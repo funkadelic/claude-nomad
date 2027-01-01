@@ -132,9 +132,11 @@ describe('staged files that path-map.json no longer has a place for', () => {
     expect(said).toEqual([expect.stringContaining('would send 2 files of a folder')]);
     const { takeBack } = await import('../taken-back.ts');
     takeBack(w.repo, 'HEAD~1');
+    expect(await runAll()).toEqual({ taken: [], sent: [fresh, old] });
+    expect(said[1]).toContain('sending 2 files of a folder');
     applyFiles(w.repo, { [old]: 'changed since\n' });
     expect(await runAll()).toEqual({ taken: [], sent: [fresh] });
-    expect(said).toHaveLength(1);
+    expect(said).toHaveLength(2);
     expect([old, fresh].map(inRepo)).toEqual(['changed since\n', '2\n']);
     expect([old, fresh].map((path) => saved(path))).toEqual([undefined, undefined]);
   });
