@@ -406,11 +406,21 @@ describe('a commit that a push took back', () => {
   });
 
   it('does not come back when nothing was taken back from it', async () => {
-    const { putBackTaken, takeBack } = await import('./taken-back.ts');
+    const { noteHere, putBackTaken, takeBack } = await import('./taken-back.ts');
     commit({ [PATH]: 'mine\n' });
     const waiting = head();
+    noteHere(w.repo);
+    const note = head('refs/nomad/here');
     takeBack(w.repo, 'HEAD');
     putBackTaken(w.repo);
-    expect([head(), refs()]).toEqual([waiting, '']);
+    expect([head(), refs()]).toEqual([waiting, 'refs/nomad/here']);
+    expect(head('refs/nomad/here')).toBe(note);
+    // Nor does a push that was stopped after it noted its new commit change that note.
+    takeBack(w.repo, '@{u}');
+    g(['commit', '-q', '-m', OWN, '--date=2001-01-01T00:00:00Z'], w.repo);
+    noteHere(w.repo);
+    const last = head('refs/nomad/here');
+    putBackTaken(w.repo);
+    expect([head('refs/nomad/here'), refs()]).toEqual([last, 'refs/nomad/here']);
   });
 });
