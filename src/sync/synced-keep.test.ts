@@ -319,7 +319,7 @@ describe('a pull with unsent changes in skills', () => {
     theirs({ x: null });
     await pull();
     expect(kept()).toEqual({ skills: ['x/a.md'] });
-    expect(readdirSync(join(skills, 'x'))).toEqual(['SKILL.md', 'a.md', 'b.md', 'c.md']);
+    expect(readdirSync(join(skills, 'x')).sort()).toEqual(['SKILL.md', 'a.md', 'b.md', 'c.md']);
     mine({ x: null });
     await push();
     await pull();
@@ -651,7 +651,7 @@ describe('a pull with unsent changes in skills', () => {
     mine({ 'x/c.md': '1\n' });
     theirs({ 'x/SKILL.md': '2\n' });
     await pull();
-    expect(readdirSync(join(skills, 'x'))).toEqual(['SKILL.md', 'a.md', 'c.md']);
+    expect(readdirSync(join(skills, 'x')).sort()).toEqual(['SKILL.md', 'a.md', 'c.md']);
     await push();
     expect(w.inOrigin(`${SKILLS}/x`)).toMatchObject({ 'SKILL.md': '2', 'a.md': 'mine' });
     expect(w.inOrigin(`${SKILLS}/x`)).not.toHaveProperty(['b.md']);
