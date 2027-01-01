@@ -55,7 +55,7 @@ const drop = async (
   const base = gitOut(['rev-parse', '@{u}'], w.repo);
   if (!dryRun && isTaken) takeBack(w.repo, base);
   const at = { dryRun, base: isTaken ? base : undefined };
-  return dropDeleted(w.repo, 'ts', at, { lostSessions }, new Set(out)).sort();
+  return dropDeleted(w.repo, 'ts', at, { lostSessions }, (path) => out.includes(path)).sort();
 };
 const staged = (): string[] =>
   gitOut(['diff', '--cached', '--name-only', '@{u}'], w.repo).split('\n').filter(Boolean);
@@ -124,6 +124,9 @@ describe('files that were never sent and are deleted here', () => {
     expect(await drop({ dryRun: true, out: [fresh] })).toEqual([]);
     expect(await drop({ dryRun: true })).toEqual([fresh]);
     expect(await drop({ isTaken: false })).toEqual([]);
+    // Another step of this push has taken it out.
+    g(['rm', '-q', '--cached', '--', fresh], w.repo);
+    expect(await drop()).toEqual([]);
     expect(await drop({ isTaken: false, dryRun: true })).toEqual([]);
   });
 

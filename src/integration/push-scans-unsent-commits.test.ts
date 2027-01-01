@@ -3,6 +3,7 @@ import { join } from 'node:path';
 
 import { describe, expect, it, vi } from 'vitest';
 
+import { EXIT } from '../core/exit-codes.ts';
 import { encodePath } from '../core/utils.json.ts';
 import { g, gitOut, pushUpstreamChange } from '../test-support/git.ts';
 import { applyFiles } from '../test-support/synced.ts';
@@ -79,7 +80,7 @@ describe.skipIf(!canPush)('a push with a commit made by hand in the sync repo', 
     expect(isSent(HAND)).toBe(true);
   });
 
-  it('sends its own refused commit when what was allowed there is on another line now', () => {
+  it('asks again when git merged what was allowed in a refused commit onto another line', () => {
     const file = (text: string): void =>
       applyFiles(projOf(a), { '.claude/commands/edit.md': text });
     const lines = '1\n'.repeat(9);
@@ -91,8 +92,10 @@ describe.skipIf(!canPush)('a push with a commit made by hand in the sync repo', 
     accept();
     const path = `${CLAUDE}/commands/edit.md`;
     pushUpstreamChange(origin, tmp, path, `top\n${lines}`, 'other machine');
-    nomad(a, ['push']);
-    expect(gitOut(['show', `main:${path}`], origin)).toContain(TOKEN);
+    // The other machine's line stays, so the allowed one is no longer where it was.
+    expect(nomad(a, ['push'], EXIT.LEAK_BLOCKED)).toContain('edit.md:11');
+    nomad(a, ['push', '--allow-all']);
+    expect(gitOut(['show', `main:${path}`], origin)).toBe(`top\n${lines}${TOKEN}`);
   });
 
   it('sends a commit of an earlier push that was refused, with what was allowed there', () => {

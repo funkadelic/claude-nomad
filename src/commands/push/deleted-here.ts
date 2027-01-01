@@ -42,7 +42,7 @@ function isDeleted(root: SyncedRoot, path: string): boolean {
  * @param opts.dryRun - Only name them.
  * @param opts.base - For a dry run, the commit a real push would go back to, if any.
  * @param synced - Tells whether all sessions are gone, which is no deletion either.
- * @param out - Files that this push leaves out anyway.
+ * @param isOut - Whether this push leaves a file out anyway.
  * @returns Their repo paths.
  */
 export function dropDeleted(
@@ -50,15 +50,19 @@ export function dropDeleted(
   ts: string,
   { dryRun, base }: { dryRun: boolean; base: string | undefined },
   synced: Pick<SyncedState, 'lostSessions'>,
-  out: ReadonlySet<string>,
+  isOut: (path: string) => boolean,
 ): string[] {
   const [from, waited] = dryRun ? [base, 'HEAD'] : ['HEAD', TAKEN];
   const isWaiting = gitProbe(['rev-parse', '--verify', '-q', waited], repo) !== null;
   if (from === undefined || !isWaiting) return [];
+  const list = (...args: string[]): string[] =>
+    orStop(repo, () => gitCaptureRaw([...args, '--', 'shared'], repo))
+      .split('\0')
+      .filter(Boolean);
+  // Not those that this push has taken out already.
+  const staged = new Set(list('ls-files', '-z'));
   const diff = ['diff', '--name-only', '--no-renames', '--diff-filter=A', '-z', from, waited];
-  const added = orStop(repo, () => gitCaptureRaw([...diff, '--', 'shared'], repo))
-    .split('\0')
-    .filter(Boolean);
+  const added = list(...diff).filter((path) => staged.has(path) && !isOut(path));
   if (added.length === 0) return [];
   const { roots, sessions } = copiedRoots(repo);
   const extras = roots.filter((root) => /^shared\/extras\/[^/]+\/(?!\.claude$)/.test(root.repo));
@@ -66,7 +70,7 @@ export function dropDeleted(
   const paths = places.flatMap((root) =>
     added
       .filter((path) => path === root.repo || path.startsWith(`${root.repo}/`))
-      .filter((path) => !out.has(path) && isDeleted(root, path)),
+      .filter((path) => isDeleted(root, path)),
   );
   if (paths.length === 0) return [];
   const copies = leaveOut(repo, paths, ts, { dryRun, base: from });

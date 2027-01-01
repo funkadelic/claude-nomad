@@ -140,6 +140,7 @@ describe.skipIf(!canPush)('temporary files of a command that was stopped', () =>
     nomad(a, ['pull']);
     expect(existsSync(join(memory(), 'x.md.tmp.4711'))).toBe(false);
     here({ 'n.md': 'newer\n' });
+    expect(nomad(a, ['push', '--dry-run'])).not.toContain('that you deleted here');
     nomad(a, ['push']);
     expect(gitOut(['log', '-p', '--format=', 'main'], origin)).not.toContain('+private');
     expect(gitOut(['show', `main:${FOLDER}/n.md`], origin)).toBe('newer');
