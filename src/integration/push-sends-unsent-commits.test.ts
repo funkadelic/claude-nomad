@@ -268,7 +268,7 @@ describe.skipIf(!canPush)('a commit that an earlier push could not send', () => 
       memory(b, text('', ' theirs'));
       nomad(b, ['push']);
       // The dry run rebases too, and a second refusal commits the merged text.
-      nomad(a, [cmd, '--dry-run']);
+      expect(nomad(a, [cmd, '--dry-run'])).not.toContain(UNSURE);
       refused();
       const check = (): void => {
         expect(inOrigin('edit.md')).toEqual(both(text(' mine', ' theirs')));
