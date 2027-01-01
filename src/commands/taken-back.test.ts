@@ -174,10 +174,11 @@ describe('the files that a rebase merged into a commit that waits', () => {
     expect(head('refs/nomad/here')).toBe(last);
   });
 
-  it('are named after a rebase or an amend by hand, also once a pull was made', async () => {
+  it('are named after a rebase or an amend by hand, also after a pull', async () => {
     const { noteHere } = await import('./taken-back.ts');
     commit({ [edit]: 'mine\n' });
     noteHere(w.repo);
+    const before = head();
     w.upstream({ [memory]: '2\n' });
     w.rebase();
     await pulled();
@@ -187,7 +188,10 @@ describe('the files that a rebase merged into a commit that waits', () => {
       `this push leaves 1 file as the sync repo has them, as the commit of an earlier push was changed there: ${memory}`,
     );
     expect(await unsure(new Map())).toBe('');
-    g(['branch', '-q', '--unset-upstream'], w.repo);
+    // Not when this pull made the rebase.
+    await pulled(before);
+    expect(await names()).toEqual([memory]);
+    expect(await unsure(merged)).toBe('');
   });
 
   it('do not go by a note whose commit was undone, or that is damaged or of an older nomad', async () => {

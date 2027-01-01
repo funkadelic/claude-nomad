@@ -182,8 +182,9 @@ export function renewHere(repo: string, state: SyncedState, before: string | und
   if (unsent.paths.size === 0) forgetTaken(repo, true);
   else if (before !== undefined && unsent.isOwn && !state.isFailed) {
     attempt(() => {
-      followRebase(repo, before);
-      if (noteState(repo) !== 'unsure') noteHere(repo, mergedSince(repo, state, before));
+      // One that belongs to `before` is as good as a sure one, as this pull made the rebase.
+      if (noteState(repo) === 'unsure' && notedCommit(repo) !== before) return;
+      noteHere(repo, mergedSince(repo, state, before));
     });
   }
 }
