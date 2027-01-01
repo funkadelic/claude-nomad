@@ -69,6 +69,13 @@ function readPlace(
   return { branch, remote, merge, to, isHome };
 }
 
+/** An environment in which git asks for no password. */
+const quiet = (): NodeJS.ProcessEnv => ({
+  ...process.env,
+  GIT_TERMINAL_PROMPT: '0',
+  GIT_ASKPASS: '',
+});
+
 /** Take in the other machines' commits, as the pull is about to. Whether that worked. */
 function fetched(repo: string, env: NodeJS.ProcessEnv): boolean {
   try {
@@ -129,12 +136,24 @@ const isBefore = (repo: string, commit: string, of: string): boolean =>
  *
  * @param upstream - What `upstreamRef` returned.
  * @param sent - The last commit here that the upstream branch has.
+ * @param isOffline - Return `sent` instead of stopping.
  */
-export function lastArrived(repo: string, upstream: string, sent: string): string | undefined {
+export function lastArrived(
+  repo: string,
+  upstream: string,
+  sent: string,
+  isOffline = false,
+): string | undefined {
   const { branch, to, isHome } = readPlace(repo, upstream);
   if (isHome) return sent;
-  const targets = pushTargets(repo, branch, countAddresses(repo, to));
+  const targets = pushTargets(
+    repo,
+    branch,
+    countAddresses(repo, to),
+    isOffline ? quiet() : undefined,
+  );
   if (targets === undefined) {
+    if (isOffline) return sent;
     return dieForSilence(repo, 'the commits that the branch it pulls from does not have');
   }
   const found = targets.map(({ commit = sent }) => (isBefore(repo, commit, sent) ? sent : commit));
@@ -149,8 +168,7 @@ export function hasArrivedElsewhere(repo: string): boolean {
   if (upstream === undefined) return false;
   const { branch, to, isHome } = readPlace(repo, upstream);
   if (isHome) return false;
-  const quiet = { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: '' };
-  const targets = pushTargets(repo, branch, countAddresses(repo, to), quiet) ?? [];
+  const targets = pushTargets(repo, branch, countAddresses(repo, to), quiet()) ?? [];
   return targets.length > 0 && targets.every(({ commit }) => commit === 'HEAD');
 }
 
@@ -217,13 +235,9 @@ export function assertPushTarget(repo: string, isPulled = false, isKnown = false
   if (remote === '.' || isHome) return false;
 
   const addresses = countAddresses(repo, to);
-  const quiet = isPulled
-    ? undefined
-    : { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: '' };
+  const env = isPulled ? undefined : quiet();
   const targets = withSpinner('Checking where git pushes', () =>
-    quiet === undefined || fetched(repo, quiet)
-      ? pushTargets(repo, branch, addresses, quiet)
-      : undefined,
+    env === undefined || fetched(repo, env) ? pushTargets(repo, branch, addresses, env) : undefined,
   );
   if (targets === undefined) {
     if (!isPulled) return false;

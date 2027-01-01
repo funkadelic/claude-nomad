@@ -37,7 +37,7 @@ describe.skipIf(!canPush)('a sync while a commit of an earlier push waits', () =
   };
   type Kind = keyof typeof KINDS;
   const ALL = Object.keys(KINDS) as Kind[];
-  const FIRST = 'an earlier push did not go out, so sync pushes first';
+  const FIRST = 'it does not know to be sent, so sync pushes first';
   const STOPPED = 'sync stopped before its pull';
   /** Assembled here, so that the scan of this repo does not report it. */
   const token = ['gh', 'p_', 'aB3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY3zA5'].join('');

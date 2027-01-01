@@ -4,19 +4,20 @@ import { join, sep } from 'node:path';
 
 import { isNeverSync } from '../core/config.never-sync.ts';
 import { lexists } from '../core/fs-presence.ts';
-import { gitCaptureRaw, gitOrFatal, log, warn } from '../core/utils.ts';
+import { gitCaptureRaw, log, warn } from '../core/utils.ts';
 import { withSpinner } from '../render/spinner.ts';
 import { blobsHere } from '../sync/remap.theirs.ts';
 import { isRootSkillExcluded } from '../sync/skills-sync.ts';
 import { unsentCommits } from '../sync/synced-history.ts';
 import { fileCount, nameList } from '../sync/synced-report.ts';
 import { relOf } from '../sync/synced-roots.ts';
-import { orStop, upstreamRef } from '../sync/synced-state.ts';
+import { orStop, upstreamRef, type SyncedState } from '../sync/synced-state.ts';
 import { copiedRoots, treeOf } from './local-copies.ts';
 import { headResolves } from './push/first-push.ts';
 import { unsentLeak } from './push/gitleaks.unsent.ts';
 import { hasArrivedElsewhere, lastArrived } from './push/push-target.ts';
-import { attempt, notingStaged } from './save-staged.ts';
+import { attempt } from './save-staged.ts';
+import { takeBack } from './taken-back.ts';
 
 /** The files in git that differ on disk from the commit `base`, by repo path. */
 function changedSince(repo: string, base: string, ...flags: string[]): string[] {
@@ -40,8 +41,17 @@ export type TakenBack = {
   undone: ReadonlySet<string>;
 };
 
-/** Those of `paths` that push would make the same as in `base`. None that cannot be read here. */
-function undoneHere(repo: string, base: string, paths: ReadonlySet<string>): Set<string> {
+/**
+ * Those of `paths` that push would make the same as in `base`. None that cannot be read here.
+ *
+ * @param synced - What push leaves alone, and what the rebase merged, which still goes out.
+ */
+function undoneHere(
+  repo: string,
+  base: string,
+  paths: ReadonlySet<string>,
+  { spare, merged }: Pick<SyncedState, 'spare' | 'merged'>,
+): Set<string> {
   const { roots, sessions } = copiedRoots(repo);
   const sent = treeOf(repo, base);
   const undone = [...roots, ...sessions].flatMap((root) => {
@@ -50,6 +60,7 @@ function undoneHere(repo: string, base: string, paths: ReadonlySet<string>): Set
     const isMirrored = isSkills || root.repo.endsWith('/.claude');
     const inRoot = [...paths]
       .filter((path) => path === root.repo || path.startsWith(`${root.repo}/`))
+      .filter((path) => merged?.has(path) !== true)
       .map((path) => ({ path, rel: relOf(root, path), abs: join(root.local, relOf(root, path)) }));
     const [here, gone] = [true, false].map((is) =>
       inRoot.filter(
@@ -65,7 +76,9 @@ function undoneHere(repo: string, base: string, paths: ReadonlySet<string>): Set
       ),
     );
     return [
-      ...here.filter(({ path, abs }) => sent.has(path) && blobs?.get(abs) === sent.get(path)),
+      ...here.filter(
+        ({ path, abs }) => spare.has(abs) || (sent.has(path) && blobs?.get(abs) === sent.get(path)),
+      ),
       // One that must never sync stops the push.
       ...gone.filter(({ path }) => isMirrored && !sent.has(path) && !isNeverSync(path)),
     ].map(({ path }) => path);
@@ -81,12 +94,14 @@ function undoneHere(repo: string, base: string, paths: ReadonlySet<string>): Set
  * files.
  *
  * @param isPrivate - Tells whether a repo path must not go out.
+ * @param synced - What this push left alone.
  * @returns For a dry run, what the real push would take back, if anything.
  */
 export function takeBackUnsent(
   repo: string,
   isPrivate: (path: string) => boolean,
   dryRun: boolean,
+  synced: Pick<SyncedState, 'spare' | 'merged'>,
 ): TakenBack | undefined {
   const upstream = upstreamRef(repo);
   if (upstream === undefined) return undefined;
@@ -108,8 +123,8 @@ export function takeBackUnsent(
   const arrived = lastArrived(repo, upstream, sent);
   if (arrived === undefined && found.length === 0 && isClean()) return undefined;
   const base = arrived ?? sent;
-  if (dryRun) return { base, paths, undone: undoneHere(repo, base, paths) };
-  notingStaged(repo, () => gitOrFatal(['reset', '-q', '--soft', base], 'git reset', repo));
+  if (dryRun) return { base, paths, undone: undoneHere(repo, base, paths, synced) };
+  takeBack(repo, base);
   return undefined;
 }
 
@@ -156,13 +171,18 @@ export function warnBeforePull(
  * The files in the commits that the next push takes back, and the commit it goes back to. Undefined
  * without such commits, as for one that someone else made or that a fork has or refuses. Only asks a
  * remote where git pushes to another place than it pulls from.
+ *
+ * @param isOffline - Go by the last commit that was sent when that place does not answer.
  */
-export function ownWaiting(repo: string): { base: string; paths: string[] } | undefined {
+export function ownWaiting(
+  repo: string,
+  isOffline = false,
+): { base: string; paths: string[] } | undefined {
   const upstream = upstreamRef(repo);
   if (upstream === undefined || !headResolves(repo)) return undefined;
   const { paths, isOwn } = unsentCommits(repo);
   if (!isOwn || paths.size === 0) return undefined;
-  const base = lastArrived(repo, upstream, lastSent(repo));
+  const base = lastArrived(repo, upstream, lastSent(repo), isOffline);
   return base === undefined ? undefined : { base, paths: [...paths] };
 }
 

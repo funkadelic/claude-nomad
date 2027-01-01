@@ -28,7 +28,7 @@ import { syncSharedLinksPush } from '../../sync/links.mirror.ts';
 import { syncSkillsPush } from '../../sync/skills-sync.ts';
 import { unsentCommits } from '../../sync/synced-history.ts';
 import { reportPush } from '../../sync/synced-report.ts';
-import { assertTracked, readSynced } from '../../sync/synced-state.ts';
+import { assertTracked, readSynced, type SyncedState } from '../../sync/synced-state.ts';
 import { assertPushTarget, hasArrivedElsewhere } from './push-target.ts';
 import { dropHiddenCopies, dropLeftCopies } from '../../sync/synced-clean.ts';
 import { recordSynced } from '../../sync/synced-record.ts';
@@ -37,6 +37,7 @@ import { dropOldTemps } from '../old-temps.ts';
 import { dropPrivateFirst, dropPrivateLast } from '../private-staged.ts';
 import { reportUnsent } from '../private-unsent.ts';
 import { savingStaged } from '../save-replaced.ts';
+import { forgetTaken, mergedSince, putBackTaken, restoreMerged } from '../taken-back.ts';
 import { reportTakenBack, takeBackUnsent, takenBackStatus } from '../unsent-commits.ts';
 import { remapPush } from '../../sync/remap.ts';
 import { shQuotePrintable } from '../../sync/resume.ts';
@@ -344,7 +345,9 @@ export async function runPushCore(
   const atEnd: AtEnd = { report: () => undefined, own: [], isUpstreamNew: false };
   try {
     const result = await pushSteps(opts, atEnd);
-    if (opts.isBeforePull !== true || result.tag === 'dry') return result;
+    if (result.tag === 'dry') return result;
+    forgetTaken(repoHome(), result.tag === 'pushed');
+    if (opts.isBeforePull !== true) return result;
     return { ...result, isUpstreamNew: atEnd.isUpstreamNew };
   } finally {
     releaseOwn(repoHome(), atEnd.own);
@@ -374,6 +377,22 @@ function settleHeld(
   forgetHeld(repo, held.entries, manifest);
   if (!dryRun) dropHeldCopies(repo, held);
 }
+
+/** Whether the upstream branch has commits that were not here in `before`. */
+const hasNew = (repo: string, before: string | null): boolean =>
+  gitProbe(['rev-list', '-n', '1', `${before?.trim() ?? 'HEAD'}..@{u}`], repo) !== '';
+
+/** Add the session files that push left alone. */
+function noteSpare(synced: SyncedState, withheld: ReadonlySet<string> = new Set()): void {
+  for (const path of withheld) synced.spare.add(path);
+}
+
+/** What the allow-list lets through. A dry run still sees the files that a real push has taken out. */
+const passing = (
+  sent: string[],
+  taken: ReadonlySet<string>,
+  dryRun: boolean,
+): ReadonlySet<string> => new Set([...sent, ...(dryRun ? taken : [])]);
 
 /**
  * The steps of {@link runPushCore}.
@@ -416,6 +435,7 @@ async function pushSteps(
   assertNotWedged(repo);
   assertTracked(repo);
   const isTargetKnown = assertPushTarget(repo, false, opts.targetChecked);
+  putBackTaken(repo);
   checkAtStart(repo, true);
   // Compute the config identity hash and read the prior manifest. A missing or
   // malformed manifest is treated as a cold start (full rescan). Load the
@@ -435,12 +455,11 @@ async function pushSteps(
   // now, and dropLeftCopies removes the rest): surfaces remote conflicts against the user's
   // committed state, not against in-flight remapPush copies. Runs under dryRun too so the network
   // round-trip mirrors a real push.
-  const upstreamNow = (): string | null => gitProbe(['rev-parse', '-q', '--verify', '@{u}'], repo);
-  const before = upstreamNow();
+  const before = gitProbe(['rev-parse', '--verify', '-q', 'HEAD'], repo);
   atEnd.own = withSpinner('Rebasing onto origin', () =>
     rebaseHolding(repo, left, () => rebaseBeforePush(repo, dryRun, ts), true),
   );
-  atEnd.isUpstreamNew = upstreamNow() !== before;
+  atEnd.isUpstreamNew = hasNew(repo, before);
   dropLeftCopies(repo, [...left, ...heldPlanning(repo, dryRun)], ts);
   const isTemp = dropOldTemps(repo, ts, opts);
   const first = dropPrivateFirst(repo, ts, opts);
@@ -455,6 +474,8 @@ async function pushSteps(
   synced.lostSessions = lost;
   synced.isPulledFirst = opts.isPulledFirst === true;
   synced.isBeforePull = opts.isBeforePull;
+  const merged = mergedSince(repo, synced, before);
+  synced.merged = new Set(merged.keys());
   // remapPush runs BEFORE the empty-status check: it produces the diffs status
   // observes, so swapping the order would short-circuit before anything is staged.
   // Wrapped in a spinner: the recursive cpSync session copy is the longest
@@ -497,13 +518,15 @@ async function pushSteps(
     // Last, as these copies follow what the steps above left in shared/.
     updateHomeCopies(map, synced, ts);
   });
-  const back = takeBackUnsent(repo, isTemp, dryRun);
+  restoreMerged(repo, merged, dryRun);
+  noteSpare(synced, remap.withheld);
+  const back = takeBackUnsent(repo, isTemp, dryRun, synced);
   const base = back?.base;
   const would = { ...remap, selection };
   const last = dropPrivateLast(repo, ts, { ...opts, base }, first, would);
   const unsent = reportUnsent(repo, would, opts);
   const undeclared = dropUndeclared(repo, map, ts, { dryRun, base }, last);
-  const st: PushState = { dryRun, remap, extras, globalConfig: [] };
+  const st: PushState = { dryRun, remap, extras, globalConfig: [], merged };
   guardGitlinks(repo);
   // Untrimmed: `sh` would .trim() the leading status-space and shift parsePorcelainZ's offsets.
   // Lists each untracked file (issue #111): the allow-list runs on this snapshot BEFORE
@@ -515,7 +538,7 @@ async function pushSteps(
   const found = readPushStatus(repo);
   const status = takenBackStatus(repo, base) + found.status;
   const taken = new Set(
-    [last, unsent.paths, undeclared, found.paths, back?.undone ?? []].flatMap((paths) => [
+    [last, unsent.paths, undeclared.taken, found.paths, back?.undone ?? []].flatMap((paths) => [
       ...paths,
     ]),
   );
@@ -555,7 +578,7 @@ async function pushSteps(
   }
   // Classify only a non-empty status; an empty status (dry-run on a clean
   // repo) has nothing to gate.
-  if (status) enforceAllowList(status, map, dryRun, taken);
+  if (status) enforceAllowList(status, map, dryRun, passing(undeclared.sent, taken, dryRun));
   // dryRun skips git add / commit / push: run the read-only leak preview,
   // which prints any recovery below the rendered tree. The manifest is never
   // written on a dry-run.

@@ -32,6 +32,7 @@ import { assertPushPrivate } from './push/privacy-gate.ts';
 import { classifyWedge } from './pull/wedge.ts';
 import { assertPushTarget } from './push/push-target.ts';
 import { runPushCore, type PushCoreResult } from './push/push.ts';
+import { putBackTaken } from './taken-back.ts';
 import { ownWaiting } from './unsent-commits.ts';
 import { HOST, repoHome } from '../core/config.ts';
 import { keyList } from '../sync/settings-classify.ts';
@@ -480,7 +481,7 @@ async function runSyncWet(verbose: boolean, { targetChecked, isWaiting }: Checke
 async function runSyncDryRun({ targetChecked, isWaiting }: Checked): Promise<void> {
   if (isWaiting) {
     log(
-      'an earlier push did not go out, so sync pushes first, as previewed below, and stops if that fails. Then it pulls and pushes as usual, which is not previewed, as it depends on that push',
+      'the sync repo has a commit of nomad that it does not know to be sent, so sync pushes first, as previewed below, and stops if that fails. Then it pulls and pushes as usual, which is not previewed, as it depends on that push',
     );
     await runPushCore({ dryRun: true, privacyChecked: true, targetChecked, isBeforePull: true });
     log('dry-run complete; nothing applied to ~/.claude/, nothing pushed');
@@ -535,6 +536,7 @@ export async function cmdSync(opts: { dryRun?: boolean; verbose?: boolean } = {}
     // The pull half says how to get a stuck repo going again.
     const isStuck = classifyWedge(repo) !== null;
     const targetChecked = !isStuck && assertPushTarget(repo);
+    if (!isStuck) putBackTaken(repo);
     const checked = { targetChecked, isWaiting: !isStuck && ownWaiting(repo) !== undefined };
     if (dryRun) {
       await runSyncDryRun(checked);

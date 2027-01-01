@@ -240,7 +240,10 @@ export function remapExtrasPush(
       const leftPaths = new Set(left.map(({ repoPath }) => repoPath));
       // The pull of a sync has brought most of these here.
       const pulled = new Set(synced.isPulledFirst ? coming(synced, left) : []);
-      for (const p of left.filter((p) => !pulled.has(p))) stays.add(p.repoPath);
+      for (const p of left.filter((p) => !pulled.has(p))) {
+        stays.add(p.repoPath);
+        synced.spare.add(p.abs);
+      }
       const cut = cutIn(target, synced, leftPaths);
       const isSent = (path: string): boolean => !synced.undecided.includes(path);
       // The map can list an extra twice.

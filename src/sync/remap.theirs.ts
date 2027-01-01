@@ -38,6 +38,7 @@ export type Theirs = {
   /** Upstream paths by a key that ignores how a name is spelled. */
   loose: Map<string, string>;
   matchesUpstream: MatchesUpstream;
+  merged: SyncedState['merged'];
   /** Holds upstream copies of files whose copy in the sync repo folder is not the upstream one. */
   tmp?: string;
 };
@@ -47,7 +48,10 @@ const foldersOf = (path: string): string[] =>
   path.split('/').map((_, i, names) => names.slice(0, i).join('/'));
 
 /** Read what the other machines have. Call `closeTheirs` when done. */
-export function openTheirs({ repo, sessions }: SyncedState, old: Manifest | null = null): Theirs {
+export function openTheirs(
+  { repo, sessions, merged }: SyncedState,
+  old: Manifest | null = null,
+): Theirs {
   const paths = [...sessions.keys()];
   return {
     repo,
@@ -56,6 +60,7 @@ export function openTheirs({ repo, sessions }: SyncedState, old: Manifest | null
     folders: new Set(paths.flatMap(foldersOf)),
     loose: new Map(paths.map((path) => [looseKey(path), path])),
     matchesUpstream: upstreamReader(repo),
+    merged,
   };
 }
 
@@ -231,6 +236,7 @@ function isOldCopy(t: Theirs, { src, path, theirs }: Open, blob: string, past: P
 
 /** Decide one local file whose upstream version came from another machine. */
 function decide(t: Theirs, o: Open, blob: string, past: Past): 'keep' | 'replace' | 'send' {
+  if (t.merged?.has(o.path) === true) return 'keep';
   const [first] = o.theirs;
   const isSamePlace = looseKey(first) === looseKey(o.path);
   if (isSamePlace && blob === t.sessions.get(first)) return 'send';

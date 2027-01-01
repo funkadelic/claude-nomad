@@ -68,6 +68,10 @@ export type SyncedState = {
   lostSessions: number;
   /** `recordKey` of every file push copied into the sync repo. */
   sent: Set<string>;
+  /** Local paths of files that push did not send, as another machine has a newer version. */
+  spare: Set<string>;
+  /** Repo paths where the rebase merged another machine's change into ours, see `mergedSince`. */
+  merged?: ReadonlySet<string>;
   /** Content the sync repo ever had in a skill; read by `synced-history.ts` when needed. */
   history?: Map<string, Map<string, Set<string>>>;
   /** Blobs it ever had, by folder and then repo path; read by `synced-history.ts` when needed. */
@@ -395,6 +399,7 @@ const emptyState = (repo: string): SyncedState => ({
   emptied: [],
   lostSessions: 0,
   sent: new Set(),
+  spare: new Set(),
   keptIgnores: new Map(),
   keptFolders: new Map(),
   putBack: new Set(),

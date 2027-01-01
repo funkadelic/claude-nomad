@@ -8,7 +8,7 @@ import { g, gitOut } from '../test-support/git.ts';
 import { applyFiles, makeSyncedWorld, type SyncedWorld } from '../test-support/synced.ts';
 
 import type { PushState } from './push/sections.ts';
-import type { TakenBack } from './unsent-commits.ts';
+import type { TakenBack, takeBackUnsent } from './unsent-commits.ts';
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
@@ -25,9 +25,12 @@ const commit = (path: string, subject: string): void => {
   g(['add', '-A'], w.repo);
   g(['commit', '-q', '-m', subject], w.repo);
 };
-const run = async (dryRun = false): Promise<TakenBack | undefined> => {
+const run = async (
+  dryRun = false,
+  synced: Parameters<typeof takeBackUnsent>[3] = { spare: new Set() },
+): Promise<TakenBack | undefined> => {
   const { takeBackUnsent } = await import('./unsent-commits.ts');
-  return takeBackUnsent(w.repo, (path) => path === PRIVATE, dryRun);
+  return takeBackUnsent(w.repo, (path) => path === PRIVATE, dryRun, synced);
 };
 /** What a dry run says about the files, once `taken` are out. */
 const named = async (back: TakenBack | undefined, taken: string[] = []): Promise<string[]> => {
@@ -205,9 +208,14 @@ program = ${JSON.stringify(signer)}
     applyFiles(skills, { [same]: '1\n', [other]: '3\n', 'kept.md': '2\n' });
     applyFiles(join(w.home, '.claude', 'skills', 'gsd-x'), { 'SKILL.md': 'x\n' });
     applyFiles(session, { 'n.md': '1\n' });
-    const undone = async (): Promise<string[]> => [...(await run(true))!.undone].sort();
+    const undone = async (synced?: Parameters<typeof run>[1]): Promise<string[]> =>
+      [...(await run(true, synced))!.undone].sort();
     const out = ['shared/skills/gsd-x/SKILL.md', `${skill}/${fresh}`];
     expect(await undone()).toEqual([...out, `${skill}/${same}`]);
+    // Also what push leaves alone for another reason, but not what the rebase merged.
+    const spare = new Set([join(skills, other), join(skills, 'kept.md')]);
+    const merged = new Set([kept, `${skill}/${same}`]);
+    expect(await undone({ spare, merged })).toEqual([...out, `${skill}/${other}`]);
     // Something else than a file is not taken for undone.
     for (const name of [same, 'kept.md']) {
       rmSync(join(skills, name));
@@ -313,6 +321,9 @@ program = ${JSON.stringify(signer)}
       commit('shared/a.md', OWN);
       rmSync(join(tmp, 'fork.git'), { recursive: true });
       await expect(run()).rejects.toThrow('could not ask git where it pushes');
+      const { ownWaiting } = await import('./unsent-commits.ts');
+      const sent = gitOut(['rev-parse', '@{u}'], w.repo);
+      expect(ownWaiting(w.repo, true)).toEqual({ base: sent, paths: ['shared/a.md'] });
       expect(unsent()).toBe(OWN);
     });
   });

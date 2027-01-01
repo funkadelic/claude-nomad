@@ -27,6 +27,7 @@ import { escapeUnsafe } from '../../sync/settings-classify.ts';
 import { pushSubject } from '../../sync/synced-history.ts';
 import { withSpinner } from '../../render/spinner.ts';
 import { fail, gitCaptureRaw, gitOrFatal, log, NomadFatal, warn } from '../../core/utils.ts';
+import { forgetTaken, noteHere, type Merged } from '../taken-back.ts';
 
 /**
  * Say which deleted gsd files a push leaves in the repo, and how to remove them
@@ -77,6 +78,8 @@ function unstageGsdDropped(repo: string, opts: { report?: boolean } = {}): boole
 function takeBackCommit(repo: string, before: string, refusal: unknown): void {
   try {
     gitOrFatal(['reset', '-q', '--soft', before], 'git reset', repo);
+    // The ones before that have the secret.
+    forgetTaken(repo, true);
   } catch (err) {
     throw new NomadFatal(
       `${errorText(refusal)}. nomad could not take back its commit either: ${errorText(err)}. ` +
@@ -88,11 +91,12 @@ function takeBackCommit(repo: string, before: string, refusal: unknown): void {
 /**
  * Commit what is staged and push it.
  *
+ * @param merged - See `mergedSince`.
  * @param isRedacted - Whether Redact changed session files. The commit can then have another machine's
  *   session without its secret, which the next push would undo, and find the secret again. So when git
  *   refuses the push, the commit is taken back and its files stay staged.
  */
-function commitAndSend(repo: string, isRedacted: boolean): void {
+function commitAndSend(repo: string, isRedacted: boolean, merged: Merged | undefined): void {
   // Not HEAD~1 later: a hook can add a commit. The first commit has nothing before it, and no other
   // machine's files either.
   const before = isRedacted
@@ -101,6 +105,8 @@ function commitAndSend(repo: string, isRedacted: boolean): void {
   // One step, so that after the reset the list says again who staged each file.
   notingStaged(repo, () => {
     gitOrFatal(['commit', '-m', pushSubject()], 'git commit', repo);
+    // Without it, the next push goes by the commit itself.
+    attempt(() => noteHere(repo, merged));
     try {
       withSpinner('Pushing', () => gitOrFatal(['push'], 'git push', repo));
     } catch (err) {
@@ -189,7 +195,7 @@ async function sendStaged(
   }
   // After recovery too: Redact can copy session files back into the index.
   assertStagedUnderCap(repo);
-  commitAndSend(repo, rewrites.size > 0);
+  commitAndSend(repo, rewrites.size > 0, st.merged);
   const redacted = new Map(rewrites);
   rewrites.clear();
   // Persist the manifest only after the push succeeds so a failed or aborted

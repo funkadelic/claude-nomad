@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { g, gitOut } from '../../test-support/git.ts';
 import { applyFiles, makeSyncedWorld, type SyncedWorld } from '../../test-support/synced.ts';
+import type { Undeclared } from './undeclared.ts';
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
@@ -25,11 +26,18 @@ const stage = (files: Record<string, string>): void => {
 /** What push does, by the map on disk. */
 const run = async (
   opts: { dryRun?: boolean; base?: string } = {},
-  taken: string[] = [],
+  out: string[] = [],
 ): Promise<string[]> => {
+  const { taken } = await runAll(opts, out);
+  return taken;
+};
+const runAll = async (
+  opts: { dryRun?: boolean; base?: string } = {},
+  out: string[] = [],
+): Promise<Undeclared> => {
   const { dropUndeclared } = await import('./undeclared.ts');
   const map = JSON.parse(readFileSync(join(w.repo, 'path-map.json'), 'utf8')) as never;
-  return dropUndeclared(w.repo, map, 'ts', opts, new Set(taken));
+  return dropUndeclared(w.repo, map, 'ts', opts, new Set(out));
 };
 const saved = (path: string, folder = 'repo'): string | undefined => {
   const file = join(w.home, '.cache', 'claude-nomad', 'backup', 'ts', folder, path);
@@ -69,21 +77,20 @@ describe('staged files that path-map.json no longer has a place for', () => {
     [`${PLAN}/old.md`]: '2\n',
     [`${PLAN}/new \u00e9.md`]: '2\n',
     [SESSION]: '2\n',
-    [`${NOTES}/old.md`]: '2\n',
   };
 
   it('are saved, and go back to the last version or out of the sync repo', async () => {
     stage({ ...FILES, 'shared/skills/s/SKILL.md': 'x\n' });
     const paths = Object.keys(FILES).sort();
     expect((await run({ dryRun: true })).sort()).toEqual(paths);
-    expect(staged()).toHaveLength(5);
-    expect(said).toEqual([expect.stringContaining('would leave out 4 files')]);
+    expect(staged()).toHaveLength(4);
+    expect(said).toEqual([expect.stringContaining('would leave out 3 files')]);
     expect(saved(SESSION)).toBeUndefined();
     expect((await run()).sort()).toEqual(paths);
     expect(staged()).toEqual(['shared/skills/s/SKILL.md']);
-    expect(Object.keys(FILES).map(inRepo)).toEqual(['1\n', undefined, undefined, '1\n']);
-    expect(Object.keys(FILES).map((path) => saved(path))).toEqual(['2\n', '2\n', '2\n', '2\n']);
-    expect(said[1]).toContain('left out 4 files');
+    expect(Object.keys(FILES).map(inRepo)).toEqual(['1\n', undefined, undefined]);
+    expect(Object.keys(FILES).map((path) => saved(path))).toEqual(['2\n', '2\n', '2\n']);
+    expect(said[1]).toContain('left out 3 files');
     expect(said[1]).toContain(join('claude-nomad', 'backup', 'ts'));
     expect(await run()).toEqual([]);
     expect(said).toHaveLength(2);
@@ -111,6 +118,25 @@ describe('staged files that path-map.json no longer has a place for', () => {
     g(['commit', '-q', '-m', 'waits'], w.repo);
     expect(await run({ dryRun: true })).toEqual([]);
     expect(await run({ dryRun: true, base: 'HEAD~1' })).toEqual([SESSION]);
+  });
+
+  it('of a folder that was in sharedDirs stay, and go out only as they were committed', async () => {
+    const [old, fresh] = [`${NOTES}/old.md`, `${NOTES}/new.md`];
+    vi.spyOn(console, 'log').mockImplementation((line: string) => void said.push(line));
+    stage({ [old]: '2\n', [fresh]: '2\n' });
+    // No push had committed them.
+    expect(await runAll()).toEqual({ taken: [], sent: [] });
+    g(['commit', '-q', '-m', 'waits'], w.repo);
+    const dry = { dryRun: true, base: 'HEAD~1' };
+    expect(await runAll(dry)).toEqual({ taken: [], sent: [fresh, old] });
+    expect(said).toEqual([expect.stringContaining('would send 2 files of a folder')]);
+    const { takeBack } = await import('../taken-back.ts');
+    takeBack(w.repo, 'HEAD~1');
+    applyFiles(w.repo, { [old]: 'changed since\n' });
+    expect(await runAll()).toEqual({ taken: [], sent: [fresh] });
+    expect(said).toHaveLength(1);
+    expect([old, fresh].map(inRepo)).toEqual(['changed since\n', '2\n']);
+    expect([old, fresh].map((path) => saved(path))).toEqual([undefined, undefined]);
   });
 
   it('are known from a map that only a commit had that was taken back', async () => {
@@ -143,7 +169,7 @@ describe('staged files that path-map.json no longer has a place for', () => {
     expect(said).toEqual([]);
     expect(staged()).toEqual([...others, SESSION, `${NOTES}/old.md`].sort());
     const { dropUndeclared } = await import('./undeclared.ts');
-    expect(dropUndeclared(w.repo, null, 'ts', {}, new Set())).toEqual([]);
+    expect(dropUndeclared(w.repo, null, 'ts', {}, new Set())).toEqual({ taken: [], sent: [] });
     g(['update-ref', '-d', 'HEAD'], w.repo);
     expect(await run()).toEqual([]);
   });

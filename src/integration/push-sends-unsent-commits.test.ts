@@ -24,6 +24,7 @@ import {
   useTwoHosts,
 } from '../test-support/two-hosts.ts';
 import { fewerOnWindows, itOffWindows } from '../test-support/windows-repeats.ts';
+import { runNomad, type Host } from '../test-support/world.ts';
 
 // Spawns real nomad, git and gitleaks: the word execFileSync keeps this file in the subprocess project.
 vi.setConfig({ testTimeout: 180_000, hookTimeout: 90_000 });
@@ -235,10 +236,142 @@ describe.skipIf(!canPush)('a commit that an earlier push could not send', () => 
     expect(gitOut(['show', 'main:shared/projects/p/s9.jsonl'], origin)).toBe('{"n":9}');
   });
 
+  it.each(fewerOnWindows(['push', 'sync'], 1))(
+    "keeps another machine's edits, deletions and new files that git merged (%s)",
+    (cmd) => {
+      const text = (mine = '', theirs = ''): string =>
+        `a${mine}\n${'line\n'.repeat(20)}z${theirs}\n`;
+      const memory = (h: Host, body: string): void =>
+        applyFiles(join(h.claudeHome, 'projects', encodePath(projOf(h)), 'memory'), {
+          'm.md': body,
+        });
+      const sent = (): string => gitOut(['show', 'main:shared/projects/p/memory/m.md'], origin);
+      change(a, { 'edit.md': text() });
+      memory(a, text());
+      nomad(a, ['push']);
+      nomad(b, ['pull']);
+      change(a, { 'edit.md': text(' mine') });
+      memory(a, text(' mine'));
+      refused();
+      change(b, { 'edit.md': text('', ' theirs'), 'gone.md': null, 'new.md': 'theirs\n' });
+      memory(b, text('', ' theirs'));
+      nomad(b, ['push']);
+      // The dry run rebases too, and a second refusal commits the merged text.
+      nomad(a, [cmd, '--dry-run']);
+      refused();
+      const check = (): void => {
+        expect(inOrigin('edit.md')).toEqual(both(text(' mine', ' theirs')));
+        expect([inOrigin('gone.md'), inOrigin('new.md')]).toEqual([
+          both(undefined),
+          both('theirs\n'),
+        ]);
+        expect(`${sent()}\n`).toBe(text(' mine', ' theirs'));
+      };
+      expect(nomad(a, [cmd])).not.toContain("this machine's copy replaced");
+      check();
+      // An old copy here does not undo it later either.
+      nomad(a, ['push']);
+      check();
+      nomad(a, ['sync']);
+      check();
+      expect(read(a, 'edit.md')).toEqual(both(text(' mine', ' theirs')));
+      expect(read(a, 'gone.md')).toEqual(both(undefined));
+    },
+  );
+
+  itOffWindows('takes what was changed here since over a merged version', () => {
+    change(a, { 'edit.md': '1\n2\n3\n4\n5\n6\n7\n8\n' });
+    nomad(a, ['push']);
+    nomad(b, ['pull']);
+    change(a, { 'edit.md': 'refused\n2\n3\n4\n5\n6\n7\n8\n' });
+    refused();
+    change(b, { 'edit.md': '1\n2\n3\n4\n5\n6\n7\ntheirs\n' });
+    nomad(b, ['push']);
+    change(a, { 'edit.md': 'third\n' });
+    nomad(a, ['push']);
+    expect(inOrigin('edit.md')).toEqual(both('third\n'));
+    expect(gitOut(['log', '-p', '--format=', 'main'], origin)).not.toContain('+refused');
+  });
+
+  itOffWindows.each(['push', 'sync'])(
+    'still waits after a %s that took it back and then stopped',
+    (cmd) => {
+      change(a, { 'edit.md': 'refused text\n' });
+      refused();
+      // The second one kills nomad, as git runs the hook.
+      for (const then of ['exit 1', 'kill -9 $(ps -o ppid= -p $PPID)\nexit 1']) {
+        const hooks = join(a.repo, '.git', 'hooks');
+        applyFiles(hooks, { 'pre-commit': `#!/bin/sh\n${then}\n` });
+        chmodSync(join(hooks, 'pre-commit'), 0o755);
+        if (then === 'exit 1') expect(runNomad(a, [cmd]).status).toBe(1);
+        else expect(() => runNomad(a, [cmd])).toThrow('SIGKILL');
+        applyFiles(hooks, { 'pre-commit': null });
+        expect(gitOut(['rev-list', '--count', '@{u}..HEAD'], a.repo)).toBe('0');
+        applyFiles(join(a.repo, '.git'), { 'index.lock': null });
+      }
+      change(a, { 'edit.md': '1\n' });
+      nomad(a, ['sync']);
+      expect([read(a, 'edit.md'), inOrigin('edit.md')]).toEqual([both('1\n'), both('1\n')]);
+      expect(gitOut(['log', '-p', '--format=', 'main'], origin)).not.toContain('refused text');
+    },
+  );
+
+  itOffWindows('leaves the files of a folder alone that is no longer in sharedDirs', () => {
+    const map = JSON.parse(readFileSync(join(a.repo, 'path-map.json'), 'utf8')) as object;
+    const setMap = (sharedDirs: string[]): void =>
+      applyFiles(a.repo, { 'path-map.json': JSON.stringify({ ...map, sharedDirs }) });
+    const live = join(a.claudeHome, 'foo');
+    const lives = (): string[] =>
+      ['x.md', 'n.md'].map((name) => readFileSync(join(live, name), 'utf8'));
+    setMap(['foo']);
+    applyFiles(a.repo, { 'shared/foo/x.md': '1\n' });
+    nomad(a, ['push']);
+    nomad(a, ['pull']);
+    applyFiles(live, { 'x.md': '2\n', 'n.md': 'new\n' });
+    refused();
+    setMap([]);
+    for (const args of [['push', '--dry-run'], ['push']]) {
+      expect(nomad(a, args)).toContain('2 files of a folder that is no longer in sharedDirs');
+      expect(lives()).toEqual(['2\n', 'new\n']);
+    }
+    expect(gitOut(['show', 'main:shared/foo/x.md'], origin)).toBe('2');
+    // A later change is not sent.
+    applyFiles(live, { 'x.md': '3\n' });
+    expect(nomad(a, ['push'], 1)).toContain('push allow-list violations');
+    expect(lives()).toEqual(['3\n', 'new\n']);
+  });
+
+  itOffWindows('is not named by a dry run where another machine changed an undone file', () => {
+    change(a, { 'edit.md': '1\n2\n3\n4\n5\n6\n7\n8\n' });
+    nomad(a, ['push']);
+    nomad(b, ['pull']);
+    change(a, { 'edit.md': 'mine\n2\n3\n4\n5\n6\n7\n8\n' });
+    refused();
+    change(b, { 'edit.md': '1\n2\n3\n4\n5\n6\n7\ntheirs\n' });
+    nomad(b, ['push']);
+    change(a, { 'edit.md': '1\n2\n3\n4\n5\n6\n7\n8\n' });
+    const dry = nomad(a, ['push', '--dry-run']);
+    expect(dry).not.toContain(WAITS);
+    expect(dry).not.toContain(`modify ${PLACES[1]}`);
+    expect(nomad(a, ['push'])).toContain('nothing to commit');
+    expect(inOrigin('edit.md')).toEqual(both('1\n2\n3\n4\n5\n6\n7\ntheirs\n'));
+  });
+
+  itOffWindows('goes back to what was sent for drop-session, also when a fork is silent', () => {
+    g(['remote', 'add', 'fork', join(tmp, 'nowhere.git')], a.repo);
+    sessions({ 's9.jsonl': '{"n":9}\n' });
+    refused();
+    g(['config', 'branch.main.pushRemote', 'fork'], a.repo);
+    const said = nomad(a, ['drop-session', 's9']);
+    expect(said).toContain('dropped shared/projects/p/s9.jsonl');
+    expect(said).not.toContain('nowhere.git');
+    expect(existsSync(join(a.repo, 'shared/projects/p/s9.jsonl'))).toBe(false);
+  });
+
   itOffWindows('is named by a dry run only as far as the push then sends it', () => {
     change(a, { 'edit.md': 'mine\n', 'new.md': 'mine\n', 'same.md': 'mine\n' });
     refused();
-    // Only in the sync repo, in nomad's own commit: the push takes it out again.
+    // Only in the sync repo, in nomad's own commit: like a change of another machine.
     applyFiles(a.repo, { [`${SKILLS}/hand/SKILL.md`]: 'x\n', 'shared/priv.txt': 'x\n' });
     g(['add', `${SKILLS}/hand`], a.repo);
     g(['commit', '-q', '--amend', '--no-edit'], a.repo);
@@ -247,14 +380,16 @@ describe.skipIf(!canPush)('a commit that an earlier push could not send', () => 
     applyFiles(join(a.repo, '.git', 'info'), { 'nomad-private': 'shared/priv.txt\n' });
     change(a, { 'edit.md': '1\n', 'new.md': null });
     const dry = nomad(a, ['push', '--dry-run']);
-    expect(dry).toContain(`to 2 files: ${CLAUDE}/commands/same.md, ${SKILLS}/tool/same.md`);
-    expect(dry).not.toMatch(/(add|modify) shared\/skills\/(hand|tool\/(edit|new))/);
+    const sent = [
+      `${CLAUDE}/commands/same.md`,
+      `${SKILLS}/hand/SKILL.md`,
+      `${SKILLS}/tool/same.md`,
+    ];
+    expect(dry).toContain(`to 3 files: ${sent.join(', ')}`);
+    expect(dry).not.toMatch(/(add|modify) shared\/skills\/tool\/(edit|new)/);
     const before = gitOut(['rev-parse', 'main'], origin);
     nomad(a, ['push']);
-    expect(gitOut(['diff', '--name-only', before, 'main'], origin).split('\n')).toEqual([
-      `${CLAUDE}/commands/same.md`,
-      `${SKILLS}/tool/same.md`,
-    ]);
+    expect(gitOut(['diff', '--name-only', before, 'main'], origin).split('\n')).toEqual(sent);
   });
 
   it('is named by a pull, which can go back to it', () => {

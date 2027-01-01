@@ -40,7 +40,8 @@ $ nomad doctor   # confirm setup
 $ nomad sync     # pull config, then publish local changes, in one step
 ```
 
-`nomad sync` pulls first and then pushes. Use `nomad pull` and `nomad push` when you need their
+`nomad sync` pulls first and then pushes. Only a push that could not go out earlier is sent before that.
+Use `nomad pull` and `nomad push` when you need their
 extra flags; see the [command reference](/claude-nomad/commands/#sync).
 
 ## Each additional host

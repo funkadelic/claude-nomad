@@ -637,19 +637,21 @@ nomad first ran here is not on the list, so it is sent like any other file.
 - **GitHub refuses it, or the connection drops:** fix what Git says, then run `nomad push` or
   `nomad sync` again. The commit that did not go out waits in the sync repo, and the next push sends
   it, also when nothing else changed. A sync then [pushes first](#sync). The push first takes the commit back and checks its files again, so it
-  sends what you have now, leaves out what a `.gitignore` hides by then, and names what it replaces. A
+  sends what you have now, leaves out what a `.gitignore` hides by then, and names what it replaces.
+  Where you changed nothing since, it keeps what Git merged with the changes of your other machines. In
+  `.planning/` and for a root `CLAUDE.md`, the version here counts, as always. A
   new file in a session folder or `.planning/` that you delete in between is still sent. To keep a new
   session out, delete it here and run [`nomad drop-session`](#drop-session).
 - **Another machine sent the same file while a push waits here:** Git can stop with a conflict, and the
   waiting commit does not go out until you resolve it. In the sync repo, edit the files that
-  `git status` names, then run `git add` on them and `git rebase --continue`. Then run `nomad pull`,
-  which brings your result into your own folders and says that a push did not go out. For a
-  `.planning/` file or a root `CLAUDE.md`, change the one in your project yourself, as pull keeps it.
-  Then run `nomad push`. Without the pull, that push sends your old version again.
+  `git status` names, then run `git add` on them and `git rebase --continue`. A `.planning/` file or a
+  root `CLAUDE.md` you must change in your project too, as push sends the version there. Then run
+  `nomad sync`, which sends your result and brings it into your own folders.
 - **You took a project or folder out of `path-map.json` while its files wait to be sent:** push leaves
   them out and names them. It saves a copy in the backup folder and puts the last sent version back in
-  the sync repo. For a folder in `sharedDirs`, the file in the sync repo is the one you use, so take
-  what you still need from the copy.
+  the sync repo. A folder you took out of `sharedDirs` is different, as the file in the sync repo is the
+  one you use: nomad leaves it alone and still sends what the waiting commit has. If you changed a file
+  there since, push stops, as for any file that has no place in `path-map.json`.
 - **Commits you made by hand in the sync repo are waiting:** nomad sends them along with its next
   commit, but not by themselves. If there is nothing else to send, review them with
   `git log "@{u}.."` in the sync repo, send them with `git push`, then run `nomad push` once more so

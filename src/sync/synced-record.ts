@@ -124,7 +124,17 @@ function removeGone(
 function entryOf(
   row: SyncedRow,
   state: SyncedState,
-  { sent, isPull, hasRecord }: { sent: ReadonlySet<string>; isPull: boolean; hasRecord: boolean },
+  {
+    sent,
+    merged,
+    isPull,
+    hasRecord,
+  }: {
+    sent: ReadonlySet<string>;
+    merged?: ReadonlySet<string>;
+    isPull: boolean;
+    hasRecord: boolean;
+  },
 ): ManifestEntry | undefined {
   const { theirs, ids } = row;
   // Size and time are for the push manifest, which has the same format; nothing reads them here.
@@ -134,6 +144,10 @@ function entryOf(
     hash,
     ...(mine !== undefined && { mine }),
   });
+  // Our change went out with another machine's in one version. This one is an old copy of that.
+  if (merged?.has(row.repoPath) === true && row.verdict !== 'same' && ids.length > 0) {
+    return entry(theirs ?? ABSENT, ids[0]);
+  }
   // What push sent counts, not what is on disk by now: an edit made meanwhile is still to be sent.
   if (theirs !== undefined && (row.verdict === 'same' || sent.has(recordKey(row)))) {
     return entry(theirs);
@@ -303,7 +317,11 @@ export function recordSynced(
       );
       rows = rowsOf();
     }
-    const after = { sent: synced?.sent ?? new Set<string>(), isPull };
+    const after = {
+      sent: synced?.sent ?? new Set<string>(),
+      merged: isPull ? undefined : synced?.merged,
+      isPull,
+    };
     // Without a map the project folders are unknown, and their entries would be lost.
     const isSome = only !== undefined || !existsSync(join(state.repo, 'path-map.json'));
     if (isRecordDamaged()) throw new Error('nomad cannot read it');

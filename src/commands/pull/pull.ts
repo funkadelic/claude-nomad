@@ -26,6 +26,7 @@ import { heldPlanning, readList } from '../held-files.ts';
 import { releaseOwn } from '../held-own.ts';
 import { dropOldTemps } from '../old-temps.ts';
 import { dropPrivateStaged } from '../private-staged.ts';
+import { putBackTaken } from '../taken-back.ts';
 import { warnBeforePull } from '../unsent-commits.ts';
 import { checkAtStart, finishPull, rebaseHolding } from '../held-rebase.ts';
 import { isSystemError } from '../push/copy-step.ts';
@@ -384,6 +385,7 @@ function runPullWithBackupTs(
     );
   }
   // Before anything here is copied into the sync repo.
+  putBackTaken(repo);
   checkAtStart(repo, false);
   // win32-only: reconcile the host-side copies into shared/ BEFORE the rebase,
   // so the autostash carries an unpublished local edit exactly the way a posix

@@ -177,11 +177,13 @@ describe('issue #111: untracked extras subtree porcelain collapse', () => {
     expect(() => enforceAllowList(status, map)).not.toThrow();
   });
 
-  it('passes a file that a real push has taken out, in a dry run only', async () => {
+  it('passes only a file that push names, not one beside it', async () => {
     const { enforceAllowList } = await import('./allowlist.ts');
-    const [status, taken] = ['A  README.md\0', new Set(['README.md'])];
-    expect(() => enforceAllowList(status, { projects: {} }, true, taken)).not.toThrow();
-    expect(() => enforceAllowList(status, { projects: {} }, false, taken)).toThrow();
+    const passed = new Set(['shared/foo/a.md']);
+    const check = (path: string) => (): void =>
+      enforceAllowList(`A  ${path}\0`, { projects: {} }, false, passed);
+    expect(check('shared/foo/a.md')).not.toThrow();
+    expect(check('shared/foo/b.md')).toThrow();
   });
 });
 

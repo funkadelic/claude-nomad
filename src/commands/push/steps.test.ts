@@ -752,10 +752,10 @@ describe('runPushCore compose mode', () => {
     async (isNew) => {
       mockPipeline('');
       const { gitProbe } = await import('../../core/git-probe.ts');
-      const upstream = ['before', isNew ? 'after' : 'before'];
+      const found = isNew ? 'a commit' : '';
       vi.doMock('../../core/git-probe.ts', () => ({
         gitProbe: (args: string[], repo: string) =>
-          args.includes('@{u}') ? (upstream.shift() ?? 'later') : gitProbe(args, repo),
+          args[0] === 'rev-list' ? found : gitProbe(args, repo),
       }));
       vi.doMock('./kept-folders.ts', () => ({ assertNoneAtRisk: vi.fn() }));
       vi.resetModules();

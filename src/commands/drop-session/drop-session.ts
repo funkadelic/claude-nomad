@@ -6,6 +6,8 @@ import { repoHome } from '../../core/config.ts';
 import { expandStagedDir, isInIndex, isTrackedInHead } from './git.ts';
 import { reportScrubHint } from './scrub-hint.ts';
 import { warnIfSessionPushed } from '../pushed-history.ts';
+import { classifyWedge } from '../pull/wedge.ts';
+import { putBackTaken } from '../taken-back.ts';
 import { ownWaiting } from '../unsent-commits.ts';
 import { escapeUnsafe } from '../../core/escape-unsafe.ts';
 import { die, fail, gitErrorText, item, NomadFatal } from '../../core/utils.ts';
@@ -59,7 +61,8 @@ export function cmdDropSession(id: string): void {
   if (handle === null) process.exit(EXIT.SUCCESS);
   try {
     const repoProjects = join(repo, 'shared', 'projects');
-    const waiting = ownWaiting(repo);
+    if (classifyWedge(repo) === null) putBackTaken(repo);
+    const waiting = ownWaiting(repo, true);
     const matches = existsSync(repoProjects) ? collectMatches(repoProjects, id, repo) : [];
     // A second run finds a new session only here, as the first one removed its copy.
     const known = new Set(matches.map((rel) => rel.split(sep).join('/')));

@@ -340,6 +340,17 @@ function leaveOld(root: SyncedRoot, state: SyncedState, rows: SyncedRow[]): void
   }
 }
 
+const isMerged = (state: SyncedState, r: SyncedRow): boolean =>
+  state.merged?.has(r.repoPath) === true;
+
+/** Leave the files alone where the sync repo has our change and another machine's together. */
+function leaveMerged(state: SyncedState, rows: SyncedRow[]): void {
+  for (const r of rows.filter((r) => isMerged(state, r))) {
+    if (r.verdict === 'hold' || r.verdict === 'same') continue;
+    r.verdict = r.ids.length > 0 ? 'leave' : 'keep';
+  }
+}
+
 /**
  * One round of `planFiles`.
  *
@@ -391,13 +402,16 @@ function planOnce(
   const isLeftOut = (r: SyncedRow): boolean => (isPull ? dropped.has(r) : isIgnored(r));
   const counted = isEmpty
     ? []
-    : rows.filter((r) => r.verdict !== 'hold' && !isLeftOut(r) && !missing.has(r));
+    : rows
+        .filter((r) => r.verdict !== 'hold' && !isLeftOut(r) && !missing.has(r))
+        .filter((r) => !isMerged(state, r));
   const notes = decideSkills(
     root,
     state,
     counted.filter((r) => !root.isOwned(r.rel)),
   );
   if (state.isBeforePull === true) leaveOld(root, state, rows);
+  leaveMerged(state, rows);
   const keptRules = keepTheirRules(rows, new Set(hidden.values()));
 
   const pick = (...verdicts: Verdict[]): string[] =>

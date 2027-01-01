@@ -185,13 +185,13 @@ export function buildAllowList(map: PathMap): string[] {
  * Logs every violation, then throws `NomadFatal` so the caller releases the push lock.
  *
  * @param dryRun - Skip the temp copies of a stopped push, which a real push has removed by now.
- * @param taken - For a dry run, other files that a real push has taken out by now.
+ * @param passed - Files that push knows about: taken out by now in a real push, or sent on purpose.
  */
 export function enforceAllowList(
   statusPorcelain: string,
   map: PathMap,
   dryRun = false,
-  taken: ReadonlySet<string> = new Set(),
+  passed: ReadonlySet<string> = new Set(),
 ): void {
   const allowed = buildAllowList(map);
   const deleted = deletedPathsZ(statusPorcelain);
@@ -203,7 +203,7 @@ export function enforceAllowList(
       ]
     : [];
   const isStray = (p: string): boolean =>
-    (dryRun && taken.has(p)) || strays.some((s) => p === s || p.startsWith(`${s}/`));
+    passed.has(p) || strays.some((s) => p === s || p.startsWith(`${s}/`));
   const neverSyncHits: string[] = [];
   const violations: string[] = [];
   for (const path of parsePorcelainZ(statusPorcelain)) {

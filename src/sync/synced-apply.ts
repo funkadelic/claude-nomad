@@ -116,6 +116,7 @@ function saveUnsent(
   const here = new Map(rows.map((r) => [r.rel, r]));
   const files = listFiles(target)
     .filter((rel) => basename(rel) !== '.gitkeep' && !isWithin(rel, linked))
+    .filter((rel) => state.merged?.has(repoPathOf(root, rel)) !== true)
     .map((rel) => {
       const repoPath = repoPathOf(root, rel);
       const wanted = [state.theirs.get(repoPath), ...(here.get(rel)?.ids ?? [])];
@@ -224,6 +225,7 @@ export function pushFiles(root: SyncedRoot, state: SyncedState, ts: string, dryR
   const changedThere = plan.rows.filter(
     (r) => r.verdict === 'leave' && r.theirs !== r.base && r.isUndecided !== true,
   );
+  for (const r of changedThere) state.spare.add(r.abs);
   state.left += countLeft(
     root,
     state,

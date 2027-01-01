@@ -7,12 +7,14 @@ import { join } from 'node:path';
 
 import { backupBase, type PathMap } from '../../core/config.ts';
 import { isNeverSync } from '../../core/config.never-sync.ts';
-import { gitCaptureRaw, gitOrFatal, warn } from '../../core/utils.ts';
+import { gitProbe } from '../../core/git-probe.ts';
+import { gitCaptureRaw, gitOrFatal, log, warn } from '../../core/utils.ts';
 import { backUp } from '../../core/utils.fs.ts';
 import { escapeUnsafe } from '../../sync/settings-classify.ts';
 import { fileCount, nameList } from '../../sync/synced-report.ts';
 import { orStop } from '../../sync/synced-state.ts';
 import { isOnDisk } from '../private-staged.ts';
+import { TAKEN } from '../taken-back.ts';
 import { attempt, notingStaged, saveByHand, unusedStamp } from '../save-staged.ts';
 import { buildAllowList, isAllowed } from './allowlist.ts';
 import { headResolves } from './first-push.ts';
@@ -34,36 +36,74 @@ function onceAllowed(repo: string, paths: string[]): string[] {
   return paths.filter((path) => !left.has(path));
 }
 
+/** Those of `paths` that are on disk as in the commit that waits, or that this push took back. */
+function asCommitted(repo: string, paths: string[], dryRun: boolean): string[] {
+  const commit = dryRun ? 'HEAD' : TAKEN;
+  if (gitProbe(['rev-parse', '--verify', '-q', commit], repo) === null) return [];
+  const diff = gitCaptureRaw(['diff', '--name-only', '--no-renames', '-z', commit], repo);
+  const changed = new Set(diff.split('\0'));
+  return paths.filter((path) => !changed.has(path));
+}
+
+/** What push does with staged files that only an earlier path-map.json allowed, by repo path. */
+export type Undeclared = {
+  /** Session files and extras, which it leaves out. */
+  taken: string[];
+  /** Files of a folder that was in `sharedDirs`, which it still sends. */
+  sent: string[];
+};
+
 /**
- * Put staged files that only an earlier path-map.json allowed back to the last sent version, after
- * saving them. A file that was never sent leaves the sync repo folder. Others still stop the push.
+ * Put staged session files and extras that only an earlier path-map.json allowed back to the last sent
+ * version, after saving them. One that was never sent leaves the sync repo folder. In a folder that was
+ * in `sharedDirs`, the file in the sync repo is the one in use, so it stays, and goes out if an earlier
+ * push had committed it like that. All others still stop the push.
  *
  * @param ts - Backup timestamp of this run.
  * @param opts.dryRun - Only name them.
  * @param opts.base - Commit a real push would go back to first, see `takeBackUnsent`.
- * @param taken - Files that this push leaves out anyway.
- * @returns Their repo paths.
+ * @param out - Files that this push leaves out anyway.
  */
 export function dropUndeclared(
   repo: string,
   map: PathMap | null,
   ts: string,
   { dryRun = false, base = 'HEAD' }: { dryRun?: boolean; base?: string },
-  taken: ReadonlySet<string>,
-): string[] {
-  if (map === null || !headResolves(repo)) return [];
+  out: ReadonlySet<string>,
+): Undeclared {
+  if (map === null || !headResolves(repo)) return { taken: [], sent: [] };
   const allowed = buildAllowList(map);
-  const paths = orStop(repo, () => {
+  const isCopy = (path: string): boolean => /^shared\/(projects|extras)\//.test(path);
+  const { taken, sent, isStopping } = orStop(repo, () => {
     const diff = ['diff', '--cached', '--name-only', '--no-renames', '--diff-filter=d', '-z', base];
     const staged = gitCaptureRaw(diff, repo).split('\0').filter(Boolean);
     const isLeft = (path: string): boolean =>
-      isAllowed(path, allowed) || taken.has(path) || isNeverSync(path);
-    return onceAllowed(
+      isAllowed(path, allowed) || out.has(path) || isNeverSync(path);
+    const paths = onceAllowed(
       repo,
       staged.filter((path) => !isLeft(path)),
     );
+    const live = paths.filter((path) => !isCopy(path));
+    const sent = live.length === 0 ? [] : asCommitted(repo, live, dryRun);
+    return { taken: paths.filter(isCopy), sent, isStopping: sent.length < live.length };
   });
-  if (paths.length === 0) return [];
+  // With others, the push stops.
+  if (sent.length > 0 && !isStopping) {
+    log(
+      `${dryRun ? 'would send' : 'sending'} ${fileCount(sent.length)} of a folder that is no longer in sharedDirs, as an earlier push had committed them: ${nameList(sent)}. nomad does not send later changes to them`,
+    );
+  }
+  if (taken.length > 0) leaveOut(repo, taken, ts, { dryRun, base });
+  return { taken, sent };
+}
+
+/** The part of `dropUndeclared` that changes something, and says so. */
+function leaveOut(
+  repo: string,
+  paths: string[],
+  ts: string,
+  { dryRun, base }: { dryRun: boolean; base: string },
+): void {
   const stamp = unusedStamp(ts);
   const root = join(backupBase(), stamp);
   if (!dryRun) {
@@ -80,7 +120,6 @@ export function dropUndeclared(
   warn(
     dryRun
       ? `would leave out ${what}. The real push saves a copy first, and puts the last sent version, if any, back in the sync repo`
-      : `left out ${what}. Copies are in ${escapeUnsafe(root)}, and the sync repo has the last sent version again, if there was one. To sync them, list the project or folder in path-map.json again, put back what is only in the copies, then push`,
+      : `left out ${what}. Copies are in ${escapeUnsafe(root)}, and the sync repo has the last sent version again, if there was one. To sync them, list the project or extra in path-map.json again, then push`,
   );
-  return paths;
 }
