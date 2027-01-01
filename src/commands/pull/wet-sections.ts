@@ -20,6 +20,7 @@ import { planSkillsPull, skillsRoot, syncSkillsPull } from '../../sync/skills-sy
 import { reportPull } from '../../sync/synced-report.ts';
 import { markAll, recordApplied, recordSynced, restoreLost } from '../../sync/synced-record.ts';
 import { readForPull, type SyncedState } from '../../sync/synced-state.ts';
+import { keepUnsent } from '../../sync/synced-unsent.ts';
 import { section, addItem, type DoctorSection } from '../../render/output-tree.ts';
 import { remapPull, scanLocalOnly } from '../../sync/remap.ts';
 import { withSpinner } from '../../render/spinner.ts';
@@ -55,6 +56,8 @@ export function buildWetPullSections(
   unmapped: number;
   extrasSkipped: number;
 } {
+  // Before anything changes: it stops when nomad cannot tell what to keep. The skills step asks again.
+  keepUnsent(skillsRoot(), synced);
   markAll(map, synced);
   restoreLost(map, synced);
   const missing = forgetMissing(map);

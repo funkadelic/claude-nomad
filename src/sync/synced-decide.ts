@@ -224,14 +224,11 @@ const canCombine = (folder: string, rows: SyncedRow[]): boolean =>
     .filter((r) => r.verdict !== 'same' && !isCache(r.rel))
     .every((r) => r.rel !== folder && !wasRemoved(r) && !isRemovedThere(r));
 
-/** An older text put back here can be a restored copy. It is sent, but counts as replacing theirs. */
-function nameNewer(changed: SyncedRow[], wasSynced: (r: SyncedRow) => boolean): void {
-  for (const r of changed) {
-    const isMode = r.ids.some((id) => contentOf(id) === contentOf(r.theirs));
-    if (r.verdict === 'copy' && r.theirs !== undefined && !isMode && wasSynced(r)) {
-      r.verdict = 'replace';
-    }
-  }
+/** Leave out the changes a pull kept next to a version from another machine, and that were undone since. */
+function leaveUndone(changed: SyncedRow[], wasSynced: (r: SyncedRow) => boolean): SkillNotes {
+  const undone = changed.filter((r) => r.mine === UNKNOWN && wasSynced(r));
+  for (const r of undone) r.verdict = 'leave';
+  return { unsent: undone.map((r) => r.rel) };
 }
 
 /** `decideSkill`, but for cache files that would be all that is left. */
@@ -255,8 +252,7 @@ function decideFiles(
   const isPartOfGone = isGoneThere && isPartOnly(rows);
   if (hasRecord && !isPartOfGone && !counted.some(isChangedThere)) {
     if (isGoneThere) return sendAgain(differing, changed, wasHere);
-    nameNewer(changed, wasSynced);
-    return { unsent: [] };
+    return leaveUndone(changed, wasSynced);
   }
 
   // With a record, a file that neither it nor the other copy knows was put here on purpose.

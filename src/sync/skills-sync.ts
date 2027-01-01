@@ -10,6 +10,7 @@ import {
 } from '../core/config.ts';
 import { type KeptPaths } from './extras/collision.ts';
 import { copyExtrasFilteredPreservingBy } from './extras/core.ts';
+import { attempt } from './extras/replaced.ts';
 import { trackedRootSkillsAt } from './skills-sync.tracked.ts';
 import { keepUpstream, pushFiles } from './synced-apply.ts';
 import { hasRealFolder, recordKey, syncedRoot, type SyncedRoot } from './synced-roots.ts';
@@ -196,20 +197,23 @@ export function syncSkillsPull(
  * Plan what a pull keeps in `~/.claude/skills`, and note it in `synced` for `reportPull`: private
  * files, and changes made here that were never sent.
  *
- * @param keepFiles - `previewPrivate` for a preview.
+ * @param isPreview - Claim nothing about a folder that cannot be read, instead of stopping.
  */
 export function planSkillsPull(
   synced: SyncedState,
   prePostHeads?: { pre: string; post: string },
-  keepFiles: typeof keepPrivate = keepPrivate,
+  isPreview = false,
 ): { isRemoved: (rel: string) => boolean; keep: KeptPaths } {
-  keepUnsent(skillsRoot(), synced);
+  const note = (): void => keepUnsent(skillsRoot(), synced);
+  if (isPreview) attempt(note, undefined);
+  else note();
   const removes = removesSkill(synced, prePostHeads);
   const isRemoved = (rel: string): boolean => {
     const name = rel.split(sep)[0];
     // An earlier push or dry run can have taken the deletion in, which `removesSkill` does not see.
     return synced.goneSkills.has(name) || (removes(rel) && !synced.keptSkills.has(name));
   };
+  const keepFiles = isPreview ? previewPrivate : keepPrivate;
   return { isRemoved, keep: keepFiles(skillsRoot(), synced, isRemoved) };
 }
 
@@ -267,7 +271,7 @@ export function syncSkillsPush(
   const synced = opts.synced ?? readSynced(repoHome());
   // For the preview of a sync, note what its pull keeps, going by the files as they are now.
   if (synced.isPulledFirst) {
-    planSkillsPull({ ...synced, isPulledFirst: false }, undefined, previewPrivate);
+    planSkillsPull({ ...synced, isPulledFirst: false }, undefined, true);
   }
   if (hasRealFolder(root)) pushFiles(root, synced, ts, opts.dryRun);
   else keepUpstream(root, synced, ts, opts.dryRun);

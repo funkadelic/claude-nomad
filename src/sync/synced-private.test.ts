@@ -768,7 +768,9 @@ describe.each(TESTED)('a pull of $name', ({ name, repo, local, step }) => {
     expect(isThere(join(w.repo, repo, 'x/both.json'))).toBe(false);
   });
 
-  it.each(['cannot say', 'cannot compare'])('keeps all it may have to when git %s', async (how) => {
+  // For skills a pull that cannot compare stops (`synced-keep.test.ts`).
+  const ways = name === 'skills' ? ['cannot say'] : ['cannot say', 'cannot compare'];
+  it.each(ways)('keeps all it may have to when git %s', async (how) => {
     mine({ 'x/.gitignore': 'a.json\n', 'x/a.json': '1\n', 'x/new.md': 'n\n', 'x/k.md': 'k\n' });
     await send();
     mine({ 'x/mine.md': 'm\n' });

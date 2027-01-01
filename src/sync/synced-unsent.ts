@@ -2,12 +2,15 @@
 
 import { basename, join, sep } from 'node:path';
 
+import { errorText } from '../core/error-text.ts';
+import { die } from '../core/utils.ts';
 import { attempt, wereSynced } from './extras/replaced.ts';
 import { parentsOf } from './remap.mirror.ts';
 import { obstruction } from './remap.selective.ts';
+import { escapeUnsafe } from './settings-classify.ts';
 import { contentOf, isCache, isChangedHere, UNKNOWN, type SyncedRow } from './synced-decide.ts';
 import { planFiles, type SyncedPlan } from './synced-files.ts';
-import { historyOf } from './synced-history.ts';
+import { historyOf, isHistoryKnown } from './synced-history.ts';
 import {
   reportFromOthers,
   reportRemovals,
@@ -73,7 +76,7 @@ export function findUnsent(root: SyncedRoot, state: SyncedState): Unsent | undef
     );
     const old = wereSynced(state, changed, root.repo, recordedBlobs(state, changed));
     return {
-      skills: skills.map((files) => files.map((rel) => join(root.local, rel))),
+      skills: skills.map((files) => editedFirst(rows, files).map((rel) => join(root.local, rel))),
       files: changed.filter((r) => !old.has(r.abs)),
       updated: rows.filter(isUpdate),
     };
@@ -83,24 +86,32 @@ export function findUnsent(root: SyncedRoot, state: SyncedState): Unsent | undef
 /** Whether `rel` is a file of a Git repo inside the folder, which no push can send. */
 const isInRepo = (rel: string): boolean => rel.toLowerCase().split(sep).includes('.git');
 
+/** The files of a skill that goes, one the user edited first: only one of them is named. */
+function editedFirst(rows: SyncedRow[], rels: string[]): string[] {
+  const known = new Set(rows.filter((r) => r.mine !== undefined).map((r) => r.rel));
+  const rank = (rel: string): number => (isInRepo(rel) ? 2 : Number(!known.has(rel)));
+  return [...rels].sort((a, b) => rank(a) - rank(b));
+}
+
 /**
- * The files of the skills folder that were surely edited or added here, and that a push can send: no
- * link, and nothing where the sync repo has a folder for the file, or the other way round. Of two
- * changes, push sends no older synced text, and no .gitignore while theirs is in use.
+ * The files of the skills folder that seem edited or added here, and that a push can send: no link,
+ * and nothing where the sync repo has a folder for the file, or the other way round. No .gitignore
+ * while theirs is in use.
+ *
+ * @param filtered - The files git stored with other content at the last sync.
  */
-function findEdits(state: SyncedState, { rows, dropped, ignored }: SyncedPlan): SyncedRow[] {
+function findEdits(
+  state: SyncedState,
+  { rows, dropped, ignored }: SyncedPlan,
+  filtered: string[],
+): SyncedRow[] {
   const skip = new Set([...dropped.flat(), ...ignored]);
   const theirs = new Set(rows.filter((r) => r.theirs !== undefined).map((r) => r.rel));
   const theirDirs = new Set([...theirs].flatMap(parentsOf));
-  const wasSynced = historyOf(state);
   const isText = (r: SyncedRow): boolean =>
     r.ids.length > 0 &&
     !r.ids[0].startsWith('120000') &&
     !r.ids.some((id) => [r.mine, r.theirs].map(contentOf).includes(contentOf(id)));
-  const isSendable = (r: SyncedRow): boolean =>
-    basename(r.rel) === '.gitignore'
-      ? contentOf(r.theirs) === contentOf(r.mine)
-      : r.theirs === r.base || !wasSynced(r);
   const edits = rows.filter(
     (r) =>
       r.verdict !== 'hold' &&
@@ -110,51 +121,76 @@ function findEdits(state: SyncedState, { rows, dropped, ignored }: SyncedPlan): 
       !skip.has(r.rel) &&
       !theirDirs.has(r.rel) &&
       !parentsOf(r.rel).some((dir) => theirs.has(dir)) &&
-      isSendable(r),
+      (basename(r.rel) !== '.gitignore' || contentOf(r.theirs) === contentOf(r.mine)),
   );
-  const filtered = filteredPaths(
-    state,
-    edits.map((r) => r.repoPath),
-  );
-  return edits.filter((r) => !filtered.has(r.repoPath));
+  const paths = edits.map((r) => r.repoPath);
+  const unsure = new Set([...filtered, ...filteredPaths(state, paths)]);
+  return edits.filter((r) => !unsure.has(r.repoPath));
+}
+
+/** `keepUnsent` for a folder whose record can tell an edit. Throws when something cannot be read. */
+function noteUnsent(
+  root: SyncedRoot,
+  state: SyncedState,
+  record: NonNullable<SyncedState['record']>,
+): void {
+  const plan = planFiles(root, state, true);
+  const nameOf = (rel: string): string => rel.split(sep)[0];
+  const hidden = new Set(plan.hidden);
+  const found = findEdits(state, plan, [record[folderKey(root)]?.filtered ?? []].flat());
+  if (found.length > 0 && !isHistoryKnown(state)) return;
+  // A text the sync repo once had can be an old copy, or an edit that was undone. With any line
+  // endings, as the rule that converts them may be gone.
+  const wasSynced = historyOf({ ...state, autocrlf: 'true' });
+  const edits = found.filter((r) => !wasSynced(r));
+  const repos = new Set(plan.rows.filter((r) => isInRepo(r.rel)).map((r) => nameOf(r.rel)));
+  const alone = new Set([...plan.resent, ...plan.added].map((files) => nameOf(files[0])));
+  const known = Object.keys(record);
+  const had = new Set(plan.rows.filter((r) => r.mine !== undefined).map((r) => nameOf(r.rel)));
+  const wasHere = (name: string): boolean =>
+    had.has(name) ||
+    ['/', '\0'].some((end) => known.some((k) => k.startsWith(`${root.repo}/${name}${end}`)));
+  const gone = new Set([...alone].filter(wasHere));
+  // Only an edit of a file that was synced makes a pull keep a skill that another machine deleted.
+  const isReason = (r: SyncedRow): boolean =>
+    r.mine !== undefined && !hidden.has(r.rel) && !repos.has(nameOf(r.rel));
+  for (const r of edits.filter((r) => gone.has(nameOf(r.rel)) && isReason(r))) {
+    state.keptSkills.set(nameOf(r.rel), r.abs);
+  }
+  for (const name of gone) if (!state.keptSkills.has(name)) state.goneSkills.add(name);
+  const howFor = (r: SyncedRow): 'here' | 'both' | 'hidden' | 'skill' => {
+    if (alone.has(nameOf(r.rel))) return 'skill';
+    if (hidden.has(r.rel)) return 'hidden';
+    return r.theirs === r.base && r.mine !== UNKNOWN ? 'here' : 'both';
+  };
+  for (const r of edits) {
+    if (!state.goneSkills.has(nameOf(r.rel))) state.keptEdits.set(r.abs, howFor(r));
+  }
+  // The sync repo can still have a system file of such a skill, and the copy step would clear the rest.
+  for (const r of plan.rows) {
+    if (state.keptSkills.has(nameOf(r.rel))) state.keptEdits.set(r.abs, 'skill');
+  }
 }
 
 /**
  * Note in `state` which files of the skills folder a pull keeps, as they were changed here and never
- * sent, and which skills that another machine deleted it keeps or removes. Notes none when that cannot
- * be told: `namingUnsent` then says what the pull replaced. Never throws.
+ * sent, and which skills that another machine deleted it keeps or removes. Notes none when nomad
+ * cannot tell an edit from an old copy: `namingUnsent` then says what the pull replaced. Stops when
+ * anything else cannot be read.
  */
 export function keepUnsent(root: SyncedRoot, state: SyncedState): void {
-  attempt(() => {
-    const { record } = state;
-    // Only after a finished pull of this folder does the record tell an edit from an old copy.
-    if (record?.[folderKey(root)] === undefined || markOf(root, state)?.isFirst === true) return;
-    const plan = planFiles(root, state, true);
-    const nameOf = (rel: string): string => rel.split(sep)[0];
-    const hidden = new Set(plan.hidden);
-    const edits = findEdits(state, plan);
-    const repos = new Set(plan.rows.filter((r) => isInRepo(r.rel)).map((r) => nameOf(r.rel)));
-    const alone = new Set([...plan.resent, ...plan.added].map((files) => nameOf(files[0])));
-    const known = Object.keys(record);
-    const wasHere = (name: string): boolean =>
-      ['/', '\0'].some((end) => known.some((k) => k.startsWith(`${root.repo}/${name}${end}`)));
-    const gone = new Set([...alone].filter(wasHere));
-    // Only an edit of a file that was synced makes a pull keep a skill that another machine deleted.
-    const isReason = (r: SyncedRow): boolean =>
-      r.mine !== undefined && !hidden.has(r.rel) && !repos.has(nameOf(r.rel));
-    for (const r of edits.filter((r) => gone.has(nameOf(r.rel)) && isReason(r))) {
-      state.keptSkills.set(nameOf(r.rel), r.abs);
-    }
-    for (const name of gone) if (!state.keptSkills.has(name)) state.goneSkills.add(name);
-    const howFor = (r: SyncedRow): 'here' | 'both' | 'hidden' | 'skill' => {
-      if (alone.has(nameOf(r.rel))) return 'skill';
-      if (hidden.has(r.rel)) return 'hidden';
-      return r.theirs === r.base && r.mine !== UNKNOWN ? 'here' : 'both';
-    };
-    for (const r of edits) {
-      if (!state.goneSkills.has(nameOf(r.rel))) state.keptEdits.set(r.abs, howFor(r));
-    }
-  }, undefined);
+  for (const notes of [state.keptEdits, state.keptSkills, state.goneSkills]) notes.clear();
+  const { record } = state;
+  // Only after a finished pull of this folder does the record tell an edit from an old copy.
+  if (record?.[folderKey(root)] === undefined || markOf(root, state)?.isFirst === true) return;
+  try {
+    noteUnsent(root, state, record);
+  } catch (err) {
+    if (!isHistoryKnown(state)) return;
+    die(
+      `could not tell which files in ${escapeUnsafe(root.local)} you changed (${escapeUnsafe(errorText(err))}), so the pull stopped before it replaced any of them. Check the free disk space, the permissions there and that git works in ${escapeUnsafe(state.repo)}, then run the command again`,
+    );
+  }
 }
 
 /** Whether a change is no longer here, or `undefined` when that cannot be read. */

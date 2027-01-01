@@ -164,6 +164,10 @@ export function standingOf(
   return found;
 }
 
+/** Whether the sync repo lacks older commits. Throws when git fails. */
+const isShallow = (repo: string): boolean =>
+  gitCaptureRaw(['rev-parse', '--is-shallow-repository'], repo).trim() !== 'false';
+
 /**
  * Those of `paths` whose upstream version a push from this machine put there, going by the newest
  * commit that changed each. May also return other paths of `folder`. Throws when git fails.
@@ -177,10 +181,8 @@ export function sentFromHere(repo: string, paths: string[], folder: string): Set
   }
   const sent = [...newest].filter(([, { isOwn }]) => isOwn);
   // The oldest commit of a shallow clone seems to add every file, whoever did.
-  const isShallow =
-    sent.some(([, { isFirst }]) => isFirst) &&
-    gitCaptureRaw(['rev-parse', '--is-shallow-repository'], repo).trim() !== 'false';
-  return new Set(sent.flatMap(([path, { isFirst }]) => (isFirst && isShallow ? [] : [path])));
+  const isCut = sent.some(([, { isFirst }]) => isFirst) && isShallow(repo);
+  return new Set(sent.flatMap(([path, { isFirst }]) => (isFirst && isCut ? [] : [path])));
 }
 
 /** Every blob the upstream branch ever had in a skills folder, by place and then project. */
@@ -194,6 +196,16 @@ function readHistory(repo: string): NonNullable<SyncedState['history']> {
     projects.set(project, (projects.get(project) ?? new Set()).add(blob));
   }
   return history;
+}
+
+/** Whether git can say which texts the sync repo ever had. */
+export function isHistoryKnown(state: SyncedState): boolean {
+  try {
+    state.history ??= readHistory(state.repo);
+    return !isShallow(state.repo);
+  } catch {
+    return false;
+  }
 }
 
 /**
