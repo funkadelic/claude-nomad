@@ -680,6 +680,17 @@ describe('a pull with unsent changes in skills', () => {
     expect(lost()).toEqual([]);
   });
 
+  onPosix('removes a deleted skill with new files whose folder has another case here', async () => {
+    renameSync(join(skills, 'x'), join(skills, 'between'));
+    renameSync(join(skills, 'between'), join(skills, 'X'));
+    vi.doMock('node:fs', asOneFolder(join(skills, 'x'), join(skills, 'X')));
+    mine({ 'X/new.md': 'mine\n' });
+    theirs({ x: null });
+    await pull();
+    expect([kept(), readdirSync(skills)]).toEqual([{}, ['y']]);
+    expect(said.join('\n')).toContain(join(skills, 'X', 'new.md'));
+  });
+
   it('brings back a file deleted here, and never keeps cache files', async () => {
     mine({ 'x/a.md': null, 'x/b.md': 'mine\n', 'x/__pycache__/a.pyc': 'cache\n' });
     await pull();
