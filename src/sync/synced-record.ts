@@ -145,7 +145,17 @@ function removeGone(
 function entryOf(
   row: SyncedRow,
   state: SyncedState,
-  { sent, isPull, hasRecord }: { sent: ReadonlySet<string>; isPull: boolean; hasRecord: boolean },
+  {
+    sent,
+    merged,
+    isPull,
+    hasRecord,
+  }: {
+    sent: ReadonlySet<string>;
+    merged?: ReadonlySet<string>;
+    isPull: boolean;
+    hasRecord: boolean;
+  },
 ): ManifestEntry | undefined {
   const { theirs, ids } = row;
   // Size and time are for the push manifest, which has the same format; nothing reads them here.
@@ -155,6 +165,10 @@ function entryOf(
     hash,
     ...(mine !== undefined && { mine }),
   });
+  // Our change went out with another machine's in one version. This one is an old copy of that.
+  if (merged?.has(row.repoPath) === true && row.verdict !== 'same' && ids.length > 0) {
+    return entry(theirs ?? ABSENT, ids[0]);
+  }
   // What push sent counts, not what is on disk by now: an edit made meanwhile is still to be sent.
   if (theirs !== undefined && (row.verdict === 'same' || sent.has(recordKey(row)))) {
     return entry(theirs);
@@ -278,15 +292,16 @@ function marksLeft(
  * throws.
  *
  * @param map - Parsed `path-map.json`, for the shared names native Windows copies.
+ * @returns Whether that worked.
  */
 export function recordSynced(
   map: PathMap | null,
   { ts, synced, only, isStopped }: After = {},
-): void {
+): boolean {
   try {
     const isPull = (ts !== undefined || only !== undefined) && isStopped !== true;
     const state = isPull && synced !== undefined ? synced : readSynced(repoHome());
-    if (state.firstCommit === '') return;
+    if (state.firstCommit === '') return true;
     // A step that failed can have kept some before it did.
     for (const [path, count] of synced?.keptIgnores ?? []) state.keptIgnores.set(path, count);
     const [away, here] = [true, false].map((is) =>
@@ -335,7 +350,11 @@ export function recordSynced(
       );
       rows = rowsOf();
     }
-    const after = { sent: synced?.sent ?? new Set<string>(), isPull };
+    const after = {
+      sent: synced?.sent ?? new Set<string>(),
+      merged: isPull ? undefined : synced?.merged,
+      isPull,
+    };
     // Without a map the project folders are unknown, and their entries would be lost.
     const isSome = only !== undefined || !existsSync(join(state.repo, 'path-map.json'));
     if (isRecordDamaged()) throw new Error('nomad cannot read it');
@@ -372,10 +391,12 @@ export function recordSynced(
     const unfinished = marksLeft(old, state, folders, { ts, only, isStopped });
     const isClear = Object.keys(unfinished).length === 0;
     writeManifest(syncedRecordPath(), isClear ? record : { ...record, unfinished });
+    return true;
   } catch (err) {
     warn(
       `could not update the record of synced files (${escapeUnsafe(errorText(err))}). Check the free disk space and the permissions of ${escapeUnsafe(syncedRecordPath())}, then run \`nomad pull\` before you push again. Otherwise the next push can replace newer files in the sync repo with older ones, or delete files there`,
     );
+    return false;
   }
 }
 

@@ -261,6 +261,109 @@ function nothingResult(
   };
 }
 
+describe('cmdSync while a commit of an earlier push waits', () => {
+  let env: SyncEnv;
+  const calls: string[] = [];
+  const pullSpy = vi.fn();
+  const pushSpy = vi.fn();
+  const BEFORE = { privacyChecked: true, targetChecked: false, isBeforePull: true };
+  const ROW = 'push of what an earlier push could not send: pushed';
+
+  beforeEach(() => {
+    env = makeSyncEnv();
+    calls.length = 0;
+    pullSpy.mockReset().mockImplementation(() => {
+      calls.push('pull');
+      return wetPull({ incomingChanges: false });
+    });
+    pushSpy.mockReset().mockImplementation(() => {
+      calls.push('push');
+      return nothingResult();
+    });
+    vi.doMock('./unsent-commits.ts', () => ({ ownWaiting: () => ({ base: 'x', paths: ['a'] }) }));
+    vi.doMock('./pull/pull.ts', () => ({
+      PULL_SUMMARY_HEADER: 'Pull summary',
+      runPullCore: pullSpy,
+    }));
+    vi.doMock('./push/push.ts', () => ({ runPushCore: pushSpy }));
+  });
+
+  afterEach(() => {
+    vi.doUnmock('./unsent-commits.ts');
+    vi.doUnmock('./pull/wedge.ts');
+    teardownSyncEnv(env);
+  });
+
+  const sync = async (opts?: { dryRun?: boolean; verbose?: boolean }): Promise<string> => {
+    await (await import('./sync.ts')).cmdSync(opts);
+    expect(existsSync(env.lockPath)).toBe(false);
+    return `${out(env)}\n${errOut(env)}`;
+  };
+
+  it.each([
+    [0, false, ROW, 'pull: no upstream changes'],
+    [2, true, `${ROW} (2 config files)`, 'pull: upstream changes applied'],
+  ])('pushes first, and says so once (%i config files)', async (n, isUpstreamNew, row, pull) => {
+    pushSpy.mockImplementationOnce(() => {
+      calls.push('push first');
+      return { ...pushedResult({ globalConfigCount: n, sessionRows: ['first'] }), isUpstreamNew };
+    });
+    const said = await sync({ verbose: true });
+    expect(calls).toEqual(['push first', 'pull', 'push']);
+    expect(pushSpy).toHaveBeenNthCalledWith(1, { compose: true, ...BEFORE });
+    expect(said.split(ROW)).toHaveLength(2);
+    expect(said).toContain(`${row}\n`);
+    expect(said).toContain(pull);
+    expect(said).toContain('push: nothing to push');
+    expect(said).toContain('first');
+    expect(process.exitCode).not.toBe(1);
+  });
+
+  it('is in sync when nothing was left to send', async () => {
+    expect(await sync()).toContain('already in sync');
+    expect(calls).toEqual(['push', 'pull', 'push']);
+  });
+
+  it('stops before the pull with the exit code of the push', async () => {
+    const { NomadFatal } = await import('../core/utils.ts');
+    pushSpy.mockRejectedValueOnce(new NomadFatal('a leak', { code: EXIT.LEAK_BLOCKED }));
+    expect(await sync()).toContain('a leak\nsync stopped before its pull');
+    expect(process.exitCode).toBe(EXIT.LEAK_BLOCKED);
+    expect(calls).toEqual([]);
+    pushSpy.mockRejectedValueOnce(new Error('a bug'));
+    await expect(sync()).rejects.toThrow(/^a bug$/);
+    expect(calls).toEqual([]);
+  });
+
+  it('says what went out when the pull then stops', async () => {
+    const { NomadFatal } = await import('../core/utils.ts');
+    const stop = (): never => {
+      throw new NomadFatal('no pull');
+    };
+    pullSpy.mockImplementation(stop);
+    expect(await sync()).not.toContain(ROW);
+    pushSpy.mockReturnValueOnce({ tag: 'pushed' });
+    const said = await sync();
+    expect(said).toContain(ROW);
+    expect(said).toContain('no pull');
+    expect(pushSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it('previews only the push that comes first', async () => {
+    const said = await sync({ dryRun: true });
+    expect(calls).toEqual(['push']);
+    expect(pushSpy).toHaveBeenCalledWith({ dryRun: true, ...BEFORE });
+    expect(said).toContain('so sync pushes first');
+    expect(said).toContain('dry-run complete');
+  });
+
+  it('leaves a stuck repo to the pull half', async () => {
+    vi.doMock('./pull/wedge.ts', () => ({ classifyWedge: () => 'rebase' }));
+    await sync();
+    expect(calls).toEqual(['pull', 'push']);
+  });
+});
+
 describe('cmdSync: wet composition', () => {
   let env: SyncEnv;
 

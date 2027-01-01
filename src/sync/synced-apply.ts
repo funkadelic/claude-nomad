@@ -224,6 +224,7 @@ export function pushFiles(root: SyncedRoot, state: SyncedState, ts: string, dryR
   const changedThere = plan.rows.filter(
     (r) => r.verdict === 'leave' && r.theirs !== r.base && r.isUndecided !== true,
   );
+  for (const r of changedThere) state.spare.add(r.abs);
   state.left += countLeft(
     root,
     state,

@@ -4,6 +4,10 @@
  * and kept-local diverged extras to the remote) under a single held lock, so
  * callers never have to reason about push/pull ordering.
  *
+ * While a commit of nomad waits that an earlier push could not send, a push runs before both: the
+ * pull half would go back to the text in that commit, and the push half would send it. When that push
+ * stops, the sync stops too.
+ *
  * `cmdSync` is composition only: it delegates every side effect to the
  * lock-free `runPullCore` / `runPushCore` bodies (see `commands/pull/pull.ts` /
  * `commands/push/push.ts`, both run in compose mode so neither renders) and owns
@@ -16,7 +20,8 @@
  * mirrors the host-side copies into the repo before its own rebase (see
  * `reconcileSharedLinksBeforePull` in `commands/pull/win32.ts`). That lives in the pull
  * half deliberately, so a bare `nomad pull` gets the same protection this
- * command does; nothing platform-specific is needed here.
+ * command does; nothing platform-specific is needed here. A push that runs
+ * first mirrors them itself, as in a bare `nomad push`.
  */
 
 import { existsSync } from 'node:fs';
@@ -27,6 +32,8 @@ import { assertPushPrivate } from './push/privacy-gate.ts';
 import { classifyWedge } from './pull/wedge.ts';
 import { assertPushTarget } from './push/push-target.ts';
 import { runPushCore, type PushCoreResult } from './push/push.ts';
+import { putBackTaken } from './taken-back.ts';
+import { ownWaiting } from './unsent-commits.ts';
 import { HOST, repoHome } from '../core/config.ts';
 import { keyList } from '../sync/settings-classify.ts';
 import { nameList } from '../sync/synced-report.ts';
@@ -46,6 +53,22 @@ type WetPull = Extract<PullCoreResult, { tag: 'wet' }>;
  * to `1` on the `ok: false` arm.
  */
 type PushOutcome = { ok: true; result: PushCoreResult } | { ok: false; message: string };
+
+/** What `cmdSync` found before it changes anything. */
+type Checked = {
+  /** See `runPushCore`. */
+  targetChecked: boolean;
+  /** Whether to push before the pull half, as a commit of an earlier push waits. */
+  isWaiting: boolean;
+};
+
+/** The summary row for a push that ran before the pull half. None when it had nothing left to send. */
+function firstPushRow(first: PushCoreResult | undefined): string | undefined {
+  if (first?.tag !== 'pushed') return undefined;
+  const n = first.globalConfigCount ?? 0;
+  const parts = n > 0 ? ` (${countNoun(n, 'config file', 'config files')})` : '';
+  return `push of what an earlier push could not send: pushed${parts}`;
+}
 
 /**
  * True when neither half of this run changed anything: the pull half's rebase
@@ -189,10 +212,16 @@ function buildSkipAndCollisionRows(pull: WetPull, result: PushCoreResult): strin
  *
  * @param pull - The wet pull result.
  * @param pushOutcome - The push half's outcome.
+ * @param first - See `firstPushRow`.
  * @returns The `Sync summary` section for the two-phase status.
  */
-function buildSyncSummarySection(pull: WetPull, pushOutcome: PushOutcome): DoctorSection {
+function buildSyncSummarySection(
+  pull: WetPull,
+  pushOutcome: PushOutcome,
+  first: string | undefined,
+): DoctorSection {
   const s = section('Sync summary');
+  if (first !== undefined) addItem(s, first);
   if (!pushOutcome.ok) {
     addItem(s, `pull: applied, push: failed (${pushOutcome.message})`);
     return s;
@@ -301,19 +330,27 @@ function pushSectionsOf(pushOutcome: PushOutcome): DoctorSection[] {
  * @param pull - The wet pull result.
  * @param pushOutcome - The push half's outcome.
  * @param verbose - When `true`, render the full merged tree before the summary.
+ * @param first - What the push before the pull half did, if there was one.
  */
-function renderWetSync(pull: WetPull, pushOutcome: PushOutcome, verbose: boolean): void {
-  if (isNoopSync(pull, pushOutcome)) {
+function renderWetSync(
+  pull: WetPull,
+  pushOutcome: PushOutcome,
+  verbose: boolean,
+  first: PushCoreResult | undefined,
+): void {
+  const firstRow = firstPushRow(first);
+  if (firstRow === undefined && isNoopSync(pull, pushOutcome)) {
     ok('already in sync');
     return;
   }
   log(`sync on host=${HOST}`);
-  const summary = buildSyncSummarySection(pull, pushOutcome);
+  const summary = buildSyncSummarySection(pull, pushOutcome, firstRow);
   if (!verbose) {
     renderTree([summary]);
     return;
   }
-  const merged = mergeSyncSections(pull.sections, pushSectionsOf(pushOutcome));
+  const pushed = first === undefined ? [] : pushSectionsOf({ ok: true, result: first });
+  const merged = mergeSyncSections(pull.sections, [...pushed, ...pushSectionsOf(pushOutcome)]);
   renderTree([...merged, summary]);
 }
 
@@ -351,6 +388,24 @@ const atRisk = ({ tag, keptFolders }: PullCoreResult): string[] =>
 const stopText = (folders: string[], dryRun = false): string =>
   `sync ${dryRun ? 'could stop' : 'stopped'} before its push, which could replace what the sync repo has in place of ${nameList(folders)} with what is here.${dryRun ? ' Which files are left to send is only known after the pull, so the push is not previewed.' : ''} Move or delete the private files named above, then run \`nomad sync\` again. To send the other files of the folder instead, run \`nomad push\``;
 
+/** Send what an earlier push left, before the pull half. A failure stops the sync. */
+async function pushFirst(targetChecked: boolean): Promise<PushCoreResult> {
+  try {
+    return await runPushCore({
+      compose: true,
+      privacyChecked: true,
+      targetChecked,
+      isBeforePull: true,
+    });
+  } catch (err) {
+    if (!(err instanceof NomadFatal) || err.code === EXIT.SUCCESS) throw err;
+    throw new NomadFatal(
+      `${err.message}\nsync stopped before its pull: it first sends what an earlier push could not send`,
+      { code: err.code },
+    );
+  }
+}
+
 /**
  * Run the wet (real) sync: the pull half first, then the push half, both in
  * compose mode so neither renders anything itself and `renderWetSync` owns
@@ -361,14 +416,25 @@ const stopText = (folders: string[], dryRun = false): string =>
  * cast below carries no risk.
  *
  * @param verbose - Threaded into `renderWetSync`; see its JSDoc.
- * @param targetChecked - See `runPushCore`.
+ * @param checked - See {@link Checked}.
  */
-async function runSyncWet(verbose: boolean, targetChecked: boolean): Promise<void> {
-  const pull = runPullCore({ compose: true }) as WetPull;
-  const folders = atRisk(pull);
-  if (folders.length > 0) die(stopText(folders));
+async function runSyncWet(verbose: boolean, { targetChecked, isWaiting }: Checked): Promise<void> {
+  const first = isWaiting ? await pushFirst(targetChecked) : undefined;
+  let pull: WetPull;
+  try {
+    pull = runPullCore({ compose: true }) as WetPull;
+    const folders = atRisk(pull);
+    if (folders.length > 0) die(stopText(folders));
+    // The first push has already taken them into the sync repo.
+    if (first?.tag !== 'dry' && first?.isUpstreamNew === true) pull.incomingChanges = true;
+  } catch (err) {
+    // No summary follows, and this did go out.
+    const row = firstPushRow(first);
+    if (row !== undefined) log(row);
+    throw err;
+  }
   const pushOutcome = await runSyncPushHalf(targetChecked);
-  renderWetSync(pull, pushOutcome, verbose);
+  renderWetSync(pull, pushOutcome, verbose, first);
 }
 
 /**
@@ -407,9 +473,20 @@ async function runSyncWet(verbose: boolean, targetChecked: boolean): Promise<voi
  * there), so the only 'complete' line a user sees is the one that actually
  * ends the command.
  *
- * @param targetChecked - See `runPushCore`.
+ * While a commit waits, only the push that then comes first is previewed: the pull
+ * half would be compared with files that this push has not copied yet.
+ *
+ * @param checked - See {@link Checked}.
  */
-async function runSyncDryRun(targetChecked: boolean): Promise<void> {
+async function runSyncDryRun({ targetChecked, isWaiting }: Checked): Promise<void> {
+  if (isWaiting) {
+    log(
+      'the sync repo has a commit of nomad that it does not know to be sent, so sync pushes first, as previewed below, and stops if that fails. Then it pulls and pushes as usual, which is not previewed, as it depends on that push',
+    );
+    await runPushCore({ dryRun: true, privacyChecked: true, targetChecked, isBeforePull: true });
+    log('dry-run complete; nothing applied to ~/.claude/, nothing pushed');
+    return;
+  }
   const folders = atRisk(runPullCore({ dryRun: true }));
   if (folders.length > 0) {
     warn(stopText(folders, true));
@@ -422,7 +499,8 @@ async function runSyncDryRun(targetChecked: boolean): Promise<void> {
 
 /**
  * `nomad sync` command. Acquires a single lock spanning both halves, runs the
- * pull half then the push half (or, under `dryRun`, both previews), and
+ * pull half then the push half (or, under `dryRun`, both previews), with a push
+ * before them while a commit of an earlier one waits, and
  * releases the lock. A fatal error from either half sets
  * `process.exitCode = 1`; the `finally` block guarantees the lock is
  * released even when a half throws.
@@ -456,11 +534,14 @@ export async function cmdSync(opts: { dryRun?: boolean; verbose?: boolean } = {}
     // Before the pull half, so a refused sync changes nothing. The first lets a dry run carry on.
     assertPushPrivate(repo, dryRun);
     // The pull half says how to get a stuck repo going again.
-    const targetChecked = classifyWedge(repo) === null && assertPushTarget(repo);
+    const isStuck = classifyWedge(repo) !== null;
+    const targetChecked = !isStuck && assertPushTarget(repo);
+    if (!isStuck) putBackTaken(repo);
+    const checked = { targetChecked, isWaiting: !isStuck && ownWaiting(repo) !== undefined };
     if (dryRun) {
-      await runSyncDryRun(targetChecked);
+      await runSyncDryRun(checked);
     } else {
-      await runSyncWet(verbose, targetChecked);
+      await runSyncWet(verbose, checked);
     }
   } catch (err) {
     if (err instanceof NomadFatal) {

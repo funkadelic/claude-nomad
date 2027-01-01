@@ -68,6 +68,10 @@ export type SyncedState = {
   lostSessions: number;
   /** `recordKey` of every file push copied into the sync repo. */
   sent: Set<string>;
+  /** Local paths of files that push did not send, as another machine has a newer version. */
+  spare: Set<string>;
+  /** Repo paths where the rebase merged another machine's change into ours, see `mergedSince`. */
+  merged?: ReadonlySet<string>;
   /** Content the sync repo ever had in a skill; read by `synced-history.ts` when needed. */
   history?: Map<string, Map<string, Set<string>>>;
   /** Blobs it ever had, by folder and then repo path; read by `synced-history.ts` when needed. */
@@ -108,6 +112,8 @@ export type SyncedState = {
   undecided: string[];
   /** Whether this previews a sync, whose pull takes over unsent changes, so that its push sends them. */
   isPulledFirst?: boolean;
+  /** Whether this push runs in a sync before its pull, which brings newer versions. */
+  isBeforePull?: boolean;
   /**
    * Whether `nomad pull` has `--take-synced`. Absent in a sync, which does not have the flag and does
    * not suggest it.
@@ -153,14 +159,27 @@ function autocrlfOf(repo: string): string {
   return value === 'input' ? value : read('--type=bool');
 }
 
-/** Full name of the upstream branch, undefined when its commit is not known here. */
+const askUpstream = (repo: string): string =>
+  gitCaptureRaw(['rev-parse', '--verify', '-q', '--symbolic-full-name', '@{u}'], repo).trim();
+
+/** Full name of the upstream branch, undefined when its commit is not known here, or git fails. */
 export function upstreamRef(repo: string): string | undefined {
   try {
-    const args = ['rev-parse', '--verify', '-q', '--symbolic-full-name', '@{u}'];
-    return gitCaptureRaw(args, repo).trim();
+    return askUpstream(repo);
   } catch {
     return undefined;
   }
+}
+
+/**
+ * `upstreamRef` for a step that must not take a failure for a branch without one: that stops. Git has a
+ * line about ahead and behind only when it knows the upstream commit.
+ */
+export function upstreamOrStop(repo: string): string | undefined {
+  // Without its own .git, git would answer for a repo further up.
+  if (!existsSync(join(repo, '.git'))) return undefined;
+  const status = ask(repo, ['status', '--porcelain=v2', '--branch', '-uno']);
+  return /^# branch\.ab /m.test(status) ? orStop(repo, () => askUpstream(repo)) : undefined;
 }
 
 /** The remotes with an address, but for those with a name that is not safe to print. */
@@ -403,6 +422,7 @@ const emptyState = (repo: string): SyncedState => ({
   emptied: [],
   lostSessions: 0,
   sent: new Set(),
+  spare: new Set(),
   keptIgnores: new Map(),
   keptFolders: new Map(),
   keptEdits: new Map(),

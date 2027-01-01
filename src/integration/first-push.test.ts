@@ -14,6 +14,7 @@ import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { encodePath } from '../core/utils.json.ts';
 import { makeEmptyOriginHost } from '../test-support/empty-origin.ts';
 import { g, gitOut, setTestIdentity } from '../test-support/git.ts';
 import { runNomad } from '../test-support/world.ts';
@@ -93,6 +94,26 @@ describe.skipIf(!hasBin('git', '--version') || !hasBin('gitleaks', 'version'))(
         expect(gitOut(['branch', '--list'], origin)).toBe('');
       },
     );
+
+    it('goes out after it was refused and its commit was undone', () => {
+      const { a, origin } = initHostA();
+      const proj = join(tmp, 'proj');
+      const map = { projects: { p: { [a.hostname]: proj } } };
+      writeFileSync(join(a.repo, 'path-map.json'), JSON.stringify(map));
+      const sessions = join(a.claudeHome, 'projects', encodePath(proj));
+      mkdirSync(sessions, { recursive: true });
+      writeFileSync(join(sessions, 's.jsonl'), '{}\n');
+      const hook = join(origin, 'hooks', 'pre-receive');
+      writeFileSync(hook, '#!/bin/sh\nexit 1\n');
+      chmodSync(hook, 0o755);
+      expect(runNomad(a, ['push']).status).toBe(1);
+      rmSync(hook);
+      // As `nomad redact` and the recovery guide say.
+      g(['update-ref', '-d', 'HEAD'], a.repo);
+      const again = runNomad(a, ['push']);
+      expect(again.status, again.stdout + again.stderr).toBe(0);
+      expect(gitOut(['show', 'main:shared/projects/p/s.jsonl'], origin)).toBe('{}');
+    });
 
     it('sync works once the first push has landed', () => {
       const { a } = initHostA();

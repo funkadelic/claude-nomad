@@ -30,6 +30,7 @@ import type { GlobalConfigChange } from './global-config.ts';
 import type { remapPush } from '../../sync/remap.ts';
 import { summaryRow } from '../../render/summary.ts';
 import { keyList } from '../../sync/settings-classify.ts';
+import type { Merged } from '../taken-back.ts';
 
 /**
  * Build the single collapsed count row, or `null` when `n` is zero. Used for
@@ -170,6 +171,10 @@ export type PushState = {
   remap: ReturnType<typeof remapPush>;
   extras: ReturnType<typeof remapExtrasPush>;
   globalConfig: GlobalConfigChange[];
+  /** See `mergedSince`. */
+  merged?: Merged;
+  /** Whether the manifest says what went out. */
+  isSettled?: boolean;
 };
 
 /**

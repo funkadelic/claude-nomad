@@ -93,6 +93,8 @@ export type PreviewOpts = {
   linked: readonly string[] | undefined;
   /** Staged files push would take out, by repo path, see `dropPrivateStaged`. */
   taken?: ReadonlySet<string>;
+  /** Commit a real push would go back to first, see `takeBackUnsent`. */
+  base?: string;
 };
 
 /** Rendered neutral Leak scan row when there was nothing to scan. */

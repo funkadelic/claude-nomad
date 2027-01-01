@@ -288,12 +288,18 @@ describe('commitAndPush render flag', () => {
 
       it('goes back to the commit before its own, also when a hook added one', async () => {
         const before = commit('before');
-        expect(await refuse()).toMatchObject({ message: 'git push failed' });
+        expect(await refuse()).toHaveProperty(
+          'message',
+          expect.stringMatching(/^git push failed\. See what git says/),
+        );
         expect(git('rev-parse', 'HEAD')).toBe(before);
       });
 
       it('keeps a first commit', async () => {
-        expect(await refuse()).toMatchObject({ message: 'git push failed' });
+        expect(await refuse()).toHaveProperty(
+          'message',
+          expect.stringMatching(/^git push failed\. See what git says/),
+        );
         expect(git('log', '--format=%s')).toBe('hook\nnomad');
       });
 
@@ -593,7 +599,13 @@ describe('commitAndPush render flag', () => {
  */
 function mockPipeline(
   statusLine: string,
-  opts: { revListCount?: string; revListFails?: boolean; unsent?: string } = {},
+  opts: {
+    revListCount?: string;
+    revListFails?: boolean;
+    unsent?: string;
+    /** Subject of the commit that waits. */
+    subject?: string;
+  } = {},
 ): void {
   vi.doMock('./checks.ts', async (importOriginal) => {
     const actual = await importOriginal<typeof pushChecksModule>();
@@ -649,6 +661,7 @@ function mockPipeline(
           if (opts.revListFails === true) throw new Error('no upstream configured');
           return Buffer.from(opts.revListCount ?? '0\n');
         }
+        if (args?.includes('--format=%s')) return Buffer.from(`${opts.subject ?? 'by hand'}\n`);
         return Buffer.from('');
       }),
     };
@@ -725,12 +738,48 @@ describe('runPushCore compose mode', () => {
       const { runPushCore } = await import('./push.ts');
       const result = await runPushCore({});
       expect(result.tag).toBe('nothing');
-      expect(errOutput(env)).toContain('commits an earlier push did not send');
+      expect(errOutput(env)).toContain(
+        'commits that its remote branch does not have, and this push did not send them',
+      );
       expect(errOutput(env)).toMatch(
         /`git -C '[^']+' log "@\{u\}\.\."`, then send them with `git -C '[^']+' push` and run `nomad push` again/,
       );
     },
   );
+
+  it.each([true, false])(
+    'before the pull of a sync, says whether the rebase brought something (%s)',
+    async (isNew) => {
+      mockPipeline('');
+      const { gitProbe } = await import('../../core/git-probe.ts');
+      const found = isNew ? 'a commit' : '';
+      vi.doMock('../../core/git-probe.ts', () => ({
+        gitProbe: (args: string[], repo: string) =>
+          args[0] === 'rev-list' ? found : gitProbe(args, repo),
+      }));
+      vi.doMock('./kept-folders.ts', () => ({ assertNoneAtRisk: vi.fn() }));
+      vi.resetModules();
+      try {
+        const { runPushCore } = await import('./push.ts');
+        const push = { compose: true, isBeforePull: true };
+        expect(await runPushCore(push)).toMatchObject({ tag: 'nothing', isUpstreamNew: isNew });
+        expect(await runPushCore({ compose: true })).not.toHaveProperty('isUpstreamNew');
+      } finally {
+        vi.doUnmock('../../core/git-probe.ts');
+        vi.doUnmock('./kept-folders.ts');
+      }
+    },
+  );
+
+  it('standalone push tells a commit of nomad that waits from one made by hand', async () => {
+    const { pushSubject } = await import('../../sync/synced-history.ts');
+    mockPipeline('', { revListCount: '1\n', subject: pushSubject().trim() });
+    vi.resetModules();
+    const { runPushCore } = await import('./push.ts');
+    expect((await runPushCore({})).tag).toBe('nothing');
+    expect(errOutput(env)).toContain('commits of nomad that did not go out');
+    expect(errOutput(env)).not.toContain('by hand');
+  });
 
   it.each([false, true])(
     'stops on a secret in a commit that waits, and does not say to send it (compose: %s)',

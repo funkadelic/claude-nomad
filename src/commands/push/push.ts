@@ -13,8 +13,11 @@ import { checkAtStart, rebaseHolding } from '../held-rebase.ts';
 import { assertPushPrivate } from './privacy-gate.ts';
 import { loadSelectionForPush } from './selection.ts';
 import { enforceAllowList } from './allowlist.ts';
+import { dropDeleted } from './deleted-here.ts';
+import { dropUndeclared } from './undeclared.ts';
 import { buildNoScanSections, type PushState, renderNoScanTree } from './sections.ts';
 import { reportSettingsAheadDrift, stripGsdHooksFromBase } from './settings.ts';
+import { assertNoneAtRisk } from './kept-folders.ts';
 import { guardGitlinks, guardResolutionModeConflicts } from './guards.ts';
 import { commitAndPush, runDryRunPreview } from './steps.ts';
 import { unsentLeak } from './gitleaks.unsent.ts';
@@ -24,9 +27,10 @@ import { forgetMissingSessions } from '../../sync/forget-missing.ts';
 import { remapExtrasPush } from '../../sync/extras/extras.ts';
 import { syncSharedLinksPush } from '../../sync/links.mirror.ts';
 import { syncSkillsPush } from '../../sync/skills-sync.ts';
+import { unsentCommits } from '../../sync/synced-history.ts';
 import { reportPush } from '../../sync/synced-report.ts';
 import { assertTracked, readSynced } from '../../sync/synced-state.ts';
-import { assertPushTarget } from './push-target.ts';
+import { assertPushTarget, hasArrivedElsewhere } from './push-target.ts';
 import { dropHiddenCopies, dropLeftCopies } from '../../sync/synced-clean.ts';
 import { recordSynced } from '../../sync/synced-record.ts';
 import { assertNotWedged, probeGitleaks, rebaseBeforePush } from './checks.ts';
@@ -34,10 +38,19 @@ import { dropOldTemps } from '../old-temps.ts';
 import { dropPrivateFirst, dropPrivateLast } from '../private-staged.ts';
 import { reportUnsent } from '../private-unsent.ts';
 import { savingStaged } from '../save-replaced.ts';
-import { takeBackUnsent } from '../unsent-commits.ts';
+import {
+  followRebase,
+  forgetTaken,
+  mergedSince,
+  putBackTaken,
+  reportUnsure,
+  restoreMerged,
+} from '../taken-back.ts';
+import { reportTakenBack, takeBackUnsent, takenBackStatus } from '../unsent-commits.ts';
 import { remapPush } from '../../sync/remap.ts';
 import { shQuotePrintable } from '../../sync/resume.ts';
 import { withSpinner } from '../../render/spinner.ts';
+import { gitProbe } from '../../core/git-probe.ts';
 import { die, fail, gitCaptureRaw, log, NomadFatal, warn } from '../../core/utils.ts';
 import { freshBackupTs } from '../../core/utils.fs.ts';
 import { acquireLock, releaseLock } from '../../core/utils.lockfile.ts';
@@ -62,8 +75,8 @@ export { reportSettingsAheadDrift } from './settings.ts';
  *
  * `aheadOfOrigin` is set on every compose-mode `nothing` arm (the
  * empty-status early return and the gsd-only staged-drop no-op): `true`
- * when the sync repo's HEAD carries commits its upstream lacks (e.g. a prior
- * push committed but the network push failed), so a composing caller must not
+ * when the sync repo's HEAD carries commits its upstream lacks (e.g. one
+ * made by hand), so a composing caller must not
  * report the run as fully in sync even though there was nothing to commit.
  *
  * `globalConfigCount` (changed shared-config file count) and `collisions`
@@ -72,6 +85,9 @@ export { reportSettingsAheadDrift } from './settings.ts';
  * every compose-mode `nothing`/`pushed` arm so a composing caller
  * (`nomad sync`) can build its own summary row without re-deriving the counts
  * from `st`.
+ *
+ * `isUpstreamNew` is set under `opts.isBeforePull`: whether the push took in commits of other
+ * machines, which the pull after it then no longer sees as new.
  */
 export type PushCoreResult =
   | {
@@ -80,9 +96,16 @@ export type PushCoreResult =
       aheadOfOrigin?: boolean;
       globalConfigCount?: number;
       collisions?: number;
+      isUpstreamNew?: boolean;
     }
   | { tag: 'dry' }
-  | { tag: 'pushed'; sections?: DoctorSection[]; globalConfigCount?: number; collisions?: number };
+  | {
+      tag: 'pushed';
+      sections?: DoctorSection[];
+      globalConfigCount?: number;
+      collisions?: number;
+      isUpstreamNew?: boolean;
+    };
 
 /**
  * Best-effort probe for committed-but-unpushed state: count the commits the
@@ -104,26 +127,32 @@ function aheadOfUpstream(repo: string): boolean {
 }
 
 /**
- * Whether there are commits that were not sent, as {@link aheadOfUpstream}. Throws when one has a
- * secret: nothing is sent here, but nomad then says to send them with git, which scans nothing.
+ * Whether there are commits that this push leaves (`takeBackUnsent`), as {@link aheadOfUpstream}. Not
+ * when git pushes to a fork that has them all.
+ * Throws when one has a secret: nomad then says to send them with git, which scans nothing.
  */
 function isUnsentClean(repo: string): boolean {
-  if (!aheadOfUpstream(repo)) return false;
+  if (!aheadOfUpstream(repo) || hasArrivedElsewhere(repo)) return false;
   const reason = unsentLeak(repo);
   if (reason !== null) throw leakBlockedFatal(reason);
   return true;
 }
 
 /**
- * Warn a standalone push that found nothing new but sits on commits an earlier, failed
- * push never sent, or that were made by hand. Not sent here.
+ * Warn a standalone push that found nothing new but sits on commits that were made by hand, or that
+ * another place it pushes to refuses. Not sent here.
  * @param repo - Resolved repo root path for the ahead-of-upstream probe.
  */
 function warnIfUnsent(repo: string): void {
   if (!isUnsentClean(repo)) return;
   const git = `git -C ${shQuotePrintable(repo)}`;
+  if (unsentCommits(repo).isOwn) {
+    return warn(
+      `the sync repo has commits of nomad that did not go out, as git pushes to another place than it pulls from and that place does not take them. Run \`${git} push --dry-run\` to see why. Once git pushes to where it pulls from, \`nomad push\` sends them`,
+    );
+  }
   warn(
-    `the sync repo has commits an earlier push did not send; review them with \`${git} log "@{u}.."\`, then send them with \`${git} push\` and run \`nomad push\` again so nomad records what was sent`,
+    `the sync repo has commits that its remote branch does not have, and this push did not send them, as you may have made one by hand. Review them with \`${git} log "@{u}.."\`, then send them with \`${git} push\` and run \`nomad push\` again so nomad records what was sent`,
   );
 }
 
@@ -222,6 +251,9 @@ function toPushCoreResult(
  *      gitlink walk so produced paths reach both the walk and the allow-list).
  *      After the skills and shared files, `dropPrivateLast` does the same as
  *      `dropPrivateFirst` by the rules that are in the sync repo folder now
+ *      In between, `takeBackUnsent` undoes the commits an earlier push could not send, files kept.
+ *      `dropUndeclared` then takes out the files whose project or folder left path-map.json, and
+ *      `dropDeleted` those that were never sent and are deleted here
  *   5. `findGitlinks` walk of `shared/` (refuse to push nested .git entries)
  *   6. allow-list enforcement on the resulting `git status` (runtime
  *      `shared/extras/<logical>/` prefix per declared logical added)
@@ -302,6 +334,7 @@ function toPushCoreResult(
  * @param opts.privacyChecked - The caller already ran `assertPushPrivate`.
  * @param opts.targetChecked - What the caller's `assertPushTarget` returned.
  * @param opts.isPulledFirst - A dry run for a sync, whose real run pulls before it pushes.
+ * @param opts.isBeforePull - The push of a sync that runs before its pull half, see `assertNoneAtRisk`.
  * @returns A `PushCoreResult` tagged `nothing`, `dry`, or `pushed`.
  */
 export async function runPushCore(
@@ -315,11 +348,21 @@ export async function runPushCore(
     privacyChecked?: boolean;
     targetChecked?: boolean;
     isPulledFirst?: boolean;
+    isBeforePull?: boolean;
   } = {},
 ): Promise<PushCoreResult> {
-  const atEnd: AtEnd = { report: () => undefined, own: [] };
+  const atEnd: AtEnd = {
+    report: () => undefined,
+    own: [],
+    isUpstreamNew: false,
+    isRecorded: false,
+  };
   try {
-    return await pushSteps(opts, atEnd);
+    const result = await pushSteps(opts, atEnd);
+    if (result.tag === 'dry') return result;
+    forgetTaken(repoHome(), atEnd.isRecorded);
+    if (opts.isBeforePull !== true) return result;
+    return { ...result, isUpstreamNew: atEnd.isUpstreamNew };
   } finally {
     releaseOwn(repoHome(), atEnd.own);
     atEnd.report();
@@ -332,6 +375,10 @@ type AtEnd = {
   report: () => void;
   /** See `releaseOwn`. */
   own: LocalFile[];
+  /** Whether the rebase brought commits of other machines. */
+  isUpstreamNew: boolean;
+  /** Whether what it sent is recorded. If not, the next one still needs what `noteHere` noted. */
+  isRecorded: boolean;
 };
 
 /** Name the private files this push holds, and leave nothing that would send one later. */
@@ -346,6 +393,17 @@ function settleHeld(
   forgetHeld(repo, held.entries, manifest);
   if (!dryRun) dropHeldCopies(repo, held);
 }
+
+/** Whether the upstream branch has commits that were not here in `before`. */
+const hasNew = (repo: string, before: string | null): boolean =>
+  gitProbe(['rev-list', '-n', '1', `${before?.trim() ?? 'HEAD'}..@{u}`], repo) !== '';
+
+/** What the allow-list lets through. A dry run still sees the files that a real push has taken out. */
+const passing = (
+  sent: string[],
+  taken: ReadonlySet<string>,
+  dryRun: boolean,
+): ReadonlySet<string> => new Set([...sent, ...(dryRun ? taken : [])]);
 
 /**
  * The steps of {@link runPushCore}.
@@ -388,6 +446,7 @@ async function pushSteps(
   assertNotWedged(repo);
   assertTracked(repo);
   const isTargetKnown = assertPushTarget(repo, false, opts.targetChecked);
+  putBackTaken(repo);
   checkAtStart(repo, true);
   // Compute the config identity hash and read the prior manifest. A missing or
   // malformed manifest is treated as a cold start (full rescan). Load the
@@ -407,9 +466,12 @@ async function pushSteps(
   // now, and dropLeftCopies removes the rest): surfaces remote conflicts against the user's
   // committed state, not against in-flight remapPush copies. Runs under dryRun too so the network
   // round-trip mirrors a real push.
+  const before = gitProbe(['rev-parse', '--verify', '-q', 'HEAD'], repo);
   atEnd.own = withSpinner('Rebasing onto origin', () =>
     rebaseHolding(repo, left, () => rebaseBeforePush(repo, dryRun, ts), true),
   );
+  followRebase(repo, before);
+  atEnd.isUpstreamNew = hasNew(repo, before);
   dropLeftCopies(repo, [...left, ...heldPlanning(repo, dryRun)], ts);
   const isTemp = dropOldTemps(repo, ts, opts);
   const first = dropPrivateFirst(repo, ts, opts);
@@ -419,9 +481,14 @@ async function pushSteps(
   // current, and before any copy, so a git failure stops the push with nothing written.
   assertTracked(repo, true);
   assertPushTarget(repo, true, isTargetKnown);
+  assertNoneAtRisk(repo, map, opts.isBeforePull);
   const synced = readSynced(repo);
   synced.lostSessions = lost;
   synced.isPulledFirst = opts.isPulledFirst === true;
+  synced.isBeforePull = opts.isBeforePull;
+  const merged = mergedSince(repo, synced, before);
+  synced.merged = new Set(merged.keys());
+  reportUnsure(repo, merged);
   // remapPush runs BEFORE the empty-status check: it produces the diffs status
   // observes, so swapping the order would short-circuit before anything is staged.
   // Wrapped in a spinner: the recursive cpSync session copy is the longest
@@ -464,11 +531,16 @@ async function pushSteps(
     // Last, as these copies follow what the steps above left in shared/.
     updateHomeCopies(map, synced, ts);
   });
-  takeBackUnsent(repo, isTemp, dryRun);
+  restoreMerged(repo, merged, dryRun);
+  const back = takeBackUnsent(repo, isTemp, dryRun, synced);
+  const base = back?.base;
   const would = { ...remap, selection };
-  const last = dropPrivateLast(repo, ts, opts, first, would);
+  const last = dropPrivateLast(repo, ts, { ...opts, base }, first, would);
   const unsent = reportUnsent(repo, would, opts);
-  const st: PushState = { dryRun, remap, extras, globalConfig: [] };
+  const undeclared = dropUndeclared(repo, map, ts, { dryRun, base }, last);
+  const out = new Set([...last, ...undeclared.taken]);
+  const gone = dropDeleted(repo, ts, { dryRun, base }, synced, { isTemp, out });
+  const st: PushState = { dryRun, remap, extras, globalConfig: [], merged };
   guardGitlinks(repo);
   // Untrimmed: `sh` would .trim() the leading status-space and shift parsePorcelainZ's offsets.
   // Lists each untracked file (issue #111): the allow-list runs on this snapshot BEFORE
@@ -478,19 +550,25 @@ async function pushSteps(
   // match, so the first extras push is rejected. Expanding to per-file paths
   // lets the existing allow-list accept them while keeping the gate order.
   const found = readPushStatus(repo);
-  const { status } = found;
+  const status = takenBackStatus(repo, base) + found.status;
+  const taken = new Set(
+    [last, unsent.paths, undeclared.taken, gone, found.paths, back?.undone ?? []].flatMap(
+      (paths) => [...paths],
+    ),
+  );
+  reportTakenBack(repo, back, taken);
   settleHeld(repo, found, [...atEnd.own, ...unsent.files, ...synced.freed], newManifest, dryRun);
   // REAL-PUSH-ONLY early return: a dry-run copies nothing into shared/, so an
   // empty status is the normal headline case (clean repo, new mapped
   // sessions) and must still reach the dry-run preview below.
   if (dryRun) reportPush(synced, true);
   else if (!status) {
-    recordSynced(map);
+    recordSynced(map, { synced });
     // The new manifest, which does without them, is only saved after a push.
     forgetMissingSessions(lost > 0 ? undefined : isLinked);
     // Nothing new went out, so nothing was replaced or sent.
     reportPush({ ...synced, replaced: [], resent: [], older: new Set() });
-    // Only where an earlier push made the commit but could not send it.
+    // Only where a commit that this push did not take back has them.
     remap.reportReplaced?.(false);
     return emptyStatusResult(st, compose, repo);
   }
@@ -500,7 +578,8 @@ async function pushSteps(
       synced,
       withheld: remap.withheld,
       linked: remap.linked,
-      taken: new Set([...last, ...unsent.paths]),
+      taken,
+      base,
     });
   // A dry-run with no map cannot enforce nor scan: render the no-scan tree and
   // return without dying. A real push with a non-empty status still dies.
@@ -513,7 +592,7 @@ async function pushSteps(
   }
   // Classify only a non-empty status; an empty status (dry-run on a clean
   // repo) has nothing to gate.
-  if (status) enforceAllowList(status, map, dryRun);
+  if (status) enforceAllowList(status, map, dryRun, passing(undeclared.sent, taken, dryRun));
   // dryRun skips git add / commit / push: run the read-only leak preview,
   // which prints any recovery below the rendered tree. The manifest is never
   // written on a dry-run.
@@ -537,7 +616,8 @@ async function pushSteps(
   );
   // If nomad is stopped before this write, or it fails, the old record stays, and a change undone
   // here before the next sync can be taken for another machine's.
-  recordSynced(map, outcome === 'pushed' ? { synced } : {});
+  const isNoted = recordSynced(map, outcome === 'pushed' ? { synced } : {});
+  atEnd.isRecorded = [outcome === 'pushed', isNoted, st.isSettled].every(Boolean);
   // Only now is it true: a leak or a refused push ends the command before this.
   reportPush(synced);
   remap.reportReplaced?.(outcome === 'pushed');

@@ -13,6 +13,7 @@ import {
   origin,
   projOf,
   recordOf,
+  refusePushes,
   tmp,
   useTwoHosts,
 } from '../test-support/two-hosts.ts';
@@ -71,6 +72,22 @@ describe.skipIf(!canPush)('nomad pull --take-synced', () => {
     expect(read(b)).toEqual(['newer\n', 'newer\n']);
     expect(nomad(b, ['push'])).toContain('nothing to commit');
     expect(head()).toBe(before);
+  });
+
+  itOffWindows.each(['push', 'sync'])('is not undone by a commit that waits for a %s', (cmd) => {
+    nomad(b, ['pull']);
+    write(b, 'mine\n');
+    applyFiles(projOf(b), { '.planning/new.md': 'new\n' });
+    const accept = refusePushes();
+    nomad(b, ['push'], 1);
+    accept();
+    nomad(b, ['pull', '--take-synced']);
+    const dry = nomad(b, ['push', '--dry-run']);
+    expect(dry).toContain('to 1 file: shared/extras/p/.planning/new.md');
+    expect(nomad(b, [cmd])).not.toContain('replaced');
+    expect(read(b)).toEqual(['newer\n', 'newer\n']);
+    const sent = gitOut(['log', '-p', '--format=', 'main'], origin);
+    expect([sent.includes('+mine'), sent.includes('+new\n')]).toEqual([false, true]);
   });
 
   itOffWindows('is not a flag of nomad sync, which does not suggest it', () => {

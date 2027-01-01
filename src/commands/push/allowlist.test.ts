@@ -176,6 +176,15 @@ describe('issue #111: untracked extras subtree porcelain collapse', () => {
     const map: PathMap = { projects: {}, extras: { myproj: ['.planning'] } };
     expect(() => enforceAllowList(status, map)).not.toThrow();
   });
+
+  it('passes only a file that push names, not one beside it', async () => {
+    const { enforceAllowList } = await import('./allowlist.ts');
+    const passed = new Set(['shared/foo/a.md']);
+    const check = (path: string) => (): void =>
+      enforceAllowList(`A  ${path}\0`, { projects: {} }, false, passed);
+    expect(check('shared/foo/a.md')).not.toThrow();
+    expect(check('shared/foo/b.md')).toThrow();
+  });
 });
 
 describe('enforceAllowList sharedDirs dynamic entries', () => {

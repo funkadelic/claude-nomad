@@ -896,3 +896,93 @@ describe('names only one folder leaves out', () => {
     expect(readdirSync(join(w.repo, claude.repo))).toEqual(['a.md']);
   });
 });
+
+it('leaves an old copy without a record to the pull that follows, except in a skill', async () => {
+  const [folder, skill] = ['shared/extras/p/.claude/commands', 'shared/extras/p/.claude/skills/s'];
+  for (const text of ['one\n', 'two\n']) {
+    w.upstream({ [`${folder}/old.md`]: text, [`${folder}/own.md`]: text, [`${skill}/a.md`]: text });
+  }
+  // With a file that only one side has, push sends the skill whole, its old files too.
+  const [md, gone] = [`${skill}/SKILL.md`, `${skill}/gone.md`];
+  w.upstream({ [md]: 'theirs\n', [gone]: 'one\n' });
+  w.upstream({ [gone]: null });
+  w.rebase();
+  const here = join(w.proj, '.claude');
+  applyFiles(here, { 'commands/old.md': 'one\n', 'commands/own.md': 'mine\n' });
+  applyFiles(join(here, 'skills', 's'), {
+    'a.md': 'one\n',
+    'gone.md': 'one\n',
+    'SKILL.md': 'mine\n',
+  });
+  const { planFiles } = await import('./synced-files.ts');
+  const { readSynced } = await import('./synced-state.ts');
+  const { claudeExtraRoot } = await import('./extras/core.ts');
+  const root = claudeExtraRoot('p', w.proj, { projects: { p: { 'test-host': w.proj } } });
+  const plan = (isBeforePull: boolean): string[] =>
+    planFiles(root, { ...readSynced(w.repo), isBeforePull }).replaced.sort();
+  const [old, own] = ['old.md', 'own.md'].map((name) => join('commands', name));
+  const whole = ['SKILL.md', 'a.md'].map((name) => join('skills', 's', name));
+  expect(plan(false)).toEqual([old, own, ...whole]);
+  expect(plan(true)).toEqual([own, ...whole]);
+  applyFiles(here, { 'commands/old.md': null, 'commands/own.md': null });
+  expect(plan(true)).toEqual(whole);
+});
+
+it('leaves files alone that a rebase merged, and remembers what is here as an old copy', async () => {
+  const skill = 'shared/skills/s';
+  const here = join(w.home, '.claude', 'skills', 's');
+  w.upstream({ [`${skill}/a.md`]: '1\n', [`${skill}/b.md`]: '1\n', [`${skill}/gone.md`]: '1\n' });
+  w.rebase();
+  applyFiles(here, { 'a.md': '1\n', 'b.md': '1\n', 'gone.md': '1\n' });
+  const { recordSynced } = await import('./synced-record.ts');
+  const { planFiles } = await import('./synced-files.ts');
+  const { readSynced } = await import('./synced-state.ts');
+  const { skillsRoot } = await import('./skills-sync.ts');
+  recordSynced(null);
+  applyFiles(here, { 'a.md': 'mine\n', 'b.md': 'mine\n', 'gone.md': 'mine\n' });
+  w.upstream({
+    [`${skill}/a.md`]: 'both\n',
+    [`${skill}/gone.md`]: null,
+    [`${skill}/new.md`]: '1\n',
+  });
+  w.rebase();
+  const paths = ['a.md', 'gone.md', 'new.md'].map((name) => `${skill}/${name}`);
+  const merged = new Set(paths);
+  const verdicts = (more: { merged?: ReadonlySet<string> } = {}): Record<string, string> =>
+    Object.fromEntries(
+      planFiles(skillsRoot(), { ...readSynced(w.repo), ...more }).rows.map((r) => [
+        r.repoPath.slice(skill.length + 1),
+        r.verdict,
+      ]),
+    );
+  const left = { 'a.md': 'leave', 'gone.md': 'leave', 'new.md': 'keep' };
+  expect(verdicts()).toMatchObject({ 'a.md': 'replace' });
+  expect(verdicts({ merged })).toEqual({ ...left, 'b.md': 'copy' });
+  // The next push still knows it, without being told.
+  recordSynced(null, { synced: { ...readSynced(w.repo), merged } });
+  expect(verdicts()).toMatchObject(left);
+  // One that is the same, or private, needs no word.
+  applyFiles(here, { 'a.md': 'both\n', '.gitignore': 'gone.md\n' });
+  expect(verdicts({ merged })).toMatchObject({ 'a.md': 'same', 'gone.md': 'hold' });
+});
+
+it('sends a change to a skill next to what a rebase merged, although the other side rewrote it', async () => {
+  const skill = 'shared/skills/s';
+  const here = join(w.home, '.claude', 'skills', 's');
+  const names = ['SKILL.md', 'b.md', 'gone.md'];
+  w.upstream(Object.fromEntries(names.map((name) => [`${skill}/${name}`, '1\n'])));
+  w.rebase();
+  applyFiles(here, Object.fromEntries(names.map((name) => [name, '1\n'])));
+  const { recordSynced } = await import('./synced-record.ts');
+  const { planFiles } = await import('./synced-files.ts');
+  const { readSynced } = await import('./synced-state.ts');
+  const { skillsRoot } = await import('./skills-sync.ts');
+  recordSynced(null);
+  applyFiles(here, { 'b.md': 'mine\n' });
+  w.upstream({ [`${skill}/SKILL.md`]: 'theirs\n', [`${skill}/gone.md`]: null });
+  w.rebase();
+  const copies = (merged: string[]): string[] =>
+    planFiles(skillsRoot(), { ...readSynced(w.repo), merged: new Set(merged) }).copy;
+  expect(copies([])).toEqual([]);
+  expect(copies([`${skill}/SKILL.md`, `${skill}/gone.md`])).toEqual([join('s', 'b.md')]);
+});

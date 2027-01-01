@@ -70,14 +70,14 @@ describe.skipIf(!canPush)('another version of .planning files and CLAUDE.md', ()
     expect(isNaming(nomad(a, ['sync']))).toBe(false);
   });
 
-  it('is not named after a push that the remote refused', () => {
+  it('is not named by a push that the remote refused, but by the next one, which sends it', () => {
     edit(a, 'a\n');
     const allow = refusePushes();
     expect(isNaming(nomad(a, ['push'], 1))).toBe(false);
     allow();
-    // Its commit waits for the user, so this one sends nothing.
-    expect(isNaming(nomad(a, ['push']))).toBe(false);
     expect(inOrigin()).toEqual(['theirs', 'theirs']);
+    expect(nomad(a, ['push'])).toContain(named('replaced'));
+    expect(inOrigin()).toEqual(['a', 'a']);
   });
 
   it('is not named for own edits with the record of an older nomad, nor for private files', () => {

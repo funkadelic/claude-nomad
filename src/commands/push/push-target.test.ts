@@ -76,6 +76,13 @@ function useFork(): string {
 describe('assertPushTarget, with an older branch as upstream', () => {
   beforeEach(followOlder);
 
+  it('passes when the push would create the branch', async () => {
+    const fork = useFork();
+    config('push.default', 'current');
+    g(['update-ref', '-d', 'refs/heads/main'], fork);
+    expect(await refusal(true)).toBe('');
+  });
+
   it.each<[string, () => void]>([
     ['push.default current', () => config('push.default', 'current')],
     ['push.default matching', () => config('push.default', 'matching')],
@@ -387,5 +394,101 @@ describe('assertPushTarget, elsewhere', () => {
     config('remote.pushDefault', 'origin');
     config('push.default', 'current');
     expect(await refusal()).toBe('');
+  });
+});
+
+describe('lastArrived', () => {
+  const id = (ref: string): string => gitOut(['rev-parse', ref], w.repo);
+  const last = async (): Promise<string | undefined> => {
+    const { lastArrived } = await import('./push-target.ts');
+    const upstream = gitOut(['rev-parse', '--symbolic-full-name', '@{u}'], w.repo);
+    return lastArrived(w.repo, upstream, id('@{u}'));
+  };
+  const hasAll = async (): Promise<boolean> =>
+    (await import('./push-target.ts')).hasArrivedElsewhere(w.repo);
+
+  it('asks no remote when git can only push to the branch it pulls from', async () => {
+    commit(OWN);
+    rmSync(w.origin, { recursive: true });
+    expect(await last()).toBe(id('@{u}'));
+    expect(await hasAll()).toBe(false);
+    g(['branch', '-q', '--unset-upstream'], w.repo);
+    expect(await hasAll()).toBe(false);
+  });
+
+  it('is what a fork has, which can be all, a part, or nothing yet', async () => {
+    const fork = useFork();
+    config('push.default', 'current');
+    commit(OWN);
+    const first = id('HEAD');
+    expect([await last(), await hasAll()]).toEqual([id('@{u}'), false]);
+    g(['push', '-q'], w.repo);
+    expect([await last(), await hasAll()]).toEqual([undefined, true]);
+    commit(OWN, 'shared/skills/y.md');
+    expect([await last(), await hasAll()]).toEqual([first, false]);
+    g(['update-ref', '-d', 'refs/heads/main'], fork);
+    expect([await last(), await hasAll()]).toEqual([id('@{u}'), false]);
+    config('push.default', 'nothing');
+    expect(await hasAll()).toBe(false);
+  });
+
+  it('is what upstream has when a fork is behind that', async () => {
+    useFork();
+    config('push.default', 'current');
+    w.upstream({ 'shared/skills/theirs.md': 'theirs\n' });
+    w.rebase();
+    commit(OWN);
+    expect(await last()).toBe(id('@{u}'));
+  });
+
+  it('is unknown when a forced push would replace a commit there', async () => {
+    useFork();
+    config('remote.fork.push', '+refs/heads/main:refs/heads/main');
+    commit(OWN);
+    g(['push', '-q'], w.repo);
+    g(['reset', '-q', '--hard', 'HEAD~1'], w.repo);
+    commit(OWN, 'shared/skills/y.md');
+    expect([await last(), await hasAll()]).toEqual([undefined, false]);
+  });
+
+  it('is unknown when two places have different ones, or none gets this branch', async () => {
+    commit(OWN);
+    const [one, two] = ['one.git', 'two.git'].map((name) => join(tmp, name));
+    for (const dir of [one, two]) {
+      g(['clone', '-q', '--bare', w.origin, dir], tmp);
+      config('--add', 'remote.origin.pushurl', dir);
+    }
+    expect(await last()).toBe(id('@{u}'));
+    // Not the first one, as the answer must not depend on the order. Fetched, as a push to the address
+    // of a remote also moves its tracking branch in newer git versions.
+    g(['fetch', '-q', w.repo, 'main:main'], two);
+    expect([await last(), await hasAll()]).toEqual([undefined, false]);
+    config('--unset-all', 'remote.origin.pushurl');
+    config('remote.origin.push', 'refs/tags/*:refs/tags/*');
+    expect([await last(), await hasAll()]).toEqual([undefined, false]);
+  });
+
+  it('is unknown when the other place would refuse the commits', async () => {
+    const fork = useFork();
+    config('push.default', 'current');
+    const clone = join(tmp, 'clone');
+    g(['clone', '-q', fork, clone], tmp);
+    g(
+      [
+        '-c',
+        'user.name=x',
+        '-c',
+        'user.email=x@x.invalid',
+        'commit',
+        '-q',
+        '--allow-empty',
+        '-m',
+        'x',
+      ],
+      clone,
+    );
+    g(['push', '-q'], clone);
+    commit(OWN);
+    expect([await last(), await hasAll()]).toEqual([undefined, false]);
   });
 });

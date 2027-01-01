@@ -278,7 +278,9 @@ describe.skipIf(!hasBinary('git', '--version') || !hasBinary('gitleaks', 'versio
         const refused = run();
         expect(refused.status).not.toBe(0);
         expect(refused.stderr).not.toContain('another machine');
-        expect(run().stderr).toContain(`would replace 1 session file ${text}`);
+        const again = run();
+        expect(again.status).not.toBe(0);
+        expect(again.stderr).not.toContain('another machine');
         g(['remote', 'set-url', '--push', 'origin', origin], a.repo);
         appendFileSync(join(local, 'one.jsonl'), '{"by":"a2"}\n');
         const sent = run();

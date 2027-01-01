@@ -184,17 +184,16 @@ describe.skipIf(!canPush)('two machines that push without pulling first', () => 
     },
   );
 
-  it('a push that finds its commit waiting after a refusal does not say it replaced anything', () => {
+  it('a push says what it replaced only once it goes out after a refusal', () => {
     change(b, { 'edit.md': 'b\n' });
     nomad(b, ['push']);
     change(a, { 'edit.md': 'a\n' });
     const allow = refusePushes();
     expect(nomad(a, ['push'], 1)).not.toContain('replaced');
     allow();
-    const said = nomad(a, ['push']);
-    expect(said).toContain('commits an earlier push did not send');
-    expect(said).not.toContain('replaced');
     expect(inOrigin('edit.md')).toEqual(both('b\n'));
+    expect(nomad(a, ['push'])).toContain('replaced 2 files that another machine may have changed');
+    expect(inOrigin('edit.md')).toEqual(both('a\n'));
   });
 
   describe('the record', () => {
@@ -216,13 +215,9 @@ describe.skipIf(!canPush)('two machines that push without pulling first', () => 
       nomad(a, ['push'], 1);
       expectUnmoved();
       allow();
-      // Nothing new to commit, and the commit above is still not sent.
-      const said = nomad(a, ['push']);
-      expect(said).toContain('commits an earlier push did not send');
-      expect(said).not.toContain('replaced');
+      nomad(a, ['push', '--dry-run']);
       expectUnmoved();
-      g(['push', '-q'], a.repo);
-      nomad(a, ['push']);
+      expect(nomad(a, ['push'])).not.toContain('replaced');
       expect(readFileSync(recordOf(a), 'utf8')).not.toBe(before);
     });
 

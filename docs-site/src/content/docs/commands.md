@@ -84,7 +84,8 @@ stops before it changes anything in `~/.claude`.
 
 A project's `.claude` and project memory files work differently: pull takes the synced version. A
 file you changed here is replaced, and in `.claude`, a file the sync repo does not have is removed,
-even if you only just added it. Pull saves what was there in
+even if you only just added it. If an earlier push did not go out, the version of that push counts as
+the synced one, and pull says so first. Pull saves what was there in
 `~/.cache/claude-nomad/backup/<timestamp>/` first. To keep your changes, push before you pull. A
 session or memory file that the last commit of the sync repo on this machine does not have, such as
 a private one, stays as you edited it, except a `.gitignore`. With `--dry-run`, pull names these
@@ -669,11 +670,32 @@ nomad first ran here is not on the list, so it is sent like any other file.
 
 ### When a push stops or is refused
 
-- **GitHub refuses it:** change or undo the files on this machine and run `nomad push` again. It
-  sends what you have now.
-- **Nothing new to commit, but commits are waiting:** review them with `git log "@{u}.."` in the
-  sync repo, send them with `git push`, then run `nomad push` once more so nomad records what was
-  sent. Nomad scans these commits for secrets first, and stops if it
+- **GitHub refuses it, or the connection drops:** fix what Git says, then run `nomad push` or `nomad
+  sync` again. The commit that did not go out waits in the sync repo, and the next push sends it,
+  also when nothing else changed. A sync then [pushes first](#sync). The push first takes the commit
+  back and checks its files again, so it sends what you have now, leaves out what a `.gitignore`
+  hides by then, and names what it replaces. Where you changed nothing since, it keeps what Git
+  merged with the changes of your other machines. In `.planning/` and for a root `CLAUDE.md`, the
+  version here counts, as always. A file that was never sent and that you delete in between is left
+  out, after a copy in the backup folder. That needs its project folder or session folder to be
+  there, so a disk that is not connected deletes nothing. If a whole `.planning/` is missing, its
+  new files are still sent.
+- **Another machine sent the same file while a push waits here:** Git can stop with a conflict, and
+  the waiting commit does not go out until you resolve it. In the sync repo, edit the files that
+  `git status` names, then run `git add` on them and `git rebase --continue`. If one of them is a
+  `.planning/` file or a root `CLAUDE.md`, make the same change in your project, as push sends the
+  version there. Then run `nomad sync`, which sends your result, names the files it took from the
+  sync repo, and brings them into your own folders.
+- **You took a project or folder out of `path-map.json` while its files wait to be sent:** push leaves
+  them out and names them. It saves a copy in the backup folder and puts the last sent version back in
+  the sync repo. A folder you took out of `sharedDirs` is different, as the file in the sync repo is the
+  one you use: nomad leaves it alone and still sends what the waiting commit has. If you changed a file
+  there since, push stops, as for any file that has no place in `path-map.json`.
+- **Commits you made by hand in the sync repo are waiting:** nomad sends them along with its next
+  commit, but not by themselves. If there is nothing else to send, review them with
+  `git log "@{u}.."` in the sync repo, send them with `git push`, then run `nomad push` once more so
+  nomad records what was sent. While one waits, the same goes for a commit of nomad that a refused
+  push left. Nomad scans these commits for secrets first, and stops if it
   [finds one](/claude-nomad/recovery/#recovery-flow-a-secret-in-a-commit-that-was-not-sent).
 - **Git does not keep track of the remote branch:** push, pull, sync and diff stop before they
   change any of your files. Run the commands in the message, then try again. The
@@ -683,11 +705,13 @@ nomad first ran here is not on the list, so it is sent like any other file.
   may not get what you push. Run the commands in the message, then try again.
 - **Git pushes to another branch or address than your sync repo pulls from:** push and sync stop if
   that place has files that no nomad push from this machine sent, as they could delete or undo them.
-  A fork that only this machine's nomad pushes to works. nomad knows its own pushes by their commit
-  message, so files count as from elsewhere if you committed them by hand, or if this machine had
-  another host name then. For a changed name, set
-  `NOMAD_HOST` back. Otherwise run the commands in the message. After those for another branch, this
-  machine no longer gets what your other machines send to the old one.
+  Pushing to a fork that only this machine's nomad pushes to works if it is a remote of its own, set
+  with `branch.<name>.pushRemote` or `remote.pushDefault`. With `pushurl`, Git refuses the second push.
+  Do not use `nomad sync` with a fork: it can put older sessions and memory notes from the branch you
+  pull from back, in the fork and here. nomad knows its own pushes by their commit message, so files
+  count as from elsewhere if you committed them by hand, or if this machine had another host name
+  then. For a changed name, set `NOMAD_HOST` back. Otherwise run the commands in the message. After
+  those for another branch, this machine no longer gets what your other machines send to the old one.
 - **Git does not say where it pushes:** if your sync repo has files from elsewhere that are not in the
   branch it pulls from, push asks Git first. When the remote does not answer, or your `push.default`
   setting makes Git refuse, push stops and sends nothing. Run the command in the message to see why.
@@ -706,7 +730,8 @@ nomad first ran here is not on the list, so it is sent like any other file.
 
 `nomad sync [--dry-run] [--verbose|--all|-v]`
 
-The everyday command: pull, then push, under one lock.
+The everyday command: pull, then push, under one lock. While a push of nomad waits to be sent, that
+one goes first; see below.
 
 The pull half keeps your local-only sessions, your edits in your own skills, and the `.planning/`
 files and root `CLAUDE.md` files you edited. The push half then sends them. **It replaces unpushed
@@ -719,8 +744,8 @@ run `nomad push` first.
   sync stops the same way. It also does if Git pushes to another branch or address that has files from
   elsewhere. See
   [When a push stops or is refused](#when-a-push-stops-or-is-refused).
-- If the pull half fails, nothing is pushed. For a stuck repo, run `nomad pull --force-remote`, then
-  sync again.
+- If the pull half fails, nothing is pushed after it. For a stuck repo, run `nomad pull
+  --force-remote`, then sync again.
 - If the pull half kept a folder with private files where the sync repo has a link or a file, sync
   names it. If the push half would replace that link or file with other files of the folder, or
   nomad cannot tell, sync stops there, pushes nothing and exits 1. The rest of the pull is done. Move
@@ -734,7 +759,14 @@ run `nomad push` first.
 - If the pull half left `settings.json` alone (see [`pull`](#pull)), the summary says
   `settings.json not written` and sync exits 6.
 - If the secret scan finds something, you get the same menu as with `nomad push`.
-- If earlier commits never reached the remote, the summary says `sync repo has unpushed commits`.
+- While a commit waits that an earlier push could not send, sync pushes first, and then pulls and
+  pushes as usual. Otherwise the pull half would put the text of that commit back over what you
+  changed since. If the first push stops, for example at a secret, a conflict or another refusal,
+  sync stops too, and your own folders stay as they are. It also stops where that push would replace
+  a file or link of the sync repo with a folder that has private files here. `--dry-run` then
+  previews only the first push. If a commit you made by hand is waiting and there is nothing else to
+  send, the summary says `sync repo has unpushed commits`. See [When a push stops or is
+  refused](#when-a-push-stops-or-is-refused).
 
 When nothing changed, sync prints `already in sync`. Otherwise it prints a short summary.
 
@@ -751,7 +783,8 @@ Use `nomad pull` and `nomad push` directly for flags that `sync` does not have, 
 `nomad drop-session <id>`
 
 Take a session, and its subagent folder, out of the pending push. Your local copy under
-`~/.claude/projects/` stays. Safe to run again. See
+`~/.claude/projects/` stays, so the next push sends the session again unless you delete that copy. Also
+works for a session in a commit that nomad could not send. Safe to run again. See
 [Recovery flows](/claude-nomad/recovery/#nomad-drop-session).
 
 ## `adopt`

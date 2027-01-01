@@ -38,6 +38,7 @@ const state = (replaced: string[], left: number, more: Partial<SyncedState> = {}
   emptied: [],
   lostSessions: 0,
   sent: new Set(),
+  spare: new Set(),
   keptIgnores: new Map(),
   keptFolders: new Map(),
   keptEdits: new Map(),
@@ -247,4 +248,11 @@ describe('nameList', () => {
   it('escapes a name that could forge output', () => {
     expect(nameList(['a\nb'])).toBe(String.raw`a\u000ab`);
   });
+});
+
+it('suggests no pull for newer files when one follows anyway', () => {
+  reportPush(state([], 2));
+  expect(lines).toEqual([expect.stringContaining("kept another machine's changes to 2 files")]);
+  reportPush(state([], 2, { isBeforePull: true }));
+  expect(lines).toHaveLength(1);
 });

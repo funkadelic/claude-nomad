@@ -109,7 +109,8 @@ export function reportPush(state: SyncedState, dryRun = false): void {
   reportEmptied(state, dryRun);
   reportNotSent(state, dryRun);
   reportSkills(state, dryRun);
-  if (state.left > 0) {
+  // In a sync, the pull that follows gets them.
+  if (state.left > 0 && state.isBeforePull !== true) {
     // A pull replaces edits that were not sent yet, so a dry run must not suggest it first.
     const next = dryRun ? 'push first, then run `nomad pull`' : 'run `nomad pull`';
     log(

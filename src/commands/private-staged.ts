@@ -19,15 +19,21 @@ import { fileCount, nameList } from '../sync/synced-report.ts';
 import { relOf, type SyncedRoot } from '../sync/synced-roots.ts';
 import { orStop } from './held-files.ts';
 import { bytes, listBytes } from './repo-names.ts';
-import { copiedRoots, rulesHere, trackedFiles } from './local-copies.ts';
+import { copiedRoots, rulesHere, trackedFiles, treeOf } from './local-copies.ts';
 import { notingStaged, saveByHand, unusedStamp } from './save-staged.ts';
 
-/** The staged files that no commit has, `git add -N` ones too: git's bytes for each, by repo path. */
-function stagedNew(repo: string): Map<string, string[]> {
+/**
+ * The staged files that no commit has, `git add -N` ones too: git's bytes for each, by repo path.
+ *
+ * @param base - Go by this commit instead of the last one.
+ */
+function stagedNew(repo: string, base?: string): Map<string, string[]> {
   const found = Map.groupBy(new Set(listBytes(repo, ['ls-files', '-z', '--', 'shared'])), (name) =>
     bytes(name).toString(),
   );
-  if (found.size > 0) for (const path of trackedFiles(repo)) found.delete(path);
+  if (found.size === 0) return found;
+  const tracked = base === undefined ? trackedFiles(repo) : treeOf(repo, base).keys();
+  for (const path of tracked) found.delete(path);
   return found;
 }
 
@@ -82,10 +88,10 @@ export const rulesOnceCopied =
   };
 
 /** The staged files that no commit has and that `rulesAt` hides. One that hides itself counts too. */
-function privateStaged(repo: string, rulesAt: RulesAt): Map<string, string[]> {
+function privateStaged(repo: string, rulesAt: RulesAt, base?: string): Map<string, string[]> {
   if (!existsSync(join(repo, '.git'))) return new Map();
   return orStop(repo, () => {
-    const staged = stagedNew(repo);
+    const staged = stagedNew(repo, base);
     if (staged.size === 0) return staged;
     const copied = copiedRoots(repo);
     const rules = rulesFrom(repo, [...staged.keys()], (path) =>
@@ -96,7 +102,7 @@ function privateStaged(repo: string, rulesAt: RulesAt): Map<string, string[]> {
 }
 
 /** Whether a file or link is at a repo path, and no link in a folder above it. */
-function isOnDisk(repo: string, path: string): boolean {
+export function isOnDisk(repo: string, path: string): boolean {
   const abs = join(repo, path);
   const isClear = obstruction(join(repo, 'shared'), abs) === undefined;
   return isClear && lstatSync(abs, { throwIfNoEntry: false }) !== undefined;
@@ -146,16 +152,17 @@ function dropCopies(repo: string, paths: string[], ts: string, dryRun: boolean):
  * @param opts.dryRun - Only name them.
  * @param opts.known - Paths that this dry run found already.
  * @param opts.isQuiet - Name nothing.
+ * @param opts.base - See {@link stagedNew}.
  * @returns Their repo paths.
  */
 function dropHidden(
   repo: string,
   ts: string,
   rulesAt: RulesAt,
-  opts: { dryRun?: boolean; known?: ReadonlySet<string>; isQuiet?: boolean } = {},
+  opts: { dryRun?: boolean; known?: ReadonlySet<string>; isQuiet?: boolean; base?: string } = {},
 ): ReadonlySet<string> {
-  const { dryRun = false, known, isQuiet = false } = opts;
-  const found = privateStaged(repo, rulesAt);
+  const { dryRun = false, known, isQuiet = false, base } = opts;
+  const found = privateStaged(repo, rulesAt, base);
   const paths = [...found.keys()].filter((path) => known?.has(path) !== true);
   if (paths.length === 0 || isQuiet) return new Set(paths);
   const stamp = unusedStamp(ts);
@@ -233,6 +240,7 @@ export const dropPrivateFirst = (
  * `dropHidden` again, once push has copied, by the rules of the next commit: another machine can have
  * changed one that is here too.
  *
+ * @param opts.base - Commit the real push would go back to first, see `takeBackUnsent`.
  * @param known - What `dropPrivateFirst` returned.
  * @param would - What a dry run would have copied.
  * @returns The files of both.
@@ -240,10 +248,10 @@ export const dropPrivateFirst = (
 export function dropPrivateLast(
   repo: string,
   ts: string,
-  { dryRun = false }: PushOpts,
+  { dryRun = false, base }: PushOpts & { base?: string },
   known: ReadonlySet<string>,
   would: WouldCopy,
 ): ReadonlySet<string> {
   const rulesAt = dryRun ? rulesOnceCopied(would) : rulesInRepo;
-  return new Set([...known, ...dropHidden(repo, ts, rulesAt, { dryRun, known })]);
+  return new Set([...known, ...dropHidden(repo, ts, rulesAt, { dryRun, known, base })]);
 }
