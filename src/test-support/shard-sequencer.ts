@@ -4,11 +4,11 @@ import { BaseSequencer, type TestSpecification } from 'vitest/node';
 
 /** Estimated minutes per file on the Windows CI runners; only the slow ones. */
 export const MINUTES: Record<string, number> = {
-  'src/sync/synced-keep.test.ts': 20,
   'src/sync/synced-unfinished.test.ts': 12.4,
   'src/sync/remap.theirs.test.ts': 12.1,
   'src/sync/extras/untouched.test.ts': 9.2,
   'src/commands/local-copies.test.ts': 7.8,
+  'src/sync/synced-keep.test.ts': 7.5,
   'src/commands/pull/recovery.edits.test.ts': 6,
   'src/integration/push-stops-at-replaced-folder.test.ts': 5.4,
   'src/sync/synced-lost.test.ts': 5.3,
@@ -21,6 +21,7 @@ export const MINUTES: Record<string, number> = {
   'src/integration/push-allow-entries.test.ts': 3.3,
   'src/integration/push-keeps-other-files.test.ts': 3.1,
   'src/sync/synced-commits.test.ts': 3.1,
+  'src/sync/synced-keep.deleted.test.ts': 3,
   'src/integration/push-before-pull.test.ts': 3,
   'src/sync/extras/take.test.ts': 3,
   'src/integration/keeps-edited-private-memory.test.ts': 2.7,
@@ -35,6 +36,7 @@ export const MINUTES: Record<string, number> = {
   'src/sync/extras/linked.test.ts': 2.3,
   'src/integration/push-keeps-new-private-files.test.ts': 2.2,
   'src/integration/push-names-replaced-extras.test.ts': 2.2,
+  'src/sync/synced-keep.preview.test.ts': 2.2,
   'src/sync/synced-unsent.test.ts': 2.2,
   'src/integration/push-drop-session.test.ts': 2.1,
   'src/integration/push-scans-unsent-commits.test.ts': 2.1,

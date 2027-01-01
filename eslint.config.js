@@ -123,7 +123,7 @@ export default tseslint.config(
     },
   },
   {
-    files: ['**/*.test.ts'],
+    files: ['**/*.test.ts', 'src/test-support/**/*.ts'],
     // These sonarjs rules stay ON for production src; they are low-value or
     // deliberately-ignored noise in test files (intentional helper duplication,
     // fixture unions, `void` on floating promises, comparator-less sorts whose
