@@ -156,6 +156,22 @@ describe.skipIf(!canPush)('a sync while a commit of an earlier push waits', () =
     expect(history().includes('never sent')).toBe(false);
   });
 
+  itOffWindows('does not name an undone .planning file that another machine changed', () => {
+    const text = (mine: string, theirs: string): string =>
+      `a${mine}\n${'line\n'.repeat(9)}z${theirs}`;
+    put(a, text('', ''), 'x', ['planning']);
+    nomad(a, ['push']);
+    nomad(b, ['pull']);
+    put(a, text(' mine', ''), 'x', ['planning']);
+    refused(a);
+    put(a, text('', ''), 'x', ['planning']);
+    put(b, text('', ' theirs'), 'x', ['planning']);
+    nomad(b, ['push']);
+    expect(nomad(a, ['push', '--dry-run'])).not.toContain('what is left of its changes');
+    nomad(a, ['sync']);
+    expect(there()[ALL.indexOf('planning')]).toBe(`${text('', ' theirs')}\n`);
+  });
+
   it('changes nothing here while the remote keeps refusing', () => {
     put(b, 'theirs', 'theirs');
     nomad(b, ['push']);

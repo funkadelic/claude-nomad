@@ -268,7 +268,9 @@ describe.skipIf(!canPush)('a commit that an earlier push could not send', () => 
         ]);
         expect(`${sent()}\n`).toBe(text(' mine', ' theirs'));
       };
-      expect(nomad(a, [cmd])).not.toContain("this machine's copy replaced");
+      const said = nomad(a, [cmd]);
+      expect(said).not.toContain("this machine's copy replaced");
+      expect(said).not.toContain('cleared file versions');
       check();
       // An old copy here does not undo it later either.
       nomad(a, ['push']);
