@@ -670,21 +670,22 @@ nomad first ran here is not on the list, so it is sent like any other file.
 
 ### When a push stops or is refused
 
-- **GitHub refuses it, or the connection drops:** fix what Git says, then run `nomad push` or
-  `nomad sync` again. The commit that did not go out waits in the sync repo, and the next push sends
-  it, also when nothing else changed. A sync then [pushes first](#sync). The push first takes the commit back and checks its files again, so it
-  sends what you have now, leaves out what a `.gitignore` hides by then, and names what it replaces.
-  Where you changed nothing since, it keeps what Git merged with the changes of your other machines. In
-  `.planning/` and for a root `CLAUDE.md`, the version here counts, as always. A
-  file that was never sent and that you delete in between is left out, after a copy in the backup folder.
-  That needs its project folder or session folder to be there, so a disk that is not connected deletes
-  nothing. If a whole `.planning/` is missing, its new files are still sent.
-- **Another machine sent the same file while a push waits here:** Git can stop with a conflict, and the
-  waiting commit does not go out until you resolve it. In the sync repo, edit the files that
-  `git status` names, then run `git add` on them and `git rebase --continue`. A `.planning/` file or a
-  root `CLAUDE.md` you must change in your project too, as push sends the version there. Then run
-  `nomad sync`, which sends your result, names the files it took from the sync repo, and brings them
-  into your own folders.
+- **GitHub refuses it, or the connection drops:** fix what Git says, then run `nomad push` or `nomad
+  sync` again. The commit that did not go out waits in the sync repo, and the next push sends it,
+  also when nothing else changed. A sync then [pushes first](#sync). The push first takes the commit
+  back and checks its files again, so it sends what you have now, leaves out what a `.gitignore`
+  hides by then, and names what it replaces. Where you changed nothing since, it keeps what Git
+  merged with the changes of your other machines. In `.planning/` and for a root `CLAUDE.md`, the
+  version here counts, as always. A file that was never sent and that you delete in between is left
+  out, after a copy in the backup folder. That needs its project folder or session folder to be
+  there, so a disk that is not connected deletes nothing. If a whole `.planning/` is missing, its
+  new files are still sent.
+- **Another machine sent the same file while a push waits here:** Git can stop with a conflict, and
+  the waiting commit does not go out until you resolve it. In the sync repo, edit the files that
+  `git status` names, then run `git add` on them and `git rebase --continue`. If one of them is a
+  `.planning/` file or a root `CLAUDE.md`, make the same change in your project, as push sends the
+  version there. Then run `nomad sync`, which sends your result, names the files it took from the
+  sync repo, and brings them into your own folders.
 - **You took a project or folder out of `path-map.json` while its files wait to be sent:** push leaves
   them out and names them. It saves a copy in the backup folder and puts the last sent version back in
   the sync repo. A folder you took out of `sharedDirs` is different, as the file in the sync repo is the
@@ -729,8 +730,8 @@ nomad first ran here is not on the list, so it is sent like any other file.
 
 `nomad sync [--dry-run] [--verbose|--all|-v]`
 
-The everyday command: pull, then push, under one lock. While a push of nomad waits to be sent, that one
-goes first; see below.
+The everyday command: pull, then push, under one lock. While a push of nomad waits to be sent, that
+one goes first; see below.
 
 The pull half keeps your local-only sessions, your edits in your own skills, and the `.planning/`
 files and root `CLAUDE.md` files you edited. The push half then sends them. **It replaces unpushed
@@ -743,8 +744,8 @@ run `nomad push` first.
   sync stops the same way. It also does if Git pushes to another branch or address that has files from
   elsewhere. See
   [When a push stops or is refused](#when-a-push-stops-or-is-refused).
-- If the pull half fails, nothing is pushed after it. For a stuck repo, run `nomad pull --force-remote`, then
-  sync again.
+- If the pull half fails, nothing is pushed after it. For a stuck repo, run `nomad pull
+  --force-remote`, then sync again.
 - If the pull half kept a folder with private files where the sync repo has a link or a file, sync
   names it. If the push half would replace that link or file with other files of the folder, or
   nomad cannot tell, sync stops there, pushes nothing and exits 1. The rest of the pull is done. Move
@@ -760,12 +761,12 @@ run `nomad push` first.
 - If the secret scan finds something, you get the same menu as with `nomad push`.
 - While a commit waits that an earlier push could not send, sync pushes first, and then pulls and
   pushes as usual. Otherwise the pull half would put the text of that commit back over what you
-  changed since. If the first push stops, for example at a secret, a conflict or another refusal, sync
-  stops too, and your own folders stay as they are. It also stops where that push would replace a file
-  or link of the sync repo with a folder that has private files here. `--dry-run` then previews only
-  the first push. If a commit you made by hand is
-  waiting and there is nothing else to send, the summary says `sync repo has unpushed commits`. See
-  [When a push stops or is refused](#when-a-push-stops-or-is-refused).
+  changed since. If the first push stops, for example at a secret, a conflict or another refusal,
+  sync stops too, and your own folders stay as they are. It also stops where that push would replace
+  a file or link of the sync repo with a folder that has private files here. `--dry-run` then
+  previews only the first push. If a commit you made by hand is waiting and there is nothing else to
+  send, the summary says `sync repo has unpushed commits`. See [When a push stops or is
+  refused](#when-a-push-stops-or-is-refused).
 
 When nothing changed, sync prints `already in sync`. Otherwise it prints a short summary.
 
