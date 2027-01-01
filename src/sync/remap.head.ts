@@ -67,10 +67,10 @@ function listSessions(repo: string, args: string[], ref = 'HEAD'): string[] | un
   }
 }
 
-/** Whether git answers that no ref has a commit. */
+/** Whether git answers that no ref has a commit, other than nomad's own notes. */
 function hasNoCommits(repo: string): boolean {
   try {
-    return gitCaptureRaw(['rev-list', '-n', '1', '--all'], repo) === '';
+    return gitCaptureRaw(['rev-list', '-n', '1', '--exclude=refs/nomad/*', '--all'], repo) === '';
   } catch {
     return false;
   }
