@@ -56,7 +56,10 @@ export function dropDeleted(
   const isWaiting = gitProbe(['rev-parse', '--verify', '-q', waited], repo) !== null;
   if (from === undefined || !isWaiting) return [];
   const diff = ['diff', '--name-only', '--no-renames', '--diff-filter=A', '-z', from, waited];
-  const added = orStop(repo, () => gitCaptureRaw([...diff, '--', 'shared'], repo)).split('\0');
+  const added = orStop(repo, () => gitCaptureRaw([...diff, '--', 'shared'], repo))
+    .split('\0')
+    .filter(Boolean);
+  if (added.length === 0) return [];
   const { roots, sessions } = copiedRoots(repo);
   const extras = roots.filter((root) => /^shared\/extras\/[^/]+\/(?!\.claude$)/.test(root.repo));
   const places = [...extras, ...(synced.lostSessions > 0 ? [] : sessions)];
