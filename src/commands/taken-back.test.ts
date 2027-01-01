@@ -201,6 +201,21 @@ describe('the files that a rebase merged into a commit that waits', () => {
     expect(head('refs/nomad/here')).toBe(last);
   });
 
+  it('have a note until the commit went out, also one sent by hand after a rebase by hand', async () => {
+    const { noteHere } = await import('./taken-back.ts');
+    commit({ [edit]: 'mine\n' });
+    noteHere(w.repo);
+    const note = head('refs/nomad/here^');
+    await pulled();
+    expect(head('refs/nomad/here^')).toBe(note);
+    w.upstream({ [memory]: '2\n' });
+    w.rebase();
+    g(['push', '-q'], w.repo);
+    applyFiles(local[MEMORY], { 'm.md': '2\n' });
+    await pulled();
+    expect(refs()).toBe('');
+  });
+
   it('are noted by a pull for the commit of an older nomad too', async () => {
     const before = rebased();
     await pulled(before);
