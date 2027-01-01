@@ -376,6 +376,13 @@ describe.skipIf(!canPush)('a commit that an earlier push could not send', () => 
     expect(nomad(a, ['push'])).not.toContain(UNSURE);
   });
 
+  itOffWindows('keeps what git merged in a pull that only looks, without a word', () => {
+    merging();
+    nomad(a, ['pull', '--dry-run']);
+    expect(nomad(a, ['push'])).not.toContain(UNSURE);
+    expect(inOrigin('edit.md')).toEqual(both(text(' mine', ' theirs')));
+  });
+
   itOffWindows('names a change that was taken out of it by hand, and how to send it', () => {
     change(a, { 'edit.md': 'mine\n', 'same.md': 'mine\n' });
     refused();
