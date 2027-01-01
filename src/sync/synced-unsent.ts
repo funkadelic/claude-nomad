@@ -86,11 +86,10 @@ export function findUnsent(root: SyncedRoot, state: SyncedState): Unsent | undef
 /** Whether `rel` is a file of a Git repo inside the folder, which no push can send. */
 const isInRepo = (rel: string): boolean => rel.toLowerCase().split(sep).includes('.git');
 
-/** The files of a skill that goes, one the user edited first: only one of them is named. */
+/** The files of a skill that goes, edited ones before new ones: only the first is named. */
 function editedFirst(rows: SyncedRow[], rels: string[]): string[] {
   const known = new Set(rows.filter((r) => r.mine !== undefined).map((r) => r.rel));
-  const rank = (rel: string): number => (isInRepo(rel) ? 2 : Number(!known.has(rel)));
-  return [...rels].sort((a, b) => rank(a) - rank(b));
+  return [...rels].sort((a, b) => Number(known.has(b)) - Number(known.has(a)));
 }
 
 /**

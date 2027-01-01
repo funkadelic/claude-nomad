@@ -538,13 +538,13 @@ describe('a pull with unsent changes in skills', () => {
   it.each([[false], [true]])(
     'names the edit of a deleted skill that goes as it has a Git repo, after a dry run: %s',
     async (isPreviewed) => {
-      mine({ 'y/.GIT/HEAD': 'mine\n', 'y/SKILL.md': 'mine\n', 'y/a-new.md': 'mine\n' });
+      mine({ 'y/.GIT/HEAD': 'mine\n', 'y/0.md': 'mine\n', 'y/a.md': 'mine\n' });
       theirs({ y: null });
       if (isPreviewed) await pull({ dryRun: true });
       await pull();
       expect([kept(), isThere(join(skills, 'y'))]).toEqual([{}, false]);
       const line = said.find((text) => text.includes('the sync repo does not have'));
-      expect(line).toContain(`never sent: ${join(skills, 'y', 'SKILL.md')}. Copies`);
+      expect(line).toContain(`never sent: ${join(skills, 'y', 'a.md')}. Copies`);
     },
   );
 
@@ -776,6 +776,17 @@ describe('a pull whose sync repo cannot answer', () => {
     await pull();
     expect([kept(), here('x/a.md')]).toEqual([{}, '1\n']);
     expect(lost()).toEqual([expect.stringContaining(join(skills, 'x', 'a.md'))]);
+  });
+
+  it('calls no file edited when it could not tell which ones a filter changes', async () => {
+    const failing = failAt('check-attr');
+    await pull();
+    failing.on = false;
+    for (const isKept of [false, true]) {
+      mine({ 'x/a.md': 'mine\n' });
+      await pull();
+      expect(kept()).toEqual(isKept ? { here: ['x/a.md'] } : {});
+    }
   });
 
   it('stops before it changes anything when it cannot tell what to keep', async () => {
