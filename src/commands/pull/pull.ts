@@ -26,7 +26,7 @@ import { heldPlanning, readList } from '../held-files.ts';
 import { releaseOwn } from '../held-own.ts';
 import { dropOldTemps } from '../old-temps.ts';
 import { dropPrivateStaged } from '../private-staged.ts';
-import { forgetHere, putBackTaken } from '../taken-back.ts';
+import { followRebase, putBackTaken, renewHere } from '../taken-back.ts';
 import { warnBeforePull } from '../unsent-commits.ts';
 import { checkAtStart, finishPull, rebaseHolding } from '../held-rebase.ts';
 import { isSystemError } from '../push/copy-step.ts';
@@ -447,6 +447,7 @@ function runPullWithBackupTs(
     });
   };
   const prePostHeads = capturePrePostHeads(repo, () => notingPull(repo, dryRun, rebase));
+  followRebase(repo, prePostHeads?.pre);
   dropLeftCopies(repo, [...left, ...heldPlanning(repo, dryRun)], ts);
   dropOldTemps(repo, ts, { dryRun });
   dropPrivateStaged(repo, ts, dryRun);
@@ -527,7 +528,7 @@ function runPullWithBackupTs(
       synced,
     );
   finishPull(repo, held, ts);
-  forgetHere(repo);
+  renewHere(repo, synced, prePostHeads?.pre);
   // An unborn/uncapturable pre-rebase HEAD (fresh clone) is treated as
   // "changes present" so a first-ever pull is never collapsed to a no-op;
   // otherwise the signal is the rebase's own HEAD delta, not the sections

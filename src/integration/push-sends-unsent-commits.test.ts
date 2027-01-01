@@ -316,6 +316,79 @@ describe.skipIf(!canPush)('a commit that an earlier push could not send', () => 
     expect(notes()).toBe('');
   });
 
+  /** A file of which each machine changes its own line. */
+  const text = (mine = '', theirs = ''): string => `a${mine}\n${'line\n'.repeat(9)}z${theirs}\n`;
+  const UNSURE = 'as the sync repo has them, as the commit of an earlier push was changed there: ';
+  const inMemory = (): string => gitOut(['show', 'main:shared/projects/p/memory/m.md'], origin);
+  /** `a` waits with its line, and `b` has sent the other one. */
+  const merging = (): void => {
+    change(a, { 'edit.md': text() });
+    nomad(a, ['push']);
+    nomad(b, ['pull']);
+    change(a, { 'edit.md': text(' mine') });
+    refused();
+    change(b, { 'edit.md': text('', ' theirs') });
+    nomad(b, ['push']);
+  };
+
+  it.each(fewerOnWindows(['push', 'reset --soft', 'reset --hard'], 1))(
+    'is not needed for the same change again once it was undone by %s',
+    (undo) => {
+      sessions({ 'memory/m.md': '1\n' });
+      nomad(a, ['push']);
+      const edit = (body: string): void => {
+        change(a, { 'edit.md': body, 'new.md': body === '1\n' ? null : body });
+        sessions({ 'memory/m.md': body });
+      };
+      edit('mine\n');
+      refused();
+      if (undo === 'push') {
+        edit('1\n');
+        expect(nomad(a, ['push'])).toContain('nothing to commit');
+        edit('mine\n');
+      } else g([...undo.split(' '), '-q', 'origin/main'], a.repo);
+      nomad(a, ['push']);
+      expect([inOrigin('edit.md'), inOrigin('new.md')]).toEqual([both('mine\n'), both('mine\n')]);
+      expect(inMemory()).toBe('mine');
+      expect(nomad(a, ['sync'])).toContain('already in sync');
+      expect([read(a, 'edit.md'), read(a, 'new.md')]).toEqual([both('mine\n'), both('mine\n')]);
+    },
+  );
+
+  it('goes out with what was taken out here after a pull', () => {
+    merging();
+    nomad(a, ['pull']);
+    expect(read(a, 'edit.md')[1]).toBe(text(' mine', ' theirs'));
+    change(a, { 'edit.md': text(' mine') });
+    nomad(a, ['push']);
+    expect(inOrigin('edit.md')[1]).toBe(text(' mine'));
+    nomad(a, ['sync']);
+    expect(read(a, 'edit.md')[1]).toBe(text(' mine'));
+  });
+
+  itOffWindows('keeps what git merged in a rebase by hand, and names it', () => {
+    merging();
+    g(['pull', '-q', '--rebase'], a.repo);
+    for (const args of [['push', '--dry-run'], ['push']]) {
+      expect(nomad(a, args)).toContain(`${UNSURE}${PLACES[1]}, ${PLACES[0]}`);
+    }
+    expect(inOrigin('edit.md')).toEqual(both(text(' mine', ' theirs')));
+    expect(nomad(a, ['push'])).not.toContain(UNSURE);
+  });
+
+  itOffWindows('names a change that was taken out of it by hand, and how to send it', () => {
+    change(a, { 'edit.md': 'mine\n', 'same.md': 'mine\n' });
+    refused();
+    g(['restore', '--source=@{u}', '--staged', '--worktree', '--', PLACES[1]], a.repo);
+    g(['commit', '-q', '--amend', '--no-edit'], a.repo);
+    expect(nomad(a, ['push'])).toContain(`${UNSURE}${PLACES[1]}`);
+    expect(inOrigin('edit.md')).toEqual(['1\n', 'mine\n']);
+    nomad(a, ['pull']);
+    change(a, { 'edit.md': 'mine\n' });
+    nomad(a, ['push']);
+    expect(inOrigin('edit.md')).toEqual(both('mine\n'));
+  });
+
   itOffWindows('takes what was changed here since over a merged version', () => {
     change(a, { 'edit.md': '1\n2\n3\n4\n5\n6\n7\n8\n' });
     nomad(a, ['push']);

@@ -1,4 +1,12 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -104,20 +112,125 @@ describe('the files that a rebase merged into a commit that waits', () => {
     expect(await names()).toEqual([memory, gone, fresh].sort());
   });
 
+  /** What a pull does once the synced files are here. */
+  const pulled = async (before: string | null = head(), isFailed = false): Promise<void> => {
+    const { renewHere } = await import('./taken-back.ts');
+    const { readSynced } = await import('../sync/synced-state.ts');
+    renewHere(w.repo, { ...readSynced(w.repo), isFailed }, before ?? undefined);
+  };
+  /** A noted commit waits, another machine has changed two files, and nomad has rebased. */
+  const noted = async (): Promise<string> => {
+    const { followRebase, noteHere } = await import('./taken-back.ts');
+    commit({ [edit]: 'mine\n' });
+    noteHere(w.repo);
+    const before = head();
+    w.upstream({ [memory]: '2\n', [gone]: null });
+    w.rebase();
+    followRebase(w.repo, before);
+    return before;
+  };
+  const unsure = async (merged: Merged): Promise<string> => {
+    const said = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    (await import('./taken-back.ts')).reportUnsure(w.repo, merged);
+    const text = said.mock.calls.join('\n');
+    said.mockRestore();
+    return text;
+  };
+
   it('are known after a push that was killed before it was recorded, until a pull', async () => {
-    const { forgetHere, noteHere } = await import('./taken-back.ts');
+    await noted();
+    await pulled();
+    expect(refs()).toBe('refs/nomad/here');
+    g(['push', '-q'], w.repo);
+    const merged = await mergedSince();
+    expect([...merged.keys()].sort()).toEqual([memory, gone].sort());
+    expect(await unsure(merged)).toBe('');
+    await pulled();
+    expect(refs()).toBe('');
+    expect(await names()).toEqual([]);
+  });
+
+  it('are not those changed back here after a pull', async () => {
+    await noted();
+    applyFiles(local[MEMORY], { 'm.md': '2\n' });
+    // Not when the pull could not tell what is synced, or had nothing to start from.
+    await pulled(head(), true);
+    await pulled(null);
+    const note = head('refs/nomad/here');
+    applyFiles(local[MEMORY], { 'm.md': '1\n' });
+    expect(await names()).toEqual([memory, gone].sort());
+    applyFiles(local[MEMORY], { 'm.md': '2\n' });
+    await pulled();
+    expect(head('refs/nomad/here')).not.toBe(note);
+    applyFiles(local[MEMORY], { 'm.md': '1\n' });
+    // The pull left the other one as it was here.
+    expect(await names()).toEqual([gone]);
+    commit({ [edit]: 'again\n' }, 'by hand');
+    const last = head('refs/nomad/here');
+    await pulled();
+    g(['branch', '-q', '--unset-upstream'], w.repo);
+    const { renewHere } = await import('./taken-back.ts');
+    renewHere(w.repo, {} as Parameters<typeof renewHere>[1], head());
+    expect(head('refs/nomad/here')).toBe(last);
+  });
+
+  it('are named after a rebase or an amend by hand, also once a pull was made', async () => {
+    const { noteHere } = await import('./taken-back.ts');
     commit({ [edit]: 'mine\n' });
     noteHere(w.repo);
     w.upstream({ [memory]: '2\n' });
     w.rebase();
-    forgetHere(w.repo);
-    expect(refs()).toBe('refs/nomad/here');
-    g(['push', '-q'], w.repo);
-    expect(await names()).toEqual([memory]);
-    forgetHere(w.repo);
-    expect(refs()).toBe('');
+    await pulled();
+    const merged = await mergedSince();
+    expect([...merged.keys()]).toEqual([memory]);
+    expect(await unsure(merged)).toContain(
+      `this push leaves 1 file as the sync repo has them, as the commit of an earlier push was changed there: ${memory}`,
+    );
+    expect(await unsure(new Map())).toBe('');
+    g(['branch', '-q', '--unset-upstream'], w.repo);
+  });
+
+  it('do not go by a note whose commit was undone, or that is damaged or of an older nomad', async () => {
+    const { noteHere } = await import('./taken-back.ts');
+    const again = (): void => {
+      g(['reset', '-q', '--hard', '@{u}'], w.repo);
+      commit({ [edit]: 'mine\n', [memory]: 'mine\n' });
+    };
+    again();
+    noteHere(w.repo);
+    const note = head('refs/nomad/here');
+    // Undone: nothing waits, or the commit of an older nomad, which has another date.
+    g(['reset', '-q', '--hard', '@{u}'], w.repo);
     expect(await names()).toEqual([]);
-    forgetHere(w.repo);
+    again();
+    g(['commit', '-q', '--amend', '--reset-author', '--no-edit', '--date=2001-01-01'], w.repo);
+    applyFiles(w.repo, { [memory]: 'later\n' });
+    g(['commit', '-q', '-a', '-m', OWN, '--date=2002-02-02'], w.repo);
+    expect(await names()).toEqual([]);
+    // The commit is there, but not the note of it.
+    const file = join(w.repo, '.git', 'refs', 'nomad', 'here');
+    const broken = [head('HEAD~1^{tree}'), 'x', note.replace(/./g, 'f')];
+    for (const text of broken) {
+      writeFileSync(file, `${text}\n`);
+      expect(await names()).toEqual([]);
+      expect(await names('HEAD~1')).toEqual([memory]);
+      // Git does not write over what is no id at all.
+      rmSync(file);
+      noteHere(w.repo);
+      expect(await names()).toEqual([]);
+    }
+  });
+
+  it('can be a deleted file in a repo with longer ids', async () => {
+    const { noteHere } = await import('./taken-back.ts');
+    const repo = join(tmp, 'sha256');
+    g(['init', '-q', '--object-format=sha256', repo], tmp);
+    for (const key of ['name', 'email']) g(['config', `user.${key}`, 't'], repo);
+    applyFiles(repo, { 'a.md': '1\n', 'b.md': '1\n' });
+    g(['add', '-A'], repo);
+    g(['commit', '-q', '-m', OWN], repo);
+    noteHere(repo, new Map([['a.md', undefined]]));
+    expect(gitOut(['ls-tree', '--name-only', 'refs/nomad/here'], repo)).toBe('b.md');
   });
 
   it('are none without such a commit', async () => {
@@ -130,7 +243,9 @@ describe('the files that a rebase merged into a commit that waits', () => {
     const state = readSynced(w.repo);
     g(['branch', '-q', '--unset-upstream'], w.repo);
     const { mergedSince: find } = await import('./taken-back.ts');
-    expect(find(w.repo, state, before).size).toBe(0);
+    expect(find(w.repo, { ...state, commit: '' }, before).size).toBe(0);
+    // There was one: git failed.
+    expect(() => find(w.repo, state, before)).toThrow('could not read what the other machines');
   });
 
   it.skipIf(process.platform === 'win32')('go by the exec bit too', async () => {

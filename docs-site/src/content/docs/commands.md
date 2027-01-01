@@ -683,7 +683,8 @@ nomad first ran here is not on the list, so it is sent like any other file.
   waiting commit does not go out until you resolve it. In the sync repo, edit the files that
   `git status` names, then run `git add` on them and `git rebase --continue`. A `.planning/` file or a
   root `CLAUDE.md` you must change in your project too, as push sends the version there. Then run
-  `nomad sync`, which sends your result and brings it into your own folders.
+  `nomad sync`, which sends your result, names the files it took from the sync repo, and brings them
+  into your own folders.
 - **You took a project or folder out of `path-map.json` while its files wait to be sent:** push leaves
   them out and names them. It saves a copy in the backup folder and puts the last sent version back in
   the sync repo. A folder you took out of `sharedDirs` is different, as the file in the sync repo is the

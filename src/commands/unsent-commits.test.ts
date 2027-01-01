@@ -27,10 +27,12 @@ const commit = (path: string, subject: string): void => {
 };
 const run = async (
   dryRun = false,
-  synced: Parameters<typeof takeBackUnsent>[3] = { spare: new Set() },
+  synced: Partial<Parameters<typeof takeBackUnsent>[3]> = {},
 ): Promise<TakenBack | undefined> => {
   const { takeBackUnsent } = await import('./unsent-commits.ts');
-  return takeBackUnsent(w.repo, (path) => path === PRIVATE, dryRun, synced);
+  const commit = synced.commit ?? gitOut(['rev-parse', '@{u}'], w.repo);
+  const state = { repo: w.repo, spare: new Set<string>(), ...synced, commit };
+  return takeBackUnsent(w.repo, (path) => path === PRIVATE, dryRun, state);
 };
 /** What a dry run says about the files, once `taken` are out. */
 const named = async (back: TakenBack | undefined, taken: string[] = []): Promise<string[]> => {
@@ -151,7 +153,7 @@ program = ${JSON.stringify(signer)}
   it('stay when there is no upstream branch', async () => {
     commit(PRIVATE, OWN);
     g(['branch', '--unset-upstream'], w.repo);
-    await run();
+    await run(false, { commit: '' });
     expect(gitOut(['rev-list', '--count', 'origin/main..HEAD'], w.repo)).toBe('1');
   });
 
@@ -222,6 +224,14 @@ program = ${JSON.stringify(signer)}
       mkdirSync(join(skills, name));
     }
     expect(await undone()).toEqual(out);
+  });
+
+  it('stay when git no longer finds the upstream branch', async () => {
+    commit('shared/a.md', OWN);
+    const waiting = gitOut(['rev-parse', 'HEAD'], w.repo);
+    g(['branch', '-q', '--unset-upstream'], w.repo);
+    await expect(run(false, { commit: waiting })).rejects.toThrow('could not read what the other');
+    expect(gitOut(['rev-parse', 'HEAD'], w.repo)).toBe(waiting);
   });
 
   it('are named before a pull that no push follows, once each time they wait', async () => {

@@ -1,7 +1,8 @@
 /**
- * What nomad remembers in the sync repo about its commits that did not go out. `HERE` is a tree: the
- * files as they were on this machine when it made the last commit. A rebase can merge another
- * machine's changes into that commit later. `TAKEN` is a commit that a push took back to make it again.
+ * What nomad remembers in the sync repo about its commits that did not go out. `HERE` is a commit with
+ * the files as they were on this machine when it made its last commit, or at a later pull. Its parent
+ * is that commit, without which it says nothing. A rebase can merge another machine's changes into
+ * that one later. `TAKEN` is a commit that a push took back to make it again.
  */
 
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -9,10 +10,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { gitProbe } from '../core/git-probe.ts';
-import { gitCaptureRaw, gitOrFatal } from '../core/utils.ts';
+import { gitCaptureRaw, gitOrFatal, warn } from '../core/utils.ts';
 import { unsentCommits } from '../sync/synced-history.ts';
+import { fileCount, nameList } from '../sync/synced-report.ts';
 import { relOf, type SyncedRoot } from '../sync/synced-roots.ts';
-import { idsOnDisk, lsTree, orStop, upstreamRef, type SyncedState } from '../sync/synced-state.ts';
+import { idsOnDisk, lsTree, orStop, upstreamOf, type SyncedState } from '../sync/synced-state.ts';
 import { copiedRoots, trackedFiles } from './local-copies.ts';
 import { isOnDisk } from './private-staged.ts';
 import { attempt, notingStaged } from './save-staged.ts';
@@ -29,6 +31,30 @@ export type Merged = ReadonlyMap<string, Entry | undefined>;
 const has = (repo: string, ref: string): boolean =>
   gitProbe(['rev-parse', '--verify', '-q', ref], repo) !== null;
 
+/** The commit that `HERE` belongs to, empty without one, or when `HERE` is damaged or only a tree. */
+function notedCommit(repo: string): string {
+  const read = (): string =>
+    gitCaptureRaw(['for-each-ref', '--format=%(parent)', HERE], repo).trim();
+  // Twice, so that one failed call does not pass for a damaged note.
+  return attempt(read) ?? attempt(read) ?? '';
+}
+
+/**
+ * Whether `HERE` counts: `sure` while its commit is in the branch, and `unsure` when only a copy of
+ * that is, as after a rebase or an amend by hand. Undefined once the commit was undone.
+ */
+function noteState(repo: string): 'sure' | 'unsure' | undefined {
+  const noted = notedCommit(repo);
+  if (noted === '') return undefined;
+  const ask = (...args: string[]): string[] =>
+    orStop(repo, () => gitCaptureRaw([...args, '--'], repo)).split('\n');
+  if (ask('rev-list', '-n', '1', noted, '^HEAD')[0] === '') return 'sure';
+  // Git keeps the author date of a commit that it copies.
+  const list = ['-c', 'log.showSignature=false', 'log', '--format=%at %ae %s'];
+  const [own] = ask(...list, '-n', '1', noted);
+  return ask(...list, `${noted}..HEAD`).includes(own) ? 'unsure' : undefined;
+}
+
 /** Whether the file at `abs` is still `entry`, or still missing. Not one that cannot be read. */
 function isSame(state: SyncedState, abs: string, path: string, entry: Entry | undefined): boolean {
   const wanted = entry && `${state.modes ? entry.mode : '100644'} ${entry.blob}`;
@@ -41,12 +67,12 @@ function isSame(state: SyncedState, abs: string, path: string, entry: Entry | un
  * and that nobody changed here since. Push must not copy these: the rebase has put both changes
  * together. Not in `.planning` and for root files, where the version here counts, as in a pull.
  *
- * @param before - The last commit before the rebase. It counts when an older nomad made the commits.
+ * @param before - The last commit before the rebase. It counts when `HERE` does not.
  */
 export function mergedSince(repo: string, state: SyncedState, before: string | null): Merged {
-  if (before === null || upstreamRef(repo) === undefined) return new Map();
+  if (before === null || upstreamOf(state) === undefined) return new Map();
   const { paths, isOwn } = unsentCommits(repo);
-  const isNoted = has(repo, HERE);
+  const isNoted = noteState(repo) !== undefined;
   // Noted without a commit that waits: a push went out, and was stopped before it was recorded.
   if (!isOwn || (paths.size === 0 && !isNoted)) return new Map();
   const here = isNoted ? HERE : before.trim();
@@ -66,6 +92,14 @@ export function mergedSince(repo: string, state: SyncedState, before: string | n
       .map((path) => [path, entries.get(path)] as const),
   );
   return new Map(merged);
+}
+
+/** Name the `merged` files when one can lack a change made here, as after an amend by hand. */
+export function reportUnsure(repo: string, merged: Merged): void {
+  if (merged.size === 0 || noteState(repo) !== 'unsure') return;
+  warn(
+    `this push leaves ${fileCount(merged.size)} as the sync repo has them, as the commit of an earlier push was changed there: ${nameList([...merged.keys()])}. If a change of yours is missing there, run \`nomad pull\` after this push, make the change again, then push`,
+  );
 }
 
 /** Undo what the copy steps did to the `merged` files. Call it while the commits still wait. */
@@ -93,7 +127,8 @@ export function noteHere(repo: string, merged: Merged = new Map()): void {
     const tmp = mkdtempSync(join(tmpdir(), 'nomad-here-'));
     try {
       const env = { ...process.env, GIT_INDEX_FILE: join(tmp, 'index') };
-      const none = `0 ${'0'.repeat(40)}`;
+      // As many zeros as an id has in this repo.
+      const none = `0 ${gitCaptureRaw(['rev-parse', 'HEAD'], repo).trim().replace(/./g, '0')}`;
       const idOf = (e: Entry | undefined): string => (e ? `${e.mode} ${e.blob}` : none);
       const lines = [...merged].map(([path, e]) => `${idOf(e)}\t${path}\0`);
       gitCaptureRaw(['read-tree', 'HEAD'], repo, env);
@@ -103,7 +138,19 @@ export function noteHere(repo: string, merged: Merged = new Map()): void {
       rmSync(tmp, { recursive: true, force: true });
     }
   }
-  gitCaptureRaw(['update-ref', HERE, tree], repo);
+  setHere(repo, tree);
+}
+
+/** Make `HERE` a commit with the files of `tree` that belongs to the last commit. */
+function setHere(repo: string, tree: string): void {
+  const note = gitCaptureRaw(['commit-tree', tree, '-p', 'HEAD', '-m', 'here'], repo).trim();
+  gitCaptureRaw(['update-ref', HERE, note], repo);
+}
+
+/** Let `HERE` belong to the rebased commit when it belonged to `before`, the last one until then. */
+export function followRebase(repo: string, before: string | null | undefined): void {
+  const noted = notedCommit(repo);
+  if (noted !== '' && noted === before?.trim()) attempt(() => setHere(repo, `${HERE}^{tree}`));
 }
 
 /** Undo the last commits back to `base`, and remember them until this push is over. */
@@ -117,10 +164,20 @@ export function forgetTaken(repo: string, isRecorded: boolean): void {
   for (const ref of isRecorded ? [TAKEN, HERE] : [TAKEN]) gitProbe(['update-ref', '-d', ref], repo);
 }
 
-/** Forget the files of the last commit once a pull has brought the synced ones, if none waits. */
-export function forgetHere(repo: string): void {
-  if (has(repo, HERE) && attempt(() => unsentCommits(repo).paths.size) === 0) {
-    forgetTaken(repo, true);
+/**
+ * After a pull has brought the synced files: forget the note if no commit waits, or else note what is
+ * here now, as a later change is made here. An unsure note stays, so that the next push names the files.
+ *
+ * @param before - See `mergedSince`.
+ */
+export function renewHere(repo: string, state: SyncedState, before: string | undefined): void {
+  const unsent = attempt(() => unsentCommits(repo));
+  if (unsent === undefined) return;
+  if (unsent.paths.size === 0) forgetTaken(repo, true);
+  else if (before !== undefined && unsent.isOwn && !state.isFailed) {
+    attempt(() => {
+      if (noteState(repo) !== 'unsure') noteHere(repo, mergedSince(repo, state, before));
+    });
   }
 }
 

@@ -159,15 +159,21 @@ function autocrlfOf(repo: string): string {
   return value === 'input' ? value : read('--type=bool');
 }
 
-/** Full name of the upstream branch, undefined when its commit is not known here. */
+const askUpstream = (repo: string): string =>
+  gitCaptureRaw(['rev-parse', '--verify', '-q', '--symbolic-full-name', '@{u}'], repo).trim();
+
+/** Full name of the upstream branch, undefined when its commit is not known here, or git fails. */
 export function upstreamRef(repo: string): string | undefined {
   try {
-    const args = ['rev-parse', '--verify', '-q', '--symbolic-full-name', '@{u}'];
-    return gitCaptureRaw(args, repo).trim();
+    return askUpstream(repo);
   } catch {
     return undefined;
   }
 }
+
+/** `upstreamRef` after `readSynced`, which had its commit. Stops when git does not find it now. */
+export const upstreamOf = ({ repo, commit }: Pick<SyncedState, 'repo' | 'commit'>) =>
+  commit === '' ? undefined : orStop(repo, () => askUpstream(repo));
 
 /** The remotes with an address, but for those with a name that is not safe to print. */
 export const namedRemotes = (repo: string): string[] =>

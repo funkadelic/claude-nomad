@@ -38,7 +38,14 @@ import { dropOldTemps } from '../old-temps.ts';
 import { dropPrivateFirst, dropPrivateLast } from '../private-staged.ts';
 import { reportUnsent } from '../private-unsent.ts';
 import { savingStaged } from '../save-replaced.ts';
-import { forgetTaken, mergedSince, putBackTaken, restoreMerged } from '../taken-back.ts';
+import {
+  followRebase,
+  forgetTaken,
+  mergedSince,
+  putBackTaken,
+  reportUnsure,
+  restoreMerged,
+} from '../taken-back.ts';
 import { reportTakenBack, takeBackUnsent, takenBackStatus } from '../unsent-commits.ts';
 import { remapPush } from '../../sync/remap.ts';
 import { shQuotePrintable } from '../../sync/resume.ts';
@@ -463,6 +470,7 @@ async function pushSteps(
   atEnd.own = withSpinner('Rebasing onto origin', () =>
     rebaseHolding(repo, left, () => rebaseBeforePush(repo, dryRun, ts), true),
   );
+  followRebase(repo, before);
   atEnd.isUpstreamNew = hasNew(repo, before);
   dropLeftCopies(repo, [...left, ...heldPlanning(repo, dryRun)], ts);
   const isTemp = dropOldTemps(repo, ts, opts);
@@ -480,6 +488,7 @@ async function pushSteps(
   synced.isBeforePull = opts.isBeforePull;
   const merged = mergedSince(repo, synced, before);
   synced.merged = new Set(merged.keys());
+  reportUnsure(repo, merged);
   // remapPush runs BEFORE the empty-status check: it produces the diffs status
   // observes, so swapping the order would short-circuit before anything is staged.
   // Wrapped in a spinner: the recursive cpSync session copy is the longest
