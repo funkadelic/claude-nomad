@@ -965,3 +965,24 @@ it('leaves files alone that a rebase merged, and remembers what is here as an ol
   applyFiles(here, { 'a.md': 'both\n', '.gitignore': 'gone.md\n' });
   expect(verdicts({ merged })).toMatchObject({ 'a.md': 'same', 'gone.md': 'hold' });
 });
+
+it('sends a change to a skill next to what a rebase merged, although the other side rewrote it', async () => {
+  const skill = 'shared/skills/s';
+  const here = join(w.home, '.claude', 'skills', 's');
+  const names = ['SKILL.md', 'b.md', 'gone.md'];
+  w.upstream(Object.fromEntries(names.map((name) => [`${skill}/${name}`, '1\n'])));
+  w.rebase();
+  applyFiles(here, Object.fromEntries(names.map((name) => [name, '1\n'])));
+  const { recordSynced } = await import('./synced-record.ts');
+  const { planFiles } = await import('./synced-files.ts');
+  const { readSynced } = await import('./synced-state.ts');
+  const { skillsRoot } = await import('./skills-sync.ts');
+  recordSynced(null);
+  applyFiles(here, { 'b.md': 'mine\n' });
+  w.upstream({ [`${skill}/SKILL.md`]: 'theirs\n', [`${skill}/gone.md`]: null });
+  w.rebase();
+  const copies = (merged: string[]): string[] =>
+    planFiles(skillsRoot(), { ...readSynced(w.repo), merged: new Set(merged) }).copy;
+  expect(copies([])).toEqual([]);
+  expect(copies([`${skill}/SKILL.md`, `${skill}/gone.md`])).toEqual([join('s', 'b.md')]);
+});
