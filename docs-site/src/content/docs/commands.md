@@ -640,8 +640,9 @@ nomad first ran here is not on the list, so it is sent like any other file.
   sends what you have now, leaves out what a `.gitignore` hides by then, and names what it replaces.
   Where you changed nothing since, it keeps what Git merged with the changes of your other machines. In
   `.planning/` and for a root `CLAUDE.md`, the version here counts, as always. A
-  new file in a session folder or `.planning/` that you delete in between is still sent. To keep a new
-  session out, delete it here and run [`nomad drop-session`](#drop-session).
+  file that was never sent and that you delete in between is left out, after a copy in the backup folder.
+  That needs its project folder or session folder to be there, so a disk that is not connected deletes
+  nothing. If a whole `.planning/` is missing, its new files are still sent.
 - **Another machine sent the same file while a push waits here:** Git can stop with a conflict, and the
   waiting commit does not go out until you resolve it. In the sync repo, edit the files that
   `git status` names, then run `git add` on them and `git rebase --continue`. A `.planning/` file or a

@@ -109,7 +109,6 @@ describe.skipIf(!canPush)('a sync while a commit of an earlier push waits', () =
     expect(said).toContain('push: nothing to push');
     expect(here(a)).toEqual(now);
     expect(there()).toEqual(now);
-    // Push does not delete the other three, as the docs say.
     expect(there('extra').slice(0, 2)).toEqual([undefined, undefined]);
     expect(nomad(a, ['sync'])).toContain('already in sync');
   });
@@ -125,6 +124,36 @@ describe.skipIf(!canPush)('a sync while a commit of an earlier push waits', () =
     expect(there()).toEqual(all('one'));
     expect(history().includes('refused text')).toBe(false);
     expect(history().includes(token)).toBe(false);
+  });
+
+  it('leaves out new files that were deleted here, also while the remote refuses them', () => {
+    put(a, 'never sent', 'extra');
+    const accept = refusePushes();
+    nomad(a, ['push'], 1);
+    put(a, null, 'extra');
+    // Sent before, so the rules for deletions decide: push keeps the synced copy of these three.
+    put(a, null, 'x', ['planning']);
+    for (const args of [
+      ['push', '--dry-run'],
+      ['sync', '--dry-run'],
+    ]) {
+      const dry = nomad(a, args);
+      expect(dry).toContain('would leave out 3 files that you deleted here');
+      expect(dry).not.toContain('what is left of its changes');
+    }
+    const said = nomad(a, ['sync']);
+    expect(said).toContain(
+      'left out 3 files that you deleted here after a push could not send them',
+    );
+    expect(said).toContain(join('claude-nomad', 'backup'));
+    expect(gitOut(['rev-list', '--count', '@{u}..HEAD'], a.repo)).toBe('0');
+    expect(here(a, 'extra')).toEqual(ALL.map(() => undefined));
+    expect(nomad(a, ['push'])).toContain('nothing to commit');
+    accept();
+    nomad(a, ['sync']);
+    expect(there('extra')).toEqual(ALL.map(() => undefined));
+    expect(there()).toEqual(all('one'));
+    expect(history().includes('never sent')).toBe(false);
   });
 
   it('changes nothing here while the remote keeps refusing', () => {

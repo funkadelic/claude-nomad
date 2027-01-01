@@ -13,6 +13,7 @@ import { checkAtStart, rebaseHolding } from '../held-rebase.ts';
 import { assertPushPrivate } from './privacy-gate.ts';
 import { loadSelectionForPush } from './selection.ts';
 import { enforceAllowList } from './allowlist.ts';
+import { dropDeleted } from './deleted-here.ts';
 import { dropUndeclared } from './undeclared.ts';
 import { buildNoScanSections, type PushState, renderNoScanTree } from './sections.ts';
 import { reportSettingsAheadDrift, stripGsdHooksFromBase } from './settings.ts';
@@ -244,7 +245,8 @@ function toPushCoreResult(
  *      After the skills and shared files, `dropPrivateLast` does the same as
  *      `dropPrivateFirst` by the rules that are in the sync repo folder now
  *      In between, `takeBackUnsent` undoes the commits an earlier push could not send, files kept.
- *      `dropUndeclared` then takes out the files whose project or folder left path-map.json
+ *      `dropUndeclared` then takes out the files whose project or folder left path-map.json, and
+ *      `dropDeleted` those that were never sent and are deleted here
  *   5. `findGitlinks` walk of `shared/` (refuse to push nested .git entries)
  *   6. allow-list enforcement on the resulting `git status` (runtime
  *      `shared/extras/<logical>/` prefix per declared logical added)
@@ -520,6 +522,13 @@ async function pushSteps(
   const last = dropPrivateLast(repo, ts, { ...opts, base }, first, would);
   const unsent = reportUnsent(repo, would, opts);
   const undeclared = dropUndeclared(repo, map, ts, { dryRun, base }, last);
+  const gone = dropDeleted(
+    repo,
+    ts,
+    { dryRun, base },
+    synced,
+    new Set([...last, ...undeclared.taken]),
+  );
   const st: PushState = { dryRun, remap, extras, globalConfig: [], merged };
   guardGitlinks(repo);
   // Untrimmed: `sh` would .trim() the leading status-space and shift parsePorcelainZ's offsets.
@@ -532,9 +541,9 @@ async function pushSteps(
   const found = readPushStatus(repo);
   const status = takenBackStatus(repo, base) + found.status;
   const taken = new Set(
-    [last, unsent.paths, undeclared.taken, found.paths, back?.undone ?? []].flatMap((paths) => [
-      ...paths,
-    ]),
+    [last, unsent.paths, undeclared.taken, gone, found.paths, back?.undone ?? []].flatMap(
+      (paths) => [...paths],
+    ),
   );
   reportTakenBack(repo, back, taken);
   settleHeld(repo, found, [...atEnd.own, ...unsent.files, ...synced.freed], newManifest, dryRun);

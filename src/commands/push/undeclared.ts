@@ -93,33 +93,39 @@ export function dropUndeclared(
       `${dryRun ? 'would send' : 'sending'} ${fileCount(sent.length)} of a folder that is no longer in sharedDirs, as an earlier push had committed them: ${nameList(sent)}. nomad does not send later changes to them`,
     );
   }
-  if (taken.length > 0) leaveOut(repo, taken, ts, { dryRun, base });
+  if (taken.length > 0) {
+    const copies = leaveOut(repo, taken, ts, { dryRun, base });
+    const what = `${fileCount(taken.length)} that path-map.json has no place for any more: ${nameList(taken)}`;
+    warn(
+      dryRun
+        ? `would leave out ${what}. The real push saves a copy first, and puts the last sent version, if any, back in the sync repo`
+        : `left out ${what}. Copies are in ${escapeUnsafe(copies)}, and the sync repo has the last sent version again, if there was one. To sync them, list the project or extra in path-map.json again, then push`,
+    );
+  }
   return { taken, sent };
 }
 
-/** The part of `dropUndeclared` that changes something, and says so. */
-function leaveOut(
+/**
+ * Save staged files, then put them back to the version in `base`. A new one leaves the sync repo folder.
+ *
+ * @returns The backup folder.
+ */
+export function leaveOut(
   repo: string,
   paths: string[],
   ts: string,
   { dryRun, base }: { dryRun: boolean; base: string },
-): void {
+): string {
   const stamp = unusedStamp(ts);
   const root = join(backupBase(), stamp);
-  if (!dryRun) {
-    // First the staged versions that are not on disk, then those on disk.
-    orStop(repo, () => saveByHand(repo, paths, new Set(paths), root));
-    for (const path of paths) if (isOnDisk(repo, path)) backUp(join(repo, path), stamp, repo);
-    const fromStdin = ['--pathspec-from-file=-', '--pathspec-file-nul'];
-    const args = ['restore', `--source=${base}`, '--staged', '--worktree', ...fromStdin];
-    notingStaged(repo, () =>
-      gitOrFatal(['--literal-pathspecs', ...args], 'git restore', repo, paths.join('\0')),
-    );
-  }
-  const what = `${fileCount(paths.length)} that path-map.json has no place for any more: ${nameList(paths)}`;
-  warn(
-    dryRun
-      ? `would leave out ${what}. The real push saves a copy first, and puts the last sent version, if any, back in the sync repo`
-      : `left out ${what}. Copies are in ${escapeUnsafe(root)}, and the sync repo has the last sent version again, if there was one. To sync them, list the project or extra in path-map.json again, then push`,
+  if (dryRun) return root;
+  // First the staged versions that are not on disk, then those on disk.
+  orStop(repo, () => saveByHand(repo, paths, new Set(paths), root));
+  for (const path of paths) if (isOnDisk(repo, path)) backUp(join(repo, path), stamp, repo);
+  const fromStdin = ['--pathspec-from-file=-', '--pathspec-file-nul'];
+  const args = ['restore', `--source=${base}`, '--staged', '--worktree', ...fromStdin];
+  notingStaged(repo, () =>
+    gitOrFatal(['--literal-pathspecs', ...args], 'git restore', repo, paths.join('\0')),
   );
+  return root;
 }
