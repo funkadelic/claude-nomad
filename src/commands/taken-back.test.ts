@@ -196,6 +196,13 @@ describe('the files that a rebase merged into a commit that waits', () => {
     expect(head('refs/nomad/here')).toBe(last);
   });
 
+  it('are noted by a pull for the commit of an older nomad too', async () => {
+    const before = rebased();
+    await pulled(before);
+    expect(refs()).toBe('refs/nomad/here');
+    expect(await names()).toEqual([memory, gone, fresh].sort());
+  });
+
   it('are named after a rebase or an amend by hand, also after a pull', async () => {
     const { followRebase, noteHere } = await import('./taken-back.ts');
     commit({ [edit]: 'mine\n' });
