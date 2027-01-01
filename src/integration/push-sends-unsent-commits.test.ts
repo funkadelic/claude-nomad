@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { describe, expect, it, vi } from 'vitest';
@@ -18,6 +18,7 @@ import {
   origin,
   projOf,
   read,
+  recordOf,
   refusePushes,
   SKILLS,
   tmp,
@@ -278,6 +279,27 @@ describe.skipIf(!canPush)('a commit that an earlier push could not send', () => 
       expect(read(a, 'gone.md')).toEqual(both(undefined));
     },
   );
+
+  itOffWindows('keeps a merged version after a push that could not be recorded', () => {
+    const lines = (mine: string, theirs: string): string =>
+      `a${mine}\n${'line\n'.repeat(9)}z${theirs}\n`;
+    change(a, { 'edit.md': lines('', '') });
+    nomad(a, ['push']);
+    nomad(b, ['pull']);
+    change(a, { 'edit.md': lines(' mine', '') });
+    refused();
+    change(b, { 'edit.md': lines('', ' theirs') });
+    nomad(b, ['push']);
+    // A folder in the place of the record: it cannot be written.
+    const record = recordOf(a);
+    applyFiles(join(record, '..'), { 'synced-files-host-a.json': null });
+    applyFiles(record, { 'in the way': 'x' });
+    expect(nomad(a, ['push'])).toContain('could not update the record of synced files');
+    rmSync(record, { recursive: true });
+    nomad(a, ['push']);
+    expect(inOrigin('edit.md')).toEqual(both(lines(' mine', ' theirs')));
+    expect(read(a, 'edit.md')).toEqual(both(lines(' mine', '')));
+  });
 
   itOffWindows('takes what was changed here since over a merged version', () => {
     change(a, { 'edit.md': '1\n2\n3\n4\n5\n6\n7\n8\n' });

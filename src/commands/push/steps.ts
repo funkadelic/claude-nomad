@@ -205,6 +205,7 @@ async function sendStaged(
   try {
     st.remap.settle?.(newManifest, redacted);
     writeManifest(manifestPath(), newManifest);
+    st.isSettled = true;
   } catch (err) {
     forgetManifest(err);
   }

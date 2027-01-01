@@ -78,7 +78,7 @@ export function syncedSteps({ repo, local, push }: (typeof FOLDERS)[number]) {
     await push(synced);
     return synced;
   };
-  const record = async (): Promise<void> =>
+  const record = async (): Promise<boolean> =>
     (await import('../sync/synced-record.ts')).recordSynced(null);
   /** A whole push that reaches origin. */
   const send = async (): Promise<SyncedState> => {

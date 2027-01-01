@@ -54,7 +54,7 @@ afterEach(() => {
 
 const claude = (): string => join(w.home, '.claude');
 const inRepo = (name: string): string => join(w.repo, 'shared', name);
-const record = async (): Promise<void> => (await import('./synced-record.ts')).recordSynced(MAP);
+const record = async (): Promise<boolean> => (await import('./synced-record.ts')).recordSynced(MAP);
 const state = async (): Promise<SyncedState> =>
   (await import('./synced-state.ts')).readSynced(w.repo);
 const push = async (dryRun = false): Promise<SyncedState> => {

@@ -104,6 +104,22 @@ describe('the files that a rebase merged into a commit that waits', () => {
     expect(await names()).toEqual([memory, gone, fresh].sort());
   });
 
+  it('are known after a push that was killed before it was recorded, until a pull', async () => {
+    const { forgetHere, noteHere } = await import('./taken-back.ts');
+    commit({ [edit]: 'mine\n' });
+    noteHere(w.repo);
+    w.upstream({ [memory]: '2\n' });
+    w.rebase();
+    forgetHere(w.repo);
+    expect(refs()).toBe('refs/nomad/here');
+    g(['push', '-q'], w.repo);
+    expect(await names()).toEqual([memory]);
+    forgetHere(w.repo);
+    expect(refs()).toBe('');
+    expect(await names()).toEqual([]);
+    forgetHere(w.repo);
+  });
+
   it('are none without such a commit', async () => {
     expect(await names()).toEqual([]);
     const before = rebased();

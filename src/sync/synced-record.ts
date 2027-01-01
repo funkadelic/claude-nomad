@@ -271,15 +271,16 @@ function marksLeft(
  * throws.
  *
  * @param map - Parsed `path-map.json`, for the shared names native Windows copies.
+ * @returns Whether that worked.
  */
 export function recordSynced(
   map: PathMap | null,
   { ts, synced, only, isStopped }: After = {},
-): void {
+): boolean {
   try {
     const isPull = (ts !== undefined || only !== undefined) && isStopped !== true;
     const state = isPull && synced !== undefined ? synced : readSynced(repoHome());
-    if (state.firstCommit === '') return;
+    if (state.firstCommit === '') return true;
     // A step that failed can have kept some before it did.
     for (const [path, count] of synced?.keptIgnores ?? []) state.keptIgnores.set(path, count);
     const [away, here] = [true, false].map((is) =>
@@ -356,10 +357,12 @@ export function recordSynced(
     const unfinished = marksLeft(old, state, folders, { ts, only, isStopped });
     const isClear = Object.keys(unfinished).length === 0;
     writeManifest(syncedRecordPath(), isClear ? record : { ...record, unfinished });
+    return true;
   } catch (err) {
     warn(
       `could not update the record of synced files (${escapeUnsafe(errorText(err))}). Check the free disk space and the permissions of ${escapeUnsafe(syncedRecordPath())}, then run \`nomad pull\` before you push again. Otherwise the next push can replace newer files in the sync repo with older ones, or delete files there`,
     );
+    return false;
   }
 }
 

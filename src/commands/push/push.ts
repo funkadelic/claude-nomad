@@ -344,11 +344,16 @@ export async function runPushCore(
     isBeforePull?: boolean;
   } = {},
 ): Promise<PushCoreResult> {
-  const atEnd: AtEnd = { report: () => undefined, own: [], isUpstreamNew: false };
+  const atEnd: AtEnd = {
+    report: () => undefined,
+    own: [],
+    isUpstreamNew: false,
+    isRecorded: false,
+  };
   try {
     const result = await pushSteps(opts, atEnd);
     if (result.tag === 'dry') return result;
-    forgetTaken(repoHome(), result.tag === 'pushed');
+    forgetTaken(repoHome(), atEnd.isRecorded);
     if (opts.isBeforePull !== true) return result;
     return { ...result, isUpstreamNew: atEnd.isUpstreamNew };
   } finally {
@@ -365,6 +370,8 @@ type AtEnd = {
   own: LocalFile[];
   /** Whether the rebase brought commits of other machines. */
   isUpstreamNew: boolean;
+  /** Whether what it sent is recorded. If not, the next one still needs what `noteHere` noted. */
+  isRecorded: boolean;
 };
 
 /** Name the private files this push holds, and leave nothing that would send one later. */
@@ -605,7 +612,8 @@ async function pushSteps(
   );
   // If nomad is stopped before this write, or it fails, the old record stays, and a change undone
   // here before the next sync can be taken for another machine's.
-  recordSynced(map, outcome === 'pushed' ? { synced } : {});
+  const isNoted = recordSynced(map, outcome === 'pushed' ? { synced } : {});
+  atEnd.isRecorded = [outcome === 'pushed', isNoted, st.isSettled].every(Boolean);
   // Only now is it true: a leak or a refused push ends the command before this.
   reportPush(synced);
   remap.reportReplaced?.(outcome === 'pushed');

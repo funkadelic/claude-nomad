@@ -173,6 +173,8 @@ export type PushState = {
   globalConfig: GlobalConfigChange[];
   /** See `mergedSince`. */
   merged?: Merged;
+  /** Whether the manifest says what went out. */
+  isSettled?: boolean;
 };
 
 /**

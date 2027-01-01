@@ -46,8 +46,10 @@ function isSame(state: SyncedState, abs: string, path: string, entry: Entry | un
 export function mergedSince(repo: string, state: SyncedState, before: string | null): Merged {
   if (before === null || upstreamRef(repo) === undefined) return new Map();
   const { paths, isOwn } = unsentCommits(repo);
-  if (!isOwn || paths.size === 0) return new Map();
-  const here = has(repo, HERE) ? HERE : before.trim();
+  const isNoted = has(repo, HERE);
+  // Noted without a commit that waits: a push went out, and was stopped before it was recorded.
+  if (!isOwn || (paths.size === 0 && !isNoted)) return new Map();
+  const here = isNoted ? HERE : before.trim();
   const diff = ['diff', '--name-only', '--no-renames', '-z', here, 'HEAD', '--', 'shared'];
   const changed = orStop(repo, () => gitCaptureRaw(diff, repo)).split('\0');
   const entries = new Map(lsTree(repo, here, 'shared/').map((e) => [e.path, e]));
@@ -107,9 +109,16 @@ export function takeBack(repo: string, base: string): void {
   notingStaged(repo, () => gitOrFatal(['reset', '-q', '--soft', base], 'git reset', repo));
 }
 
-/** Forget the commits that a push took back, as it is over. After one that went out, `HERE` too. */
-export function forgetTaken(repo: string, isSent: boolean): void {
-  for (const ref of isSent ? [TAKEN, HERE] : [TAKEN]) gitProbe(['update-ref', '-d', ref], repo);
+/** Forget the commits that a push took back, as it is over. Once what it sent is recorded, `HERE` too. */
+export function forgetTaken(repo: string, isRecorded: boolean): void {
+  for (const ref of isRecorded ? [TAKEN, HERE] : [TAKEN]) gitProbe(['update-ref', '-d', ref], repo);
+}
+
+/** Forget the files of the last commit once a pull has brought the synced ones, if none waits. */
+export function forgetHere(repo: string): void {
+  if (has(repo, HERE) && attempt(() => unsentCommits(repo).paths.size) === 0) {
+    forgetTaken(repo, true);
+  }
 }
 
 /**
