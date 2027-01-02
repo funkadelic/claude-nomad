@@ -3,7 +3,7 @@
 Companion Claude Code plugin for the standalone
 [claude-nomad](https://github.com/funkadelic/claude-nomad) sync CLI. Adds `/nomad:sync`,
 `/nomad:pull`, `/nomad:push`, `/nomad:doctor`, `/nomad:clean`, and `/nomad:diff` slash commands plus
-a `SessionStart` drift-warning hook to any Claude Code session.
+a session-start drift warning and a hint about config you have not pushed yet.
 
 ## Table of contents
 
@@ -11,6 +11,7 @@ a `SessionStart` drift-warning hook to any Claude Code session.
 - [Install](#install)
 - [Commands](#commands)
 - [SessionStart hook](#sessionstart-hook)
+- [Unsynced config hint](#unsynced-config-hint)
 
 ## Requires the nomad CLI
 
@@ -27,8 +28,8 @@ number. The two do not have to match, but `/nomad:sync` calls `nomad sync`, whic
 Run `npm i -g claude-nomad` to update to the latest version.
 
 If `nomad` is not on your PATH, the slash commands fail with a shell `command not found` error (they
-shell out to `nomad` directly). The SessionStart hook, by contrast, detects the missing binary and
-stays silent, so the plugin can be enabled globally without noise on hosts that lack the CLI.
+shell out to `nomad` directly). The hooks, by contrast, stay silent, so the plugin can be enabled
+globally without noise on hosts that lack the CLI.
 
 ## Install
 
@@ -113,3 +114,22 @@ everything is clean, the hook outputs nothing. The hook never mutates `~/.claude
 
 The hook is also silent when `nomad` is not installed, so the plugin can be enabled globally without
 interfering on hosts that do not use the nomad sync workflow.
+
+## Unsynced config hint
+
+After each reply from Claude, a `Stop` hook checks whether your shared config changed on this
+machine and was not pushed yet. If so, you see one line:
+
+```text
+nomad: my-statusline.cjs changed and is not synced yet. Run `nomad push` to send it.
+```
+
+It covers your shared files, your skills, the files in `hosts/` and `path-map.json`, but not
+sessions or project files such as `.planning/`. It names each file once per session, until you push.
+Only you see the line, not Claude, and the hook never pushes anything. It works offline and
+remembers the names in `~/.cache/claude-nomad/unsynced-hint.json`.
+
+It does not notice edits to `~/.claude/settings.json`, because nomad generates that file. The
+SessionStart hook reports those. On native Windows, shared files other than skills are copies, so
+the hint does not notice edits to them either. Nor does it name a skill file that you deleted,
+turned into a link, or set back to an older text.

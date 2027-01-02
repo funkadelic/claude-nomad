@@ -69,7 +69,8 @@ it. You can also use the tool offline; these checks then report as unavailable.
 
 The companion plugin adds slash commands and a session-start hook that shell out to the local
 `nomad` CLI. The hook runs the default `nomad doctor`, so its only outbound network requests are the
-npm version check and the GitHub questions described above. The plugin introduces no data collection or network activity of
+npm version check and the GitHub questions described above. A second hook compares local files after each reply and makes no
+network requests. The plugin introduces no data collection or network activity of
 its own.
 
 ## Changes

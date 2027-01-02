@@ -351,9 +351,10 @@ prompt to act before the push completes.
 
 ## Claude Code plugin
 
-An optional companion plugin puts nomad one slash away inside Claude Code and warns you at session
-start when your synced setup has drifted. It is a thin layer over the CLI: install `claude-nomad`
-first (minimum version `>= 0.57.0`), then add the plugin.
+An optional companion plugin puts nomad one slash away inside Claude Code, warns you at session
+start when your synced setup has drifted, and tells you when you changed shared config and have not
+pushed it. It is a thin layer over the CLI: install `claude-nomad` first (minimum version
+`>= 0.57.0`), then add the plugin.
 
 ```text
 /plugin marketplace add funkadelic/claude-nomad
@@ -361,10 +362,11 @@ first (minimum version `>= 0.57.0`), then add the plugin.
 ```
 
 It adds `/nomad:sync` (preview only), `/nomad:pull`, `/nomad:diff`, `/nomad:push` (preview only),
-`/nomad:doctor`, and `/nomad:clean`, plus a session-start drift check. Each nomad release includes
-the plugin, with the same version number. The two do not have to match, but the plugin requires
-nomad `>= 0.57.0`, the first version with `nomad sync`, and reads the doctor command's status
-output. See the [plugin guide](https://funkadelic.github.io/claude-nomad/plugin/) for details.
+`/nomad:doctor`, and `/nomad:clean`, plus a session-start drift check and a hint about config you
+have not pushed. Each nomad release includes the plugin, with the same version number. The two do
+not have to match, but the plugin requires nomad `>= 0.57.0`, the first version with `nomad sync`,
+and reads the doctor command's status output. See the
+[plugin guide](https://funkadelic.github.io/claude-nomad/plugin/) for details.
 
 ## Requirements
 
