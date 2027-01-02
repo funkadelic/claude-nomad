@@ -2,6 +2,30 @@
 
 ## [0.72.0](https://github.com/funkadelic/claude-nomad/compare/v0.71.5...v0.72.0) (2027-01-02)
 
+### What's new
+
+`nomad pull` and `nomad sync` no longer undo your skill edits, and a push that did not go out is sent the next time.
+
+**Your own skills**
+
+* Pull and sync keep files that you changed or added in `~/.claude/skills` and have not pushed yet. They name these files, and the next push sends them. Before, pull put the synced version back and your edit was only in the backup folder.
+* If another machine deleted a skill and you changed one of its files here, the whole skill stays. If you only added new files to it, the skill goes, and your files are in the backup folder.
+* To go back to an older text of a skill file, push before you pull. Otherwise nomad takes it for an old copy and replaces it, after a backup.
+
+**Pushes that did not go out**
+
+* If GitHub refuses a push or the connection drops, run `nomad push` or `nomad sync` again. It sends your files as they are now. Before, nomad said that there was nothing to commit, and you had to send the commit with Git.
+* If you take text out after GitHub refused it, the next push or sync does not send it. The same goes for a new file that you delete.
+* `nomad drop-session` also works for a session in a push that did not go out.
+
+**A machine you have not used for a long time**
+
+* `nomad pull --take-synced` replaces the `.planning/` files and project `CLAUDE.md` files that differ with the synced versions, even ones you edited there. It saves your copies first. Add `--dry-run` to see the names.
+
+**Still open**
+
+* If you run `nomad pull` between a refused push and the next one, pull can bring back text that you took out, and the next push sends it. Pull warns you first. Run `nomad push` or `nomad sync` instead.
+* Do not use `nomad sync` if you push to a fork. It can put older sessions back.
 
 ### Added
 
