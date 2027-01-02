@@ -34,6 +34,15 @@ function allowRow({ Fingerprint }: Finding, peers: number): string[] {
   return [`  allow: ${condition}nomad allow ${quoteForWindows(Fingerprint)}`];
 }
 
+const ALLOW_FIRST = '  A false positive: run its nomad allow command before you redact anything.';
+/** What to do about a false positive. */
+const forFalsePositive: Record<StoppedAfter, string> = {
+  scan: ALLOW_FIRST,
+  allow: ALLOW_FIRST,
+  redact:
+    '  A false positive: run its nomad allow command, even if you allowed it before. Redacting can change its line.',
+};
+
 /** What to do about a real secret. Suggests Redact only when it would not refuse. */
 function forRealSecret(
   findings: Finding[],
@@ -43,10 +52,7 @@ function forRealSecret(
 ): string[] {
   const start = '  A real secret: replace it at its provider';
   if (after === 'redact') {
-    return [
-      '  One that you allowed before: redacting changed its line, so run its nomad allow command again.',
-      `${start}, and remove it from the file yourself. nomad could not redact it.`,
-    ];
+    return [`${start}, and remove it from the file yourself. nomad could not redact it.`];
   }
   const reasons = new Set(findings.map((f) => redactAllPreflightOne(f, map, nowMs)));
   reasons.delete(null);
@@ -65,8 +71,8 @@ function forRealSecret(
  * The message of a verdict, and below it each finding as the push menu shows it, so never the whole
  * secret. Without findings, as when the scan failed, it is only the message.
  *
- * @param verdict - What the scan found. After `allow`, the scan from before the entries: a secret it
- *   does not know about is not blanked out of the text next to another one.
+ * @param verdict - What the scan found. After `allow`, pass the scan from before the entries,
+ *   because only secrets in it are blanked out of the text next to another one.
  * @param map - Parsed `path-map.json`.
  * @param repo - Sync repo root.
  * @param nowMs - Clock for the check whether a session is in use.
@@ -97,14 +103,17 @@ export function withFindings(
     );
   }
   if (after === 'allow') {
-    rows.push('', 'Findings were left, so nothing was sent, and nothing from this run is allowed.');
+    rows.push(
+      '',
+      'nomad sent nothing and took back what this run allowed, because findings are left.',
+    );
   }
   return [
     recovery,
     ...rows,
     '',
     'To answer without the menu:',
-    '  A false positive: run its nomad allow command, before you redact anything.',
+    forFalsePositive[after],
     ...forRealSecret(findings, map, nowMs, after),
   ].join('\n');
 }
