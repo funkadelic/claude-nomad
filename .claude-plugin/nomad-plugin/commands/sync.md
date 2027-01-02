@@ -1,8 +1,9 @@
 ---
 description:
-  Preview a full sync (pull, then push) without changing anything (dry-run only). Runs nomad sync
-  --dry-run. A real sync must be run in a terminal.
+  Pull, then push, in one step. Runs nomad sync. Sends nothing when the scan finds a secret. Pass
+  --dry-run to preview.
 disable-model-invocation: true
+argument-hint: '[--dry-run]'
 ---
 
-!`nomad sync --dry-run`
+!`nomad sync $ARGUMENTS`

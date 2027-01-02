@@ -361,11 +361,11 @@ pushed it. It is a thin layer over the CLI: install `claude-nomad` first (minimu
 /plugin install nomad@claude-nomad
 ```
 
-It adds `/nomad:sync` (preview only), `/nomad:pull`, `/nomad:diff`, `/nomad:push` (preview only),
-`/nomad:doctor`, and `/nomad:clean`, plus a session-start drift check and a hint about config you
-have not pushed. Each nomad release includes the plugin, with the same version number. The two do
-not have to match, but the plugin requires nomad `>= 0.57.0`, the first version with `nomad sync`,
-and reads the doctor command's status output. See the
+It adds `/nomad:sync`, `/nomad:pull`, `/nomad:diff`, `/nomad:push`, `/nomad:capture-settings`,
+`/nomad:adopt`, `/nomad:doctor`, and `/nomad:clean`, plus a session-start drift check and a hint
+about config you have not pushed. Each nomad release includes the plugin, with the same version
+number. The two do not have to match, but the plugin requires nomad `>= 0.57.0`, the first version
+with `nomad sync`, and reads the doctor command's status output. See the
 [plugin guide](https://funkadelic.github.io/claude-nomad/plugin/) for details.
 
 ## Requirements

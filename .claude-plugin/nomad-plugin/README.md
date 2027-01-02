@@ -2,8 +2,9 @@
 
 Companion Claude Code plugin for the standalone
 [claude-nomad](https://github.com/funkadelic/claude-nomad) sync CLI. Adds `/nomad:sync`,
-`/nomad:pull`, `/nomad:push`, `/nomad:doctor`, `/nomad:clean`, and `/nomad:diff` slash commands plus
-a session-start drift warning and a hint about config you have not pushed yet.
+`/nomad:pull`, `/nomad:push`, `/nomad:doctor`, `/nomad:clean`, `/nomad:diff`,
+`/nomad:capture-settings` and `/nomad:adopt` slash commands plus a session-start drift warning and a
+hint about config you have not pushed yet.
 
 ## Table of contents
 
@@ -68,10 +69,9 @@ claude --plugin-dir ./.claude-plugin/nomad-plugin/
 
 ### `/nomad:sync`
 
-Previews a full sync: the pull preview first, then the push preview, without changing anything. Runs
-`nomad sync --dry-run`. Like `/nomad:push`, it is preview-only: a real sync runs the push half's
-secret-scanning pipeline, whose interactive recovery menu needs a real terminal. To sync for real,
-open a terminal and run `nomad sync`.
+Pulls, then pushes, in one step. Runs `nomad sync`. Accepts `--dry-run` to preview both halves
+without applying them. If the push half finds a secret, nothing is sent, but the pull may already
+have been applied: see `/nomad:push`.
 
 ### `/nomad:pull`
 
@@ -88,9 +88,19 @@ any time to see whether a pull has pending changes.
 
 ### `/nomad:push`
 
-Previews what `nomad push` would sync, using `--dry-run` mode only. A real push requires an
-interactive terminal because the secret-scanning pipeline and TTY recovery menu cannot work cleanly
-inside the plugin I/O context. To run a real push, open a terminal and run `nomad push` directly.
+Sends this machine's changes and sessions to the shared repo. Runs `nomad push`. Accepts `--dry-run`
+to preview, and the other `nomad push` flags.
+
+If the scan finds a secret, push stops and sends nothing. Claude Code then reports that the command
+failed, with a list of the findings and the command that allows each false positive. nomad never
+prints a whole secret. To redact the real ones, run `/nomad:push --redact-all`, or remove them from
+the files yourself. To choose for each finding in a menu, run `nomad push` in a terminal.
+
+Only you can start the plugin's commands, by typing them. Claude can still run `nomad` in its shell
+if you allow it.
+
+A first push or one with `--full-scan` can take several minutes. Claude Code moves a command that
+runs longer than two minutes to the background and may stop it later, so run those in a terminal.
 
 ### `/nomad:doctor`
 
@@ -103,6 +113,20 @@ Prunes the host-local backup snapshots that pull and push accumulate. Runs `noma
 With no arguments it removes only snapshots older than 14 days, so recent backups are kept. Pass
 `--keep <N>` to retain the N newest snapshots instead (useful when recent backups have grown large),
 `--older-than <dur>` for a custom age cutoff, or `--dry-run` to preview what would be removed.
+
+### `/nomad:capture-settings`
+
+Saves settings that are only in this machine's `~/.claude/settings.json` to the sync repo, so that
+the next pull keeps them. Runs `nomad capture-settings`. Pass `--dry-run` to see which settings
+those are, then `--yes` to save them. Without `--yes` it writes nothing. Add `--host` to save them
+for this machine only. Then push to send them.
+
+### `/nomad:adopt`
+
+Starts syncing a folder or file that is only in this machine's `~/.claude/`, for example
+`/nomad:adopt commands`. It works for the names that nomad shares by default and the ones you added
+to `sharedDirs`. Runs `nomad adopt`, which saves a backup first. Add `--dry-run` after the name to
+preview. Then push to send it.
 
 ## SessionStart hook
 

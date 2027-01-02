@@ -1,9 +1,9 @@
 ---
 description:
-  Preview what nomad push would sync (dry-run only). A real push with secret scanning and TTY
-  recovery must be run in a terminal.
+  Send this machine's ~/.claude/ changes and sessions to the shared repo. Runs nomad push. Stops and
+  sends nothing when the scan finds a secret. Pass --dry-run to preview.
 disable-model-invocation: true
-argument-hint: '[--full-scan]'
+argument-hint: '[--dry-run] [--full-scan]'
 ---
 
-!`nomad push --dry-run $(for a in $ARGUMENTS; do [ "$a" = "--dry-run" ] || printf '%s ' "$a"; done)`
+!`nomad push $ARGUMENTS`

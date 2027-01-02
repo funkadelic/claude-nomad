@@ -1,6 +1,6 @@
 {
   "name": "claude-nomad",
-  "description": "Claude Code companion plugin for claude-nomad: sync ~/.claude/ across machines with sync/pull/push/doctor/diff/clean commands, a session-start drift warning, and a hint about config that was not pushed.",
+  "description": "Claude Code companion plugin for claude-nomad: sync ~/.claude/ across machines with sync/pull/push/doctor/diff/clean/capture-settings/adopt commands, a session-start drift warning, and a hint about config that was not pushed.",
   "owner": {
     "name": "Norman Yee"
   },
@@ -13,7 +13,7 @@
         "path": ".claude-plugin/nomad-plugin",
         "ref": "v0.72.0"
       },
-      "description": "Companion plugin for the claude-nomad CLI. Adds /nomad:sync, /nomad:pull, /nomad:push, /nomad:doctor, /nomad:diff, and /nomad:clean slash commands plus a session-start drift warning and a hint when synced config changed and was not pushed, so you can sync ~/.claude/ across machines without leaving Claude Code. Requires the standalone claude-nomad npm CLI.",
+      "description": "Companion plugin for the claude-nomad CLI. Adds /nomad:sync, /nomad:pull, /nomad:push, /nomad:doctor, /nomad:diff, /nomad:clean, /nomad:capture-settings, and /nomad:adopt slash commands plus a session-start drift warning and a hint when synced config changed and was not pushed, so you can sync ~/.claude/ across machines without leaving Claude Code. Requires the standalone claude-nomad npm CLI.",
       "keywords": ["claude-code", "sync", "dotfiles", "nomad"]
     }
   ]
