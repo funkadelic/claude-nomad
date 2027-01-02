@@ -1,14 +1,14 @@
 ---
 title: Claude Code plugin
 description:
-  Optional companion plugin that adds /nomad slash commands and a session-start drift check inside
-  Claude Code.
+  Optional companion plugin for Claude Code. Adds /nomad slash commands, a session-start drift check
+  and a hint about config you have not pushed.
 ---
 
 claude-nomad ships an optional Claude Code plugin. It puts the everyday nomad commands one slash
-away inside a Claude Code session, and warns you at session start when your synced setup has
-drifted. `/nomad:sync` and `/nomad:push` run in preview mode; a real sync or push needs a
-terminal (see below).
+away inside a Claude Code session, warns you at session start when your synced setup has
+drifted, and tells you when you changed shared config and have not pushed it. `/nomad:sync` and
+`/nomad:push` run in preview mode; a real sync or push needs a terminal (see below).
 The plugin is a thin convenience layer: it shells out to the `nomad` binary and adds no sync logic of
 its own.
 
@@ -26,8 +26,8 @@ number. The two do not have to match, but `/nomad:sync` calls `nomad sync`, whic
 Run `npm i -g claude-nomad` to update to the latest version if needed.
 
 If `nomad` is not installed, the slash commands fail with a `command not found` error from the shell,
-and the session-start check stays silent. So you can enable the plugin everywhere without it
-complaining on machines that do not use nomad.
+and the session-start check and the hint stay silent. So you can enable the plugin everywhere without
+it complaining on machines that do not use nomad.
 
 ## Install
 
@@ -81,3 +81,24 @@ When a Claude Code session starts (including `--resume`, `/clear`, and after a c
 plugin quietly runs `nomad doctor` and surfaces any warnings or failures into the session. If
 everything is healthy, it says nothing. The check is read-only, never writes to `~/.claude/`, and
 always lets the session start even if doctor reports a problem.
+
+## Hint about config you have not pushed
+
+When you or Claude change shared config on this machine, the plugin shows you one line after Claude's
+next reply:
+
+```text
+nomad: my-statusline.cjs changed and is not synced yet. Run `nomad push` to send it.
+```
+
+It covers your shared files, your skills, the files in `hosts/` and `path-map.json`. Sessions and
+project files such as `.planning/` are left out. It names each file once per session, until you
+push. The line is only for you: Claude does not see it, and nothing is pushed for you.
+
+These changes do not show up in the hint:
+
+- **`~/.claude/settings.json`**: nomad generates this file. The session-start check reports edits to it.
+- **Shared files on native Windows, other than skills**: they are copies there, not links.
+- **A skill file that you deleted or set back to an older text**: it looks like a change from another
+  machine.
+- **Links in your skills folder.**
