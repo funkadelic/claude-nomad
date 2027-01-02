@@ -21,10 +21,10 @@ own. Install the standalone CLI separately before using the plugin:
 npm i -g claude-nomad
 ```
 
-**Minimum version: `>= 0.57.0`.** The plugin versions independently from the CLI (no lockstep
-coupling), but `/nomad:sync` calls `nomad sync`, which first shipped in 0.57.0. On an older CLI that
-command errors, and on one older than 0.35.0 `/nomad:clean` does too. Run `npm i -g claude-nomad` to
-update to the latest version.
+**Minimum version: `>= 0.57.0`.** Each nomad release includes the plugin, with the same version
+number. The two do not have to match, but `/nomad:sync` calls `nomad sync`, which first shipped in
+0.57.0. On an older CLI that command errors, and on one older than 0.35.0 `/nomad:clean` does too.
+Run `npm i -g claude-nomad` to update to the latest version.
 
 If `nomad` is not on your PATH, the slash commands fail with a shell `command not found` error (they
 shell out to `nomad` directly). The SessionStart hook, by contrast, detects the missing binary and
@@ -47,6 +47,13 @@ stays silent, so the plugin can be enabled globally without noise on hosts that 
    ```
 
 If you install mid-session, run `/reload-plugins` to activate the new commands immediately.
+
+To update the plugin later, run these in a terminal and restart Claude Code:
+
+```sh
+claude plugin marketplace update claude-nomad
+claude plugin update nomad@claude-nomad
+```
 
 **Local development:**
 
