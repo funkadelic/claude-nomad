@@ -61,8 +61,7 @@ function isSameBytes(a: string, b: string): boolean {
   const fds: number[] = [];
   try {
     // One by one, so that the first is closed when the second does not open.
-    fds.push(openSync(a, 'r'));
-    fds.push(openSync(b, 'r'));
+    for (const path of [a, b]) fds.push(openSync(path, 'r'));
     const [x, y] = [Buffer.alloc(1 << 20), Buffer.alloc(1 << 20)];
     for (;;) {
       const [n, m] = [readSync(fds[0], x), readSync(fds[1], y)];

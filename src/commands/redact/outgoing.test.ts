@@ -28,8 +28,14 @@ const scan: ScanFn = (path) =>
   readFileSync(path, 'utf8').startsWith('key=')
     ? [
         {
-          ...{ RuleID: 'r', File: path, StartLine: 1, StartColumn: 1, EndColumn: 1 },
-          ...{ Match: `key=${VALUE}`, Secret: VALUE, Fingerprint: 'fp-1' },
+          RuleID: 'r',
+          File: path,
+          StartLine: 1,
+          StartColumn: 1,
+          EndColumn: 1,
+          Match: `key=${VALUE}`,
+          Secret: VALUE,
+          Fingerprint: 'fp-1',
         },
       ]
     : [];
@@ -217,7 +223,9 @@ describe('hiddenNote', () => {
       put(
         manifest,
         JSON.stringify({
-          ...{ schema: 1, scannerVersion: '1', configHash: '' },
+          schema: 1,
+          scannerVersion: '1',
+          configHash: '',
           files: { [path]: entry },
         }),
       );

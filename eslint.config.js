@@ -3,6 +3,7 @@ import tseslint from 'typescript-eslint';
 import eslintConfigPrettier from 'eslint-config-prettier';
 import globals from 'globals';
 import sonarjs from 'eslint-plugin-sonarjs';
+import unicorn from 'eslint-plugin-unicorn';
 
 export default tseslint.config(
   {
@@ -22,6 +23,7 @@ export default tseslint.config(
   ...tseslint.configs.stylisticTypeChecked,
   sonarjs.configs.recommended,
   {
+    plugins: { unicorn },
     languageOptions: {
       ecmaVersion: 2024,
       sourceType: 'module',
@@ -61,6 +63,10 @@ export default tseslint.config(
       // Stylistic: this codebase intentionally returns union types from several
       // helpers; "always return the same type" is not a defect signal here.
       'sonarjs/function-return-type': 'off',
+      // SonarCloud's S7747, S7773 and S7778, which eslint-plugin-sonarjs does not have.
+      'unicorn/no-useless-spread': 'error',
+      'unicorn/prefer-number-properties': ['error', { checkNaN: true }],
+      'unicorn/prefer-single-call': 'error',
     },
   },
   {
