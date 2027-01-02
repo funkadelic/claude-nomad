@@ -83,7 +83,7 @@ describe.skipIf(!canPush)('an Allow covers only the secret it was given for', ()
     const out = nomad(a, ['push', '--allow', 'github-pat'], BLOCKED);
     expect(out).toContain('Finding 2/2');
     expect(out).toContain(`nomad allow "${ENTRY}"`);
-    expect(out).toContain('nothing from this run is allowed');
+    expect(out).toContain('took back what this run allowed');
     for (const secret of [ONE, other]) expect(out).not.toContain(secret.slice(6, -6));
     nomad(a, ['allow', ENTRY, `${NOTE}:gitlab-pat:1`]);
     nomad(a, ['push']);

@@ -149,12 +149,12 @@ Finding 1/15: generic-api-key
 ...
 ```
 
-Below the sessions, it describes each finding as the [menu](#recovery-flow-push-time-interactive-menu)
-does, up to 20 of them, with the command that allows it. It never prints the whole secret. This is
-also what you see when Claude Code runs the push for you, so you can decide there, without a terminal.
+Below the sessions, it lists up to 20 findings, each described as in the
+[menu](#recovery-flow-push-time-interactive-menu), with the command that allows it. You see the same
+list when Claude Code runs the push for you, so you can decide there.
 
-As in the menu, it can show the first and last four characters of a secret and the text before it.
-Without a terminal that output can end up in a CI log, or in a Claude Code session that you sync.
+nomad never prints the whole secret, but it can show its first and last four characters and the text
+before it. Without a terminal, these can end up in a CI log or in a Claude Code session that you sync.
 
 For a finding outside a session's main transcript, the report names the file to edit. For a memory
 note, a skill, a project file, a tool result or a subagent transcript that is the file on this
@@ -268,8 +268,8 @@ Without a terminal there is no menu, and the push stops. These flags work withou
 
 You can also run the `nomad allow` commands that the stopped push printed, and then push again. If
 some findings are real secrets, allow the false positives first, then run `nomad push --redact-all`.
-Redacting changes the line, so when a false positive is on the same line as a redacted secret, the push
-stops again and asks about it once more.
+Redacting changes the line. If a false positive is on that line too, the push stops once more and asks
+about it again.
 
 If a real secret and a false positive of the same rule are on one line, do not run the `nomad allow`
 command: it would allow both. Redact them or remove the real one first.

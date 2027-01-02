@@ -88,13 +88,13 @@ describe('withFindings', () => {
   it('does not suggest Redact again after it left a secret', () => {
     const text = listAfter('redact', finding(SKILL));
     expect(text).toContain('nomad could not redact it');
-    expect(text).toContain('run its nomad allow command again');
+    expect(text).toContain('even if you allowed it before');
     expect(text).not.toContain('--redact-all');
   });
 
   it('says that the allow entries were taken back', () => {
-    expect(listAfter('allow', finding(SKILL))).toContain('nothing from this run is allowed');
-    expect(list(finding(SKILL))).not.toContain('from this run');
+    expect(listAfter('allow', finding(SKILL))).toContain('took back what this run allowed');
+    expect(list(finding(SKILL))).not.toContain('took back');
   });
 
   it('gives no command for a name that nomad allow refuses', () => {
