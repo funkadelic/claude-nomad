@@ -104,7 +104,7 @@ function inTheWay(repo: string, refs: string[]): string[] {
 
 /** When git last wrote a file in its own folder, NaN if it is not there. */
 const writtenAt = (repo: string, name: string): number =>
-  statSync(join(repo, '.git', name), { throwIfNoEntry: false })?.mtimeMs ?? NaN;
+  statSync(join(repo, '.git', name), { throwIfNoEntry: false })?.mtimeMs ?? Number.NaN;
 
 /** Commits and trees with content that git has or made, so that a file equal to one needs no copy. */
 function knownTrees(repo: string): string[] {

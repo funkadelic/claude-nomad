@@ -187,7 +187,8 @@ export function recoverForceRemote(
   // set aside.
   const folders = ['rebase-merge', 'rebase-apply'];
   const before = [
-    ...['ORIG_HEAD', 'MERGE_AUTOSTASH'],
+    'ORIG_HEAD',
+    'MERGE_AUTOSTASH',
     ...folders.flatMap((name) => [`${name}/orig-head`, `${name}/autostash`]),
   ];
   const newestStash = (): string | null =>
