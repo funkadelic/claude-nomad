@@ -9,7 +9,11 @@ import { acquireLock, releaseLock } from '../core/utils.lockfile.ts';
 import { textsInGit } from './push/allow-entries.ts';
 import { gitleaksInstallHint } from './push/checks.ts';
 import { type Finding, scanStagedTree } from './push/gitleaks.scan.ts';
-import { groupFindingsForPrompt, renderFindingBlock } from './push/recovery/display.ts';
+import {
+  groupFindingsForPrompt,
+  othersOnLine,
+  renderFindingBlock,
+} from './push/recovery/display.ts';
 import { appendGitleaksIgnore, isValidFingerprint } from './redact/core.ts';
 
 /** What the last push would ask about now, scanned as push does. Throws when it cannot be scanned. */
@@ -37,9 +41,7 @@ function printAllowed(found: Finding[], findings: Finding[], repo: string): void
     texts.get(file)?.[line - 1] ?? null;
   for (const group of groupFindingsForPrompt(found, readLine)) {
     const [f] = group;
-    const others = findings.filter(
-      (o) => o.File === f.File && o.StartLine === f.StartLine && !group.includes(o),
-    );
+    const others = othersOnLine(findings, group);
     item(`allowed: ${escapeUnsafe(f.RuleID)}`);
     for (const line of renderFindingBlock(f, readLine, others)) item(line);
   }

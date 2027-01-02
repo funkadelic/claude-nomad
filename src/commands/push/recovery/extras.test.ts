@@ -22,6 +22,7 @@ import type { PathMap } from '../../../core/config.ts';
 import { encodePath } from '../../../core/utils.json.ts';
 import { EXIT } from '../../../core/exit-codes.ts';
 import type { Finding, ScanFn } from '../gitleaks.scan.ts';
+import { buildSessionAwareFatal, partitionFindings } from '../gitleaks.ts';
 import type { LeakVerdict } from '../leak-verdict.ts';
 import type { Rewrites } from '../../../sync/remap.base.ts';
 import type { RecoveryDeps } from './recovery.ts';
@@ -57,6 +58,13 @@ function scanText(text: string, file: string): Finding[] {
       Fingerprint: `${file}:${rule}:${before.length}`,
     };
   });
+}
+
+/** The verdict of a push that found `findings`, with the message it would give. */
+function verdictOf(findings: Finding[]): LeakVerdict {
+  const { bySession, other } = partitionFindings(findings);
+  const recovery = buildSessionAwareFatal(bySession, other);
+  return { leak: findings.length > 0, verdictRow: '', recovery, findings };
 }
 
 const scan = (path: string): Finding[] => scanText(readFileSync(path, 'utf8'), path);
@@ -123,7 +131,7 @@ describe('Redact for files outside a session', () => {
       .flatMap((name) => scanText(readFileSync(join(repo, name), 'utf8'), name))
       .filter((f) => !ignored().includes(f.Fingerprint))
       .map((f) => ({ ...f, Match: 'REDACTED', Secret: 'REDACTED' }));
-    return { leak: findings.length > 0, verdictRow: '', recovery: 'leak', findings };
+    return verdictOf(findings);
   }
 
   /** The scan of one file, without what the allow list covers at its place in the sync repo. */
@@ -516,13 +524,12 @@ describe('Redact for files outside a session', () => {
 
     const keyedVerdict = (): LeakVerdict => {
       git('add', '-A');
-      const all = scanVerdict();
       const read = (f: Finding): string => readFileSync(join(repo, f.File), 'utf8');
-      const findings = onlyKeyed(all.findings, read).map((f) => {
+      const findings = onlyKeyed(scanVerdict().findings, read).map((f) => {
         const line = `${f.File}\0${f.RuleID}\0${read(f).split('\n')[f.StartLine - 1]}\n`;
         return { ...f, TextHash: createHash('sha256').update(line).digest('hex') };
       });
-      return { ...all, leak: findings.length > 0, findings };
+      return verdictOf(findings);
     };
 
     /** The match has the key in it, so a bare value is not replaced. */

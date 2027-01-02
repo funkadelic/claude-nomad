@@ -5,10 +5,9 @@
  * menu (default Skip), applies each resolved action, then re-stages and
  * re-scans. The push proceeds only when zero findings remain unresolved.
  *
- * Non-TTY contexts (CI, piped input) keep the existing `buildSessionAwareFatal`
- * abort unchanged: the function throws a `NomadFatal` carrying the existing
- * recovery body verbatim, so CI (which always runs non-TTY) sees no behavior
- * change from this recovery menu.
+ * Non-TTY contexts (CI, piped input, a Claude Code session) abort with a `NomadFatal`:
+ * the `buildSessionAwareFatal` body, then each finding with the command that allows it
+ * (`commands/push/recovery/findings-list.ts`).
  *
  * `--redact-all` bypasses the prompt and redacts every real finding in batch
  * without requiring a TTY.
@@ -38,6 +37,7 @@ import {
 import { noteScanned } from './allow-gate.ts';
 import { redactBlocker } from './by-hand.ts';
 import { assertNoCopies, notingScan, withCopies } from './copies-left.ts';
+import { type StoppedAfter, withFindings } from './findings-list.ts';
 import { assertNoHiddenCopies } from './hidden.ts';
 import { stageAll } from '../../held-files.ts';
 import { scanOnce } from '../../redact/hidden.ts';
@@ -138,19 +138,16 @@ function restageAndScan(scanVerdict: (repo: string) => LeakVerdict, repo: string
  *
  * @param scanVerdict Injectable scan function (receives the resolved repo root).
  * @param repoHome Repository root path for the re-stage, without held files, and the re-scan.
+ * @param stopped Builds the error for a verdict that still reports a leak.
  * @returns The clean `LeakVerdict` after re-staging and re-scanning.
  */
 function applyThenRescan(
   scanVerdict: (repo: string) => LeakVerdict,
   repoHome: string,
+  stopped: (next: LeakVerdict) => Error,
 ): LeakVerdict {
   const next = restageAndScan(scanVerdict, repoHome);
-  if (next.leak) {
-    // The scan did not finish, and only the verdict says why.
-    if (next.findings.length === 0) throw leakBlockedFatal(next.recovery);
-    const { bySession, other } = partitionFindings(next.findings);
-    throw new NomadFatal(buildSessionAwareFatal(bySession, other), { code: EXIT.LEAK_BLOCKED });
-  }
+  if (next.leak) throw stopped(next);
   return next;
 }
 
@@ -166,12 +163,14 @@ function applyThenRescan(
  * @param append Writes the allow fingerprints for the chosen mode.
  * @param scanVerdict Injectable scan function (receives the resolved repo root).
  * @param repoHome Repository root path for the ignore file and the re-stage.
+ * @param stopped Builds the error for a verdict that still reports a leak.
  * @returns The clean `LeakVerdict` after re-staging and re-scanning.
  */
 function allowThenRescan(
   append: () => void,
   scanVerdict: (repo: string) => LeakVerdict,
   repoHome: string,
+  stopped: (next: LeakVerdict) => Error,
 ): LeakVerdict {
   const ignPath = join(repoHome, '.gitleaksignore');
   // Snapshot atomically: a read failure (missing file) means there is nothing
@@ -184,7 +183,7 @@ function allowThenRescan(
   }
   append();
   try {
-    return applyThenRescan(scanVerdict, repoHome);
+    return applyThenRescan(scanVerdict, repoHome, stopped);
   } catch (err) {
     if (before === null) rmSync(ignPath, { force: true });
     else writeFileSync(ignPath, before, 'utf8');
@@ -257,9 +256,8 @@ export async function resolveLeakFindings(
 /**
  * Resolve the gitleaks findings from `verdict` interactively (TTY path) or
  * via `--redact-all` (non-interactive batch path). On a non-TTY context with
- * no `--redact-all` flag, throws `NomadFatal` carrying the existing recovery
- * body verbatim, so CI (which always runs non-TTY) sees no behavior change
- * from this recovery menu.
+ * no `--redact-all` flag, throws `NomadFatal` with the recovery body and the list
+ * of findings.
  *
  * The TTY flow prompts once per finding with R/A/D/S (default Skip on empty
  * input), collects all actions, dispatches them, then re-stages via
@@ -299,16 +297,26 @@ async function recoverFromLeak(
   const repo = repoHome();
 
   let current = verdict;
+  const stoppedAfter = (after: StoppedAfter, found: LeakVerdict): Error =>
+    leakBlockedFatal(withFindings(found, map, repo, nowMs, after));
+  // The entries are taken back, so list what was there before them, unless the scan failed.
+  const allowStopped = (next: LeakVerdict): Error =>
+    next.findings.length === 0 ? leakBlockedFatal(next.recovery) : stoppedAfter('allow', verdict);
 
   if (redactAll) {
     redactAllFindings(current.findings, ts, map, nowMs, scan, rewrites, () =>
       assertNoHiddenCopies(current.findings, current.findings, map, look),
     );
-    return applyThenRescan(scanVerdict, repo);
+    return applyThenRescan(scanVerdict, repo, (next) => stoppedAfter('redact', next));
   }
 
   if (allowAll) {
-    return allowThenRescan(() => allowAllFindings(current.findings, repo), scanVerdict, repo);
+    return allowThenRescan(
+      () => allowAllFindings(current.findings, repo),
+      scanVerdict,
+      repo,
+      allowStopped,
+    );
   }
 
   if (allowRule !== undefined) {
@@ -319,13 +327,14 @@ async function recoverFromLeak(
       },
       scanVerdict,
       repo,
+      allowStopped,
     );
   }
 
   if (!isTTYCheck()) {
     // A scan crash yields a leak verdict with no findings; every unresolved-leak
     // path aborts here.
-    throw leakBlockedFatal(current.recovery);
+    throw stoppedAfter('scan', current);
   }
 
   // A leak:true verdict with zero findings means the scan did not complete

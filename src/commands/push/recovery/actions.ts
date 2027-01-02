@@ -28,6 +28,7 @@ import {
   buildPromptHeader,
   groupFindingsForPrompt,
   offeredActions,
+  othersOnLine,
   sharedFingerprintPeers,
 } from './display.ts';
 import {
@@ -78,14 +79,14 @@ export function allowFindingsByRule(findings: Finding[], ruleId: string, repo: s
 }
 
 /**
- * Build the real line reader for `collectActions`. Resolves `repoHome()` once
+ * Build the real line reader for `collectActions` and `withFindings`. Resolves `repoHome()` once
  * per call, joins with the finding's repo-relative `File`, reads the file, and
  * returns the 1-indexed line. Returns null on any error (missing file, out-of-
  * range line index, or a thrown read exception). Confines reads to the repo
  * root: an absolute `file` or one whose resolved path escapes `repo` (via
  * `..`) returns null rather than reading an unintended local file.
  */
-function makeDefaultReadLine(repo: string): (file: string, line: number) => string | null {
+export function makeDefaultReadLine(repo: string): (file: string, line: number) => string | null {
   // Memoized per reader instance: grouping resolves every finding and
   // rendering then resolves every group, so one transcript would otherwise be
   // read and split once per finding AND once per group. The grouping pass runs
@@ -174,9 +175,7 @@ export async function collectActions(
     const peers = sharedFingerprintPeers(groups, i);
     // Other findings sharing this one's line: their values are excised from
     // the label context so triaging one secret never displays another.
-    const siblings = findings.filter(
-      (o) => o.File === group[0].File && o.StartLine === group[0].StartLine && !group.includes(o),
-    );
+    const siblings = othersOnLine(findings, group);
     const blocker = blockerOf(group[0]);
     const redact = { isOffered: blocker === null, note: redactNote(group, findings, blocker) };
     const header = buildPromptHeader(group, i + 1, groups.length, reader, peers, siblings, redact);

@@ -140,7 +140,21 @@ Session <sid-aaaa>:
   Recover with: nomad drop-session <sid-aaaa>
 
 After recovery, run nomad push --full-scan.
+
+Finding 1/15: generic-api-key
+  file:  shared/projects/my-proj/<sid-aaaa>.jsonl:42
+  value: 5857...a4d6       40 chars, hex, entropy 3.62
+  near:  create-github-app-token  v3 ->
+  allow: nomad allow "shared/projects/my-proj/<sid-aaaa>.jsonl:generic-api-key:42"
+...
 ```
+
+Below the sessions, it describes each finding as the [menu](#recovery-flow-push-time-interactive-menu)
+does, up to 20 of them, with the command that allows it. It never prints the whole secret. This is
+also what you see when Claude Code runs the push for you, so you can decide there, without a terminal.
+
+As in the menu, it can show the first and last four characters of a secret and the text before it.
+Without a terminal that output can end up in a CI log, or in a Claude Code session that you sync.
 
 For a finding outside a session's main transcript, the report names the file to edit. For a memory
 note, a skill, a project file, a tool result or a subagent transcript that is the file on this
@@ -161,8 +175,8 @@ What to do:
    `~/.claude/projects/<encoded>/<sid-aaaa>.jsonl` and the `<sid-aaaa>/` folder next to it and run
    `nomad drop-session <sid-aaaa>`. `nomad drop-session` alone is not enough, because the next push
    copies the local file again.
-2. **A false positive.** Allow it with `nomad push --allow <rule>`, or with
-   `nomad allow <fingerprint>` after a push that stopped on it.
+2. **A false positive.** Run the `nomad allow` command that push printed for it. To allow every
+   finding of one rule, use `nomad push --allow <rule>`.
    For a pattern that keeps coming back, add it to an
    [overlay](#customizing-the-allowlist-with-an-overlay).
 
@@ -252,7 +266,13 @@ Without a terminal there is no menu, and the push stops. These flags work withou
 - `nomad push --allow <rule>` allows every finding of one gitleaks rule, such as `generic-api-key`.
 - `nomad push --allow-all` allows every current finding.
 
-You can also run `nomad allow <fingerprint>...` after a push that stopped, and then push again.
+You can also run the `nomad allow` commands that the stopped push printed, and then push again. If
+some findings are real secrets, allow the false positives first, then run `nomad push --redact-all`.
+Redacting changes the line, so when a false positive is on the same line as a redacted secret, the push
+stops again and asks about it once more.
+
+If a real secret and a false positive of the same rule are on one line, do not run the `nomad allow`
+command: it would allow both. Redact them or remove the real one first.
 
 After `--redact-all`, `--allow` or `--allow-all`, push scans again and stops if a finding is left.
 The allow entries from that run are then removed again. You can use only one of these flags at a
