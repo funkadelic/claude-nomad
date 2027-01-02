@@ -118,7 +118,9 @@ jobs:
           # No `grep -q`: quiet mode exits at the first match, and on a large
           # changeset the resulting SIGPIPE to printf plus pipefail would read
           # as "no code changes" and skip the suite.
-          if printf '%s\n' "$CHANGED" | grep -vE '\.md$|^LICENSE$|^docs-site/' > /dev/null; then
+          #
+          # The plugin's command files count as code: scripts/plugin-commands.test.ts reads them.
+          if printf '%s\n' "$CHANGED" | sed 's|^\.claude-plugin/.*/commands/.*|code|' | grep -vE '\.md$|^LICENSE$|^docs-site/' > /dev/null; then
             echo "skip=false" >> "$GITHUB_OUTPUT"
           else
             echo "skip=true" >> "$GITHUB_OUTPUT"
