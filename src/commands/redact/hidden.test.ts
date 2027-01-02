@@ -483,8 +483,10 @@ describe('hiddenCopies', () => {
     const reports = {
       own: [found(1, second), found(1)],
       other: [
-        ...[found(1), found(1, inBase64)],
-        ...[found(2, { ...second, ...inBase64 }), found(2, inBase64)],
+        found(1),
+        found(1, inBase64),
+        found(2, { ...second, ...inBase64 }),
+        found(2, inBase64),
       ],
     };
     expect(look([own, other], reports)).toEqual(['other:1', 'other:2']);
