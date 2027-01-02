@@ -67,6 +67,29 @@ const pushEditing = (h: Host, edit: string): string => {
 describe.skipIf(!canPush)('an Allow covers only the secret it was given for', () => {
   useTwoHosts();
 
+  it('a push that cannot ask prints the command that allows the finding', () => {
+    write(a, `t ${ONE}\n`);
+    const out = nomad(a, ['push'], BLOCKED);
+    expect(out).toContain(`nomad allow "${ENTRY}"`);
+    expect(out).not.toContain(ONE);
+    nomad(a, ['allow', ENTRY]);
+    nomad(a, ['push']);
+    expect(sent()).toBe(`t ${ONE}`);
+  });
+
+  it('a failed --allow lists every secret again, and prints none of them', () => {
+    const other = ['glpat', 'aB3dE5fG7hJ9kL1mN2pQ'].join('-');
+    write(a, `t ${ONE} u ${other}\n`);
+    const out = nomad(a, ['push', '--allow', 'github-pat'], BLOCKED);
+    expect(out).toContain('Finding 2/2');
+    expect(out).toContain(`nomad allow "${ENTRY}"`);
+    expect(out).toContain('nothing from this run is allowed');
+    for (const secret of [ONE, other]) expect(out).not.toContain(secret.slice(6, -6));
+    nomad(a, ['allow', ENTRY, `${NOTE}:gitlab-pat:1`]);
+    nomad(a, ['push']);
+    expect(sent()).toBe(`t ${ONE} u ${other}`);
+  });
+
   describe('another token on the allowed line', () => {
     beforeEach(() => {
       write(a, `t ${ONE}\n`);

@@ -42,7 +42,11 @@ function redactAllDedupeKey(f: Finding): string {
  * @param nowMs Injectable clock for the live-session mtime check.
  * @returns A refusal reason string, or null when the finding would proceed.
  */
-function redactAllPreflightOne(f: Finding, map: PathMap, nowMs: () => number): string | null {
+export function redactAllPreflightOne(
+  f: Finding,
+  map: PathMap,
+  nowMs: () => number,
+): string | null {
   if (sessionIdFromFinding(f) === null) {
     if (memoryFileFromFinding(f) !== null) return preflightMemoryRedactable(f, map);
     if (skillFileFromFinding(f) !== null) return preflightSkillRedactable(f);

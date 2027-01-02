@@ -147,6 +147,12 @@ export function sharedFingerprintPeers(groups: Finding[][], index: number): numb
   return groups.filter((g, i) => i !== index && g[0].Fingerprint === target).length;
 }
 
+/** The findings on the line of `group` that are not in it. */
+export function othersOnLine(findings: Finding[], group: Finding[]): Finding[] {
+  const [{ File, StartLine }] = group;
+  return findings.filter((o) => o.File === File && o.StartLine === StartLine && !group.includes(o));
+}
+
 /** Whether the menu offers Redact, and what to say about it. */
 type RedactOffer = { isOffered: boolean; note: string | null };
 
@@ -176,10 +182,10 @@ export function offeredActions(finding: Finding, canRedact: boolean): FindingAct
 }
 
 /**
- * Build the full prompt text for one fingerprint group: the header line
+ * Describe one fingerprint group: the header line
  * (bare `Finding N/M: <rule>` for a single-member group, or padded with an
- * occurrence/ignore-entry summary for a multi-member group), the rendered
- * body of the group's first finding, and the action menu (see `offeredActions`).
+ * occurrence/ignore-entry summary for a multi-member group), and the rendered
+ * body of the group's first finding.
  *
  * When `peers` is greater than zero, another distinct secret shares this
  * group's ignore fingerprint, so an Allow here suppresses that one too. That
@@ -192,6 +198,33 @@ export function offeredActions(finding: Finding, canRedact: boolean): FindingAct
  * @param readLine Injected seam returning the raw 1-indexed source line, or null on any failure.
  * @param peers Count of other groups sharing this group's fingerprint.
  * @param siblings Other findings on the line, whose values are blanked out.
+ * @returns The lines, never with the whole secret.
+ */
+export function describeGroup(
+  group: Finding[],
+  index: number,
+  total: number,
+  readLine: (file: string, line: number) => string | null,
+  peers: number,
+  siblings: Finding[],
+): string[] {
+  const first = group[0];
+  const headerLine =
+    group.length === 1
+      ? `Finding ${index}/${total}: ${first.RuleID}`
+      : `Finding ${index}/${total}: ${first.RuleID.padEnd(RULE_PAD)}  ${group.length} occurrences, 1 ignore entry`;
+  const body = renderFindingBlock(first, readLine, siblings);
+  if (peers > 0) {
+    const other = peers === 1 ? 'secret' : 'secrets';
+    body.push(`  warn:  Allow also suppresses ${peers} other distinct ${other} on this line`);
+  }
+  return [headerLine, ...body];
+}
+
+/**
+ * Build the full prompt text for one fingerprint group: what `describeGroup` says about it, and the
+ * action menu (see `offeredActions`).
+ *
  * @param redact Whether Redact is offered, and what to say about it.
  * @returns The full prompt text, ready for the caller to append its own input marker.
  */
@@ -204,19 +237,10 @@ export function buildPromptHeader(
   siblings: Finding[] = [],
   redact: RedactOffer = OFFERED,
 ): string {
-  const first = group[0];
-  const headerLine =
-    group.length === 1
-      ? `Finding ${index}/${total}: ${first.RuleID}`
-      : `Finding ${index}/${total}: ${first.RuleID.padEnd(RULE_PAD)}  ${group.length} occurrences, 1 ignore entry`;
-  const body = renderFindingBlock(first, readLine, siblings);
-  if (peers > 0) {
-    const other = peers === 1 ? 'secret' : 'secrets';
-    body.push(`  warn:  Allow also suppresses ${peers} other distinct ${other} on this line`);
-  }
-  if (redact.note !== null) body.push(`  note:  ${redact.note}`);
-  const menu = offeredActions(first, redact.isOffered)
+  const about = describeGroup(group, index, total, readLine, peers, siblings);
+  if (redact.note !== null) about.push(`  note:  ${redact.note}`);
+  const menu = offeredActions(group[0], redact.isOffered)
     .map((action) => `  ${MENU[action]}`)
     .join('');
-  return ['', headerLine, ...body, menu, ''].join('\n');
+  return ['', ...about, menu, ''].join('\n');
 }
