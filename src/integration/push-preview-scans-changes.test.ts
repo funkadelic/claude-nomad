@@ -18,9 +18,13 @@ const [OLD, NEW] = [
 ].map((body) => ['gh', 'p_', body].join(''));
 const line = (token: string): string => `{"text":"${token}"}\n`;
 
-/** What a push or its preview says about secrets, sorted, as gitleaks has no fixed order. */
+/**
+ * What a push or its preview says about secrets, sorted, as gitleaks has no fixed order. Without the
+ * list of findings, which only a push has.
+ */
 const secretsIn = (out: string): string[] =>
   out
+    .split('\nFinding 1/')[0]
     .split('\n')
     .filter((l) => /(?:^\s*Session )|github-pat|(?:detected secrets in)/.test(l))
     .sort((x, y) => x.localeCompare(y));

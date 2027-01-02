@@ -217,7 +217,8 @@ describe.skipIf(!canPush)('a sync while a commit of an earlier push waits', () =
     nomad(a, ['sync', '--dry-run'], EXIT.LEAK_BLOCKED);
     const said = nomad(a, ['sync'], EXIT.LEAK_BLOCKED);
     expect(said).toContain(STOPPED);
-    expect(said.split('leak.md:1')).toHaveLength(2);
+    expect(said.split('leak.md:1  ')).toHaveLength(2);
+    expect(said.split('Finding 1/1')).toHaveLength(2);
     expect(there()).toEqual(all('one'));
   });
 
