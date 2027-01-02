@@ -1,5 +1,39 @@
 # Changelog
 
+## [0.72.0](https://github.com/funkadelic/claude-nomad/compare/v0.71.5...v0.72.0) (2027-01-02)
+
+
+### Added
+
+* **pull:** add --take-synced to replace old project files ([#901](https://github.com/funkadelic/claude-nomad/issues/901)) ([4d5af11](https://github.com/funkadelic/claude-nomad/commit/4d5af114b35f26b7216739e12c530499dbf42624))
+
+
+### Fixed
+
+* **push:** send commits that an earlier push could not send ([#905](https://github.com/funkadelic/claude-nomad/issues/905)) ([f969b54](https://github.com/funkadelic/claude-nomad/commit/f969b545684e8828e51bd6eb1837bab101dd9ae2))
+* **skills:** keep unsent skill edits on pull ([#902](https://github.com/funkadelic/claude-nomad/issues/902)) ([f2e2516](https://github.com/funkadelic/claude-nomad/commit/f2e25168dcf440b609d6495e91c5e71fc405fbe0))
+
+
+### Changed
+
+* fail when coverage is under 100% ([#900](https://github.com/funkadelic/claude-nomad/issues/900)) ([23532be](https://github.com/funkadelic/claude-nomad/commit/23532be465e785cb2bb27137268b94afb4b1e14b))
+* publish to npm without running the tests again ([#894](https://github.com/funkadelic/claude-nomad/issues/894)) ([f111e76](https://github.com/funkadelic/claude-nomad/commit/f111e761b5317eac19b11a362c2cac4eddebb510))
+* run the tests on release PRs ([#898](https://github.com/funkadelic/claude-nomad/issues/898)) ([8f43877](https://github.com/funkadelic/claude-nomad/commit/8f4387793709f1901721fbbc2359c6fcf6e1fda9))
+* split the Linux tests over two jobs per Node version ([#897](https://github.com/funkadelic/claude-nomad/issues/897)) ([3477e16](https://github.com/funkadelic/claude-nomad/commit/3477e16bda0f4f4be5eb6e44c1900e1097247a2d))
+* split the native Windows tests over five jobs ([#893](https://github.com/funkadelic/claude-nomad/issues/893)) ([14b022f](https://github.com/funkadelic/claude-nomad/commit/14b022fac1cacd21c40dd73b2a6926833510c0a6))
+
+
+### Testing
+
+* run repeated CLI tests only off native Windows ([#896](https://github.com/funkadelic/claude-nomad/issues/896)) ([328e3ef](https://github.com/funkadelic/claude-nomad/commit/328e3ef0c9e2dc50283c477453ac4fb699a520b5))
+* **skills:** split the slow test file and build its setup once ([#904](https://github.com/funkadelic/claude-nomad/issues/904)) ([a66cfc4](https://github.com/funkadelic/claude-nomad/commit/a66cfc4ac197162d3fa9924d5f1ca4fd8866a95c))
+
+
+### Dependencies
+
+* bump minimatch from 11.0.12 to 11.0.27 ([#899](https://github.com/funkadelic/claude-nomad/issues/899)) ([995dd3e](https://github.com/funkadelic/claude-nomad/commit/995dd3e803a44b70c8af34f700d01dccab0690f8))
+* bump the astro group in /docs-site with 2 updates ([#903](https://github.com/funkadelic/claude-nomad/issues/903)) ([10089e1](https://github.com/funkadelic/claude-nomad/commit/10089e13d99ecd92b0275892c971c92e48eed32e))
+
 ## [0.71.5](https://github.com/funkadelic/claude-nomad/compare/v0.71.4...v0.71.5) (2026-12-31)
 
 ### What's new
