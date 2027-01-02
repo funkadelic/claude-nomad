@@ -9,6 +9,7 @@ package-lock.json
 /path-map.json
 # Owned by release-please; format drifts on every release.
 CHANGELOG.md
+.claude-plugin/marketplace.json
 docs-site/
 reports/
 .test-bundle

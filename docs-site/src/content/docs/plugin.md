@@ -20,10 +20,10 @@ The plugin wraps the `nomad` CLI, so install the CLI before using the plugin:
 npm i -g claude-nomad
 ```
 
-**Minimum CLI version: `>= 0.57.0`.** The plugin versions independently from the CLI (no lockstep
-coupling), but `/nomad:sync` calls `nomad sync`, which first shipped in 0.57.0. On an older CLI that
-command errors, and on one older than 0.35.0 `/nomad:clean` does too. Run `npm i -g claude-nomad` to
-update to the latest version if needed.
+**Minimum CLI version: `>= 0.57.0`.** Each nomad release includes the plugin, with the same version
+number. The two do not have to match, but `/nomad:sync` calls `nomad sync`, which first shipped in
+0.57.0. On an older CLI that command errors, and on one older than 0.35.0 `/nomad:clean` does too.
+Run `npm i -g claude-nomad` to update to the latest version if needed.
 
 If `nomad` is not installed, the slash commands fail with a `command not found` error from the shell,
 and the session-start check stays silent. So you can enable the plugin everywhere without it
@@ -39,6 +39,13 @@ Add the marketplace catalog, then install the plugin from it:
 ```
 
 If you install it mid-session, run `/reload-plugins` to activate the commands right away.
+
+To update the plugin later, run these in a terminal and restart Claude Code:
+
+```sh
+claude plugin marketplace update claude-nomad
+claude plugin update nomad@claude-nomad
+```
 
 To try it for a single session without installing, point Claude Code at the plugin directory:
 

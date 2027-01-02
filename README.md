@@ -361,10 +361,10 @@ first (minimum version `>= 0.57.0`), then add the plugin.
 ```
 
 It adds `/nomad:sync` (preview only), `/nomad:pull`, `/nomad:diff`, `/nomad:push` (preview only),
-`/nomad:doctor`, and `/nomad:clean`, plus a session-start drift check. The plugin versions
-independently from the CLI, but requires nomad `>= 0.57.0`, the first version with `nomad sync`, and
-reads the doctor command's status output. See the
-[plugin guide](https://funkadelic.github.io/claude-nomad/plugin/) for details.
+`/nomad:doctor`, and `/nomad:clean`, plus a session-start drift check. Each nomad release includes
+the plugin, with the same version number. The two do not have to match, but the plugin requires
+nomad `>= 0.57.0`, the first version with `nomad sync`, and reads the doctor command's status
+output. See the [plugin guide](https://funkadelic.github.io/claude-nomad/plugin/) for details.
 
 ## Requirements
 
