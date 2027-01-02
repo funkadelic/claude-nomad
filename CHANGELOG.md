@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.73.0](https://github.com/funkadelic/claude-nomad/compare/v0.72.0...v0.73.0) (2027-01-02)
+
+
+### Added
+
+* **push:** name each finding when a push stops without a terminal ([#907](https://github.com/funkadelic/claude-nomad/issues/907)) ([518136f](https://github.com/funkadelic/claude-nomad/commit/518136f7314436273b771fdb0d2b771f0677d196))
+
+
+### Changed
+
+* clear three SonarCloud code smells ([#906](https://github.com/funkadelic/claude-nomad/issues/906)) ([13ad302](https://github.com/funkadelic/claude-nomad/commit/13ad302f6771864e8a6f0275233cb860854ddd63))
+
 ## [0.72.0](https://github.com/funkadelic/claude-nomad/compare/v0.71.5...v0.72.0) (2027-01-02)
 
 ### What's new
